@@ -22,6 +22,55 @@ Once a device is paired the second line is `devices paired: 1` instead, and no c
 
 It keeps four files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
+## Install on a home machine
+
+For a Linux machine that stays on. It needs Go 1.21 or newer (the build fetches the version `go.mod` names), `curl`, Tailscale, and Claude Code signed in.
+
+1. Build it.
+
+   ```sh
+   git clone <this repo> ~/hq && cd ~/hq && go build -o hq ./cmd/hq
+   ```
+
+2. Run it as a user service, so it outlives the terminal. Save this as `~/.config/systemd/user/hq.service`:
+
+   ```ini
+   [Unit]
+   Description=hq command center
+
+   [Service]
+   ExecStart=%h/hq/hq %h/hq-store
+   Restart=on-failure
+
+   [Install]
+   WantedBy=default.target
+   ```
+
+   ```sh
+   systemctl --user daemon-reload
+   systemctl --user enable --now hq
+   loginctl enable-linger "$USER"    # keeps it running after logout and across reboots
+   ```
+
+3. Give it an HTTPS address on your tailnet. HTTPS certificates must be turned on for the tailnet; `tailscale serve` says so if they are not.
+
+   ```sh
+   tailscale serve --bg 8700
+   tailscale serve status            # shows https://<machine>.<tailnet>.ts.net
+   ```
+
+4. Read the pairing code, then follow "Pair a device" with Tailscale running on the phone.
+
+   ```sh
+   journalctl --user -u hq -n 5
+   ```
+
+5. Follow "Notifications" and "Link sessions".
+
+6. Check it: start `claude`, ask for something that needs permission, and leave the prompt alone. A notification arrives after 6 seconds, and Allow on the phone lets the tool run.
+
+To update: `cd ~/hq && git pull && go build -o hq ./cmd/hq && systemctl --user restart hq`. Paired devices stay paired; open cards are dropped (see Limits).
+
 ## Pair a device
 
 Put an HTTPS address in front of the port, then open the printed `/pair?code=…` path on it once. The code works once and the device keeps a cookie.
@@ -92,7 +141,7 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - The pages do not refresh themselves.
 - A notification cannot be answered from the lock screen and is not withdrawn when its card is settled.
 - A harness that does not raise Claude Code's `Notification` hook sends no push.
-- Measured on Claude Code 2.1.323 in terminal sessions, with a stand-in push service. Not yet tried: a real phone (the page script, the worker, Apple's and Google's push services), the desktop app, the VS Code extension, holds longer than a few minutes, and holds through `tailscale serve`.
+- Measured on Claude Code 2.1.323 in terminal sessions, with a stand-in push service. Not yet tried: a real phone (the page script, the worker, Apple's and Google's push services), the desktop app, the VS Code extension, holds longer than a few minutes, holds through `tailscale serve`, and the systemd unit above running as a service (its syntax passes `systemd-analyze verify`).
 
 ## Test
 
