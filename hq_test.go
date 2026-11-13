@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -155,7 +156,7 @@ func tap(started site, cookie string, form url.Values) reply {
 
 // card returns the id of the queue card whose text contains want, or "" when there is none.
 func card(html, want string) string {
-	for _, article := range strings.Split(html, "<article>")[1:] {
+	for _, article := range strings.Split(html, "<article ")[1:] {
 		if strings.Contains(article, want) {
 			_, rest, _ := strings.Cut(article, `name="id" value="`)
 			id, _, _ := strings.Cut(rest, `"`)
@@ -439,4 +440,47 @@ func TestPluginScriptDoesNotWakeTheSessionOnAnError(t *testing.T) {
 	assert.Equal(t, 0, got.code)
 	assert.Empty(t, got.stdout)
 	assert.Empty(t, got.stderr)
+}
+
+func TestSubscriptionAndPushKeySurviveRestart(t *testing.T) {
+	store, home := t.TempDir(), t.TempDir()
+	first := start(t, store, home)
+	cookie := pair(t, first)
+	key := pushKey(page(first, cookie, "/").body)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(first, cookie, device.subscription()).status)
+	require.Equal(t, 0, first.stop())
+
+	second := start(t, store, home)
+
+	assert.NotContains(t, page(second, cookie, "/").body, `id="notify"`)
+	held := hold(second, bashPrompt)
+	id := waitForCard(t, second, cookie, "rm -rf build")
+	require.Equal(t, http.StatusNoContent, hook(second, waitingPrompt).status)
+	require.Len(t, device.received(), 1)
+	assert.Contains(t, device.received()[0].header.Get("Authorization"), ", k="+key)
+	assert.Equal(t, "shop · permission", device.open(t, device.received()[0].body)["title"])
+	require.Equal(t, http.StatusSeeOther, tap(second, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
+	await(t, held)
+}
+
+func TestPluginForwardsClaudeCodesWaitingNotifications(t *testing.T) {
+	hooks, err := os.ReadFile(filepath.Join("plugin", "hooks", "hooks.json"))
+	require.NoError(t, err)
+	var plugin struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+				Async   bool   `json:"async"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	require.NoError(t, json.Unmarshal(hooks, &plugin))
+
+	require.Len(t, plugin.Hooks["Notification"], 1)
+	assert.Equal(t, "permission_prompt|idle_prompt", plugin.Hooks["Notification"][0].Matcher)
+	require.Len(t, plugin.Hooks["Notification"][0].Hooks, 1)
+	assert.Equal(t, "${CLAUDE_PLUGIN_ROOT}/hooks/post.sh", plugin.Hooks["Notification"][0].Hooks[0].Command)
+	assert.True(t, plugin.Hooks["Notification"][0].Hooks[0].Async)
 }

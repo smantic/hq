@@ -1,11 +1,23 @@
 package hq_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"html"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -248,7 +260,7 @@ func TestSettlingClosesOnlyTheOldestOfTwoIdenticalPrompts(t *testing.T) {
 	id1 := waitForCard(t, started, cookie, "rm -rf build")
 	held2 := hold(started, bashPrompt)
 	require.Eventually(t, func() bool {
-		return strings.Count(page(started, cookie, "/").body, "<article>") == 2
+		return strings.Count(page(started, cookie, "/").body, "<article ") == 2
 	}, patience, tick)
 
 	settled := hook(started, `{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`)
@@ -256,7 +268,7 @@ func TestSettlingClosesOnlyTheOldestOfTwoIdenticalPrompts(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, settled.status)
 	assert.Equal(t, http.StatusNoContent, await(t, held1).status)
 	queue := page(started, cookie, "/").body
-	assert.Equal(t, 1, strings.Count(queue, "<article>"))
+	assert.Equal(t, 1, strings.Count(queue, "<article "))
 	id2 := card(queue, "rm -rf build")
 	assert.NotEqual(t, id1, id2)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id2}, "answer": {"allow"}}).status)
@@ -308,7 +320,7 @@ func TestTypingAtTheTerminalReleasesThatSessionsCards(t *testing.T) {
 			assert.Equal(t, http.StatusNoContent, await(t, heldIdle).status)
 			assert.Equal(t, http.StatusNoContent, await(t, heldPrompt).status)
 			queue := page(started, cookie, "/").body
-			assert.Equal(t, 1, strings.Count(queue, "<article>"))
+			assert.Equal(t, 1, strings.Count(queue, "<article "))
 			assert.Equal(t, otherID, card(queue, "Blog draft ready."))
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {otherID}, "reply": {"Publish it."}}).status)
 			assert.Equal(t, http.StatusOK, await(t, heldOther).status)
@@ -327,7 +339,7 @@ func TestStopReplacesTheSessionsOpenPrompts(t *testing.T) {
 
 	assert.Equal(t, http.StatusNoContent, await(t, heldPrompt).status)
 	queue := page(started, cookie, "/").body
-	assert.Equal(t, 1, strings.Count(queue, "<article>"))
+	assert.Equal(t, 1, strings.Count(queue, "<article "))
 	assert.Empty(t, card(queue, "rm -rf build"))
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"Go ahead."}}).status)
 	assert.Equal(t, http.StatusOK, await(t, heldIdle).status)
@@ -492,13 +504,14 @@ func TestCardTextIsShownAsText(t *testing.T) {
 	queue := page(started, cookie, "/").body
 
 	assert.Contains(t, queue, "&lt;script&gt;alert(1)&lt;/script&gt;")
-	assert.NotContains(t, queue, "<script>")
+	assert.NotContains(t, queue, "<script>alert(1)")
 	assert.NotContains(t, queue, "<i>shop")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"<b>fine</b>"}}).status)
 	await(t, held)
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "&lt;b&gt;fine&lt;/b&gt;")
-	assert.NotContains(t, log, "<script>")
+	assert.NotContains(t, log, "<b>fine</b>")
+	assert.NotContains(t, log, "<script>alert(1)")
 }
 
 func TestPermissionCardShowsEveryInputField(t *testing.T) {
@@ -561,4 +574,315 @@ func TestPermissionCardShowsEveryInputField(t *testing.T) {
 			await(t, held)
 		})
 	}
+}
+
+const (
+	waitingPrompt = `{"hook_event_name":"Notification","session_id":"s1","cwd":"/home/me/shop","notification_type":"permission_prompt","message":"Claude needs your permission"}`
+	phoneOrigin   = "https://hq.example"
+)
+
+// phone is a browser's half of a push subscription, plus the push service the subscription points at.
+type phone struct {
+	private *ecdh.PrivateKey
+	auth    []byte
+	service *httptest.Server
+
+	mu     sync.Mutex
+	pushes []delivery
+}
+
+type delivery struct {
+	header http.Header
+	body   []byte
+}
+
+// newPhone starts a push service that answers every push with status.
+func newPhone(t *testing.T, status int) *phone {
+	t.Helper()
+	private, err := ecdh.P256().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	device := &phone{private: private, auth: []byte("sixteen byte key")}
+	device.service = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		device.mu.Lock()
+		device.pushes = append(device.pushes, delivery{header: r.Header, body: body})
+		device.mu.Unlock()
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(device.service.Close)
+	return device
+}
+
+// subscription is what the page posts to /subscribe for this phone.
+func (p *phone) subscription() string {
+	return `{"endpoint":"` + p.service.URL + `/push/abc","keys":{"auth":"` + base64.RawURLEncoding.EncodeToString(p.auth) +
+		`","p256dh":"` + base64.RawURLEncoding.EncodeToString(p.private.PublicKey().Bytes()) + `"},"origin":"` + phoneOrigin + `"}`
+}
+
+func (p *phone) received() []delivery {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]delivery(nil), p.pushes...)
+}
+
+// open decrypts a push the way a browser does (RFC 8291) and returns the notification it carries.
+func (p *phone) open(t *testing.T, body []byte) map[string]string {
+	t.Helper()
+	require.Greater(t, len(body), 86)
+	salt, sender := body[:16], body[21:86]
+	senderKey, err := ecdh.P256().NewPublicKey(sender)
+	require.NoError(t, err)
+	shared, err := p.private.ECDH(senderKey)
+	require.NoError(t, err)
+	input, err := hkdf.Key(sha256.New, shared, p.auth, "WebPush: info\x00"+string(p.private.PublicKey().Bytes())+string(sender), 32)
+	require.NoError(t, err)
+	key, err := hkdf.Key(sha256.New, input, salt, "Content-Encoding: aes128gcm\x00", 16)
+	require.NoError(t, err)
+	nonce, err := hkdf.Key(sha256.New, input, salt, "Content-Encoding: nonce\x00", 12)
+	require.NoError(t, err)
+	block, err := aes.NewCipher(key)
+	require.NoError(t, err)
+	sealed, err := cipher.NewGCM(block)
+	require.NoError(t, err)
+	plain, err := sealed.Open(nil, nonce, body[86:], nil)
+	require.NoError(t, err)
+	var notification map[string]string
+	// A record ends with a 0x02 delimiter and zero padding.
+	require.NoError(t, json.Unmarshal(bytes.TrimSuffix(bytes.TrimRight(plain, "\x00"), []byte{2}), &notification))
+	return notification
+}
+
+func subscribe(started site, cookie, body string) reply {
+	return request(context.Background(), http.MethodPost, started.url+"/subscribe", "Cookie", cookie, body)
+}
+
+// pushKey reads the key the queue page hands to the browser when it offers notifications.
+func pushKey(queue string) string {
+	_, rest, _ := strings.Cut(queue, `applicationServerKey: "`)
+	key, _, _ := strings.Cut(rest, `"`)
+	return key
+}
+
+func TestPushIsSentWhenAPromptHasSatUnanswered(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	key := pushKey(page(started, cookie, "/").body)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	held := hold(started, bashPrompt)
+	id := waitForCard(t, started, cookie, "rm -rf build")
+
+	notified := hook(started, waitingPrompt)
+
+	require.NoError(t, notified.err)
+	assert.Equal(t, http.StatusNoContent, notified.status)
+	assert.Empty(t, notified.body)
+	require.Len(t, device.received(), 1)
+	sent := device.received()[0]
+	assert.Equal(t, "3600", sent.header.Get("TTL"))
+	assert.Equal(t, "high", sent.header.Get("Urgency"))
+	assert.Equal(t, "aes128gcm", sent.header.Get("Content-Encoding"))
+	// The push is signed with the key the page gave the browser, as a sender the push service can contact.
+	token, signedWith, hasKey := strings.Cut(strings.TrimPrefix(sent.header.Get("Authorization"), "vapid t="), ", k=")
+	require.True(t, hasKey)
+	assert.Equal(t, key, signedWith)
+	require.Len(t, strings.Split(token, "."), 3)
+	claims, err := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
+	require.NoError(t, err)
+	var signed map[string]any
+	require.NoError(t, json.Unmarshal(claims, &signed))
+	assert.Equal(t, phoneOrigin, signed["sub"])
+	assert.Equal(t, device.service.URL, signed["aud"])
+	// The notification names the session and the kind and says nothing of the command.
+	assert.Equal(t, map[string]string{"title": "shop · permission", "body": "Waiting on you.", "url": "/?" + id + "#" + id}, device.open(t, sent.body))
+	assert.Contains(t, page(started, cookie, "/").body, `<article id="`+id+`">`)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
+	await(t, held)
+}
+
+func TestPushNamesTheKindOfCard(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+
+	for _, test := range []struct {
+		name      string
+		event     string
+		card      string
+		wantTitle string
+	}{
+		{name: "a question", event: `{"hook_event_name":"PermissionRequest","session_id":"s7","cwd":"/home/me/blog","tool_name":"AskUserQuestion","tool_input":{"questions":` + questions + `}}`, card: "Which database?", wantTitle: "blog · question"},
+		{name: "an idle session", event: `{"hook_event_name":"Stop","session_id":"s7","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready."}`, card: "Blog draft ready.", wantTitle: "blog · idle"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			before := len(device.received())
+			held := hold(started, test.event)
+			waitForCard(t, started, cookie, test.card)
+
+			notified := hook(started, `{"hook_event_name":"Notification","session_id":"s7","notification_type":"idle_prompt","message":"Claude is waiting for your input"}`)
+
+			assert.Equal(t, http.StatusNoContent, notified.status)
+			require.Len(t, device.received(), before+1)
+			assert.Equal(t, test.wantTitle, device.open(t, device.received()[before].body)["title"])
+			assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s7"}`).status)
+			await(t, held)
+		})
+	}
+}
+
+func TestNoPushWithoutAWaitingCard(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	held := hold(started, bashPrompt)
+	waitForCard(t, started, cookie, "rm -rf build")
+
+	for _, test := range []struct {
+		name   string
+		before string
+		event  string
+	}{
+		{name: "another session", event: `{"hook_event_name":"Notification","session_id":"s2","notification_type":"permission_prompt"}`},
+		{name: "a prompt already answered at the terminal", before: `{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`, event: waitingPrompt},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.before != "" {
+				require.Equal(t, http.StatusNoContent, hook(started, test.before).status)
+			}
+			notified := hook(started, test.event)
+			assert.Equal(t, http.StatusNoContent, notified.status)
+			assert.Empty(t, device.received())
+		})
+	}
+
+	await(t, held)
+}
+
+func TestNotificationBeforeTheDeviceSubscribesSendsNothing(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	held := hold(started, bashPrompt)
+	id := waitForCard(t, started, cookie, "rm -rf build")
+
+	notified := hook(started, waitingPrompt)
+
+	require.NoError(t, notified.err)
+	assert.Equal(t, http.StatusNoContent, notified.status)
+	assert.Equal(t, id, card(page(started, cookie, "/").body, "rm -rf build"))
+	assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s1"}`).status)
+	await(t, held)
+}
+
+func TestSubscriptionThePushServiceDroppedBringsTheButtonBack(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		status     int
+		wantErr    string
+		wantButton bool
+	}{
+		{name: "gone", status: http.StatusGone, wantErr: "push service: 410 Gone", wantButton: true},
+		{name: "not found", status: http.StatusNotFound, wantErr: "push service: 404 Not Found", wantButton: true},
+		{name: "a failure that may pass", status: http.StatusInternalServerError, wantErr: "push service: 500 Internal Server Error", wantButton: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			device := newPhone(t, test.status)
+			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+			require.NotContains(t, page(started, cookie, "/").body, `id="notify"`)
+			held := hold(started, bashPrompt)
+			waitForCard(t, started, cookie, "rm -rf build")
+
+			notified := hook(started, waitingPrompt)
+
+			assert.Equal(t, http.StatusBadGateway, notified.status)
+			assert.Contains(t, notified.body, test.wantErr)
+			require.Len(t, device.received(), 1)
+			assert.Equal(t, test.wantButton, strings.Contains(page(started, cookie, "/").body, `id="notify"`))
+			assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s1"}`).status)
+			await(t, held)
+		})
+	}
+}
+
+func TestQueueOffersNotificationsUntilTheDeviceSubscribes(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	before := page(started, cookie, "/").body
+	key, err := base64.RawURLEncoding.DecodeString(pushKey(before))
+	require.NoError(t, err)
+	// An uncompressed P-256 point, which is what applicationServerKey takes.
+	require.Len(t, key, 65)
+	assert.Equal(t, byte(4), key[0])
+	assert.Contains(t, before, `<button id="notify"`)
+	assert.Contains(t, before, `<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">`)
+
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, newPhone(t, http.StatusCreated).subscription()).status)
+
+	after := page(started, cookie, "/").body
+	assert.NotContains(t, after, `id="notify"`)
+	assert.NotContains(t, after, "applicationServerKey")
+}
+
+func TestSubscribeIsValidated(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	for _, test := range []struct {
+		name       string
+		header     string
+		value      string
+		body       string
+		wantStatus int
+	}{
+		{name: "not JSON", header: "Cookie", value: cookie, body: `{"endpoint":`, wantStatus: http.StatusBadRequest},
+		{name: "no endpoint", header: "Cookie", value: cookie, body: `{"keys":{"auth":"a","p256dh":"b"},"origin":"https://hq.example"}`, wantStatus: http.StatusBadRequest},
+		{name: "no auth key", header: "Cookie", value: cookie, body: `{"endpoint":"https://push.example/x","keys":{"p256dh":"b"},"origin":"https://hq.example"}`, wantStatus: http.StatusBadRequest},
+		{name: "no public key", header: "Cookie", value: cookie, body: `{"endpoint":"https://push.example/x","keys":{"auth":"a"},"origin":"https://hq.example"}`, wantStatus: http.StatusBadRequest},
+		{name: "no origin", header: "Cookie", value: cookie, body: `{"endpoint":"https://push.example/x","keys":{"auth":"a","p256dh":"b"}}`, wantStatus: http.StatusBadRequest},
+		{name: "no cookie", body: `{"endpoint":"https://push.example/x","keys":{"auth":"a","p256dh":"b"},"origin":"https://hq.example"}`, wantStatus: http.StatusUnauthorized},
+		{name: "the session token", header: "Authorization", value: "Bearer " + started.token, body: `{"endpoint":"https://push.example/x","keys":{"auth":"a","p256dh":"b"},"origin":"https://hq.example"}`, wantStatus: http.StatusUnauthorized},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := request(context.Background(), http.MethodPost, started.url+"/subscribe", test.header, test.value, test.body)
+			require.NoError(t, got.err)
+			assert.Equal(t, test.wantStatus, got.status)
+		})
+	}
+
+	// Nothing above was stored: the page still offers notifications.
+	assert.Contains(t, page(started, cookie, "/").body, `id="notify"`)
+}
+
+func TestWorkerAndManifestAreServedWithoutTheCookie(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+
+	worker := page(started, "", "/sw.js")
+	manifest := page(started, "", "/manifest.json")
+
+	assert.Equal(t, http.StatusOK, worker.status)
+	assert.Contains(t, worker.body, "showNotification(card.title")
+	assert.Contains(t, worker.body, "clients.openWindow(event.notification.data)")
+	assert.Equal(t, http.StatusOK, manifest.status)
+	var app map[string]string
+	require.NoError(t, json.Unmarshal([]byte(manifest.body), &app))
+	assert.Equal(t, "standalone", app["display"])
+	assert.Equal(t, "/", app["start_url"])
+	assert.Equal(t, "hq", app["name"])
+}
+
+func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+
+	shown := page(started, "", "/")
+
+	assert.Equal(t, http.StatusUnauthorized, shown.status)
+	assert.Contains(t, shown.body, `<form method="get" action="/pair">`)
+	assert.Contains(t, shown.body, `name="code"`)
+	assert.NotContains(t, shown.body, "applicationServerKey")
+	// The form submits the code the same way the printed link does.
+	assert.Equal(t, http.StatusOK, page(started, pair(t, started), "/").status)
 }

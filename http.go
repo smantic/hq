@@ -2,10 +2,11 @@ package hq
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,12 +20,19 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SherClockHolmes/webpush-go"
 )
 
 //go:embed pages.html
 var pagesHTML string
 
 var pages = template.Must(template.New("pages").Parse(pagesHTML))
+
+// static holds what a browser fetches without the device cookie: the push worker and the home-screen manifest.
+//
+//go:embed sw.js manifest.json
+var static embed.FS
 
 const (
 	cookieName = "hq"
@@ -33,6 +41,9 @@ const (
 	// PostToolUse carries whole tool responses.
 	hookLimit = 64 << 20
 	formLimit = 1 << 20
+	// A push the phone cannot take within the hour describes a card that has probably gone.
+	pushTTL     = 3600
+	pushTimeout = 10 * time.Second
 
 	permission = "permission"
 	question   = "question"
@@ -67,17 +78,26 @@ type held struct {
 	done chan string
 }
 
+// subscriber is the paired device's push subscription and the origin it subscribed from, which signs each push.
+type subscriber struct {
+	webpush.Subscription
+	Origin string `json:"origin"`
+}
+
 // OneTap reports whether each option can be its own submit button.
 func (h *held) OneTap() bool { return len(h.Choices) == 1 && !h.Choices[0].MultiSelect }
 
 type server struct {
-	asks   string
-	token  string
-	device string
+	asks         string
+	token        string
+	device       string
+	vapidPublic  string
+	vapidPrivate string
 
 	mu   sync.Mutex
 	open []*held // arrival order
 	hash string  // SHA-256 of the paired device's cookie
+	push string  // the paired device's push subscription as JSON, empty until it subscribes
 	code string  // one-time pairing code, empty once a device is paired
 }
 
@@ -85,6 +105,9 @@ func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /hook", s.hook)
 	mux.HandleFunc("POST /answer", s.answer)
+	mux.HandleFunc("POST /subscribe", s.subscribe)
+	mux.Handle("GET /sw.js", http.FileServerFS(static))
+	mux.Handle("GET /manifest.json", http.FileServerFS(static))
 	mux.HandleFunc("GET /pair", s.pair)
 	mux.HandleFunc("GET /log", s.logPage)
 	mux.HandleFunc("GET /{$}", s.queue)
@@ -155,6 +178,60 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	case "UserPromptSubmit", "SessionEnd":
 		s.release(fromSession)
+		w.WriteHeader(http.StatusNoContent)
+	case "Notification":
+		// Claude Code raises this once a prompt or an idle wait has sat unanswered, which is when a push is worth sending.
+		s.mu.Lock()
+		at, stored := slices.IndexFunc(s.open, fromSession), s.push
+		if at < 0 || stored == "" {
+			s.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		card := s.open[at].entry
+		s.mu.Unlock()
+		var device subscriber
+		if err := json.Unmarshal([]byte(stored), &device); err != nil {
+			http.Error(w, "stored subscription: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		// The push names the session and the kind only: what was asked stays off the lock screen.
+		message, err := json.Marshal(map[string]string{
+			"title": card.Where() + " · " + card.Kind,
+			"body":  "Waiting on you.",
+			"url":   "/?" + card.ID + "#" + card.ID,
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), pushTimeout)
+		defer cancel()
+		response, err := webpush.SendNotificationWithContext(ctx, message, &device.Subscription, &webpush.Options{
+			Subscriber:      device.Origin,
+			TTL:             pushTTL,
+			Urgency:         webpush.UrgencyHigh,
+			VAPIDPublicKey:  s.vapidPublic,
+			VAPIDPrivateKey: s.vapidPrivate,
+		})
+		if err != nil {
+			http.Error(w, "push: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer func() { _ = response.Body.Close() }()
+		if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
+			// The push service has dropped this subscription; forgetting it brings the button back.
+			s.mu.Lock()
+			if s.push == stored {
+				s.push = ""
+				_ = s.save()
+			}
+			s.mu.Unlock()
+		}
+		if response.StatusCode >= http.StatusMultipleChoices {
+			http.Error(w, "push service: "+response.Status, http.StatusBadGateway)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		http.Error(w, "unknown hook event", http.StatusBadRequest)
@@ -241,12 +318,13 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value := rand.Text() + rand.Text()
-	hash := digest(value)
-	if err := os.WriteFile(s.device, []byte(hash+"\n"), 0o600); err != nil {
+	s.hash, s.push = digest(value), ""
+	if err := s.save(); err != nil {
+		s.hash = ""
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.hash, s.code = hash, ""
+	s.code = ""
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    value,
@@ -259,16 +337,58 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-func (s *server) queue(w http.ResponseWriter, r *http.Request) {
+// subscribe stores the paired device's push subscription.
+func (s *server) subscribe(w http.ResponseWriter, r *http.Request) {
 	if !s.paired(r) {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
 		return
 	}
+	var device subscriber
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, formLimit)).Decode(&device); err != nil ||
+		device.Endpoint == "" || device.Keys.Auth == "" || device.Keys.P256dh == "" || device.Origin == "" {
+		http.Error(w, "bad subscription", http.StatusBadRequest)
+		return
+	}
+	stored, err := json.Marshal(device)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous := s.push
+	s.push = string(stored)
+	if err := s.save(); err != nil {
+		s.push = previous
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// save stores the paired device: its cookie hash, then its push subscription if it has one.
+func (s *server) save() error {
+	return os.WriteFile(s.device, []byte(s.hash+"\n"+s.push+"\n"), 0o600)
+}
+
+func (s *server) queue(w http.ResponseWriter, r *http.Request) {
+	if !s.paired(r) {
+		// An installed home-screen app has no address bar, so the pairing code is typed into this form.
+		render(w, http.StatusUnauthorized, "pair", nil)
+		return
+	}
 	s.mu.Lock()
 	cards := slices.Clone(s.open)
+	key := s.vapidPublic
+	if s.push != "" {
+		key = ""
+	}
 	s.mu.Unlock()
 	slices.SortStableFunc(cards, func(a, b *held) int { return slices.Index(kinds, a.Kind) - slices.Index(kinds, b.Kind) })
-	render(w, "queue", cards)
+	render(w, http.StatusOK, "queue", struct {
+		Cards []*held
+		Key   string
+	}{cards, key})
 }
 
 func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
@@ -281,7 +401,7 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	render(w, "log", entries)
+	render(w, http.StatusOK, "log", entries)
 }
 
 func (s *server) paired(r *http.Request) bool {
@@ -425,12 +545,13 @@ func digest(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func render(w http.ResponseWriter, page string, data any) {
+func render(w http.ResponseWriter, status int, page string, data any) {
 	var out bytes.Buffer
 	if err := pages.ExecuteTemplate(&out, page, data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	_, _ = w.Write(out.Bytes())
 }

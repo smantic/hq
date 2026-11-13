@@ -2,7 +2,7 @@
 
 A command center for Claude sessions. Sessions you run yourself send their permission prompts, questions and idle waits to `hq`; you answer from a phone; the answer goes back into the live session and is kept as a log entry.
 
-This is the first slice. Still to come: push notifications, an orchestrator that runs its own workers from a task list, a second brain with an intake agent, and a mail and calendar sweep.
+Still to come: an orchestrator that runs its own workers from a task list, a second brain with an intake agent, and a mail and calendar sweep.
 
 ## Run
 
@@ -18,7 +18,7 @@ listening on http://127.0.0.1:8700
 pair a device at /pair?code=…
 ```
 
-It keeps three files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; and `device`, the hash of the paired phone's cookie. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
+It keeps four files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `device`, the paired phone's cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
 ## Pair a phone
 
@@ -27,7 +27,15 @@ Put an HTTPS address in front of the port, then open the printed `/pair?code=…
 - Home machine: `tailscale serve --bg 8700`, then `https://<machine>.<tailnet>.ts.net/pair?code=…`.
 - Google Cloud Workstation: `https://8700-<workstation host>/pair?code=…`.
 
-One device is paired at a time. To pair another, stop `hq`, delete `~/.hq/device` and start it again.
+On an iPhone, add the page to the home screen first and pair inside the installed app: it keeps its own cookies, apart from Safari's, and notifications only work there. An unpaired device is shown a form that takes the code.
+
+One device is paired at a time. To pair another, stop `hq`, delete `~/.hq/device` and start it again. That also drops the old device's notifications.
+
+## Notifications
+
+Tap "Turn on notifications" on the Queue page. `hq` then sends a push when Claude Code reports that a prompt or an idle session has sat unanswered: 6 seconds for a permission prompt or a question, 60 seconds for an idle session, and not at all if you are typing in that session. Those delays are Claude Code's, not `hq`'s.
+
+A push names the session's directory and the kind of card, for example "shop · permission". What was asked is not in it, so nothing from a session reaches the lock screen or the push service. Tapping it opens the queue at that card.
 
 ## Link sessions
 
@@ -48,7 +56,7 @@ A session on another machine needs its own `~/.hq/url` holding the HTTPS address
 
 ## How it works
 
-The plugin is one script, `plugin/hooks/post.sh`, run by six hooks. It posts the hook's JSON to `POST /hook`.
+The plugin is one script, `plugin/hooks/post.sh`, run by seven hooks. It posts the hook's JSON to `POST /hook`.
 
 | In the session | Hook | What `hq` does |
 |---|---|---|
@@ -56,6 +64,7 @@ The plugin is one script, `plugin/hooks/post.sh`, run by six hooks. It posts the
 | A tool finishes | `PostToolUse`, `PostToolUseFailure` | Removes the card for that tool call, because you answered at the terminal. |
 | A turn ends | `Stop` (`asyncRewake`) | Removes the session's other cards and shows an `idle` card with its last message. A reply wakes the session with your text. |
 | You type, or the session ends | `UserPromptSubmit`, `SessionEnd` | Removes that session's cards. |
+| A prompt or an idle wait has sat unanswered | `Notification` | Sends one push for that session's oldest card. |
 
 A card exists only while its hook request is held. An ask becomes a file in `<store>/asks/` when you answer it from the phone: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first.
 
@@ -77,7 +86,9 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - Cards do not survive an `hq` restart. An idle session reappears at its next stop.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
 - The pages do not refresh themselves.
-- Measured on Claude Code 2.1.323 in terminal sessions. Not yet tried: the desktop app, the VS Code extension, holds longer than a few minutes, and holds through `tailscale serve`.
+- A notification cannot be answered from the lock screen and is not withdrawn when its card is settled.
+- A harness that does not raise Claude Code's `Notification` hook sends no push.
+- Measured on Claude Code 2.1.323 in terminal sessions, with a stand-in push service. Not yet tried: a real phone (the page script, the worker, Apple's and Google's push services), the desktop app, the VS Code extension, holds longer than a few minutes, and holds through `tailscale serve`.
 
 ## Test
 

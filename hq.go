@@ -3,7 +3,10 @@ package hq
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -65,9 +68,21 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 		return fmt.Errorf("load token: %w", err)
 	}
 	device := filepath.Join(config, "device")
-	hash, err := os.ReadFile(device)
+	paired, err := os.ReadFile(device)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("load paired device: %w", err)
+	}
+	// Line 1 is the cookie hash, line 2 the device's push subscription: unpairing drops both together.
+	hash, push, _ := strings.Cut(string(paired), "\n")
+	seed, err := secret(filepath.Join(config, "vapid"))
+	if err != nil {
+		return fmt.Errorf("load push key: %w", err)
+	}
+	// The push key pair is derived from one stored secret, so there is no key file format to keep.
+	scalar := sha256.Sum256([]byte(seed))
+	signer, err := ecdh.P256().NewPrivateKey(scalar[:])
+	if err != nil {
+		return fmt.Errorf("derive push key: %w", err)
 	}
 	// Loopback only: the phone arrives through a proxy on this machine, never directly.
 	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
@@ -78,7 +93,15 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	if err := os.WriteFile(filepath.Join(config, "url"), []byte("http://"+listener.Addr().String()+"\n"), 0o600); err != nil {
 		return fmt.Errorf("publish address: %w", err)
 	}
-	site := &server{asks: asks, token: token, device: device, hash: strings.TrimSpace(string(hash))}
+	site := &server{
+		asks:         asks,
+		token:        token,
+		device:       device,
+		hash:         strings.TrimSpace(hash),
+		push:         strings.TrimSpace(push),
+		vapidPublic:  base64.RawURLEncoding.EncodeToString(signer.PublicKey().Bytes()),
+		vapidPrivate: base64.RawURLEncoding.EncodeToString(scalar[:]),
+	}
 	_, _ = fmt.Fprintf(out, "listening on http://%s\n", listener.Addr())
 	if site.hash == "" {
 		site.code = rand.Text()

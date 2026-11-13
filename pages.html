@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>hq · {{.}}</title>
+<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
 <style>
   :root { color-scheme: light; --ink: #16181d; --soft: #5b6270; --line: #d9dce3; --paper: #f5f6f8; --card: #fff; --go: #1456d6; }
   * { box-sizing: border-box; }
@@ -20,7 +21,7 @@
   form { display: grid; gap: 8px; }
   fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
   legend { padding: 0 0 6px; font-weight: 600; }
-  label { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+  fieldset label { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
   small { display: block; color: var(--soft); font-weight: 400; }
   button, input:not([type=radio]):not([type=checkbox]), textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
   textarea { min-height: 6rem; }
@@ -41,8 +42,20 @@
 
 {{define "queue"}}{{template "head" "Queue"}}
 <main>
-{{range .}}
-<article>
+{{if .Key}}
+<button id="notify" class="quiet">Turn on notifications</button>
+<script>
+document.getElementById('notify').onclick = async () => {
+  await navigator.serviceWorker.register('/sw.js');
+  const worker = await navigator.serviceWorker.ready;
+  const subscription = await worker.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: {{.Key}}});
+  await fetch('/subscribe', {method: 'POST', body: JSON.stringify({...subscription.toJSON(), origin: location.origin})});
+  location.reload();
+};
+</script>
+{{end}}
+{{range .Cards}}
+<article id="{{.ID}}">
   <header><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
   {{if ne .Kind "question"}}<pre>{{.Subject}}</pre>{{end}}
   <form method="post" action="/answer">
@@ -91,6 +104,20 @@
 {{else}}
 <p class="empty">No answers yet.</p>
 {{end}}
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "pair"}}{{template "head" "Pair"}}
+<main>
+<article>
+  <form method="get" action="/pair">
+    <label for="code">Pairing code printed when hq started</label>
+    <input id="code" name="code" autocomplete="off" autocapitalize="characters" required>
+    <button>Pair this device</button>
+  </form>
+</article>
 </main>
 </body>
 </html>
