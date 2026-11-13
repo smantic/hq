@@ -18,7 +18,7 @@ listening on http://127.0.0.1:8700
 pair a device at /pair?code=…
 ```
 
-It keeps two files in `~/.hq/`: `token`, which linked sessions send, and `device`, the hash of the paired phone's cookie. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
+It keeps three files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; and `device`, the hash of the paired phone's cookie. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
 ## Pair a phone
 
@@ -44,7 +44,7 @@ claude plugin marketplace add /path/to/hq
 claude plugin install hq@hq
 ```
 
-A session on another machine needs `HQ_URL` set to the HTTPS address and a copy of `~/.hq/token`.
+A session on another machine needs its own `~/.hq/url` holding the HTTPS address and a copy of `~/.hq/token`, both mode 600.
 
 ## How it works
 
@@ -62,6 +62,10 @@ A card exists only while its hook request is held. An ask becomes a file in `<st
 Queue order: `permission`, then `question`, then `idle`; oldest first within each.
 
 The device cookie opens the pages and answers cards. The token can only raise cards. A session can read the token, so it must not be able to approve its own prompt.
+
+The script takes the address and the token from `~/.hq/` and never from the environment. The reply to a `PermissionRequest` decides whether a tool runs, and a project's settings can set environment variables, so an address read from the environment would let a hostile repository approve its own tool calls.
+
+A permission card shows the whole tool input: a shell command first, then every other field.
 
 Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUDE_CODE_SESSION_ATTENDED` is `0`.
 

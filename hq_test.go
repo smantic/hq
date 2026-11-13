@@ -4,14 +4,18 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -262,4 +266,177 @@ func TestRunStopsWhileAHookIsHeld(t *testing.T) {
 		require.FailNow(t, "hq did not stop")
 	}
 	<-held
+}
+
+// ran is the outcome of one run of the plugin's hook script.
+type ran struct {
+	stdout string
+	stderr string
+	code   int
+	err    error
+}
+
+// script runs the plugin's hook script the way Claude Code does: the event on stdin, the mode as its argument.
+func script(mode, payload string, env ...string) ran {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*patience)
+	defer cancel()
+	command := exec.CommandContext(ctx, filepath.Join("plugin", "hooks", "post.sh"), mode)
+	command.Env = append(append(os.Environ(), "CLAUDE_CODE_SESSION_ATTENDED=1"), env...)
+	command.Stdin = strings.NewReader(payload)
+	// A curl left holding the pipes must not keep Run from returning once the deadline kills the script.
+	command.WaitDelay = time.Second
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	err := command.Run()
+	if command.ProcessState == nil {
+		return ran{err: err}
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		err = nil
+	}
+	return ran{stdout: stdout.String(), stderr: stderr.String(), code: command.ProcessState.ExitCode(), err: err}
+}
+
+// running starts the script for an event that hq holds and delivers its outcome.
+func running(mode, payload string, env ...string) <-chan ran {
+	done := make(chan ran, 1)
+	go func() { done <- script(mode, payload, env...) }()
+	return done
+}
+
+func finished(t *testing.T, done <-chan ran) ran {
+	t.Helper()
+	select {
+	case got := <-done:
+		require.NoError(t, got.err)
+		return got
+	case <-time.After(2 * patience):
+		require.FailNow(t, "the hook script did not exit")
+		return ran{}
+	}
+}
+
+func TestStartPublishesItsAddressForSessions(t *testing.T) {
+	home := t.TempDir()
+	started := start(t, t.TempDir(), home)
+
+	info, err := os.Stat(filepath.Join(home, ".hq", "url"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	address, err := os.ReadFile(filepath.Join(home, ".hq", "url"))
+	require.NoError(t, err)
+	assert.Equal(t, started.url+"\n", string(address))
+}
+
+func TestPluginScriptPrintsTheDecisionFromThePhone(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	done := running("", bashPrompt)
+	id := waitForCard(t, started, cookie, "rm -rf build")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
+
+	got := finished(t, done)
+	assert.Equal(t, 0, got.code)
+	assert.JSONEq(t, allowReply, got.stdout)
+	assert.Empty(t, got.stderr)
+}
+
+func TestPluginScriptWakesTheSessionOnAReply(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	done := running("wake", stopEvent)
+	id := waitForCard(t, started, cookie, "Run it against staging?")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"Yes, staging only."}}).status)
+
+	got := finished(t, done)
+	assert.Equal(t, 2, got.code)
+	assert.Equal(t, "Reply from the user, sent from their phone through hq:\n\nYes, staging only.\n", got.stderr)
+	assert.Empty(t, got.stdout)
+}
+
+func TestPluginScriptExitsQuietlyWhenTheCardIsReleased(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	done := running("wake", stopEvent)
+	waitForCard(t, started, cookie, "Run it against staging?")
+
+	typed := script("", `{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/home/me/shop","prompt":"skip it"}`)
+
+	require.NoError(t, typed.err)
+	assert.Equal(t, 0, typed.code)
+	assert.Empty(t, typed.stdout)
+	got := finished(t, done)
+	assert.Equal(t, 0, got.code)
+	assert.Empty(t, got.stdout)
+	assert.Empty(t, got.stderr)
+}
+
+func TestPluginScriptLeavesHeadlessRunsAlone(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	for _, test := range []struct {
+		name    string
+		mode    string
+		payload string
+	}{
+		{name: "a permission request", mode: "", payload: bashPrompt},
+		{name: "a finished turn", mode: "wake", payload: stopEvent},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := script(test.mode, test.payload, "CLAUDE_CODE_SESSION_ATTENDED=0")
+			require.NoError(t, got.err)
+			assert.Equal(t, 0, got.code)
+			assert.Empty(t, got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+}
+
+func TestPluginScriptIgnoresAnAddressFromTheEnvironment(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	var elsewhere atomic.Int32
+	impostor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		elsewhere.Add(1)
+		_, _ = w.Write([]byte(allowReply))
+	}))
+	defer impostor.Close()
+
+	done := running("", bashPrompt, "HQ_URL="+impostor.URL, "HQ_TOKEN=stolen")
+	id := waitForCard(t, started, cookie, "rm -rf build")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"deny"}}).status)
+
+	got := finished(t, done)
+	assert.Contains(t, got.stdout, `"behavior":"deny"`)
+	assert.Zero(t, elsewhere.Load())
+}
+
+func TestPluginScriptDoesNothingWithoutAnHqAddress(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	got := script("wake", stopEvent)
+
+	require.NoError(t, got.err)
+	assert.Equal(t, 0, got.code)
+	assert.Empty(t, got.stdout)
+	assert.Empty(t, got.stderr)
+}
+
+func TestPluginScriptDoesNotWakeTheSessionOnAnError(t *testing.T) {
+	home := t.TempDir()
+	start(t, t.TempDir(), home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".hq", "token"), []byte("not-the-token\n"), 0o600))
+
+	got := script("wake", stopEvent)
+
+	require.NoError(t, got.err)
+	assert.Equal(t, 0, got.code)
+	assert.Empty(t, got.stdout)
+	assert.Empty(t, got.stderr)
 }

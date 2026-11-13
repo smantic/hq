@@ -74,6 +74,10 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	// Sessions read the address from this file, never from their environment, which a project's settings can set.
+	if err := os.WriteFile(filepath.Join(config, "url"), []byte("http://"+listener.Addr().String()+"\n"), 0o600); err != nil {
+		return fmt.Errorf("publish address: %w", err)
+	}
 	site := &server{asks: asks, token: token, device: device, hash: strings.TrimSpace(string(hash))}
 	_, _ = fmt.Fprintf(out, "listening on http://%s\n", listener.Addr())
 	if site.hash == "" {

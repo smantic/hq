@@ -368,20 +368,34 @@ func summary(form url.Values) string {
 	return strings.Join(answers, "; ")
 }
 
-// describe renders a tool call for a card: a shell command as itself, anything else as indented JSON.
+// describe renders a tool call for a card. A shell command leads; every other field follows, so nothing approved is hidden.
 func describe(tool string, input json.RawMessage) string {
-	var shell struct {
-		Command     string `json:"command"`
-		Description string `json:"description"`
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(input, &fields) != nil {
+		return strings.TrimSpace(tool + "\n" + string(input))
 	}
-	if json.Unmarshal(input, &shell) == nil && shell.Command != "" {
-		return strings.TrimSpace(tool + ": " + shell.Command + "\n" + shell.Description)
+	text := tool
+	var command, description string
+	if json.Unmarshal(fields["command"], &command) == nil && command != "" {
+		delete(fields, "command")
+		text += ": " + command
+		if json.Unmarshal(fields["description"], &description) == nil && description != "" {
+			delete(fields, "description")
+			text += "\n" + description
+		}
 	}
-	var pretty bytes.Buffer
-	if json.Indent(&pretty, input, "", "  ") != nil {
-		return tool
+	if len(fields) == 0 {
+		return text
 	}
-	return tool + "\n" + pretty.String()
+	var rest bytes.Buffer
+	encoder := json.NewEncoder(&rest)
+	// The card is escaped when rendered; escaping here as well would show \u003c in place of <.
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if encoder.Encode(fields) != nil {
+		return text + "\n" + string(input)
+	}
+	return text + "\n" + strings.TrimSpace(rest.String())
 }
 
 // outline renders questions and their options as text for the log.

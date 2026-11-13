@@ -2,6 +2,7 @@ package hq_test
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/url"
 	"strings"
@@ -498,4 +499,66 @@ func TestCardTextIsShownAsText(t *testing.T) {
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "&lt;b&gt;fine&lt;/b&gt;")
 	assert.NotContains(t, log, "<script>")
+}
+
+func TestPermissionCardShowsEveryInputField(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	for _, test := range []struct {
+		name    string
+		session string
+		tool    string
+		input   string
+		want    []string
+	}{
+		{
+			name:    "a shell command with flags",
+			session: "s1",
+			tool:    "Bash",
+			input:   `{"command":"rm -rf build","description":"Clear the build directory","dangerouslyDisableSandbox":true,"run_in_background":true}`,
+			want:    []string{"Bash: rm -rf build\nClear the build directory\n{", `"dangerouslyDisableSandbox": true`, `"run_in_background": true`},
+		},
+		{
+			name:    "another tool that has a command field",
+			session: "s2",
+			tool:    "Deploy",
+			input:   `{"command":"ship","target":"production"}`,
+			want:    []string{"Deploy: ship\n{", `"target": "production"`},
+		},
+		{
+			name:    "a description that is not text",
+			session: "s3",
+			tool:    "Bash",
+			input:   `{"command":"ls","description":{"hidden":"sudo"}}`,
+			want:    []string{"Bash: ls\n{", `"hidden": "sudo"`},
+		},
+		{
+			name:    "a tool without a command",
+			session: "s4",
+			tool:    "Write",
+			input:   `{"file_path":"/srv/index.html","content":"<h1>Hi & bye</h1>"}`,
+			want:    []string{"Write\n{", `"file_path": "/srv/index.html"`, `"content": "<h1>Hi & bye</h1>"`},
+		},
+		{
+			name:    "an input that is not an object",
+			session: "s5",
+			tool:    "Odd",
+			input:   `["first","second"]`,
+			want:    []string{`Odd` + "\n" + `["first","second"]`},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			held := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"`+test.session+`","cwd":"/home/me/shop","tool_name":"`+test.tool+`","tool_input":`+test.input+`}`)
+			waitForCard(t, started, cookie, test.tool)
+
+			shown := html.UnescapeString(page(started, cookie, "/").body)
+
+			for _, want := range test.want {
+				assert.Contains(t, shown, want)
+			}
+			assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"`+test.session+`"}`).status)
+			await(t, held)
+		})
+	}
 }
