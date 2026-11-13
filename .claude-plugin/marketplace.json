@@ -1,0 +1,14 @@
+{
+  "name": "hq",
+  "description": "The hq command center plugin.",
+  "owner": {
+    "name": "hq"
+  },
+  "plugins": [
+    {
+      "name": "hq",
+      "source": "./plugin",
+      "description": "Sends this session's permission prompts, questions and idle waits to the hq command center and brings the answers back."
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hq · {{.}}</title>
+<style>
+  :root { color-scheme: light; --ink: #16181d; --soft: #5b6270; --line: #d9dce3; --paper: #f5f6f8; --card: #fff; --go: #1456d6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; }
+  nav { position: sticky; top: 0; display: flex; gap: 4px; padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+  nav a { padding: 10px 14px; border-radius: 8px; color: var(--ink); text-decoration: none; font-weight: 600; }
+  nav a[aria-current] { background: var(--paper); }
+  main { max-width: 42rem; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
+  article { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  article header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px; }
+  article header span { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--soft); }
+  article header time { margin-left: auto; font-size: 13px; color: var(--soft); }
+  pre { margin: 0 0 12px; padding: 10px; max-height: 40vh; overflow: auto; background: var(--paper); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.4 ui-monospace, monospace; }
+  form { display: grid; gap: 8px; }
+  fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+  legend { padding: 0 0 6px; font-weight: 600; }
+  label { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+  small { display: block; color: var(--soft); font-weight: 400; }
+  button, input:not([type=radio]):not([type=checkbox]), textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  textarea { min-height: 6rem; }
+  button { background: var(--go); border-color: var(--go); color: #fff; font-weight: 600; text-align: left; }
+  button small { color: #dbe6ff; }
+  button.quiet { background: var(--card); color: var(--ink); border-color: var(--line); }
+  .answer { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .empty { color: var(--soft); text-align: center; padding: 32px 0; }
+  details summary { color: var(--soft); min-height: 32px; }
+</style>
+</head>
+<body>
+<nav>
+  <a href="/"{{if eq . "Queue"}} aria-current="page"{{end}}>Queue</a>
+  <a href="/log"{{if eq . "Log"}} aria-current="page"{{end}}>Log</a>
+</nav>
+{{end}}
+
+{{define "queue"}}{{template "head" "Queue"}}
+<main>
+{{range .}}
+<article>
+  <header><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
+  {{if ne .Kind "question"}}<pre>{{.Subject}}</pre>{{end}}
+  <form method="post" action="/answer">
+    <input type="hidden" name="id" value="{{.ID}}">
+    {{if eq .Kind "permission"}}
+    <button name="answer" value="allow">Allow</button>
+    <button name="answer" value="deny" class="quiet">Deny</button>
+    {{else if eq .Kind "idle"}}
+    <textarea name="reply" required aria-label="Reply to this session" placeholder="Reply to this session"></textarea>
+    <button>Send</button>
+    {{else}}
+    {{$oneTap := .OneTap}}
+    {{range $i, $choice := .Choices}}
+    <fieldset>
+      <legend>{{$choice.Question}}</legend>
+      {{range $choice.Options}}
+      {{if $oneTap}}
+      <button name="q{{$i}}" value="{{.Label}}">{{.Label}}<small>{{.Description}}</small></button>
+      {{else}}
+      <label><input type="{{if $choice.MultiSelect}}checkbox{{else}}radio{{end}}" name="q{{$i}}" value="{{.Label}}"><span>{{.Label}}<small>{{.Description}}</small></span></label>
+      {{end}}
+      {{end}}
+      <input name="q{{$i}}other" aria-label="Another answer to: {{$choice.Question}}" placeholder="Something else">
+    </fieldset>
+    {{end}}
+    <button class="{{if $oneTap}}quiet{{end}}">Send</button>
+    {{end}}
+  </form>
+</article>
+{{else}}
+<p class="empty">Nothing is waiting on you.</p>
+{{end}}
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "log"}}{{template "head" "Log"}}
+<main>
+{{range .}}
+<article>
+  <header><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+  <p class="answer">{{.Answer}}</p>
+  <details><summary>What was asked</summary><pre>{{.Subject}}</pre></details>
+</article>
+{{else}}
+<p class="empty">No answers yet.</p>
+{{end}}
+</main>
+</body>
+</html>
+{{end}}

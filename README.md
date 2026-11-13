@@ -1,0 +1,84 @@
+# hq
+
+A command center for Claude sessions. Sessions you run yourself send their permission prompts, questions and idle waits to `hq`; you answer from a phone; the answer goes back into the live session and is kept as a log entry.
+
+This is the first slice. Still to come: push notifications, an orchestrator that runs its own workers from a task list, a second brain with an intake agent, and a mail and calendar sweep.
+
+## Run
+
+```sh
+go build -o hq ./cmd/hq
+./hq ~/hq-store            # or: ./hq -port 8700 ~/hq-store
+```
+
+`hq` listens on `127.0.0.1` only and prints two lines:
+
+```
+listening on http://127.0.0.1:8700
+pair a device at /pair?code=…
+```
+
+It keeps two files in `~/.hq/`: `token`, which linked sessions send, and `device`, the hash of the paired phone's cookie. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
+
+## Pair a phone
+
+Put an HTTPS address in front of the port, then open the printed `/pair?code=…` path on it once. The code works once and the phone keeps a cookie.
+
+- Home machine: `tailscale serve --bg 8700`, then `https://<machine>.<tailnet>.ts.net/pair?code=…`.
+- Google Cloud Workstation: `https://8700-<workstation host>/pair?code=…`.
+
+One device is paired at a time. To pair another, stop `hq`, delete `~/.hq/device` and start it again.
+
+## Link sessions
+
+For one session:
+
+```sh
+claude --plugin-dir /path/to/hq/plugin
+```
+
+For every session on the machine:
+
+```sh
+claude plugin marketplace add /path/to/hq
+claude plugin install hq@hq
+```
+
+A session on another machine needs `HQ_URL` set to the HTTPS address and a copy of `~/.hq/token`.
+
+## How it works
+
+The plugin is one script, `plugin/hooks/post.sh`, run by six hooks. It posts the hook's JSON to `POST /hook`.
+
+| In the session | Hook | What `hq` does |
+|---|---|---|
+| A permission prompt or a multiple-choice question opens | `PermissionRequest` | Shows a card and holds the request. Your tap answers it; the terminal prompt stays usable the whole time. |
+| A tool finishes | `PostToolUse`, `PostToolUseFailure` | Removes the card for that tool call, because you answered at the terminal. |
+| A turn ends | `Stop` (`asyncRewake`) | Removes the session's other cards and shows an `idle` card with its last message. A reply wakes the session with your text. |
+| You type, or the session ends | `UserPromptSubmit`, `SessionEnd` | Removes that session's cards. |
+
+A card exists only while its hook request is held. An ask becomes a file in `<store>/asks/` when you answer it from the phone: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first.
+
+Queue order: `permission`, then `question`, then `idle`; oldest first within each.
+
+The device cookie opens the pages and answers cards. The token can only raise cards. A session can read the token, so it must not be able to approve its own prompt.
+
+Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUDE_CODE_SESSION_ATTENDED` is `0`.
+
+## Limits
+
+- A prompt answered at the terminal leaves no log entry.
+- After you deny a prompt at the terminal, its card stays until the session's next event.
+- Two identical tool calls waiting at once cannot be told apart; settling one removes the older card.
+- Cards do not survive an `hq` restart. An idle session reappears at its next stop.
+- A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
+- The pages do not refresh themselves.
+- Measured on Claude Code 2.1.323 in terminal sessions. Not yet tried: the desktop app, the VS Code extension, holds longer than a few minutes, and holds through `tailscale serve`.
+
+## Test
+
+```sh
+go vet ./... && go test -race ./... && golangci-lint run ./...
+```
+
+The tests drive `hq.Run` and its HTTP interface the way the plugin and a phone do.
