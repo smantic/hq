@@ -103,12 +103,17 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 		token:        token,
 		device:       device,
 		devices:      devices,
-		code:         rand.Text(),
-		out:          out,
 		vapidPublic:  base64.RawURLEncoding.EncodeToString(signer.PublicKey().Bytes()),
 		vapidPrivate: base64.RawURLEncoding.EncodeToString(scalar[:]),
 	}
-	_, _ = fmt.Fprintf(out, "listening on http://%s\npair a device at /pair?code=%s\n", listener.Addr(), site.code)
+	_, _ = fmt.Fprintf(out, "listening on http://%s\n", listener.Addr())
+	// A code is printed only while nothing is paired: after that, a paired device asks for the next one.
+	if len(devices) == 0 {
+		site.code = rand.Text()
+		_, _ = fmt.Fprintf(out, "pair a device at /pair?code=%s\n", site.code)
+	} else {
+		_, _ = fmt.Fprintf(out, "devices paired: %d\n", len(devices))
+	}
 	web := &http.Server{
 		Handler: site.routes(),
 		// Held hook requests end when ctx does, which lets Shutdown return.

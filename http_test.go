@@ -446,6 +446,11 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "answer without a cookie", method: http.MethodPost, path: "/answer", body: "id=x&answer=allow", wantStatus: http.StatusUnauthorized},
 		{name: "answer with the session token", method: http.MethodPost, path: "/answer", header: "Authorization", value: "Bearer " + started.token, body: "id=x&answer=allow", wantStatus: http.StatusUnauthorized},
 		{name: "pairing link used a second time", method: http.MethodGet, path: pairing, wantStatus: http.StatusForbidden},
+		{name: "pairing with no code while pairing is closed", method: http.MethodGet, path: "/pair", wantStatus: http.StatusForbidden},
+		{name: "pairing with an empty code while pairing is closed", method: http.MethodGet, path: "/pair?code=", wantStatus: http.StatusForbidden},
+		{name: "asking for a pairing code without a cookie", method: http.MethodPost, path: "/pair", wantStatus: http.StatusUnauthorized},
+		{name: "asking for a pairing code with the session token", method: http.MethodPost, path: "/pair", header: "Authorization", value: "Bearer " + started.token, wantStatus: http.StatusUnauthorized},
+		{name: "asking for a pairing code with the session token as the cookie", method: http.MethodPost, path: "/pair", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "queue with the paired cookie", method: http.MethodGet, path: "/", header: "Cookie", value: cookie, wantStatus: http.StatusOK},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -470,11 +475,34 @@ func TestPairingSetsACookieTheBrowserKeepsPrivate(t *testing.T) {
 	assert.Equal(t, "/", response.Header.Get("Location"))
 }
 
+func TestPairedDeviceOpensPairingForOneMoreDevice(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// Pairing is closed once a device is paired, and the queue offers to open it.
+	closed := page(started, cookie, "/").body
+	require.Empty(t, pairingCode(closed))
+	assert.Contains(t, closed, `<form method="post" action="/pair">`)
+
+	asked := request(context.Background(), http.MethodPost, started.url+"/pair", "Cookie", cookie, "")
+
+	require.NoError(t, asked.err)
+	assert.Equal(t, http.StatusSeeOther, asked.status)
+	opened := page(started, cookie, "/").body
+	code := pairingCode(opened)
+	require.Len(t, code, 26)
+	assert.NotContains(t, started.notice, code)
+	assert.NotContains(t, opened, `action="/pair"`)
+	// The code pairs one device, then pairing is closed again.
+	assert.Equal(t, http.StatusSeeOther, page(started, "", "/pair?code="+code).status)
+	assert.Equal(t, http.StatusForbidden, page(started, "", "/pair?code="+code).status)
+	assert.Empty(t, pairingCode(page(started, cookie, "/").body))
+}
+
 func TestSecondDeviceAnswersBesideTheFirst(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie1 := pair(t, started)
 
-	cookie2 := pairAnother(t, started, "")
+	cookie2 := pairAnother(t, started, cookie1, "")
 
 	held := hold(started, bashPrompt)
 	id := waitForCard(t, started, cookie1, "rm -rf build")
@@ -489,7 +517,7 @@ func TestPairingAgainReplacesTheBrowsersOldCookie(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie1 := pair(t, started)
 
-	cookie2 := pairAnother(t, started, cookie1)
+	cookie2 := pairAnother(t, started, cookie1, cookie1)
 
 	assert.Equal(t, http.StatusUnauthorized, page(started, cookie1, "/").status)
 	assert.Equal(t, http.StatusOK, page(started, cookie2, "/").status)
@@ -835,7 +863,7 @@ func TestSubscriptionThePushServiceDroppedBringsTheButtonBack(t *testing.T) {
 func TestPushGoesToEveryDeviceThatSubscribed(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie1 := pair(t, started)
-	cookie2 := pairAnother(t, started, "")
+	cookie2 := pairAnother(t, started, cookie1, "")
 	device1 := newPhone(t, http.StatusCreated)
 	device2 := newPhone(t, http.StatusCreated)
 	require.Equal(t, http.StatusNoContent, subscribe(started, cookie1, device1.subscription()).status)
@@ -861,7 +889,7 @@ func TestPushGoesToEveryDeviceThatSubscribed(t *testing.T) {
 func TestSubscriptionOneDeviceLostLeavesTheOthersPush(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie1 := pair(t, started)
-	cookie2 := pairAnother(t, started, "")
+	cookie2 := pairAnother(t, started, cookie1, "")
 	gone := newPhone(t, http.StatusGone)
 	kept := newPhone(t, http.StatusCreated)
 	require.Equal(t, http.StatusNoContent, subscribe(started, cookie1, gone.subscription()).status)

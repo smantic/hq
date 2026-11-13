@@ -18,6 +18,8 @@ listening on http://127.0.0.1:8700
 pair a device at /pair?code=…
 ```
 
+Once a device is paired the second line is `devices paired: 1` instead, and no code is printed again. A count you do not recognise means something added a device to `~/.hq/device`.
+
 It keeps four files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
 ## Pair a device
@@ -29,7 +31,7 @@ Put an HTTPS address in front of the port, then open the printed `/pair?code=…
 
 On an iPhone, add the page to the home screen first and pair inside the installed app: it keeps its own cookies, apart from Safari's, and notifications only work there. An unpaired device is shown a form that takes the code.
 
-Any number of devices can be paired: a phone, a desktop browser, a Chromebox. After each pairing `hq` prints a new `pair a device at /pair?code=…` line for the next one, and it prints one at every start. Each device answers the same queue and turns on its own notifications.
+Pairing closes when the first device pairs. To add another (a desktop browser, a Chromebox), tap "Pair another device" at the bottom of the Queue page on a paired device, then open `hq`'s address on the new device and enter the code that page now shows. The code works once and is never printed, so a session that can read `hq`'s terminal cannot pair itself. It stays on the Queue page until it is used or `hq` restarts. Each device answers the same queue and turns on its own notifications.
 
 Devices are not named, so one cannot be removed alone. To unpair them all, stop `hq`, delete `~/.hq/device` and start it again.
 

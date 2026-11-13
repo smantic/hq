@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -96,12 +95,11 @@ type server struct {
 	vapidPublic  string
 	vapidPrivate string
 
-	out          io.Writer
 
 	mu      sync.Mutex
 	open    []*held           // arrival order
 	devices map[string]string // SHA-256 of each paired device's cookie, to its push subscription as JSON, empty until it subscribes
-	code    string            // pairing code for the next device; each works once
+	code    string            // one-time pairing code; empty means pairing is closed
 }
 
 func (s *server) routes() http.Handler {
@@ -109,6 +107,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /hook", s.hook)
 	mux.HandleFunc("POST /answer", s.answer)
 	mux.HandleFunc("POST /subscribe", s.subscribe)
+	mux.HandleFunc("POST /pair", s.invite)
 	mux.Handle("GET /sw.js", http.FileServerFS(static))
 	mux.Handle("GET /manifest.json", http.FileServerFS(static))
 	mux.HandleFunc("GET /pair", s.pair)
@@ -322,16 +321,28 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// pair trades the printed one-time code for a device cookie and prints the code for the next device.
-func (s *server) pair(w http.ResponseWriter, r *http.Request) {
-	value, next := rand.Text()+rand.Text(), rand.Text()
+// invite opens pairing for one more device. Only a paired device may ask, and the code is shown on the queue page alone.
+func (s *server) invite(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
 	s.mu.Lock()
-	if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("code")), []byte(s.code)) != 1 {
-		s.mu.Unlock()
+	s.code = rand.Text()
+	s.mu.Unlock()
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// pair trades the one-time code for a device cookie and closes pairing again.
+func (s *server) pair(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Two empty strings compare equal, so a closed server refuses before comparing.
+	if s.code == "" || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("code")), []byte(s.code)) != 1 {
 		http.Error(w, "this pairing link is not valid", http.StatusForbidden)
 		return
 	}
-	previous := maps.Clone(s.devices)
+	value, previous := rand.Text()+rand.Text(), maps.Clone(s.devices)
 	// A browser that pairs again replaces its old entry, so it is not notified twice.
 	if sent, err := r.Cookie(cookieName); err == nil {
 		delete(s.devices, digest(sent.Value))
@@ -339,14 +350,10 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	s.devices[digest(value)] = ""
 	if err := s.save(); err != nil {
 		s.devices = previous
-		s.mu.Unlock()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.code = next
-	s.mu.Unlock()
-	// Printed outside the lock: a stalled terminal must not stall the queue.
-	_, _ = fmt.Fprintf(s.out, "pair a device at /pair?code=%s\n", next)
+	s.code = ""
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    value,
@@ -407,7 +414,7 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	cards := slices.Clone(s.open)
-	key := s.vapidPublic
+	key, code := s.vapidPublic, s.code
 	if s.devices[hash] != "" {
 		key = ""
 	}
@@ -416,7 +423,8 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	render(w, http.StatusOK, "queue", struct {
 		Cards []*held
 		Key   string
-	}{cards, key})
+		Code  string
+	}{cards, key, code})
 }
 
 func (s *server) logPage(w http.ResponseWriter, r *http.Request) {

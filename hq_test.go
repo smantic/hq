@@ -32,11 +32,10 @@ const (
 	tick       = 5 * time.Millisecond
 )
 
-// site is a running hq as a caller sees it: its address, its first pairing line, what it prints later and its session token.
+// site is a running hq as a caller sees it: its address, its second start-up line and its session token.
 type site struct {
 	url    string
 	notice string
-	lines  <-chan string
 	token  string
 	store  string
 	stop   func() int
@@ -71,42 +70,40 @@ func start(t *testing.T, store, home string) site {
 		return code
 	}
 	t.Cleanup(func() { stop() })
-	// Every line is drained, so a pairing that prints the next code never waits on the test.
-	lines := make(chan string, 16)
-	go func() {
-		for scanner := bufio.NewScanner(reader); scanner.Scan(); {
-			lines <- scanner.Text()
-		}
-		close(lines)
-	}()
-	listening, notice := <-lines, <-lines
-	require.NotEmpty(t, notice)
+	lines := bufio.NewReader(reader)
+	listening, err := lines.ReadString('\n')
+	require.NoError(t, err)
+	notice, err := lines.ReadString('\n')
+	require.NoError(t, err)
 	token, err := os.ReadFile(filepath.Join(home, ".hq", "token"))
 	require.NoError(t, err)
 	return site{
-		url:    strings.TrimPrefix(listening, "listening on "),
-		notice: notice,
-		lines:  lines,
+		url:    strings.TrimSpace(strings.TrimPrefix(listening, "listening on ")),
+		notice: strings.TrimSpace(notice),
 		token:  strings.TrimSpace(string(token)),
 		store:  store,
 		stop:   stop,
 	}
 }
 
-// pairAnother opens the pairing link hq printed after the last pairing, as a browser holding cookie would.
-func pairAnother(t *testing.T, started site, cookie string) string {
+// pairingCode reads the code a queue page shows while pairing is open for one more device.
+func pairingCode(queue string) string {
+	_, rest, _ := strings.Cut(queue, `<pre id="pairing">`)
+	code, _, _ := strings.Cut(rest, "<")
+	return code
+}
+
+// pairAnother has the paired device ask for a code, then opens it as a browser holding cookie would.
+func pairAnother(t *testing.T, started site, paired, cookie string) string {
 	t.Helper()
-	select {
-	case notice := <-started.lines:
-		paired := request(context.Background(), http.MethodGet, started.url+strings.TrimPrefix(notice, pairPrefix), "Cookie", cookie, "")
-		require.NoError(t, paired.err)
-		require.Equal(t, http.StatusSeeOther, paired.status)
-		require.NotEmpty(t, paired.body)
-		return paired.body
-	case <-time.After(patience):
-		require.FailNow(t, "no new pairing code was printed")
-		return ""
-	}
+	asked := request(context.Background(), http.MethodPost, started.url+"/pair", "Cookie", paired, "")
+	require.NoError(t, asked.err)
+	require.Equal(t, http.StatusSeeOther, asked.status)
+	opened := request(context.Background(), http.MethodGet, started.url+"/pair?code="+pairingCode(page(started, paired, "/").body), "Cookie", cookie, "")
+	require.NoError(t, opened.err)
+	require.Equal(t, http.StatusSeeOther, opened.status)
+	require.NotEmpty(t, opened.body)
+	return opened.body
 }
 
 // pair opens the printed pairing link and returns the Cookie header the device then sends.
@@ -263,16 +260,19 @@ func TestPairedDevicesSurviveRestart(t *testing.T) {
 	store, home := t.TempDir(), t.TempDir()
 	first := start(t, store, home)
 	cookie1 := pair(t, first)
-	cookie2 := pairAnother(t, first, "")
+	cookie2 := pairAnother(t, first, cookie1, "")
 	require.Equal(t, 0, first.stop())
 
 	second := start(t, store, home)
 
+	// With devices paired the second run prints no code, only how many it loaded.
+	assert.Equal(t, "devices paired: 2", second.notice)
 	assert.Equal(t, first.token, second.token)
+	assert.Empty(t, pairingCode(page(second, cookie1, "/").body))
 	assert.Equal(t, http.StatusOK, page(second, cookie1, "/").status)
 	assert.Equal(t, http.StatusOK, page(second, cookie2, "/").status)
-	// The code the first run printed last was never used, and still opens nothing on the second.
-	assert.Equal(t, http.StatusForbidden, page(second, "", strings.TrimPrefix(<-first.lines, pairPrefix)).status)
+	// The code printed by the first run opens nothing on the second.
+	assert.Equal(t, http.StatusForbidden, page(second, "", strings.TrimPrefix(first.notice, pairPrefix)).status)
 }
 
 func TestRunStopsWhileAHookIsHeld(t *testing.T) {
@@ -470,7 +470,7 @@ func TestSubscriptionAndPushKeySurviveRestart(t *testing.T) {
 	store, home := t.TempDir(), t.TempDir()
 	first := start(t, store, home)
 	cookie := pair(t, first)
-	cookie2 := pairAnother(t, first, "")
+	cookie2 := pairAnother(t, first, cookie, "")
 	key := pushKey(page(first, cookie, "/").body)
 	device := newPhone(t, http.StatusCreated)
 	require.Equal(t, http.StatusNoContent, subscribe(first, cookie, device.subscription()).status)
