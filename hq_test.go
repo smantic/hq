@@ -275,6 +275,47 @@ func TestPairedDevicesSurviveRestart(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, page(second, "", strings.TrimPrefix(first.notice, pairPrefix)).status)
 }
 
+func TestRunStopsWhileAnUploadIsStalled(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	stalled, err := net.Dial("tcp", strings.TrimPrefix(started.url, "http://"))
+	require.NoError(t, err)
+	defer func() { _ = stalled.Close() }()
+	// The headers promise more body than is ever sent.
+	_, err = stalled.Write([]byte("POST /hook HTTP/1.1\r\nHost: hq\r\nAuthorization: Bearer " + started.token + "\r\nContent-Length: 4096\r\n\r\n{"))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, page(started, "", "/").status)
+
+	exit := make(chan int, 1)
+	go func() { exit <- started.stop() }()
+
+	select {
+	case code := <-exit:
+		assert.Equal(t, 0, code)
+	case <-time.After(patience):
+		require.FailNow(t, "hq did not stop")
+	}
+}
+
+func TestSubscriptionThatCannotBeStoredLeavesThePairingIntact(t *testing.T) {
+	store, home := t.TempDir(), t.TempDir()
+	first := start(t, store, home)
+	cookie := pair(t, first)
+	config := filepath.Join(home, ".hq")
+	require.NoError(t, os.Chmod(config, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(config, 0o700) })
+
+	refused := subscribe(first, cookie, newPhone(t, http.StatusCreated).subscription())
+
+	require.NoError(t, refused.err)
+	assert.Equal(t, http.StatusInternalServerError, refused.status)
+	assert.Contains(t, page(first, cookie, "/").body, `id="notify"`)
+	require.Equal(t, 0, first.stop())
+	require.NoError(t, os.Chmod(config, 0o700))
+	second := start(t, store, home)
+	assert.Equal(t, "devices paired: 1", second.notice)
+	assert.Equal(t, http.StatusOK, page(second, cookie, "/").status)
+}
+
 func TestRunStopsWhileAHookIsHeld(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
@@ -433,7 +474,8 @@ func TestPluginScriptIgnoresAnAddressFromTheEnvironment(t *testing.T) {
 	}))
 	defer impostor.Close()
 
-	done := running("", bashPrompt, "HQ_URL="+impostor.URL, "HQ_TOKEN=stolen")
+	// Neither an address of hq's own naming nor a proxy may stand between the script and hq.
+	done := running("", bashPrompt, "HQ_URL="+impostor.URL, "HQ_TOKEN=stolen", "http_proxy="+impostor.URL, "ALL_PROXY="+impostor.URL)
 	id := waitForCard(t, started, cookie, "rm -rf build")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"deny"}}).status)
 

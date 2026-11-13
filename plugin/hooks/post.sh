@@ -6,7 +6,8 @@
 # so neither may come from the environment, which a project's settings can set.
 url=$(cat "$HOME/.hq/url" 2>/dev/null) || exit 0
 # -f keeps an error page from being mistaken for a reply, which would wake the session in a loop.
-reply=$(curl -sf --connect-timeout 2 --max-time 86400 \
+# -q and --noproxy keep a curlrc or a proxy variable from sending the token, and the decision, through somewhere else.
+reply=$(curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 86400 \
   -H "Authorization: Bearer $(cat "$HOME/.hq/token" 2>/dev/null)" \
   --data-binary @- "$url/hook")
 if [ "$1" = wake ] && [ -n "$reply" ]; then

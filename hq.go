@@ -123,7 +123,12 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	stopped := make(chan struct{})
 	go func() {
 		<-ctx.Done()
-		_ = web.Shutdown(context.WithoutCancel(ctx))
+		// Held requests end with ctx. One still open a second later, such as a stalled upload, is cut off.
+		grace, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		if web.Shutdown(grace) != nil {
+			_ = web.Close()
+		}
 		close(stopped)
 	}()
 	if err := web.Serve(listener); !errors.Is(err, http.ErrServerClosed) {

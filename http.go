@@ -12,10 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -95,7 +95,6 @@ type server struct {
 	vapidPublic  string
 	vapidPrivate string
 
-
 	mu      sync.Mutex
 	open    []*held           // arrival order
 	devices map[string]string // SHA-256 of each paired device's cookie, to its push subscription as JSON, empty until it subscribes
@@ -113,7 +112,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /pair", s.pair)
 	mux.HandleFunc("GET /log", s.logPage)
 	mux.HandleFunc("GET /{$}", s.queue)
-	return mux
+	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
+	return http.NewCrossOriginProtection().Handler(mux)
 }
 
 // hook takes every event the plugin forwards. Prompts and stops are held open; the rest settle held asks.
@@ -130,48 +130,60 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 		Input   json.RawMessage `json:"tool_input"`
 		Message string          `json:"last_assistant_message"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, hookLimit)).Decode(&event); err != nil || event.Session == "" {
+	// The body is read to its end: the server only notices a caller hanging up once nothing is left unread.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, hookLimit))
+	if err != nil || json.Unmarshal(body, &event) != nil || event.Session == "" {
 		http.Error(w, "bad hook payload", http.StatusBadRequest)
 		return
 	}
-	now := time.Now().UTC()
-	ask := &held{
-		entry: entry{
-			ID:      now.Format("20060102-150405-") + strings.ToLower(rand.Text()[:8]),
-			Kind:    permission,
-			Session: event.Session,
-			Dir:     event.Dir,
-			Created: now,
-			Subject: describe(event.Tool, event.Input),
-		},
-		tool:  event.Tool,
-		input: stable(event.Tool, event.Input),
-		done:  make(chan string, 1),
+	card := func(kind, subject string) *held {
+		now := time.Now().UTC()
+		return &held{
+			entry: entry{
+				ID:      now.Format("20060102-150405-") + strings.ToLower(rand.Text()[:8]),
+				Kind:    kind,
+				Session: event.Session,
+				Dir:     event.Dir,
+				Created: now,
+				Subject: subject,
+			},
+			tool:  event.Tool,
+			input: stable(event.Tool, event.Input),
+			done:  make(chan string, 1),
+		}
 	}
 	fromSession := func(h *held) bool { return h.Session == event.Session }
 	switch event.Name {
 	case "PermissionRequest":
-		if event.Tool == asked {
-			var input struct {
-				Questions json.RawMessage `json:"questions"`
-			}
-			if err := json.Unmarshal(event.Input, &input); err != nil || json.Unmarshal(input.Questions, &ask.Choices) != nil || len(ask.Choices) == 0 {
-				http.Error(w, "bad questions", http.StatusBadRequest)
-				return
-			}
-			ask.Kind, ask.questions, ask.Subject = question, input.Questions, outline(ask.Choices)
+		// A card that names no tool would offer Allow for nothing the reader can judge.
+		if event.Tool == "" {
+			http.Error(w, "bad hook payload", http.StatusBadRequest)
+			return
 		}
+		if event.Tool != asked {
+			s.hold(w, r, card(permission, describe(event.Tool, event.Input)))
+			return
+		}
+		var input struct {
+			Questions json.RawMessage `json:"questions"`
+		}
+		var choices []choice
+		if err := json.Unmarshal(event.Input, &input); err != nil || json.Unmarshal(input.Questions, &choices) != nil || len(choices) == 0 {
+			http.Error(w, "bad questions", http.StatusBadRequest)
+			return
+		}
+		ask := card(question, outline(choices))
+		ask.Choices, ask.questions = choices, input.Questions
 		s.hold(w, r, ask)
 	case "Stop":
 		// A finished turn has no prompt left on screen, so its cards are stale.
 		s.release(fromSession)
-		ask.Kind, ask.Subject = idle, event.Message
-		s.hold(w, r, ask)
+		s.hold(w, r, card(idle, event.Message))
 	case "PostToolUse", "PostToolUseFailure":
 		// Claude Code leaves the held hook running when a prompt is answered at the terminal; this is the signal.
-		settled := false
+		input, settled := stable(event.Tool, event.Input), false
 		s.release(func(h *held) bool {
-			if settled || !fromSession(h) || h.tool != event.Tool || !reflect.DeepEqual(h.input, ask.input) {
+			if settled || !fromSession(h) || h.tool != event.Tool || !reflect.DeepEqual(h.input, input) {
 				return false
 			}
 			settled = true
@@ -310,9 +322,11 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	ask.Answer, ask.Answered, ask.By = summary(r.PostForm), time.Now().UTC(), "phone"
+	// A copy is filled in: the queue page may be rendering this card outside the lock.
+	stored := ask.entry
+	stored.Answer, stored.Answered, stored.By = summary(r.PostForm), time.Now().UTC(), "device"
 	// The card stays open if the answer cannot be stored, so it is never lost silently.
-	if err := write(s.asks, ask.entry); err != nil {
+	if err := write(s.asks, stored); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -402,7 +416,7 @@ func (s *server) save() error {
 	for hash, push := range s.devices {
 		lines.WriteString(hash + " " + push + "\n")
 	}
-	return os.WriteFile(s.device, []byte(lines.String()), 0o600)
+	return replace(s.device, []byte(lines.String()))
 }
 
 func (s *server) queue(w http.ResponseWriter, r *http.Request) {
@@ -591,6 +605,8 @@ func render(w http.ResponseWriter, status int, page string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// No other page may frame this one and place its own button under a tap.
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	w.WriteHeader(status)
 	_, _ = w.Write(out.Bytes())
 }

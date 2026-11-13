@@ -32,17 +32,21 @@ func (e entry) Where() string { return filepath.Base(e.Dir) }
 // Waiting is how long the ask has been open.
 func (e entry) Waiting() string { return time.Since(e.Created).Truncate(time.Second).String() }
 
-// write stores an answered ask; the rename keeps a reader from seeing half a file.
+// replace swaps a whole new file into place: a reader never sees half of it, and a failed write leaves the old one.
+func replace(path string, data []byte) error {
+	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+// write stores an answered ask.
 func write(dir string, e entry) error {
 	head, err := yaml.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("encode ask %s: %w", e.ID, err)
 	}
-	path := filepath.Join(dir, e.ID+".md")
-	if err := os.WriteFile(path+".tmp", []byte(fence+string(head)+fence+"\n"+e.Subject+"\n"), 0o600); err != nil {
-		return fmt.Errorf("write ask %s: %w", e.ID, err)
-	}
-	if err := os.Rename(path+".tmp", path); err != nil {
+	if err := replace(filepath.Join(dir, e.ID+".md"), []byte(fence+string(head)+fence+"\n"+e.Subject+"\n")); err != nil {
 		return fmt.Errorf("store ask %s: %w", e.ID, err)
 	}
 	return nil

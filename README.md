@@ -125,7 +125,9 @@ Queue order: `permission`, then `question`, then `idle`; oldest first within eac
 
 The device cookie opens the pages and answers cards. The token can only raise cards. A session can read the token, so it must not be able to approve its own prompt.
 
-The script takes the address and the token from `~/.hq/` and never from the environment. The reply to a `PermissionRequest` decides whether a tool runs, and a project's settings can set environment variables, so an address read from the environment would let a hostile repository approve its own tool calls.
+The reply to a `PermissionRequest` decides whether a tool runs, so the script takes the address and the token from `~/.hq/`, not from variables of its own, and it ignores proxy variables and `~/.curlrc`. That keeps a stray `HQ_URL` or `http_proxy` from sending approvals somewhere else. It is not a defence against a hostile environment: whatever can set `HOME`, `PATH` or `BASH_ENV` for a hook already runs its own code, which is what Claude Code's trust prompt for a project guards.
+
+A page that answers, subscribes or opens pairing must be `hq`'s own. The cookie alone is not enough: another page on a sibling port or host of the same site sends it too, so `hq` refuses any post the browser does not mark same-origin, and no page may frame it.
 
 A permission card shows the whole tool input: a shell command first, then every other field.
 

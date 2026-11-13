@@ -37,7 +37,7 @@ func TestAnsweredAskIsStoredAsMarkdown(t *testing.T) {
 	assert.Equal(t, "permission", fields["kind"])
 	assert.Equal(t, "s1", fields["session"])
 	assert.Equal(t, "/home/me/shop", fields["dir"])
-	assert.Equal(t, "phone", fields["by"])
+	assert.Equal(t, "device", fields["by"])
 	assert.Equal(t, "allow", fields["answer"])
 	assert.NotEmpty(t, fields["created"])
 	assert.NotEmpty(t, fields["answered"])

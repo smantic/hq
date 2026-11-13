@@ -523,6 +523,101 @@ func TestPairingAgainReplacesTheBrowsersOldCookie(t *testing.T) {
 	assert.Equal(t, http.StatusOK, page(started, cookie2, "/").status)
 }
 
+func TestAnswerFromAnotherPageIsRefused(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	held := hold(started, bashPrompt)
+	id := waitForCard(t, started, cookie, "rm -rf build")
+	// post sends the paired cookie with one header a browser adds to say where the posting page lives.
+	post := func(header, value string) int {
+		sent, err := http.NewRequest(http.MethodPost, started.url+"/answer", strings.NewReader(url.Values{"id": {id}, "answer": {"allow"}}.Encode()))
+		require.NoError(t, err)
+		sent.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		sent.Header.Set("Cookie", cookie)
+		sent.Header.Set(header, value)
+		response, err := client.Do(sent)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		return response.StatusCode
+	}
+
+	for _, test := range []struct {
+		name   string
+		header string
+		value  string
+	}{
+		{name: "a page on a sibling port or host of the same site", header: "Sec-Fetch-Site", value: "same-site"},
+		{name: "a page on another site", header: "Sec-Fetch-Site", value: "cross-site"},
+		{name: "an older browser on another origin", header: "Origin", value: "https://elsewhere.example"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, http.StatusForbidden, post(test.header, test.value))
+			assert.Equal(t, id, card(page(started, cookie, "/").body, "rm -rf build"))
+		})
+	}
+
+	// The same post from hq's own page is taken.
+	assert.Equal(t, http.StatusSeeOther, post("Sec-Fetch-Site", "same-origin"))
+	assert.JSONEq(t, allowReply, await(t, held).body)
+}
+
+func TestPagesRefuseToBeFramed(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	unpaired, err := client.Get(started.url + "/")
+	require.NoError(t, err)
+	require.NoError(t, unpaired.Body.Close())
+	assert.Equal(t, "frame-ancestors 'none'", unpaired.Header.Get("Content-Security-Policy"))
+	cookie := pair(t, started)
+
+	for _, path := range []string{"/", "/log"} {
+		sent, err := http.NewRequest(http.MethodGet, started.url+path, nil)
+		require.NoError(t, err)
+		sent.Header.Set("Cookie", cookie)
+		response, err := client.Do(sent)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		assert.Equal(t, "frame-ancestors 'none'", response.Header.Get("Content-Security-Policy"))
+	}
+}
+
+func TestQueueRendersWhileCardsAreAnswered(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	const cards = 12
+	var held []<-chan reply
+	var ids []string
+	for i := range cards {
+		session := "s" + string(rune('a'+i))
+		held = append(held, hold(started, `{"hook_event_name":"Stop","session_id":"`+session+`","cwd":"/home/me/shop","last_assistant_message":"Turn `+session+` is done."}`))
+		ids = append(ids, waitForCard(t, started, cookie, "Turn "+session+" is done."))
+	}
+	stop, pages := make(chan struct{}), make(chan int)
+	go func() {
+		worst := http.StatusOK
+		for {
+			select {
+			case <-stop:
+				pages <- worst
+				return
+			default:
+				worst = max(worst, page(started, cookie, "/").status)
+			}
+		}
+	}()
+
+	for _, id := range ids {
+		require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"Carry on."}}).status)
+	}
+
+	close(stop)
+	assert.Equal(t, http.StatusOK, <-pages)
+	for _, waiting := range held {
+		assert.Contains(t, await(t, waiting).body, "Carry on.")
+	}
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+}
+
 func TestHookRejectsBadPayloads(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
@@ -535,10 +630,15 @@ func TestHookRejectsBadPayloads(t *testing.T) {
 		{name: "not JSON", payload: `{"hook_event_name":`, wantErr: "bad hook payload"},
 		{name: "no session id", payload: `{"hook_event_name":"Stop","last_assistant_message":"Done."}`, wantErr: "bad hook payload"},
 		{name: "an event hq does not handle", payload: `{"hook_event_name":"PreCompact","session_id":"s1"}`, wantErr: "unknown hook event"},
+		{name: "text after the JSON", payload: `{"hook_event_name":"Stop","session_id":"s1","last_assistant_message":"Done."} and more`, wantErr: "bad hook payload"},
+		{name: "a permission request that names no tool", payload: `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_input":{"command":"rm -rf build"}}`, wantErr: "bad hook payload"},
 		{name: "a question call without questions", payload: `{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"AskUserQuestion","tool_input":{"questions":[]}}`, wantErr: "bad questions"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := hook(started, test.payload)
+			// A payload wrongly taken as a prompt would be held open, so the call is given a deadline.
+			ctx, cancel := context.WithTimeout(context.Background(), patience)
+			defer cancel()
+			got := request(ctx, http.MethodPost, started.url+"/hook", "Authorization", "Bearer "+started.token, test.payload)
 			require.NoError(t, got.err)
 			assert.Equal(t, http.StatusBadRequest, got.status)
 			assert.Contains(t, got.body, test.wantErr)
