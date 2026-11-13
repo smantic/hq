@@ -18,18 +18,20 @@ listening on http://127.0.0.1:8700
 pair a device at /pair?code=…
 ```
 
-It keeps four files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `device`, the paired phone's cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
+It keeps four files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
-## Pair a phone
+## Pair a device
 
-Put an HTTPS address in front of the port, then open the printed `/pair?code=…` path on it once. The code works once and the phone keeps a cookie.
+Put an HTTPS address in front of the port, then open the printed `/pair?code=…` path on it once. The code works once and the device keeps a cookie.
 
 - Home machine: `tailscale serve --bg 8700`, then `https://<machine>.<tailnet>.ts.net/pair?code=…`.
 - Google Cloud Workstation: `https://8700-<workstation host>/pair?code=…`.
 
 On an iPhone, add the page to the home screen first and pair inside the installed app: it keeps its own cookies, apart from Safari's, and notifications only work there. An unpaired device is shown a form that takes the code.
 
-One device is paired at a time. To pair another, stop `hq`, delete `~/.hq/device` and start it again. That also drops the old device's notifications.
+Any number of devices can be paired: a phone, a desktop browser, a Chromebox. After each pairing `hq` prints a new `pair a device at /pair?code=…` line for the next one, and it prints one at every start. Each device answers the same queue and turns on its own notifications.
+
+Devices are not named, so one cannot be removed alone. To unpair them all, stop `hq`, delete `~/.hq/device` and start it again.
 
 ## Notifications
 

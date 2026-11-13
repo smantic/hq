@@ -72,8 +72,13 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("load paired device: %w", err)
 	}
-	// Line 1 is the cookie hash, line 2 the device's push subscription: unpairing drops both together.
-	hash, push, _ := strings.Cut(string(paired), "\n")
+	// One line per device: its cookie hash, then its push subscription, so unpairing drops both together.
+	devices := map[string]string{}
+	for line := range strings.Lines(string(paired)) {
+		if hash, push, _ := strings.Cut(strings.TrimSpace(line), " "); hash != "" {
+			devices[hash] = push
+		}
+	}
 	seed, err := secret(filepath.Join(config, "vapid"))
 	if err != nil {
 		return fmt.Errorf("load push key: %w", err)
@@ -97,18 +102,13 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 		asks:         asks,
 		token:        token,
 		device:       device,
-		hash:         strings.TrimSpace(hash),
-		push:         strings.TrimSpace(push),
+		devices:      devices,
+		code:         rand.Text(),
+		out:          out,
 		vapidPublic:  base64.RawURLEncoding.EncodeToString(signer.PublicKey().Bytes()),
 		vapidPrivate: base64.RawURLEncoding.EncodeToString(scalar[:]),
 	}
-	_, _ = fmt.Fprintf(out, "listening on http://%s\n", listener.Addr())
-	if site.hash == "" {
-		site.code = rand.Text()
-		_, _ = fmt.Fprintf(out, "pair a device at /pair?code=%s\n", site.code)
-	} else {
-		_, _ = fmt.Fprintln(out, "a device is paired")
-	}
+	_, _ = fmt.Fprintf(out, "listening on http://%s\npair a device at /pair?code=%s\n", listener.Addr(), site.code)
 	web := &http.Server{
 		Handler: site.routes(),
 		// Held hook requests end when ctx does, which lets Shutdown return.

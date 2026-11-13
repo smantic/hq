@@ -470,6 +470,31 @@ func TestPairingSetsACookieTheBrowserKeepsPrivate(t *testing.T) {
 	assert.Equal(t, "/", response.Header.Get("Location"))
 }
 
+func TestSecondDeviceAnswersBesideTheFirst(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie1 := pair(t, started)
+
+	cookie2 := pairAnother(t, started, "")
+
+	held := hold(started, bashPrompt)
+	id := waitForCard(t, started, cookie1, "rm -rf build")
+	assert.Equal(t, id, card(page(started, cookie2, "/").body, "rm -rf build"))
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie2, url.Values{"id": {id}, "answer": {"allow"}}).status)
+	assert.JSONEq(t, allowReply, await(t, held).body)
+	assert.Empty(t, card(page(started, cookie1, "/").body, "rm -rf build"))
+	assert.Contains(t, page(started, cookie1, "/log").body, `<p class="answer">allow</p>`)
+}
+
+func TestPairingAgainReplacesTheBrowsersOldCookie(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie1 := pair(t, started)
+
+	cookie2 := pairAnother(t, started, cookie1)
+
+	assert.Equal(t, http.StatusUnauthorized, page(started, cookie1, "/").status)
+	assert.Equal(t, http.StatusOK, page(started, cookie2, "/").status)
+}
+
 func TestHookRejectsBadPayloads(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
@@ -805,6 +830,55 @@ func TestSubscriptionThePushServiceDroppedBringsTheButtonBack(t *testing.T) {
 			await(t, held)
 		})
 	}
+}
+
+func TestPushGoesToEveryDeviceThatSubscribed(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie1 := pair(t, started)
+	cookie2 := pairAnother(t, started, "")
+	device1 := newPhone(t, http.StatusCreated)
+	device2 := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie1, device1.subscription()).status)
+	// Only the device that subscribed stops being offered notifications.
+	assert.NotContains(t, page(started, cookie1, "/").body, `id="notify"`)
+	assert.Contains(t, page(started, cookie2, "/").body, `id="notify"`)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie2, device2.subscription()).status)
+	held := hold(started, bashPrompt)
+	id := waitForCard(t, started, cookie1, "rm -rf build")
+
+	notified := hook(started, waitingPrompt)
+
+	require.NoError(t, notified.err)
+	assert.Equal(t, http.StatusNoContent, notified.status)
+	require.Len(t, device1.received(), 1)
+	require.Len(t, device2.received(), 1)
+	assert.Equal(t, "shop · permission", device1.open(t, device1.received()[0].body)["title"])
+	assert.Equal(t, "shop · permission", device2.open(t, device2.received()[0].body)["title"])
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie2, url.Values{"id": {id}, "answer": {"allow"}}).status)
+	await(t, held)
+}
+
+func TestSubscriptionOneDeviceLostLeavesTheOthersPush(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie1 := pair(t, started)
+	cookie2 := pairAnother(t, started, "")
+	gone := newPhone(t, http.StatusGone)
+	kept := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie1, gone.subscription()).status)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie2, kept.subscription()).status)
+	held := hold(started, bashPrompt)
+	waitForCard(t, started, cookie1, "rm -rf build")
+
+	notified := hook(started, waitingPrompt)
+
+	assert.Equal(t, http.StatusBadGateway, notified.status)
+	assert.Contains(t, notified.body, "push service: 410 Gone")
+	require.Len(t, gone.received(), 1)
+	require.Len(t, kept.received(), 1)
+	assert.Contains(t, page(started, cookie1, "/").body, `id="notify"`)
+	assert.NotContains(t, page(started, cookie2, "/").body, `id="notify"`)
+	assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s1"}`).status)
+	await(t, held)
 }
 
 func TestQueueOffersNotificationsUntilTheDeviceSubscribes(t *testing.T) {

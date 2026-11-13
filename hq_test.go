@@ -32,10 +32,11 @@ const (
 	tick       = 5 * time.Millisecond
 )
 
-// site is a running hq as a caller sees it: its address, its second start-up line and its session token.
+// site is a running hq as a caller sees it: its address, its first pairing line, what it prints later and its session token.
 type site struct {
 	url    string
 	notice string
+	lines  <-chan string
 	token  string
 	store  string
 	stop   func() int
@@ -70,19 +71,41 @@ func start(t *testing.T, store, home string) site {
 		return code
 	}
 	t.Cleanup(func() { stop() })
-	lines := bufio.NewReader(reader)
-	listening, err := lines.ReadString('\n')
-	require.NoError(t, err)
-	notice, err := lines.ReadString('\n')
-	require.NoError(t, err)
+	// Every line is drained, so a pairing that prints the next code never waits on the test.
+	lines := make(chan string, 16)
+	go func() {
+		for scanner := bufio.NewScanner(reader); scanner.Scan(); {
+			lines <- scanner.Text()
+		}
+		close(lines)
+	}()
+	listening, notice := <-lines, <-lines
+	require.NotEmpty(t, notice)
 	token, err := os.ReadFile(filepath.Join(home, ".hq", "token"))
 	require.NoError(t, err)
 	return site{
-		url:    strings.TrimSpace(strings.TrimPrefix(listening, "listening on ")),
-		notice: strings.TrimSpace(notice),
+		url:    strings.TrimPrefix(listening, "listening on "),
+		notice: notice,
+		lines:  lines,
 		token:  strings.TrimSpace(string(token)),
 		store:  store,
 		stop:   stop,
+	}
+}
+
+// pairAnother opens the pairing link hq printed after the last pairing, as a browser holding cookie would.
+func pairAnother(t *testing.T, started site, cookie string) string {
+	t.Helper()
+	select {
+	case notice := <-started.lines:
+		paired := request(context.Background(), http.MethodGet, started.url+strings.TrimPrefix(notice, pairPrefix), "Cookie", cookie, "")
+		require.NoError(t, paired.err)
+		require.Equal(t, http.StatusSeeOther, paired.status)
+		require.NotEmpty(t, paired.body)
+		return paired.body
+	case <-time.After(patience):
+		require.FailNow(t, "no new pairing code was printed")
+		return ""
 	}
 }
 
@@ -236,19 +259,20 @@ func TestStartCreatesAPrivateToken(t *testing.T) {
 	assert.GreaterOrEqual(t, len(started.token), 26)
 }
 
-func TestPairedDeviceSurvivesRestart(t *testing.T) {
+func TestPairedDevicesSurviveRestart(t *testing.T) {
 	store, home := t.TempDir(), t.TempDir()
 	first := start(t, store, home)
-	cookie := pair(t, first)
+	cookie1 := pair(t, first)
+	cookie2 := pairAnother(t, first, "")
 	require.Equal(t, 0, first.stop())
 
 	second := start(t, store, home)
 
-	assert.Equal(t, "a device is paired", second.notice)
 	assert.Equal(t, first.token, second.token)
-	assert.Equal(t, http.StatusOK, page(second, cookie, "/").status)
-	// The code printed by the first run opens nothing on the second.
-	assert.Equal(t, http.StatusForbidden, page(second, "", strings.TrimPrefix(first.notice, pairPrefix)).status)
+	assert.Equal(t, http.StatusOK, page(second, cookie1, "/").status)
+	assert.Equal(t, http.StatusOK, page(second, cookie2, "/").status)
+	// The code the first run printed last was never used, and still opens nothing on the second.
+	assert.Equal(t, http.StatusForbidden, page(second, "", strings.TrimPrefix(<-first.lines, pairPrefix)).status)
 }
 
 func TestRunStopsWhileAHookIsHeld(t *testing.T) {
@@ -446,6 +470,7 @@ func TestSubscriptionAndPushKeySurviveRestart(t *testing.T) {
 	store, home := t.TempDir(), t.TempDir()
 	first := start(t, store, home)
 	cookie := pair(t, first)
+	cookie2 := pairAnother(t, first, "")
 	key := pushKey(page(first, cookie, "/").body)
 	device := newPhone(t, http.StatusCreated)
 	require.Equal(t, http.StatusNoContent, subscribe(first, cookie, device.subscription()).status)
@@ -454,6 +479,8 @@ func TestSubscriptionAndPushKeySurviveRestart(t *testing.T) {
 	second := start(t, store, home)
 
 	assert.NotContains(t, page(second, cookie, "/").body, `id="notify"`)
+	// The device that never subscribed is still offered notifications.
+	assert.Contains(t, page(second, cookie2, "/").body, `id="notify"`)
 	held := hold(second, bashPrompt)
 	id := waitForCard(t, second, cookie, "rm -rf build")
 	require.Equal(t, http.StatusNoContent, hook(second, waitingPrompt).status)
