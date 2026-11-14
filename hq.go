@@ -136,8 +136,8 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("find store: %w", err)
 	}
-	asks, tasks, chat := filepath.Join(store, "asks"), filepath.Join(store, "tasks"), filepath.Join(store, "chat")
-	for _, dir := range []string{asks, tasks, chat} {
+	asks, tasks, chat, shared := filepath.Join(store, "asks"), filepath.Join(store, "tasks"), filepath.Join(store, "chat"), filepath.Join(store, "principles")
+	for _, dir := range []string{asks, tasks, chat, shared} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("create store: %w", err)
 		}
@@ -195,6 +195,7 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 		asks:         asks,
 		tasks:        tasks,
 		chat:         chat,
+		principles:   shared,
 		trees:        filepath.Join(store, "work"),
 		ctx:          ctx,
 		waiting:      map[string]chan struct{}{},
@@ -456,7 +457,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 				reply = accept
 			case kind == decision:
 				s.mu.Lock()
-				exchanges, _ := answered(s.chat)
+				exchanges, _ := answered(s.chat, s.principles)
 				logged, unread := answered(s.asks)
 				s.mu.Unlock()
 				stated := principles(exchanges)
@@ -578,7 +579,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 							// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
 							ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") && (modes[1] == "100644" || modes[1] == "000000")
 							if !ordinary || !strings.HasSuffix(path, ".go") && !strings.HasSuffix("/"+path, "/readme.md") || slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
-								return strings.HasPrefix(part, ".") || part == "vendor"
+								return strings.HasPrefix(part, ".") || part == "vendor" || part == "principles"
 							}) {
 								return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is not an ordinary Go source file or a README, and only those merge without you."
 							}

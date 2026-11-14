@@ -24,7 +24,7 @@ Once a device is paired the second line is `devices paired: 1` instead, and no c
 
 It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
-The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies) and `work/` (one git worktree per task).
+The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `principles/` (principles kept as files of their own) and `work/` (one git worktree per task).
 
 `hq` refuses to start while `ANTHROPIC_API_KEY` is set: workers would bill that API account instead of the Claude account `claude` is signed in to.
 
@@ -137,7 +137,7 @@ Every answer, every merge and every send-back it makes is on the Log page marked
 
 The judge is a Claude turn with no tools. It reads what you wrote and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes; a verdict with one missing counts as no. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
 
-The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`) or a `README.md`, and sits outside hidden directories and `vendor/`. `go.mod`, CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
+The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`) or a `README.md`, and sits outside hidden directories, `vendor/` and `principles/`. `go.mod`, CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -153,9 +153,29 @@ A worker starts with `make`, `go test`, `go vet`, `gofmt`, `git add` and `git co
 
 ### Principles
 
-State a standing rule in the chat box, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`. The Principles page lists them, oldest first. To retract one, delete its file there (`grep -l 'kind: principle' <store>/chat/*`).
+State a standing rule in the chat box, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`.
 
-A principle can also be put there as a file: frontmatter with `kind: principle`, `created` and `answered`, then the rule. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there. To carry your principles to another machine, copy those files.
+The Principles page lists every principle, oldest first. On each card the pen opens the rule for editing and the trash can deletes it, on a second tap.
+
+- An edit replaces the words. If the rule was stated in chat, the orchestrator's reply to the old words goes with them.
+- A delete removes the file.
+
+A principle can also be a file with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
+
+### Shared principles
+
+`hq` reads principles from two places: `<store>/chat/` and `<store>/principles/`. This repository has a `principles/` folder with rules that hold for every project. To use them, and to carry principles between machines through git, link the store's directory to your checkout before `hq` first starts with that store:
+
+```sh
+ln -sT ~/hq/principles ~/hq-store/principles
+```
+
+- `git pull` brings new rules with no rebuild and no restart.
+- An edit or a delete on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
+- A rule that belongs to one machine, such as an employer's, stays out of that folder. State it in chat, or put its file in `<store>/chat/`.
+- Every `.md` file in the folder must be a principle file. Any other, a README included, makes the page and every orchestrator turn fail to read principles.
+- `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. On a branch without the folder the link points nowhere: the page shows the error and the orchestrator answers and allows nothing until it is back.
+- A change under `principles/` never merges without you, whatever the judge says.
 
 ### Review on GitHub
 
@@ -300,6 +320,7 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A message to the orchestrator holds its request open for the whole turn, a few seconds. A turn cut short by an `hq` restart leaves the message with no reply.
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
+- A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
 - Only the "who is working" strip refreshes itself. The rest of each page shows what was true when it loaded.
 - What an agent is doing comes from files Claude Code keeps for itself. If a later version moves or reshapes them, or `CLAUDE_CONFIG_DIR` points elsewhere, every agent shows as "Thinking"; the count and the numbers stay right.
 - A blurb can show part of a command line, and so anything a worker put on one.

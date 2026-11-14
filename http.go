@@ -144,6 +144,7 @@ type server struct {
 	asks         string
 	tasks        string
 	chat         string
+	principles   string // principles kept as files of their own; the user may link it to a folder that git carries between machines
 	trees        string // one git worktree per task
 	sessions     string // where Claude Code keeps each session's transcript, in a directory per project
 	ctx          context.Context
@@ -175,6 +176,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /pair", s.invite)
 	mux.HandleFunc("POST /tasks", s.assign)
 	mux.HandleFunc("POST /chat", s.talk)
+	mux.HandleFunc("POST /principles", s.revise)
 	mux.Handle("GET /sw.js", http.FileServerFS(static))
 	mux.Handle("GET /manifest.json", http.FileServerFS(static))
 	mux.HandleFunc("GET /pair", s.pair)
@@ -244,7 +246,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 			if worker {
 				s.mu.Lock()
 				task, lost := load(s.tasks, event.Session)
-				exchanges, unread := answered(s.chat)
+				exchanges, unread := answered(s.chat, s.principles)
 				s.mu.Unlock()
 				if err := errors.Join(lost, unread); err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -627,7 +629,7 @@ func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
 		return
 	}
-	exchanges, err := answered(s.chat)
+	exchanges, err := answered(s.chat, s.principles)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -635,6 +637,53 @@ func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	exchanges = slices.DeleteFunc(exchanges, func(said entry) bool { return said.Kind != principle })
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	render(w, http.StatusOK, "principles", exchanges)
+}
+
+// revise takes the Principles page's forms: new words for a principle, or its removal.
+func (s *server) revise(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, dir := range []string{s.principles, s.chat} {
+		entries, err := answered(dir)
+		at := slices.IndexFunc(entries, func(said entry) bool { return said.ID == r.PostForm.Get("id") && said.Kind == principle })
+		if err == nil && at < 0 {
+			continue
+		}
+		switch {
+		case err != nil:
+		// The file is named from the directory's own listing, never from the form.
+		case r.PostForm.Has("delete"):
+			err = os.Remove(filepath.Join(dir, entries[at].ID+".md"))
+		case strings.TrimSpace(r.PostForm.Get("text")) == "":
+			http.Error(w, "the principle is empty", http.StatusBadRequest)
+			return
+		default:
+			// A reply the orchestrator gave was to the old words, so it goes with them.
+			entries[at].Subject, entries[at].Answer = strings.TrimSpace(r.PostForm.Get("text")), ""
+			err = write(dir, entries[at])
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "/principles", http.StatusSeeOther)
+		return
+	}
+	// A delete sent twice finds nothing the second time, which is what it asked for.
+	if r.PostForm.Has("delete") {
+		http.Redirect(w, r, "/principles", http.StatusSeeOther)
+		return
+	}
+	http.Error(w, "no such principle", http.StatusNotFound)
 }
 
 // taskPage shows the conversation with the orchestrator and the task list it adds to.
@@ -968,7 +1017,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	defer s.turn.Unlock()
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
-	exchanges, failed := answered(s.chat)
+	exchanges, failed := answered(s.chat, s.principles)
 	waiting := map[string]bool{}
 	for _, card := range s.open {
 		waiting[card.Session] = true

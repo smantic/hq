@@ -47,6 +47,8 @@ These are fixed. Do not reopen them.
 - "The orchastrator should be intelligent enough to allowlist commands depending on the project, and it should know what permissions should be granted to the agent in order to execute my instructions."
 - "claude -p runs without an approval surface, but the whole point of this project to provide a unified approval surface for all of my claude projects."
 - "Can we have a page with listed principles? Then translate the principles in my claude.md to the principles tab"
+- "smantic hq is private. Yes do build the principles folder that can be generic across all work"
+- "I would like to be able to edit the principle or delete them on the page. Can you add a pen icon to the cards for editing and a trash icon for deleting"
 
 ## Status
 
@@ -57,7 +59,7 @@ These are fixed. Do not reopen them.
 | 1b | Web push and home-screen install | Built |
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
-| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page, workers' permission prompts on the Queue with the orchestrator allowing plain build commands | Built |
+| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete, a shared `principles/` folder, workers' permission prompts on the Queue with the orchestrator allowing plain build commands | Built |
 | 5 | Ready for real projects | Not started, next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
@@ -66,7 +68,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-146 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+151 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -162,6 +164,9 @@ Claude made these. They are his to overrule.
 - The orchestrator may allow a worker's command only if it starts with one of eleven build tools and holds none of ten outward words; the lists are in `http.go`.
 - A worker's command with shell syntax is sent back to be asked plainly, with no card.
 - A worker waiting on his permission card keeps its slot.
+- 44 of the 52 rules loaded from his rules file are in `principles/` as generic. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
+- The shared folder is linked into the store by hand, and `hq` commits and pushes nothing in it.
+- Editing a principle he stated in chat drops the orchestrator's reply to the old words.
 - The commits in this repository carry his work email as author.
 
 ## Risks

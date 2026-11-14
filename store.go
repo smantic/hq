@@ -79,27 +79,30 @@ func load(dir, id string) (entry, error) {
 	if err := yaml.Unmarshal([]byte(head), &e); err != nil {
 		return entry{}, fmt.Errorf("decode entry %s: %w", id, err)
 	}
-	e.Subject = strings.TrimSpace(body)
+	// The file's name is the id whatever the file says: it is what the next write or removal goes by.
+	e.ID, e.Subject = id, strings.TrimSpace(body)
 	return e, nil
 }
 
-// answered lists every entry in dir, newest answer first. One with no answer yet sorts last.
-func answered(dir string) ([]entry, error) {
-	files, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, fmt.Errorf("list entries: %w", err)
-	}
+// answered lists every entry in dirs, newest answer first. One with no answer yet sorts last.
+func answered(dirs ...string) ([]entry, error) {
 	var entries []entry
-	for _, file := range files {
-		id, isAsk := strings.CutSuffix(file.Name(), ".md")
-		if !isAsk {
-			continue
-		}
-		e, err := load(dir, id)
+	for _, dir := range dirs {
+		files, err := os.ReadDir(dir)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list entries: %w", err)
 		}
-		entries = append(entries, e)
+		for _, file := range files {
+			id, isAsk := strings.CutSuffix(file.Name(), ".md")
+			if !isAsk {
+				continue
+			}
+			e, err := load(dir, id)
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, e)
+		}
 	}
 	slices.SortFunc(entries, func(a, b entry) int { return b.Answered.Compare(a.Answered) })
 	return entries, nil
