@@ -22,9 +22,9 @@ pair a device at /pair?code=…
 
 Once a device is paired the second line is `devices paired: 1` instead, and no code is printed again. A count you do not recognise means something added a device to `~/.hq/device`.
 
-It keeps four files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
+It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
-The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies) and `work/` (one git worktree per task).
+The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `principles/` (principles kept as files of their own) and `work/` (one git worktree per task).
 
 `hq` refuses to start while `ANTHROPIC_API_KEY` is set: workers would bill that API account instead of the Claude account `claude` is signed in to.
 
@@ -120,7 +120,7 @@ A session on another machine needs its own `~/.hq/url` holding the HTTPS address
 On the Tasks page, add a task: what you want, in your words, and the full path of the git repository it is for. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
 
 1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`;
-2. runs a Claude worker there, which edits files, may run `make`, `go test`, `go vet` and `gofmt`, and commits on that branch;
+2. runs a Claude worker there, which edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
 3. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, so you can review it on GitHub;
 4. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
 
@@ -130,23 +130,52 @@ On the Tasks page, add a task: what you want, in your words, and the full path o
 |---|---|---|
 | asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, or you have stated no principle |
 | says it is finished | merges the work into the repository, if it changes only Go source and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the work could not be pushed for review, the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, or the worker has been sent back three times in a row |
+| wants to run a command that is not on its list | allows it, if it starts with a build tool, holds no word that reaches outside the project, and the task needs it | the command starts with anything else, holds such a word, is not a shell command, or the orchestrator has any doubt |
 | leaves a test of its own failing, a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card | that has happened three times in a row since you last replied, the judge also calls the work risky, or the fault is not the worker's: a test your own branch brought in, a run that found no test, a file git ignores |
 
 Every answer, every merge and every send-back it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
 
 The judge is a Claude turn with no tools. It reads what you wrote and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes; a verdict with one missing counts as no. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
 
-The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`) or a `README.md`, and sits outside hidden directories and `vendor/`. `go.mod`, CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
+The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`) or a `README.md`, and sits outside hidden directories, `vendor/`, `principles/` and the folder your principles are linked to. `go.mod`, CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
 Nothing in code limits how many questions it answers for one task. It is shown every question already answered for that task, yours and its own, and its rules tell it to leave a question to you when the answer would change what gets built, when the options differ in cost or risk your words do not settle, or when the worker asks again or keeps asking without getting further.
 
+### Commands a worker asks for
+
+A worker starts with `make`, `go test`, `go vet`, `gofmt`, `git add` and `git commit`. For anything else Claude Code would show a permission prompt, and `hq` gives each worker a hook that sends that prompt to `hq`, the way the plugin sends a prompt from your own sessions. One of three things happens:
+
+1. **Sent back.** A command with shell syntax (`;`, `&`, `|`, `<`, `>`, a backtick, `$` or a line break) is refused at once with a note to ask for one plain command. Neither a model nor a glance at a phone can judge several commands in one.
+2. **Allowed by the orchestrator.** That takes a rule in code and a verdict, both. The rule: the command is written with letters, digits, spaces and `_ . / = : @ , + -` only, so nothing in it is quoted, escaped or expanded; it starts with `make`, `go`, `npm`, `npx`, `yarn`, `pnpm`, `node`, `python`, `python3`, `pytest` or `cargo`; and none of its words is `push`, `publish`, `deploy`, `release`, `login`, `rm`, `sudo`, `curl`, `wget` or `ssh`. The verdict is a Claude turn with no tools that reads your principles, the task, the names of the files at the top of the project and the command, and says whether the task plainly needs it. The file names, the command and the worker's reason are handed over between two marker lines as data, and a file name that is more than a plain word is left out. The grant is on the Log page with its reason.
+3. **Your card.** Everything else is a `permission` card with Allow and Deny, with a notification at once. The card says why the orchestrator left it to you. The worker waits until you answer.
+
 ### Principles
 
-State a standing rule in the chat box, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`. The Principles page lists them, oldest first. To retract one, delete its file there (`grep -l 'kind: principle' <store>/chat/*`).
+State a standing rule in the chat box, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`.
 
-A principle can also be put there as a file: frontmatter with `kind: principle`, `created` and `answered`, then the rule. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there. To carry your principles to another machine, copy those files.
+The Principles page lists every principle, oldest first. On each card the pen opens the rule for editing and the trash can deletes it, on a second tap.
+
+- An edit replaces the words. If the rule was stated in chat, the orchestrator's reply to the old words goes with them.
+- A delete removes the file.
+
+A principle can also be a file with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
+
+### Shared principles
+
+`hq` reads principles from two places: `<store>/chat/` and `<store>/principles/`. This repository has a `principles/` folder with rules that hold for every project. To use them, and to carry principles between machines through git, link the store's directory to your checkout before `hq` first starts with that store:
+
+```sh
+ln -sT ~/hq/principles ~/hq-store/principles
+```
+
+- `git pull` brings new rules with no rebuild and no restart.
+- An edit or a delete on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
+- A rule that belongs to one machine, such as an employer's, stays out of that folder. State it in chat, or put its file in `<store>/chat/`.
+- Every `.md` file in the folder must be a principle file. Any other, a README included, makes the page and every orchestrator turn fail to read principles.
+- `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. On a branch without the folder the link points nowhere: the page shows the error and the orchestrator answers and allows nothing until it is back.
+- A change inside the folder the link points to, whatever it is called, never merges without you. Neither does a change under any folder named `principles/`. If the link points nowhere, nothing merges without you.
 
 ### Review on GitHub
 
@@ -182,6 +211,7 @@ Under Budgets on the Tasks page, set an amount in dollars for any repository tha
 |---|---|---|
 | `decision` | The worker needs a call the orchestrator could not make for you. | One of its options, or your own text. The worker carries on with it. |
 | `review` | The worker says it is finished and the orchestrator did not merge it. The card shows the report, why it was not merged, and the files that would land once `hq` could list them. | Accept merges the work and closes the task. Any other text goes back to the worker as feedback. |
+| `permission` | A worker wants to run a command the orchestrator did not allow. | Allow runs it. Deny tells the worker you refused, and it carries on without it. |
 | `failure` | The run did not produce a usable result, or the project's budget is used up. The card shows which. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
 
 ### Merging
@@ -235,7 +265,7 @@ A permission card shows the whole tool input: a shell command first, then every 
 
 A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is also its worker's Claude session id, so a worker is resumed by task id alone. Open means it has no `answered` time; closing writes `answer: Accept` or `answer: cancel`, and `by: device` or `by: orchestrator`. Each turn of a worker is one `claude -p --restricted` run that returns a typed result; the orchestrator settles that result or `hq` turns it into a card. A message to the orchestrator is a file in `<store>/chat/`, of kind `chat` or `principle`.
 
-Only a paired device can add or cancel a task or message the orchestrator. A session cannot post events in a worker's name, so it cannot dismiss a worker's card. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task and the diff alone, so an answer the orchestrator gave cannot widen what merges.
+Only a paired device can add or cancel a task or message the orchestrator. A session cannot dismiss or answer a worker's card, and cannot ask in a worker's name: a worker's prompt carries a key that `hq` makes at each start and gives only to its own workers. A session on another machine holds the token and not that key. The key is in `~/.hq/worker`, which only you can read, and never on a command line. A process running as you on the same machine can read that file, as it can read everything else of yours. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task and the diff alone, so an answer the orchestrator gave cannot widen what merges.
 
 A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: `go test` runs code the worker wrote, `make` runs whatever a Makefile the worker can edit says, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
 
@@ -272,7 +302,12 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A worker session that is lost and started again counts from zero, so the task shows the larger of the two totals.
 - The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
-- Every worker gets the same commands: `make`, `go test`, `go vet`, `gofmt`, `git add` and `git commit`. A worker builds, runs and tests a project through its Makefile or the Go commands. Any other tool it calls directly, such as `npm` or `pytest`, is refused; a Makefile target may call it.
+- Every worker starts with the same commands: `make`, `go test`, `go vet`, `gofmt`, `git add` and `git commit`. Anything else is asked for, one plain command at a time.
+- A worker that waits on a permission card keeps its slot. Two workers waiting on you hold both slots until you answer or cancel.
+- Nothing is remembered between requests. The same command asked again is judged again: by an orchestrator turn, which no budget counts, or by you.
+- A command is sent back for its characters, quoted or not, so `npm test -- --grep 'a|b'` cannot be asked for.
+- The rule reads a command's words, not its effect. `npm run build` runs whatever the project's `package.json` says, as `make` runs its Makefile.
+- Not measured: two requests from one worker at the same moment, and a card left open for hours.
 - A worker is told never to run a target that deploys, publishes, releases, pushes or deletes data. That is an instruction to a model, not a rule in code, so a Makefile with such a target needs its credentials kept away from the machine that runs workers.
 - The first run of a new task begins with a resume that fails after about two seconds; that is how `hq` learns the session does not exist yet.
 - A review card shows the worker's report and the files changed, not the diff.
@@ -285,6 +320,7 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A message to the orchestrator holds its request open for the whole turn, a few seconds. A turn cut short by an `hq` restart leaves the message with no reply.
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
+- A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
 - Only the "who is working" strip refreshes itself. The rest of each page shows what was true when it loaded.
 - What an agent is doing comes from files Claude Code keeps for itself. If a later version moves or reshapes them, or `CLAUDE_CONFIG_DIR` points elsewhere, every agent shows as "Thinking"; the count and the numbers stay right.
 - A blurb can show part of a command line, and so anything a worker put on one.

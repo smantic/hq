@@ -42,6 +42,9 @@ const (
 
 	workerRules = "You are a worker for hq, the user's task list. Do only what the task asks, inside this directory. " +
 		"You may run make to build, run, lint and test. Never run a target that deploys, publishes, releases, pushes or deletes data. " +
+		"Change files with the edit tools, never with a shell command. " +
+		"Any other command you need is put to the orchestrator and then to the user, and the answer can take a while: ask only for what the task needs, " +
+		"one plain command at a time, with no ;, &&, |, redirect, substitution or variable. " +
 		"When the task is finished, commit your work on the current branch, then return status " + finished + " with a short report of what you changed and how you checked it. " +
 		"Never push, merge or switch branches. " +
 		"If you need a decision only the user can make, return status " + asking + " with the question in report and two to four options."
@@ -79,9 +82,14 @@ const (
 	answerSchema = `{"type":"object","properties":{"answer":{"type":"string"},"quote":{"type":"string"},"why":{"type":"string"}},"required":["answer","quote","why"]}`
 )
 
-// workerFlags keep a worker to its worktree and these commands. It still runs as the user, so they guard against slips, not attacks.
+// relay sends a worker's permission prompt to hq, as plugin/hooks/post.sh sends a session's. The token is read when it runs.
+// The Worker header carries the key hq makes at each start for its own workers: a session on another machine holds the token and not this.
+const relay = `{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","timeout":86400,"command":"curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 86400 -H \"Authorization: Bearer $(cat \"$HOME/.hq/token\")\" -H \"Worker: $(cat \"$HOME/.hq/worker\")\" --data-binary @- \"$(cat \"$HOME/.hq/url\")/hook\""}]}]}}`
+
+// workerFlags keep a worker to its worktree and these commands. What else it asks to run goes to hq through relay.
+// It still runs as the user, so they guard against slips, not attacks.
 var workerFlags = []string{
-	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits",
+	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits", "--settings", relay,
 	"--allowedTools", "Bash(make:*)", "Bash(go test:*)", "Bash(go vet:*)", "Bash(gofmt:*)", "Bash(git add:*)", "Bash(git commit:*)",
 	"--append-system-prompt", workerRules,
 }
@@ -128,8 +136,8 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("find store: %w", err)
 	}
-	asks, tasks, chat := filepath.Join(store, "asks"), filepath.Join(store, "tasks"), filepath.Join(store, "chat")
-	for _, dir := range []string{asks, tasks, chat} {
+	asks, tasks, chat, shared := filepath.Join(store, "asks"), filepath.Join(store, "tasks"), filepath.Join(store, "chat"), filepath.Join(store, "principles")
+	for _, dir := range []string{asks, tasks, chat, shared} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("create store: %w", err)
 		}
@@ -175,6 +183,11 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	// Sessions read the address from this file, never from their environment, which a project's settings can set.
+	key := rand.Text()
+	// The key is kept where only this user reads it, never on a worker's command line, which ps shows to everyone.
+	if err := replace(filepath.Join(config, "worker"), []byte(key+"\n")); err != nil {
+		return fmt.Errorf("write worker key: %w", err)
+	}
 	if err := os.WriteFile(filepath.Join(config, "url"), []byte("http://"+listener.Addr().String()+"\n"), 0o600); err != nil {
 		return fmt.Errorf("publish address: %w", err)
 	}
@@ -182,6 +195,7 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 		asks:         asks,
 		tasks:        tasks,
 		chat:         chat,
+		principles:   shared,
 		trees:        filepath.Join(store, "work"),
 		ctx:          ctx,
 		waiting:      map[string]chan struct{}{},
@@ -189,6 +203,7 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 		sessions:     filepath.Join(home, ".claude", "projects"),
 		cancels:      map[string]context.CancelFunc{},
 		token:        token,
+		key:          key,
 		device:       device,
 		devices:      devices,
 		vapidPublic:  base64.RawURLEncoding.EncodeToString(signer.PublicKey().Bytes()),
@@ -442,7 +457,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 				reply = accept
 			case kind == decision:
 				s.mu.Lock()
-				exchanges, _ := answered(s.chat)
+				exchanges, _ := answered(s.chat, s.principles)
 				logged, unread := answered(s.asks)
 				s.mu.Unlock()
 				stated := principles(exchanges)
@@ -557,14 +572,31 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						if raw == "" {
 							return "Not merged: the worker committed nothing."
 						}
+						// The folder the store's principles are linked to holds the user's words whatever it is named, so it is found on disk.
+						top, err := git(ctx, task.Dir, "rev-parse", "--show-toplevel")
+						shared, lost := os.Stat(s.principles)
+						if err = errors.Join(err, lost); err != nil {
+							return "Not merged: the folder your principles are kept in cannot be found, so nothing shows this change leaves them alone: " + err.Error()
+						}
 						// Each change is two fields: the old and new file modes with the kind of change, then the path as it is on disk.
 						changed := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
 						for at := 0; at < len(changed); at += 2 {
+							// Each folder above the file is asked of the disk, which knows two spellings of one folder where a comparison of names does not.
+							for dir := filepath.Dir(filepath.Join(top, changed[min(at+1, len(changed)-1)])); ; dir = filepath.Dir(dir) {
+								above, err := os.Stat(dir)
+								if err == nil && os.SameFile(above, shared) || err != nil && !errors.Is(err, os.ErrNotExist) {
+									return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is in the folder your principles are kept in, and they change only with you."
+								}
+								// The walk goes to the root: the repository may itself sit inside that folder.
+								if dir == filepath.Dir(dir) {
+									break
+								}
+							}
 							modes, path := strings.Fields(changed[at]), strings.ToLower(changed[min(at+1, len(changed)-1)])
 							// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
 							ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") && (modes[1] == "100644" || modes[1] == "000000")
 							if !ordinary || !strings.HasSuffix(path, ".go") && !strings.HasSuffix("/"+path, "/readme.md") || slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
-								return strings.HasPrefix(part, ".") || part == "vendor"
+								return strings.HasPrefix(part, ".") || part == "vendor" || part == "principles"
 							}) {
 								return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is not an ordinary Go source file or a README, and only those merge without you."
 							}

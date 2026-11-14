@@ -6,7 +6,7 @@
 <title>hq · {{.}}</title>
 <link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
 <style>
-  :root { color-scheme: light; --ink: #16181d; --soft: #5b6270; --line: #d9dce3; --paper: #f5f6f8; --card: #fff; --go: #1456d6; }
+  :root { color-scheme: light; --ink: #16181d; --soft: #5b6270; --line: #d9dce3; --paper: #f5f6f8; --card: #fff; --go: #1456d6; --stop: #b3261e; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; }
   nav { position: sticky; top: 0; display: flex; gap: 4px; padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
@@ -34,6 +34,12 @@
   .review { display: block; margin: 0 0 12px; padding: 10px 0; color: var(--go); font-weight: 600; }
   .empty { color: var(--soft); text-align: center; padding: 32px 0; }
   details summary { color: var(--soft); min-height: 32px; }
+  .tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .tools details[open] { flex: 1 0 100%; }
+  .tools summary { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 8px; list-style: none; cursor: pointer; }
+  .tools summary::-webkit-details-marker { display: none; }
+  .tools details[open] summary { margin-bottom: 8px; background: var(--paper); color: var(--ink); }
+  .tools button[name=delete] { background: var(--stop); border-color: var(--stop); }
 </style>
 </head>
 <body>
@@ -129,6 +135,23 @@ document.getElementById('notify').onclick = async () => {
 <article>
   <header><time>{{.Created.Local.Format "Jan 2 2006"}}</time></header>
   <pre>{{.Subject}}</pre>
+  <div class="tools">
+    <details>
+      <summary aria-label="Edit this principle" title="Edit"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M13.5 6.5l4 4"/></svg></summary>
+      <form method="post" action="/principles">
+        <input type="hidden" name="id" value="{{.ID}}">
+        <textarea name="text" required aria-label="The principle">{{.Subject}}</textarea>
+        <button>Save</button>
+      </form>
+    </details>
+    <details>
+      <summary aria-label="Delete this principle" title="Delete"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></summary>
+      <form method="post" action="/principles">
+        <input type="hidden" name="id" value="{{.ID}}">
+        <button name="delete" value="1">Delete this principle</button>
+      </form>
+    </details>
+  </div>
 </article>
 {{else}}
 <p class="empty">No principles yet. State one in the chat box on the Tasks page.</p>

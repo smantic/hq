@@ -43,6 +43,15 @@ These are fixed. Do not reopen them.
 - "I want to be able to allocate my claude limit to the different projects that are for the delegated tasks. The orchastrator should also be able to stop any agents if it is using an inapropriate amount of context beyond what I had budgeted for the project."
 - "I would like to see the number of agents working, what task number they are working on and a very short blurb of what they are currently doing."
 - "I want to decide on changes to all of my other projects." Not built yet: see phase 5.
+- "the agents need to be able to run and test code"
+- "The orchastrator should be intelligent enough to allowlist commands depending on the project, and it should know what permissions should be granted to the agent in order to execute my instructions."
+- "claude -p runs without an approval surface, but the whole point of this project to provide a unified approval surface for all of my claude projects."
+- "Can we have a page with listed principles? Then translate the principles in my claude.md to the principles tab"
+- "smantic hq is private. Yes do build the principles folder that can be generic across all work"
+- "I would like to be able to edit the principle or delete them on the page. Can you add a pen icon to the cards for editing and a trash icon for deleting"
+- "I was thinking the hq binary should have to run inside the repo so it can use the repo as a data store"
+- The two instances "should share the decision log and queue, tasks and principles", and "I want the chat principles to be included on the home machine too". The three principles he had stated in chat are now in `principles/`.
+- "I want to eventually have a single place where i can orchastrate work and personal project tasks, but we dont have to implement tha tyet"
 - "I do want notifications to reach the lock screen with information. no concern about privacy". A notification carries a very brief summary of what is asked.
 
 ## Status
@@ -54,7 +63,7 @@ These are fixed. Do not reopen them.
 | 1b | Web push and home-screen install | Built |
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
-| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view | Built |
+| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete, a shared `principles/` folder, workers' permission prompts on the Queue with the orchestrator allowing plain build commands | Built |
 | 5 | Ready for real projects | Not started, next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
@@ -63,7 +72,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-140 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+152 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -74,6 +83,7 @@ Proven with the real `claude`, on toy Go repositories on the work workstation:
 - an unattended merge, for a task from the form and for one the chat added;
 - a merge on his tap;
 - a budget stopping a worker;
+- a worker's permission prompt answered by a tap, and one allowed by the orchestrator with its reason logged;
 - the live view following a worker through a task.
 
 Not proven anywhere:
@@ -105,7 +115,7 @@ In order.
 ### 5. Ready for real projects
 
 - **Ask by default.** Unattended merging is off until Tyler turns it on for a repository. He said he wants to decide on changes to his other projects, and today any Go module merges alone.
-- **Per-project commands.** Each project names its test command and what a worker may run. Today every worker gets `make`, `go test`, `go vet`, `gofmt`, `git add` and `git commit`. A project that is not Go and has no Makefile cannot be tested by its worker, a worker can run any target including one that deploys, and `hq` itself can test only a Go module.
+- **Per-project tests.** Each project names the test command `hq` runs before an unattended merge. Today that is `go test ./...` only, so nothing but a Go module merges without Tyler. Workers themselves can now ask to run any command: the orchestrator allows plain build and test commands, and the rest are his cards.
 - **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine.
 
 Projects stay one repository each. Tyler asked whether to use a monorepo; the advice was no, because `hq` treats the repository as the project: a worker's worktree is the whole repository, the budget is per repository, the tests run from its root, and every merge moves its one branch under the other open tasks.
@@ -132,7 +142,16 @@ Projects stay one repository each. Tyler asked whether to use a monorepo; the ad
 
 ### 4. One queue across both copies
 
-Needs its own design. Tyler floated a git repository as the transport. The advice so far: send stubs only (directory, kind, time and a link back) through a second private repository, because work questions stay on his employer's systems.
+Not to be built yet, by his word. The goal is one place to orchestrate work and personal tasks, with the two instances sharing the log, the queue, tasks and principles. Principles are shared today through `principles/`.
+
+Open before any design:
+
+- **Work content.** On 2026-11-13 he ruled that work questions stay on his employer's systems. On 2026-11-14 the work machine's store held a task in the employer's repository and six log entries about it. Sharing the log and tasks through this repository would carry those to his personal GitHub and home machine. The two wishes are not yet reconciled, and the employer's data is not only his to move.
+- **A waiting card is a held request** on the machine where the agent runs. Another instance can show it and link to it, not answer it.
+- **A shared task would run on both machines** unless each task names its machine.
+- **Where the store lives.** He wants `hq` to run inside the repository and use it as its data store. A checkout used as a database is exposed to `git clean -x` and to branch switches, and a worker's merge can plant a file, which is why `principles/` needed its own guard.
+
+The advice so far: every task and log entry carries its repository, only entries from repositories he marks as personal are shared, each instance runs only its own machine's tasks, and the other machine's waiting cards show as links.
 
 ### Smaller pieces
 
@@ -155,6 +174,12 @@ Claude made these. They are his to overrule.
 - The judge does not read his principles, or the answers a worker was given.
 - A notification's summary of what was asked is its first line, cut to 100 characters. No model writes it.
 - Workers commit with the machine's git identity.
+- The orchestrator may allow a worker's command only if it starts with one of eleven build tools and holds none of ten outward words; the lists are in `http.go`.
+- A worker's command with shell syntax is sent back to be asked plainly, with no card.
+- A worker waiting on his permission card keeps its slot.
+- 44 of the 52 rules loaded from his rules file are in `principles/` as generic, beside the 3 he stated in chat. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
+- The shared folder is linked into the store by hand, and `hq` commits and pushes nothing in it.
+- Editing a principle he stated in chat drops the orchestrator's reply to the old words.
 - The commits in this repository carry his work email as author.
 
 ## Risks
