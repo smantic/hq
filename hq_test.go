@@ -1757,6 +1757,19 @@ func TestWorkThatCannotBePushedForReviewGoesToTheUser(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(tree, ".github", "workflows"), 0o700))
 			commit(t, tree, ".github/workflows/ci.yml", "on: push\n")
 		}, "Not pushed for review: .github/workflows/ci.yml is a hidden file or in a hidden directory, where CI workflows live, and those are not pushed unread"},
+		// A merge of the user's branch that a stop left on the task's branch, with the worker's later commit on top of it.
+		{"MergeUnderALaterCommit", func(*testing.T, string) {}, func(*testing.T, string) {}, func(t *testing.T, tree string) {
+			commit(t, tree, "greet.go", greetingCode)
+			common, err := exec.Command("git", "-C", tree, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+			require.NoError(t, err)
+			repo := filepath.Dir(strings.TrimSpace(string(common)))
+			commit(t, repo, "notes.txt", "not pushed yet\n")
+			head, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+			require.NoError(t, err)
+			require.NoError(t, exec.Command("git", "-C", tree, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+				"-c", "commit.gpgsign=false", "merge", "-q", "--no-edit", strings.TrimSpace(string(head))).Run())
+			commit(t, tree, "more.go", "package greet\n")
+		}, "Not pushed for review: the task&#39;s branch holds a merge, which may carry commits of yours that origin does not have"},
 		{"OriginRefusesThePush", func(t *testing.T, repo string) {
 			require.NoError(t, exec.Command("git", "-C", repo, "config", "remote.origin.pushurl", filepath.Join(t.TempDir(), "gone")).Run())
 		}, func(*testing.T, string) {}, func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },

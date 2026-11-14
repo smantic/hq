@@ -372,8 +372,13 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 				// and hold no merge, which a worker cannot make and hq does not leave.
 				var theirs, merges string
 				theirs, err = git(ctx, tree, "rev-list", "-n", "1", fork, "--not", "--remotes=origin")
-				if merges, _ = git(ctx, tree, "rev-list", "-n", "1", "--merges", fork+"..HEAD"); err == nil && theirs+merges != "" {
+				merges, failed := git(ctx, tree, "rev-list", "-n", "1", "--merges", fork+"..HEAD")
+				switch err = errors.Join(err, failed); {
+				case err != nil:
+				case theirs != "":
 					err = errors.New("the commit this task started from is not on origin. Push or fetch in " + task.Dir + " first")
+				case merges != "":
+					err = errors.New("the task's branch holds a merge, which may carry commits of yours that origin does not have")
 				}
 			}
 			if err == nil {

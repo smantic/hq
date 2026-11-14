@@ -2035,6 +2035,7 @@ func TestTasksPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 		{"Searching", call(time.Now(), "Grep", `{"pattern":"Greeting"}`), "Searching for Greeting"},
 		{"Reporting", call(time.Now(), "StructuredOutput", `{"status":"done"}`), "Writing its report"},
 		{"TheNewestCallWins", call(time.Now(), "Read", `{"file_path":"/work/a.go"}`) + `{"type":"user","timestamp":"2026-01-01T00:00:00Z"}` + "\n" + "not json\n" + call(time.Now(), "Edit", `{"file_path":"/work/b.go"}`), "Editing b.go"},
+		{"TheNewestCallWinsWhateverItsKind", call(time.Now(), "Edit", `{"file_path":"/work/a.go"}`) + call(time.Now(), "Read", `{"file_path":"/work/b.go"}`), "Reading b.go"},
 		// The text is the worker's: it is cut to a line and anything that does not print, such as a direction override, is dropped.
 		{"LongCommandWithHiddenCharacters", call(time.Now(), "Bash", `{"command":"echo \u202e`+strings.Repeat("x", 100)+`"}`), "echo " + strings.Repeat("x", 55)},
 	} {
