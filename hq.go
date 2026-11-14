@@ -587,7 +587,8 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 								if err == nil && os.SameFile(above, shared) || err != nil && !errors.Is(err, os.ErrNotExist) {
 									return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is in the folder your principles are kept in, and they change only with you."
 								}
-								if dir == top || dir == filepath.Dir(dir) {
+								// The walk goes to the root: the repository may itself sit inside that folder.
+								if dir == filepath.Dir(dir) {
 									break
 								}
 							}

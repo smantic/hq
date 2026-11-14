@@ -1725,19 +1725,24 @@ func TestChangeInTheFolderPrinciplesAreLinkedToGoesToTheUser(t *testing.T) {
 		name    string
 		lose    bool
 		linked  bool
+		around  bool
 		file    string
 		finding string
 	}{
 		{name: "AFolderWithANameOfItsOwn", file: "rules/README.md", finding: "Not merged: rules/README.md is in the folder your principles are kept in, and they change only with you."},
 		{name: "AFileDeeperInTheFolder", file: "rules/more/of/them/README.md", finding: "Not merged: rules/more/of/them/README.md is in the folder your principles are kept in, and they change only with you."},
 		{name: "ARepositoryReachedThroughALink", linked: true, file: "rules/README.md", finding: "Not merged: rules/README.md is in the folder your principles are kept in, and they change only with you."},
+		{name: "ARepositoryInsideTheFolder", around: true, file: "README.md", finding: "Not merged: README.md is in the folder your principles are kept in, and they change only with you."},
 		{name: "AFolderThatHasGone", lose: true, file: "rules/README.md", finding: "Not merged: the folder your principles are kept in cannot be found, so nothing shows this change leaves them alone: "},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
 			store, repo, rules := t.TempDir(), module(t), t.TempDir()
 			// The store's principles are a link: into the repository, to a folder named as the user chose, or to one elsewhere.
-			if !test.lose {
+			switch {
+			case test.around:
+				rules = filepath.Dir(repo)
+			case !test.lose:
 				rules = filepath.Join(repo, "rules")
 				require.NoError(t, os.Mkdir(rules, 0o700))
 				commit(t, repo, "rules/periods.md", "---\nkind: principle\ncreated: 2026-01-02T03:04:05Z\nanswered: 2026-01-02T03:04:05Z\n---\n\n"+periodRule+"\n")
