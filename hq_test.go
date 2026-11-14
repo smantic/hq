@@ -238,6 +238,12 @@ func crew(t *testing.T) (<-chan turn, <-chan turn) {
 				http.Error(w, "the run failed", http.StatusInternalServerError)
 				return
 			}
+			// Claude Code stops a run at its budget with an error status and still prints its result.
+			if result, stopped := strings.CutPrefix(printed, "stopped:"); stopped {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, result)
+				return
+			}
 			_, _ = io.WriteString(w, printed)
 		case <-r.Context().Done():
 		case <-over:
@@ -254,7 +260,7 @@ func crew(t *testing.T) (<-chan turn, <-chan turn) {
 		`trap 'touch "$0.stopped"; exit 143' TERM`+"\n"+
 		// A background command reads /dev/null unless it is handed the prompt on a descriptor saved beforehand.
 		"exec 3<&0\n"+
-		`curl -sS -f --max-time 30 --data-binary @- -H "Dir: $(pwd)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
+		`curl -sS --fail-with-body --max-time 30 --data-binary @- -H "Dir: $(pwd)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
 		"wait $!\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return turns, orders
@@ -270,6 +276,16 @@ func next(t *testing.T, turns <-chan turn) turn {
 		require.FailNow(t, "hq did not run claude")
 		return turn{}
 	}
+}
+
+// costing is typed for a run whose session has cost that many dollars so far.
+func costing(result, dollars string) string {
+	return `{"is_error":false,"result":"","total_cost_usd":` + dollars + `,"structured_output":` + result + `}`
+}
+
+// allot sets a project's budget on the Tasks page.
+func allot(started site, cookie, dir, dollars string) reply {
+	return request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"dir": {dir}, "budget": {dollars}}.Encode())
 }
 
 // typed is a typed result the way claude -p prints it.
@@ -1756,6 +1772,24 @@ func TestWorkThatCannotBePushedForReviewGoesToTheUser(t *testing.T) {
 	}
 }
 
+func TestWorkersQuestionPushesNothing(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	bare := origin(t, repo, "git@github.com:acme/greet.git")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello\n")
+
+	worker.print <- typed(greetingAsk)
+
+	// Only work the worker calls finished is put up for review.
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	assert.Error(t, exec.Command("git", "-C", bare, "rev-parse", "--verify", "-q", "refs/heads/hq/"+id).Run())
+	assert.NotContains(t, page(started, cookie, "/").body, "Review on GitHub")
+}
+
 func TestReviewBranchFollowsACommitTheWorkerAmended(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
@@ -1780,4 +1814,79 @@ func TestReviewBranchFollowsACommitTheWorkerAmended(t *testing.T) {
 	pushed, err := exec.Command("git", "-C", bare, "rev-parse", "refs/heads/hq/"+id).Output()
 	require.NoError(t, err)
 	assert.Equal(t, string(amended), string(pushed))
+}
+
+func TestWorkerIsGivenWhatIsLeftOfItsProjectsBudget(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	// A project with no budget runs its workers without a cap.
+	assert.NotContains(t, worker.flags, "--max-budget-usd")
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "5").status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<b>"+repo+"</b> <span>$0.00 spent of $5.00</span>")
+
+	worker.print <- costing(greetingAsk, "1.5")
+
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "spent: 1.5\n")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$1.50 spent of $5.00</span>")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--max-budget-usd\n3.50\n")
+	// What a session reports is its running total, so a later, larger figure replaces the earlier one.
+	again.print <- costing(greetingAsk, "2.25")
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$2.25 spent of $5.00</span>")
+}
+
+func TestProjectWithItsBudgetUsedUpRunsNoWorker(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- costing(greetingAsk, "5")
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "5").status)
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+
+	spent := waitForCard(t, started, cookie, "the budget for "+filepath.Base(repo)+" is used up: $5.00 spent of $5.00. Raise it on the Tasks page, then tap Retry")
+	assert.Contains(t, page(started, cookie, "/").body, "<span>failure</span>")
+	assert.Empty(t, turns)
+	// The budget is the project's: another task there cannot run either.
+	assign(t, started, cookie, "Second task", repo)
+	waitForCard(t, started, cookie, "Task: Second task\n\nthe budget for "+filepath.Base(repo)+" is used up")
+	assert.Empty(t, turns)
+	// Raised, the turn that was held back runs with the answer it carried.
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "8").status)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {spent}, "q0": {"Retry"}}).status)
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+	assert.Contains(t, again.flags, "--max-budget-usd\n3.00\n")
+	assert.Equal(t, "Period", again.stdin)
+}
+
+func TestWorkerStoppedAtItsBudgetIsReportedAndCounted(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- costing(greetingAsk, "0.5")
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "2").status)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+
+	next(t, turns).print <- `stopped:{"is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":2.1}`
+
+	waitForCard(t, started, cookie, "the run was stopped: it reached what was left of the project&#39;s budget")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$2.10 spent of $2.00</span>")
+	// The session exists, so no second run is started in its place.
+	assert.Empty(t, turns)
 }

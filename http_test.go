@@ -1928,3 +1928,54 @@ func TestWorkersCardsOfTheFirstRankedTaskLeadWhateverTheirKind(t *testing.T) {
 	queue = page(started, cookie, "/").body
 	assert.Less(t, strings.Index(queue, "Task: Second task"), strings.Index(queue, "Task: First task"))
 }
+
+func TestBudgetIsSetForAProjectOnTheTasksPage(t *testing.T) {
+	turns := agents(t)
+	store, repo := t.TempDir(), repository(t)
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, greeting, repo))
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<b>"+repo+"</b> <span>$0.00 spent, no budget</span>")
+
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "12.50").status)
+
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<b>"+repo+"</b> <span>$0.00 spent of $12.50</span>")
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, "<span>budget</span> <span>device</span>")
+	assert.Contains(t, log, `<p class="answer">12.50</p>`)
+	// Setting it again replaces it.
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "20").status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$0.00 spent of $20.00</span>")
+	kept, err := os.ReadDir(filepath.Join(store, "asks"))
+	require.NoError(t, err)
+	assert.Len(t, kept, 1)
+}
+
+func TestBudgetFormIsValidated(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, greeting, repo))
+	for _, test := range []struct {
+		name    string
+		dir     string
+		dollars string
+		wantErr string
+	}{
+		{"ProjectNoTaskHasUsed", t.TempDir(), "5", "no task has used"},
+		{"Words", repo, "five", "is not an amount in dollars"},
+		{"Nothing", repo, " ", "is not an amount in dollars"},
+		{"Negative", repo, "-1", "is not an amount in dollars"},
+		{"NotANumber", repo, "NaN", "is not an amount in dollars"},
+		{"Infinite", repo, "Inf", "is not an amount in dollars"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			refused := allot(started, cookie, test.dir, test.dollars)
+
+			assert.Equal(t, http.StatusBadRequest, refused.status)
+			assert.Contains(t, refused.body, test.wantErr)
+			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$0.00 spent, no budget</span>")
+		})
+	}
+}

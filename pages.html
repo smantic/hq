@@ -152,6 +152,21 @@ document.getElementById('notify').onclick = async () => {
     <button>Add task</button>
   </form>
 </article>
+{{if .Projects}}
+<details>
+  <summary>Budgets</summary>
+  {{range .Projects}}
+  <article>
+    <header><b>{{.Dir}}</b> <span>{{printf "$%.2f" .Spent}} spent{{if ge .Limit 0.0}} of {{printf "$%.2f" .Limit}}{{else}}, no budget{{end}}</span></header>
+    <form method="post" action="/tasks">
+      <input type="hidden" name="dir" value="{{.Dir}}">
+      <input name="budget" required inputmode="decimal" aria-label="Budget in dollars for {{.Dir}}" placeholder="Budget in dollars">
+      <button class="quiet">Set budget</button>
+    </form>
+  </article>
+  {{end}}
+</details>
+{{end}}
 {{if .Principles}}
 <details>
   <summary>Principles</summary>

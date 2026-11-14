@@ -24,7 +24,9 @@ type entry struct {
 	Answered time.Time `yaml:"answered"`
 	By       string    `yaml:"by"`
 	Answer   string    `yaml:"answer"`
-	Subject  string    `yaml:"-"`
+	// Spent is what a task's worker has cost so far, in dollars as Claude Code estimates them.
+	Spent   float64 `yaml:"spent,omitempty"`
+	Subject string  `yaml:"-"`
 }
 
 // Where names the session by the last element of its working directory.

@@ -55,6 +55,8 @@ const (
 	// The orchestrator sends a task's work back to its worker this many times in a row. Then the user sees it.
 	unattended = 3
 	sentBack   = "hq checked your work and did not accept it. Put this right, then report again.\n\n"
+	// overBudget is how Claude Code names a run it stopped at --max-budget-usd.
+	overBudget = "error_max_budget_usd"
 	// No git step here takes longer on a healthy repository; one that does is waiting on something.
 	gitTimeout = 2 * time.Minute
 
@@ -297,22 +299,40 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 			Report  string   `json:"report"`
 			Options []string `json:"options"`
 		}
-		var err error
-		if _, missing := os.Stat(tree); missing != nil {
+		// A project with a budget gives its worker what is left of it, and Claude Code stops the run there. With none left, nothing runs.
+		flags := workerFlags
+		limit, spent, err := s.budget(task.Dir)
+		if err == nil && limit >= 0 && limit-spent < 0.01 {
+			err = fmt.Errorf("the budget for %s is used up: $%.2f spent of $%.2f. Raise it on the Tasks page, then tap Retry", task.Where(), spent, limit)
+		} else if limit >= 0 {
+			flags = slices.Concat(workerFlags, []string{"--max-budget-usd", strconv.FormatFloat(limit-spent, 'f', 2, 64)})
+		}
+		if _, missing := os.Stat(tree); err == nil && missing != nil {
 			// Not stopped half way: a tree cut off in the making would pass for a whole one at the next start.
 			if _, err = run(context.WithoutCancel(ctx), task.Dir, "", "git", "worktree", "add", "-b", "hq/"+task.ID, tree); err != nil {
 				err = fmt.Errorf("git worktree: %w", err)
 			}
 		}
 		if err == nil {
+			var cost float64
 			// A session that does not exist cannot be resumed; the same id then starts one, with the task itself.
-			if err = claude(ctx, tree, turn, workerSchema, &result, slices.Concat(workerFlags, []string{"--resume", task.ID})...); err != nil {
-				if started := claude(ctx, tree, task.Subject, workerSchema, &result, slices.Concat(workerFlags, []string{"--session-id", task.ID})...); started == nil {
+			// A resume that cost something found its session, so its failure is the turn's.
+			if cost, err = claude(ctx, tree, turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err != nil && cost == 0 {
+				var started error
+				if cost, started = claude(ctx, tree, task.Subject, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
 					err = nil
 				} else {
 					err = errors.Join(err, started)
 				}
 			}
+			s.mu.Lock()
+			// The cost is the session's running total, so the larger one is kept, on the task as it is stored now:
+			// this goroutine's own copy may be of a task that has since been closed.
+			if stored, failed := load(s.tasks, task.ID); failed == nil && cost > stored.Spent {
+				stored.Spent = cost
+				_ = write(s.tasks, stored)
+			}
+			s.mu.Unlock()
 		}
 		s.free()
 		kind, report, options := review, result.Report, []option{{Label: accept}}
@@ -424,7 +444,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 					Why    string `json:"why"`
 				}
 				limited, stop := context.WithTimeout(ctx, chatTimeout)
-				err := claude(limited, filepath.Dir(s.chat), "Principles the user has stated:\n"+stated+"\n"+brief+"\nQuestions already answered for this task, oldest first:\n"+earlier+
+				_, err := claude(limited, filepath.Dir(s.chat), "Principles the user has stated:\n"+stated+"\n"+brief+"\nQuestions already answered for this task, oldest first:\n"+earlier+
 					"\nThe worker's question:\n"+report+"\n\nOptions:\n- "+strings.Join(result.Options, "\n- ")+"\n", answerSchema, &answer, slices.Concat(silent, []string{answerRules})...)
 				stop()
 				asked.Subject += "\n\nEvidence, in your words: " + flat(answer.Quote) + "\n" + answer.Why
@@ -552,7 +572,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						}
 						limited, stop := context.WithTimeout(ctx, chatTimeout)
 						// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
-						err = claude(limited, filepath.Dir(s.chat), brief+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n", judgeSchema, &verdict, slices.Concat(silent, []string{judgeRules})...)
+						_, err = claude(limited, filepath.Dir(s.chat), brief+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n", judgeSchema, &verdict, slices.Concat(silent, []string{judgeRules})...)
 						stop()
 						if err != nil {
 							return "Not merged: the judge did not answer: " + err.Error()
@@ -651,29 +671,35 @@ func run(ctx context.Context, dir, input, name string, args ...string) (string, 
 }
 
 // claude runs one headless Claude Code turn in dir, with the prompt on stdin, and decodes its typed result.
-func claude(ctx context.Context, dir, prompt, schema string, result any, flags ...string) error {
+// It also returns what Claude Code says the session has cost so far, which a failed run reports too.
+func claude(ctx context.Context, dir, prompt, schema string, result any, flags ...string) (float64, error) {
 	// Without --strict-mcp-config every turn would load the account's MCP tool schemas, hundreds of thousands of tokens.
-	printed, err := run(ctx, dir, prompt, "claude", slices.Concat([]string{
+	printed, failed := run(ctx, dir, prompt, "claude", slices.Concat([]string{
 		"-p", "--strict-mcp-config", "--permission-prompts", "none", "--output-format", "json", "--json-schema", schema,
 	}, flags)...)
-	if err != nil {
-		return err
-	}
 	var turn struct {
 		Failed bool            `json:"is_error"`
+		Ended  string          `json:"subtype"`
 		Text   string          `json:"result"`
+		Cost   float64         `json:"total_cost_usd"`
 		Typed  json.RawMessage `json:"structured_output"`
 	}
-	if err := json.Unmarshal([]byte(printed), &turn); err != nil {
-		return fmt.Errorf("read claude output: %w", err)
-	}
-	if turn.Failed || len(turn.Typed) == 0 || string(turn.Typed) == "null" {
-		return fmt.Errorf("claude gave no typed result: %s", turn.Text)
+	// The output is read before the exit status: a run stopped at its budget fails and still says what it spent.
+	err := json.Unmarshal([]byte(printed), &turn)
+	switch {
+	case failed != nil && err == nil && turn.Ended == overBudget:
+		return turn.Cost, errors.New("the run was stopped: it reached what was left of the project's budget")
+	case failed != nil:
+		return turn.Cost, failed
+	case err != nil:
+		return 0, fmt.Errorf("read claude output: %w", err)
+	case turn.Failed || len(turn.Typed) == 0 || string(turn.Typed) == "null":
+		return turn.Cost, fmt.Errorf("claude gave no typed result: %s", turn.Text)
 	}
 	if err := json.Unmarshal(turn.Typed, result); err != nil {
-		return fmt.Errorf("read claude result: %w", err)
+		return turn.Cost, fmt.Errorf("read claude result: %w", err)
 	}
-	return nil
+	return turn.Cost, nil
 }
 
 // secret reads the secret at path, creating it on first use.

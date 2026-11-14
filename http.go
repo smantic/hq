@@ -14,13 +14,16 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +61,8 @@ const (
 	review     = "review"
 	failure    = "failure"
 	idle       = "idle"
+	// budgetID starts the id of the log entry that holds a repository's budget.
+	budgetID = "budget-"
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
 	principle = "principle"
 
@@ -65,7 +70,7 @@ const (
 	chatTimeout = 2 * time.Minute
 	chatRules   = "You are the orchestrator of hq, the user's task list. A worker agent is started for every task you add; you do no work yourself. " +
 		"Reply in one or two plain sentences. Add a task only when the user asks for work to be done, in the user's words, and only in a directory from the list you are given. " +
-		"Never add a task the user did not ask for. You cannot cancel a task or change its text: tell the user to use the Tasks page for that, and for the first task in a new directory. " +
+		"Never add a task the user did not ask for. You cannot cancel a task or change its text: tell the user to use the Tasks page for that, for the first task in a new directory, and to set a project's budget. " +
 		"order decides which open task gets the next free worker: give the numbers of the open tasks, most urgent first, following what the user and their principles say. " +
 		"A task you add in this turn takes the next number after the listed ones. Leave order empty to keep the order as it is. " +
 		"Set principle to true only when the message states a standing rule for how work is to be done or decided, not a single request: " +
@@ -550,6 +555,20 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
+	// project is one repository with what its workers have cost and may cost.
+	type project struct {
+		Dir          string
+		Spent, Limit float64
+	}
+	var projects []project
+	for _, dir := range dirs(tasks) {
+		limit, spent, err := s.budget(dir)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		projects = append(projects, project{dir, spent, limit})
+	}
 	render(w, http.StatusOK, "tasks", struct {
 		Fresh      string
 		Exchanges  []entry
@@ -558,8 +577,9 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Waiting    map[string]bool
 		Queued     map[string]bool
 		Dirs       []string
+		Projects   []project
 		Principles []entry
-	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks),
+	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects,
 		slices.DeleteFunc(slices.Clone(exchanges), func(said entry) bool { return said.Kind != principle })})
 }
 
@@ -577,6 +597,25 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if r.PostForm.Has("cancel") {
 		err = s.settle(r.PostForm.Get("cancel"), "cancel", device)
+	} else if r.PostForm.Has("budget") {
+		// Only this form sets a budget: no model stands between the user and the number.
+		dir, dollars := filepath.Clean(strings.TrimSpace(r.PostForm.Get("dir"))), strings.TrimSpace(r.PostForm.Get("budget"))
+		s.mu.Lock()
+		tasks, failed := answered(s.tasks)
+		amount, bad := strconv.ParseFloat(dollars, 64)
+		switch {
+		case failed != nil:
+			err = failed
+		case !slices.Contains(dirs(tasks), dir):
+			err = fmt.Errorf("no task has used %q yet", dir)
+		// NaN and the infinities parse as numbers and would pass every comparison made with them.
+		case bad != nil || math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0:
+			err = fmt.Errorf("%q is not an amount in dollars", dollars)
+		default:
+			err = write(s.asks, entry{ID: budgetID + digest(dir), Kind: "budget", Dir: dir, Created: time.Now().UTC(), Answered: time.Now().UTC(), By: device,
+				Answer: dollars, Subject: "Budget for the workers in " + dir + ", in dollars as Claude Code estimates them."})
+		}
+		s.mu.Unlock()
 	} else {
 		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), r.PostForm.Get("dir"), "")
 	}
@@ -589,13 +628,36 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	several := !r.PostForm.Has("cancel") && len(s.order) > 1
+	several := !r.PostForm.Has("cancel") && !r.PostForm.Has("budget") && len(s.order) > 1
 	s.mu.Unlock()
 	// With more than one open task there is an order to decide. The page does not wait for it.
 	if several {
 		s.workers.Go(func() { _, _, _ = s.orchestrate(s.ctx, "", "") })
 	}
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+// budget returns what the user has allotted to the workers of one repository and what its tasks have spent,
+// both in dollars as Claude Code estimates them. With no budget set the limit is negative.
+func (s *server) budget(dir string) (float64, float64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	limit := -1.0
+	set, err := load(s.asks, budgetID+digest(dir))
+	if err == nil {
+		limit, err = strconv.ParseFloat(set.Answer, 64)
+	} else if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	tasks, failed := answered(s.tasks)
+	spent := 0.0
+	for _, task := range tasks {
+		if task.Dir == dir {
+			spent += task.Spent
+		}
+	}
+	// A budget or a task list that cannot be read stops the turn: running on would be running unbudgeted.
+	return limit, spent, errors.Join(err, failed)
 }
 
 // add stores a task and starts its worker. The id comes from the form, so a resent form adds nothing.
@@ -773,7 +835,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	}
 	limited, stop := context.WithTimeout(ctx, chatTimeout)
 	defer stop()
-	if err := claude(limited, filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
+	if _, err := claude(limited, filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
 		// A result that could not be read in full adds nothing, orders nothing and keeps no principle.
 		turn.Reply, turn.Tasks, turn.Order, turn.Principle = "The orchestrator did not answer: "+err.Error(), nil, nil, false
 	}

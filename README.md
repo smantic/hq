@@ -156,13 +156,23 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 - `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`. A pushed workflow runs on GitHub at once with the repository's secrets, so that work comes to you unpushed.
 - Accepting work merges it into your checkout. `hq` does not push that branch: publishing it stays with you.
 
+### Budgets
+
+Under Budgets on the Tasks page, set an amount in dollars for any repository that has had a task. Only that form sets a budget; the orchestrator cannot.
+
+- The dollars are Claude Code's own estimate of what a run would cost at API prices. On a subscription you are not billed them: they measure how much of your limit a project's workers use.
+- Each worker run in that repository starts with what is left as its cap, and Claude Code stops the run itself when it reaches the cap.
+- With less than a cent left no worker turn starts. The task raises a `failure` card that says so; raise the budget and tap Retry.
+- It is a total, not an allowance: it does not renew. `hq` cannot read your subscription's limit or when its week starts, so it cannot split the limit by share or reset on its own.
+- A repository with no budget runs without a cap, as before.
+
 ### Cards
 
 | Card | When | Your answers |
 |---|---|---|
 | `decision` | The worker needs a call the orchestrator could not make for you. | One of its options, or your own text. The worker carries on with it. |
 | `review` | The worker says it is finished and the orchestrator did not merge it. The card shows the report, why it was not merged, and the files that would land once `hq` could list them. | Accept merges the work and closes the task. Any other text goes back to the worker as feedback. |
-| `failure` | The run did not produce a usable result. The card shows the error. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
+| `failure` | The run did not produce a usable result, or the project's budget is used up. The card shows which. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
 
 ### Merging
 
@@ -240,6 +250,13 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - Two tasks in one repository that finish at the same moment: the second is not merged and comes to you as a card.
 - A merge commit `hq` makes carries the machine's git identity and signing settings. A git step that takes longer than two minutes, such as one waiting for a passphrase or on a slow hook, is stopped and reported on the card.
 - A cancel that arrives while a merge is under way loses: the work lands and the task is recorded as accepted.
+- Two workers in one repository are each given the whole of what is left, so a project can overshoot its budget by that much.
+- Claude Code checks a run's cap between steps, so a run ends one step past it. In a real run a $0.03 cap ended at $0.06.
+- Only workers' runs count against a budget. The orchestrator's own turns (chat, answers, the judge) do not.
+- A budget cannot be removed from the page: set a large one, or delete its file in `<store>/asks/`.
+- A budget belongs to a path as typed. The same repository reached through a symlink or a subdirectory is another project with no budget.
+- After a restart, a task in a project whose budget is used up shows the used-up card in place of the card it had, since rebuilding a card takes a worker turn.
+- A worker session that is lost and started again counts from zero, so the task shows the larger of the two totals.
 - The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
 - Every worker gets the same commands (`go test`, `go vet`, `gofmt`, `git add`, `git commit`), so only a Go repository can be tested by its worker.
