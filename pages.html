@@ -48,6 +48,8 @@
 <nav>
   <a href="/"{{if eq . "Queue"}} aria-current="page"{{end}}>Queue</a>
   <a href="/tasks"{{if eq . "Tasks"}} aria-current="page"{{end}}>Tasks</a>
+  <a href="/workers"{{if eq . "Workers"}} aria-current="page"{{end}}>Workers</a>
+  <a href="/chat"{{if eq . "Chat"}} aria-current="page"{{end}}>Chat</a>
   <a href="/log"{{if eq . "Log"}} aria-current="page"{{end}}>Log</a>
   <a href="/principles"{{if eq . "Principles"}} aria-current="page"{{end}}>Principles</a>
 </nav>
@@ -189,7 +191,7 @@ document.getElementById('notify').onclick = async () => {
   </div>
 </article>
 {{else}}
-<p class="empty">No principles yet. State one in the chat box on the Tasks page.</p>
+<p class="empty">No principles yet. State one on the Chat page.</p>
 {{end}}
 </main>
 </body>
@@ -198,22 +200,15 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "tasks"}}{{template "head" "Tasks"}}
 <main>
-<section id="working" data-live>
-  <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working</p>
-  {{range .Working}}<p class="doing"><b>#{{.Number}}</b> {{.Doing}}</p>
-  {{end}}
-</section>
-{{range .Exchanges}}
 <article>
-  <p class="answer">{{.Subject}}</p>
-  {{if .Answer}}<p class="reply">{{.Answer}}</p>{{else}}<p class="empty">No reply yet.</p>{{end}}
+  <form method="post" action="/tasks">
+    <input type="hidden" name="id" value="{{.Fresh}}">
+    <textarea name="text" required aria-label="New task" placeholder="New task, in your words"></textarea>
+    <input name="dir" required list="dirs" aria-label="Repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
+    <datalist id="dirs">{{range .Dirs}}<option value="{{.}}">{{end}}</datalist>
+    <button>Add task</button>
+  </form>
 </article>
-{{end}}
-<form method="post" action="/chat">
-  <input type="hidden" name="id" value="{{.Fresh}}">
-  <textarea name="message" required aria-label="Message to the orchestrator" placeholder="Tell the orchestrator what you need"></textarea>
-  <button>Send</button>
-</form>
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
@@ -225,15 +220,6 @@ document.getElementById('notify').onclick = async () => {
 <p class="empty">No open tasks.</p>
 {{end}}
 </div>
-<article>
-  <form method="post" action="/tasks">
-    <input type="hidden" name="id" value="{{.Fresh}}">
-    <textarea name="text" required aria-label="New task" placeholder="New task, in your words"></textarea>
-    <input name="dir" required list="dirs" aria-label="Repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
-    <datalist id="dirs">{{range .Dirs}}<option value="{{.}}">{{end}}</datalist>
-    <button>Add task</button>
-  </form>
-</article>
 {{if .Projects}}
 <details>
   <summary>Budgets</summary>
@@ -260,6 +246,43 @@ document.getElementById('notify').onclick = async () => {
   {{end}}
   </div>
 </details>
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "workers"}}{{template "head" "Workers"}}
+<main id="working" data-live>
+  <p class="doing"><b>{{len .}}</b> {{if eq (len .) 1}}agent{{else}}agents{{end}} working</p>
+  {{range .}}
+  <article>
+    <header><span>#{{.Number}}</span> <b>{{.Where}}</b></header>
+    <p class="answer">{{.Task}}</p>
+    <p class="doing">{{.Doing}}</p>
+  </article>
+  {{else}}
+  <p class="empty">No agent is working.</p>
+  {{end}}
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "chat"}}{{template "head" "Chat"}}
+<main>
+{{range .Exchanges}}
+<article>
+  <p class="answer">{{.Subject}}</p>
+  {{if .Answer}}<p class="reply">{{.Answer}}</p>{{else}}<p class="empty">No reply yet.</p>{{end}}
+</article>
+{{else}}
+<p class="empty">No messages yet.</p>
+{{end}}
+<form method="post" action="/chat">
+  <input type="hidden" name="id" value="{{.Fresh}}">
+  <textarea name="message" required aria-label="Message to the orchestrator" placeholder="Tell the orchestrator what you need"></textarea>
+  <button>Send</button>
+</form>
 </main>
 </body>
 </html>

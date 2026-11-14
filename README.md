@@ -2,7 +2,7 @@
 
 A command center for Claude sessions. Sessions you run yourself send their permission prompts, questions and idle waits to `hq`; you answer from a phone; the answer goes back into the live session and is kept as a log entry.
 
-It also keeps a task list. Each task goes to a Claude worker in its own git worktree. An orchestrator stands between the workers and you: it orders the tasks, answers a worker's question when your own stated principles settle it, and merges finished work that passes its tests and a judge. Everything else arrives on the same queue, and every answer it gave and every merge it made is in the log. A chat box on the Tasks page talks to it.
+It also keeps a task list. Each task goes to a Claude worker in its own git worktree. An orchestrator stands between the workers and you: it orders the tasks, answers a worker's question when your own stated principles settle it, and merges finished work that passes its tests and a judge. Everything else arrives on the same queue, and every answer it gave and every merge it made is in the log. The Chat page talks to it.
 
 Still to come: a boundary that keeps a worker away from your files, a second brain with an intake agent, and a mail and calendar sweep.
 
@@ -13,7 +13,7 @@ go build -o hq ./cmd/hq
 ./hq ~/hq-store            # or: ./hq -port 8700 ~/hq-store
 ```
 
-`hq` listens on `127.0.0.1` only and prints two lines:
+`hq` listens on `127.0.0.1` only, unless you pass `-listen`, and prints two lines:
 
 ```
 listening on http://127.0.0.1:8700
@@ -21,6 +21,8 @@ pair a device at /pair?code=…
 ```
 
 Once a device is paired the second line is `devices paired: 1` instead, and no code is printed again. A count you do not recognise means something added a device to `~/.hq/device`.
+
+`-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` still names `127.0.0.1`, because sessions and workers run beside `hq`.
 
 It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
@@ -153,7 +155,7 @@ A worker starts with `make`, `go test`, `go vet`, `gofmt`, `git add` and `git co
 
 ### Principles
 
-State a standing rule in the chat box, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`.
+State a standing rule on the Chat page, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`.
 
 The Principles page lists every principle, oldest first. On each card the pen opens the rule for editing and the trash can deletes it, on a second tap.
 
@@ -189,7 +191,7 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 ### Who is working
 
-The top of the Tasks page says how many agents are working, and for each one its task's number and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The strip refreshes every few seconds, as do the list of tasks below it and the cards on the Queue page. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
+The Workers page says how many agents are working, and for each one its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes every few seconds, as do the tasks on the Tasks page and the cards on the Queue page. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
 
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
 - `hq` reads this from the transcript Claude Code keeps for each session under `~/.claude/projects/`, as the run appends to it. Nothing extra is asked of a model.
@@ -237,7 +239,7 @@ At most two workers run at once; the Tasks page marks the rest "waiting for a wo
 
 Cancel on the Tasks page stops the worker and closes the task.
 
-The chat box at the top of the Tasks page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. It answers, it can add tasks, which start at once, and it can reorder them. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
+The Chat page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. The page shows those exchanges above the box. It answers, it can add tasks, which start at once, and it can reorder them. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
 
 ## How it works
 
@@ -321,7 +323,7 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
-- The Queue's cards, and on the Tasks page the "who is working" strip and the open and closed tasks, refresh every four seconds while the page is in view. The chat, the budgets, the Log and the Principles show what was true when the page loaded.
+- The Queue's cards, the Workers page's list and the Tasks page's open and closed tasks refresh every four seconds while the page is in view. The chat, the budgets, the Log and the Principles show what was true when the page loaded.
 - What an agent is doing comes from files Claude Code keeps for itself. If a later version moves or reshapes them, or `CLAUDE_CONFIG_DIR` points elsewhere, every agent shows as "Thinking"; the count and the numbers stay right.
 - A blurb can show part of a command line, and so anything a worker put on one.
 - `hq` testing or judging finished work is not shown as an agent working.

@@ -462,12 +462,16 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "asking for a pairing code with the session token", method: http.MethodPost, path: "/pair", header: "Authorization", value: "Bearer " + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "asking for a pairing code with the session token as the cookie", method: http.MethodPost, path: "/pair", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "tasks without a cookie", method: http.MethodGet, path: "/tasks", wantStatus: http.StatusUnauthorized},
+		{name: "workers without a cookie", method: http.MethodGet, path: "/workers", wantStatus: http.StatusUnauthorized},
+		{name: "workers with the session token as the cookie", method: http.MethodGet, path: "/workers", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "tasks with the session token as the cookie", method: http.MethodGet, path: "/tasks", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "new task without a cookie", method: http.MethodPost, path: "/tasks", body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
 		{name: "new task with the session token", method: http.MethodPost, path: "/tasks", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
 		{name: "new task with the session token as the cookie", method: http.MethodPost, path: "/tasks", header: "Cookie", value: "hq=" + started.token, body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
 		{name: "message without a cookie", method: http.MethodPost, path: "/chat", body: "id=" + fresh + "&message=Tidy", wantStatus: http.StatusUnauthorized},
 		{name: "message with the session token", method: http.MethodPost, path: "/chat", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&message=Tidy", wantStatus: http.StatusUnauthorized},
+		{name: "chat without a cookie", method: http.MethodGet, path: "/chat", wantStatus: http.StatusUnauthorized},
+		{name: "chat with the session token as the cookie", method: http.MethodGet, path: "/chat", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "queue with the paired cookie", method: http.MethodGet, path: "/", header: "Cookie", value: cookie, wantStatus: http.StatusOK},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -588,7 +592,7 @@ func TestPagesRefuseToBeFramed(t *testing.T) {
 	assert.Equal(t, "frame-ancestors 'none'", unpaired.Header.Get("Content-Security-Policy"))
 	cookie := pair(t, started)
 
-	for _, path := range []string{"/", "/log", "/tasks", "/principles"} {
+	for _, path := range []string{"/", "/log", "/tasks", "/workers", "/chat", "/principles"} {
 		sent, err := http.NewRequest(http.MethodGet, started.url+path, nil)
 		require.NoError(t, err)
 		sent.Header.Set("Cookie", cookie)
@@ -1746,9 +1750,12 @@ func TestMessageToTheOrchestratorAddsATask(t *testing.T) {
 	orchestrator.print <- typed(`{"reply":"Added a task to greet in French.","tasks":[{"text":"Greet in French","dir":"` + repo + `"}]}`)
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	// The exchange is on the Chat page alone, and the task it added is on the Tasks page.
+	chat := page(started, cookie, "/chat").body
+	assert.Contains(t, chat, `<p class="answer">Also greet in French</p>`)
+	assert.Contains(t, chat, `<p class="reply">Added a task to greet in French.</p>`)
 	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, `<p class="answer">Also greet in French</p>`)
-	assert.Contains(t, tasks, `<p class="reply">Added a task to greet in French.</p>`)
+	assert.NotContains(t, tasks, "Also greet in French")
 	assert.Contains(t, tasks, "<pre>Greet in French</pre>")
 	stored, err := os.ReadFile(filepath.Join(store, "chat", message+".md"))
 	require.NoError(t, err)
@@ -1781,9 +1788,8 @@ func TestOrchestratorCannotSendAWorkerToADirectoryNoTaskHasUsed(t *testing.T) {
 	next(t, turns).print <- typed(`{"reply":"On it.","tasks":[{"text":"Fix the build","dir":"` + repo + `"}]}`)
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, "On it.\nNot added: no task has used")
-	assert.Contains(t, tasks, "No open tasks.")
+	assert.Contains(t, page(started, cookie, "/chat").body, "On it.\nNot added: no task has used")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
 	assert.Empty(t, turns)
 }
 
@@ -1801,8 +1807,8 @@ func TestOrchestratorResultThatCannotBeReadAddsNothing(t *testing.T) {
 	next(t, turns).print <- typed(`{"tasks":[{"text":"Greet in French","dir":"` + repo + `"}],"principle":true,"reply":7}`)
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	assert.Contains(t, page(started, cookie, "/chat").body, "The orchestrator did not answer: read claude result")
 	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, "The orchestrator did not answer: read claude result")
 	assert.Contains(t, tasks, "No open tasks.")
 	assert.NotContains(t, tasks, "<pre>Greet in French</pre>")
 	assert.Contains(t, page(started, cookie, "/principles").body, "No principles yet.")
@@ -1817,15 +1823,15 @@ func TestMessageIsKeptWhenTheOrchestratorDoesNotAnswer(t *testing.T) {
 	sent := say(started, cookie, uuid.New().String(), "What is running?")
 	// While the turn runs, the message is already on the page.
 	orchestrator := next(t, turns)
-	waiting := page(started, cookie, "/tasks").body
+	waiting := page(started, cookie, "/chat").body
 	assert.Contains(t, waiting, `<p class="answer">What is running?</p>`)
 	assert.Contains(t, waiting, "No reply yet.")
 	orchestrator.print <- ""
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, `<p class="answer">What is running?</p>`)
-	assert.Contains(t, tasks, "The orchestrator did not answer: claude: exit status 22")
+	chat := page(started, cookie, "/chat").body
+	assert.Contains(t, chat, `<p class="answer">What is running?</p>`)
+	assert.Contains(t, chat, "The orchestrator did not answer: claude: exit status 22")
 }
 
 func TestReplyIsStoredWhenThePhoneDropsTheConnection(t *testing.T) {
@@ -1844,7 +1850,7 @@ func TestReplyIsStoredWhenThePhoneDropsTheConnection(t *testing.T) {
 	orchestrator.print <- typed(`{"reply":"Nothing is open.","tasks":[]}`)
 
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, `<p class="reply">Nothing is open.</p>`)
+		return strings.Contains(page(started, cookie, "/chat").body, `<p class="reply">Nothing is open.</p>`)
 	}, patience, tick)
 }
 
@@ -1871,16 +1877,15 @@ func TestResentFormsActOnce(t *testing.T) {
 	assert.Empty(t, turns)
 	orchestrator.print <- typed(`{"reply":"One task is open.","tasks":[]}`)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	assert.Equal(t, 1, strings.Count(page(started, cookie, "/tasks").body, "What is open?"))
+	assert.Equal(t, 1, strings.Count(page(started, cookie, "/chat").body, "What is open?"))
 
 	// A stale page sends its old ids with new text: that is refused out loud, not dropped.
 	stale := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {task}, "text": {"Greet in French"}, "dir": {repo}}.Encode())
 	assert.Equal(t, http.StatusConflict, stale.status)
 	assert.Contains(t, stale.body, "reload the page")
 	assert.Equal(t, http.StatusConflict, await(t, say(started, cookie, message, "Cancel everything")).status)
-	tasks := page(started, cookie, "/tasks").body
-	assert.NotContains(t, tasks, "Greet in French")
-	assert.NotContains(t, tasks, "Cancel everything")
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "Greet in French")
+	assert.NotContains(t, page(started, cookie, "/chat").body, "Cancel everything")
 	assert.Empty(t, turns)
 }
 
@@ -1915,9 +1920,8 @@ func TestTaskAndMessageFormsAreValidated(t *testing.T) {
 			assert.Contains(t, got.body, test.wantErr)
 		})
 	}
-	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, "No open tasks.")
-	assert.NotContains(t, tasks, `class="answer"`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
+	assert.Contains(t, page(started, cookie, "/chat").body, "No messages yet.")
 	assert.Empty(t, turns)
 }
 
@@ -1954,6 +1958,8 @@ func TestOrchestratorsOrderDecidesWhichWaitingTaskGetsTheNextWorker(t *testing.T
 	fourth := assign(t, started, cookie, "Fourth task", repo)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Less(t, strings.Index(tasks, "<pre>Third task</pre>"), strings.Index(tasks, "<pre>Fourth task</pre>"))
+	// The form for a new task leads the page, and the open tasks follow it.
+	assert.Less(t, strings.Index(tasks, `aria-label="New task"`), strings.Index(tasks, "<pre>"))
 
 	sent := say(started, cookie, uuid.New().String(), "The fourth task is urgent")
 	orchestrator := next(t, turns)
@@ -2002,7 +2008,7 @@ func TestTaskAddedInAMessageCanGoAheadOfTheTasksThatWait(t *testing.T) {
 	// Each task the turn adds takes the next number after the three it was shown, one that is refused included.
 	next(t, turns).print <- typed(`{"reply":"Added, and it goes next.","tasks":[{"text":"Fix the build","dir":"/nowhere"},{"text":"Greet in French","dir":"` + repo + `"}],"order":[5],"principle":false}`)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "Not added: no task has used")
+	assert.Contains(t, page(started, cookie, "/chat").body, "Not added: no task has used")
 
 	running.print <- typed(askResult)
 	resumed := next(t, turns)
@@ -2067,7 +2073,7 @@ func TestMessageThatStatesAPrincipleIsKeptWordForWord(t *testing.T) {
 	assert.Contains(t, string(stored), "kind: principle\n")
 	assert.True(t, strings.HasSuffix(string(stored), "---\n\n"+rule+"\n"))
 	assert.Contains(t, page(started, cookie, "/principles").body, "<pre>"+rule+"</pre>")
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<p class="reply">Kept as a principle.</p>`)
+	assert.Contains(t, page(started, cookie, "/chat").body, `<p class="reply">Kept as a principle.</p>`)
 	// Every later turn of the orchestrator reads it, on one line.
 	later := say(started, cookie, uuid.New().String(), "What do you go by?")
 	second := next(t, turns)
@@ -2088,9 +2094,9 @@ func TestPrincipleLoadedAsAFileIsListedAndIsNoPartOfTheConversation(t *testing.T
 		[]byte("---\nkind: principle\ncreated: 2026-01-02T03:04:05Z\nanswered: 2026-01-02T03:04:05Z\nby: import\n---\n\n"+rule+"\n"), 0o600))
 
 	assert.Contains(t, page(started, cookie, "/principles").body, "<pre>"+rule+"</pre>")
-	tasks := page(started, cookie, "/tasks").body
-	assert.NotContains(t, tasks, rule)
-	assert.NotContains(t, tasks, "No reply yet.")
+	chat := page(started, cookie, "/chat").body
+	assert.NotContains(t, chat, rule)
+	assert.NotContains(t, chat, "No reply yet.")
 	// The orchestrator reads it as a principle, and not as something said to it.
 	sent := say(started, cookie, uuid.New().String(), "What do you go by?")
 	asked := next(t, turns)
@@ -2121,9 +2127,9 @@ func TestSharedPrincipleIsListedWithItsControlsAndReachesTheOrchestrator(t *test
 	assert.Contains(t, listed, `<summary aria-label="Delete this principle" title="Delete"><svg `)
 	assert.Contains(t, listed, `<textarea name="text" required aria-label="The principle">`+sleepRule+`</textarea>`)
 	assert.Equal(t, 2, strings.Count(listed, `<input type="hidden" name="id" value="no-sleep">`))
-	tasks := page(started, cookie, "/tasks").body
-	assert.NotContains(t, tasks, sleepRule)
-	assert.NotContains(t, tasks, "No reply yet.")
+	chat := page(started, cookie, "/chat").body
+	assert.NotContains(t, chat, sleepRule)
+	assert.NotContains(t, chat, "No reply yet.")
 	sent := say(started, cookie, uuid.New().String(), "What do you go by?")
 	asked := next(t, turns)
 	assert.True(t, strings.HasPrefix(asked.stdin, "Principles the user has stated:\n- "+sleepRule+"\n\nDirectories you may add tasks in:\n"))
@@ -2166,9 +2172,9 @@ func TestPrincipleIsEditedFromThePage(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.HasSuffix(string(restated), "---\n\n"+sharper+"\n"))
 	// The orchestrator's reply was to the old words, so the exchange leaves the conversation.
-	tasks := page(started, cookie, "/tasks").body
-	assert.NotContains(t, tasks, "Kept as a principle.")
-	assert.NotContains(t, tasks, said)
+	chat := page(started, cookie, "/chat").body
+	assert.NotContains(t, chat, "Kept as a principle.")
+	assert.NotContains(t, chat, said)
 	sent := say(started, cookie, uuid.New().String(), "What do you go by?")
 	asked := next(t, turns)
 	assert.True(t, strings.HasPrefix(asked.stdin, "Principles the user has stated:\n- "+calmer+"\n- "+sharper+"\n\nDirectories you may add tasks in:\n"))
@@ -2271,7 +2277,7 @@ func TestMessageIsAnsweredAfterATaskFileIsRemovedByHand(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>#1</span> <b>"+filepath.Base(repo)+"</b>")
 	orchestrator.print <- typed(`{"reply":"The second task.","tasks":[],"order":[1],"principle":false}`)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<p class="reply">The second task.</p>`)
+	assert.Contains(t, page(started, cookie, "/chat").body, `<p class="reply">The second task.</p>`)
 }
 
 func TestTaskAnsweredWhileBothWorkersAreBusyWaitsForOne(t *testing.T) {
@@ -2428,7 +2434,7 @@ func TestBudgetFormIsValidated(t *testing.T) {
 	}
 }
 
-func TestTasksPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
+func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	turns := agents(t)
 	home, repo := t.TempDir(), repository(t)
 	started := start(t, t.TempDir(), home)
@@ -2438,19 +2444,20 @@ func TestTasksPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	second := assign(t, started, cookie, "Second task", repo)
 	begin(t, turns, second)
 	assign(t, started, cookie, "Third task", repo)
-	// Each task shows its number, and the strip at the top the two that hold a worker. The third waits.
+	// The Workers page lists the two tasks that hold a worker, with their text. The third waits.
+	workers := page(started, cookie, "/workers").body
+	assert.Contains(t, workers, "<b>2</b> agents working")
+	assert.Contains(t, workers, "<span>#1</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">First task</p>\n    <p class=\"doing\">Thinking</p>")
+	assert.Contains(t, workers, "<span>#2</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">Second task</p>\n    <p class=\"doing\">Thinking</p>")
+	assert.NotContains(t, workers, "#3")
 	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, `<section id="working" data-live>`)
+	assert.Contains(t, tasks, "<span>#3</span> <b>"+filepath.Base(repo)+"</b> <span>waiting for a worker</span>")
 	// The page's script renews each list marked live, and finds a task that stays by its id.
+	assert.Contains(t, workers, `<main id="working" data-live>`)
 	assert.Contains(t, tasks, `<div id="open" data-live>`)
 	assert.Contains(t, tasks, `<div id="closed" data-live>`)
 	assert.Contains(t, tasks, `<article id="`+first+`">`)
 	assert.Contains(t, page(started, cookie, "/").body, `<div id="cards" data-live>`)
-	assert.Contains(t, tasks, "<b>2</b> agents working")
-	assert.Contains(t, tasks, `<p class="doing"><b>#1</b> Thinking</p>`)
-	assert.Contains(t, tasks, `<p class="doing"><b>#2</b> Thinking</p>`)
-	assert.NotContains(t, tasks, "<b>#3</b>")
-	assert.Contains(t, tasks, "<span>#3</span> <b>"+filepath.Base(repo)+"</b> <span>waiting for a worker</span>")
 
 	// Claude Code appends each tool call to the session's transcript. The newest one made in this run is what the agent is doing.
 	sessions := filepath.Join(home, ".claude", "projects", "-some-project")
@@ -2479,10 +2486,10 @@ func TestTasksPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(sessions, first+".jsonl"), []byte(test.lines), 0o600))
 
-			tasks := page(started, cookie, "/tasks").body
+			workers := page(started, cookie, "/workers").body
 
-			assert.Contains(t, tasks, `<p class="doing"><b>#1</b> `+test.doing+"</p>")
-			assert.Contains(t, tasks, `<p class="doing"><b>#2</b> Thinking</p>`)
+			assert.Contains(t, workers, "First task</p>\n    <p class=\"doing\">"+test.doing+"</p>")
+			assert.Contains(t, workers, "Second task</p>\n    <p class=\"doing\">Thinking</p>")
 		})
 	}
 }
