@@ -1471,8 +1471,8 @@ func TestOrchestratorKeepsAnsweringAndIsShownWhatWasAnsweredBefore(t *testing.T)
 	// No count stops it. What stops it is its own reading of what it has already answered, which it is shown each time.
 	fifth := next(t, turns)
 	assert.Contains(t, fifth.flags, "--safe-mode\n")
-	assert.Equal(t, 4, strings.Count(fifth.stdin, "Which mark should the greeting end with? Evidence, in your words: End every sentence a program prints with a period The principle names the period. Answered by the orchestrator: Period\n"))
-	assert.Contains(t, fifth.stdin, "\n\nQuestions already answered for this task, oldest first:\n- Task: "+greetingTask+" Which mark")
+	assert.Equal(t, 4, strings.Count(fifth.stdin, "- Answered by the orchestrator: Period. The worker had asked: Task: "+greetingTask+" Which mark should the greeting end with? Evidence, in your words: End every sentence a program prints with a period The principle names the period.\n"))
+	assert.Contains(t, fifth.stdin, "\n\nQuestions already answered for this task, oldest first:\n- Answered by the orchestrator: Period.")
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
 
@@ -1491,7 +1491,7 @@ func TestOrchestratorIsShownTheUsersOwnEarlierAnswer(t *testing.T) {
 
 	again.print <- typed(greetingAsk)
 
-	assert.Contains(t, next(t, turns).stdin, "Which mark should the greeting end with? Answered by the user: Period\n\nThe worker's question:\n")
+	assert.Contains(t, next(t, turns).stdin, "- Answered by the user: Period. The worker had asked: Task: "+greetingTask+" Which mark should the greeting end with?\n\nThe worker's question:\n")
 }
 
 func TestWorkItsWorkerCanPutRightGoesBackToIt(t *testing.T) {
@@ -1704,16 +1704,34 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 func TestWorkThatCannotBePushedForReviewGoesToTheUser(t *testing.T) {
 	for _, test := range []struct {
 		name string
-		// before is what happens in the repository after its origin is set up and before the task is added.
+		// before happens in the repository once its origin is set up; during, while the worker runs; work is what the worker commits.
 		before  func(t *testing.T, repo string)
+		during  func(t *testing.T, repo string)
+		work    func(t *testing.T, tree string)
 		finding string
 	}{
 		// The task's branch would carry the user's own commit to GitHub before they chose to push it.
-		{"CommitsTheUserHasNotPushed", func(t *testing.T, repo string) { commit(t, repo, "notes.txt", "not pushed yet\n") },
-			"Not pushed for review: the branch this task started from has commits that origin does not have. Push or fetch in "},
+		{"CommitTheUserHasNotPushed", func(t *testing.T, repo string) { commit(t, repo, "notes.txt", "not pushed yet\n") }, func(*testing.T, string) {},
+			func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
+			"Not pushed for review: the commit this task started from is not on origin. Push or fetch in "},
+		// Where the user's checkout stands later does not change where the task started.
+		{"CommitNotPushedAndTheCheckoutMovedBack", func(t *testing.T, repo string) {
+			require.NoError(t, exec.Command("git", "-C", repo, "branch", "released").Run())
+			commit(t, repo, "notes.txt", "not pushed yet\n")
+		}, func(t *testing.T, repo string) {
+			require.NoError(t, exec.Command("git", "-C", repo, "checkout", "-q", "released").Run())
+		},
+			func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
+			"Not pushed for review: the commit this task started from is not on origin. Push or fetch in "},
+		// A workflow runs on GitHub as soon as it is pushed, with the repository's secrets.
+		{"WorkflowFile", func(*testing.T, string) {}, func(*testing.T, string) {}, func(t *testing.T, tree string) {
+			require.NoError(t, os.MkdirAll(filepath.Join(tree, ".github", "workflows"), 0o700))
+			commit(t, tree, ".github/workflows/ci.yml", "on: push\n")
+		}, "Not pushed for review: .github/workflows/ci.yml is a hidden file or in a hidden directory, where CI workflows live, and those are not pushed unread"},
 		{"OriginRefusesThePush", func(t *testing.T, repo string) {
 			require.NoError(t, exec.Command("git", "-C", repo, "config", "remote.origin.pushurl", filepath.Join(t.TempDir(), "gone")).Run())
-		}, "Not pushed for review: git: exit status 128"},
+		}, func(*testing.T, string) {}, func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
+			"Not pushed for review: git: exit status 128"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -1724,7 +1742,8 @@ func TestWorkThatCannotBePushedForReviewGoesToTheUser(t *testing.T) {
 			cookie := pair(t, started)
 			id := assign(t, started, cookie, greetingTask, repo)
 			worker := begin(t, turns, id)
-			commit(t, worker.dir, "greet.go", greetingCode)
+			test.work(t, worker.dir)
+			test.during(t, repo)
 
 			worker.print <- typed(greetingDone)
 
@@ -1732,8 +1751,6 @@ func TestWorkThatCannotBePushedForReviewGoesToTheUser(t *testing.T) {
 			waitForCard(t, started, cookie, test.finding)
 			assert.NotContains(t, page(started, cookie, "/").body, "Review on GitHub")
 			assert.Error(t, exec.Command("git", "-C", bare, "rev-parse", "--verify", "-q", "refs/heads/hq/"+id).Run())
-			_, err := os.Stat(filepath.Join(repo, "greet.go"))
-			require.ErrorIs(t, err, os.ErrNotExist)
 			assert.Empty(t, turns)
 		})
 	}

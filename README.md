@@ -153,6 +153,7 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 - A repository with no `origin` is not pushed, and everything else works as before.
 - Work that could not be pushed is never settled by the orchestrator. It comes to you with git's message.
 - `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. Push them yourself, or `git fetch`, and the next report is pushed.
+- `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`. A pushed workflow runs on GitHub at once with the repository's secrets, so that work comes to you unpushed.
 - Accepting work merges it into your checkout. `hq` does not push that branch: publishing it stays with you.
 
 ### Cards
@@ -228,7 +229,7 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - Cards do not survive an `hq` restart. An idle session reappears at its next stop. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you.
 - The orchestrator's order is not stored. After a restart the oldest task leads until your next message.
 - The orchestrator does not rank your own sessions' cards, and it orders tasks, not single cards: a task's card takes the task's place.
-- `hq` pushes a worker's commits before any check. A changed workflow file under `.github/` therefore runs on GitHub when pushed, and on a public repository the branch is public at once. The rule on what may merge unattended does not cover the push.
+- `hq` pushes a worker's commits before the tests and the judge, since the push is how you get to read them. On a public repository the branch is public at once, and whatever CI the repository already runs on a push runs the worker's code. Only a change to a hidden file or directory holds the push back.
 - `hq/<task id>` branches on GitHub are never deleted, and no pull request is opened for you. A pull request you merge on GitHub is not seen by `hq`: the task stays open until you accept or cancel it.
 - Every repository with an `origin` gets these pushes, a shared one included.
 - Work sent back to the worker has already been pushed to its branch.
