@@ -43,6 +43,7 @@ These are fixed. Do not reopen them.
 - "I want to be able to allocate my claude limit to the different projects that are for the delegated tasks. The orchastrator should also be able to stop any agents if it is using an inapropriate amount of context beyond what I had budgeted for the project."
 - "I would like to see the number of agents working, what task number they are working on and a very short blurb of what they are currently doing."
 - "I want to decide on changes to all of my other projects." Not built yet: see phase 5.
+- "I do want notifications to reach the lock screen with information. no concern about privacy". A notification carries a very brief summary of what is asked.
 
 ## Status
 
