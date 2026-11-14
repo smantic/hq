@@ -19,6 +19,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -27,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"uuid"
 
 	"github.com/SherClockHolmes/webpush-go"
@@ -61,6 +63,10 @@ const (
 	review     = "review"
 	failure    = "failure"
 	idle       = "idle"
+	// A transcript line can be tens of kilobytes; this much of the file's end holds the last few tool calls.
+	transcriptTail = 1 << 20
+	// A blurb is one short line on a phone.
+	blurbLength = 60
 	// budgetID starts the id of the log entry that holds a repository's budget.
 	budgetID = "budget-"
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
@@ -72,7 +78,7 @@ const (
 		"Reply in one or two plain sentences. Add a task only when the user asks for work to be done, in the user's words, and only in a directory from the list you are given. " +
 		"Never add a task the user did not ask for. You cannot cancel a task or change its text: tell the user to use the Tasks page for that, for the first task in a new directory, and to set a project's budget. " +
 		"order decides which open task gets the next free worker: give the numbers of the open tasks, most urgent first, following what the user and their principles say. " +
-		"A task you add in this turn takes the next number after the listed ones. Leave order empty to keep the order as it is. " +
+		"A task you add in this turn takes the number you are told. Leave order empty to keep the order as it is. " +
 		"Set principle to true only when the message states a standing rule for how work is to be done or decided, not a single request: " +
 		"the message is then kept word for word and used to answer workers' questions for the user."
 	// orderOnly ends the prompt of a turn that has no message to answer.
@@ -127,6 +133,7 @@ type server struct {
 	tasks        string
 	chat         string
 	trees        string // one git worktree per task
+	sessions     string // where Claude Code keeps each session's transcript, in a directory per project
 	ctx          context.Context
 	workers      sync.WaitGroup
 	token        string
@@ -140,7 +147,7 @@ type server struct {
 	code    string                        // one-time pairing code; empty means pairing is closed
 	cancels map[string]context.CancelFunc // stops the worker of each open task, by task id
 	order   []string                      // open task ids; the first gets the next free worker slot
-	busy    int                           // worker slots in use, at most workers
+	doing   map[string]time.Time          // when each task's worker got the slot it holds, at most workers of them
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
@@ -550,7 +557,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	for id := range s.waiting {
 		queued[id] = true
 	}
-	order := slices.Clone(s.order)
+	order, doing := slices.Clone(s.order), maps.Clone(s.doing)
 	s.mu.Unlock()
 	if err = errors.Join(err, failed); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -563,6 +570,85 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
+	// A task's number is its place among all tasks by when it was added, so it stays the same for as long as the task is kept.
+	number := map[string]int{}
+	for at, task := range slices.SortedFunc(slices.Values(tasks), func(a, b entry) int { return a.Created.Compare(b.Created) }) {
+		number[task.ID] = at + 1
+	}
+	// agent is one worker that holds a slot, with the last thing its run is known to have started.
+	type agent struct {
+		Number int
+		Doing  string
+	}
+	var working []agent
+	for id, since := range doing {
+		blurb := "Thinking"
+		// Claude Code appends each tool call to the session's transcript as it is made. Only the end of the file is read.
+		paths, _ := filepath.Glob(filepath.Join(s.sessions, "*", id+".jsonl"))
+		for _, path := range paths {
+			transcript, err := os.Open(path)
+			if err != nil {
+				continue
+			}
+			if size, _ := transcript.Seek(0, io.SeekEnd); size > transcriptTail {
+				_, _ = transcript.Seek(-transcriptTail, io.SeekEnd)
+			} else {
+				_, _ = transcript.Seek(0, io.SeekStart)
+			}
+			tail, _ := io.ReadAll(transcript)
+			_ = transcript.Close()
+			for line := range bytes.SplitSeq(tail, []byte("\n")) {
+				var record struct {
+					Type    string    `json:"type"`
+					At      time.Time `json:"timestamp"`
+					Message struct {
+						Content []struct {
+							Type  string `json:"type"`
+							Name  string `json:"name"`
+							Input struct {
+								Path    string `json:"file_path"`
+								Command string `json:"command"`
+								About   string `json:"description"`
+								Pattern string `json:"pattern"`
+							} `json:"input"`
+						} `json:"content"`
+					} `json:"message"`
+				}
+				// A line cut in half by the seek, or of another kind, or from before this slot, says nothing of the run now going.
+				if json.Unmarshal(line, &record) != nil || record.Type != "assistant" || !record.At.After(since) {
+					continue
+				}
+				for _, block := range record.Message.Content {
+					if block.Type != "tool_use" {
+						continue
+					}
+					switch block.Name {
+					case "Read":
+						blurb = "Reading " + filepath.Base(block.Input.Path)
+					case "Edit", "Write":
+						blurb = "Editing " + filepath.Base(block.Input.Path)
+					case "Glob", "Grep":
+						blurb = "Searching for " + block.Input.Pattern
+					case "Bash":
+						blurb = cmp.Or(block.Input.About, block.Input.Command)
+					case "StructuredOutput":
+						blurb = "Writing its report"
+					default:
+						blurb = block.Name
+					}
+				}
+			}
+		}
+		// The text is the worker's own choice of words: it is kept short, and anything that does not print is dropped.
+		shown := []rune(strings.Map(func(r rune) rune {
+			if unicode.IsPrint(r) {
+				return r
+			}
+			return -1
+		}, blurb))
+		working = append(working, agent{number[id], string(shown[:min(len(shown), blurbLength)])})
+	}
+	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
 	// project is one repository with what its workers have cost and may cost.
 	type project struct {
 		Dir          string
@@ -586,8 +672,10 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Queued     map[string]bool
 		Dirs       []string
 		Projects   []project
+		Number     map[string]int
+		Working    []agent
 		Principles []entry
-	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects,
+	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number, working,
 		slices.DeleteFunc(slices.Clone(exchanges), func(said entry) bool { return said.Kind != principle })})
 }
 
@@ -789,8 +877,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	for _, card := range s.open {
 		waiting[card.Session] = true
 	}
-	// The turn names open tasks by their number in this list, so the list is kept to read its order back.
-	listed := slices.Clone(s.order)
+	order := slices.Clone(s.order)
 	s.mu.Unlock()
 	if err = errors.Join(err, failed); err != nil {
 		return "", false, err
@@ -806,10 +893,15 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	for _, dir := range known {
 		prompt.WriteString("- " + dir + "\n")
 	}
+	// The turn names a task by its number, its place among all tasks by when it was added, which is what the Tasks page shows.
+	var listed []string
+	for _, task := range slices.SortedFunc(slices.Values(tasks), func(a, b entry) int { return a.Created.Compare(b.Created) }) {
+		listed = append(listed, task.ID)
+	}
 	prompt.WriteString("\nOpen tasks, the next to get a free worker first:\n")
-	for number, id := range listed {
+	for _, id := range order {
 		at := slices.IndexFunc(tasks, func(task entry) bool { return task.ID == id })
-		// A task whose file has been removed by hand keeps its number, so the others keep theirs.
+		// A task whose file has been removed by hand is not listed.
 		if at < 0 {
 			continue
 		}
@@ -817,8 +909,9 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		if waiting[id] {
 			state = "open, waiting on the user"
 		}
-		_, _ = fmt.Fprintf(&prompt, "%d. %s, in %s: %s\n", number+1, state, task.Dir, flat(task.Subject))
+		_, _ = fmt.Fprintf(&prompt, "#%d %s, in %s: %s\n", slices.Index(listed, id)+1, state, task.Dir, flat(task.Subject))
 	}
+	_, _ = fmt.Fprintf(&prompt, "A task you add takes the number %d, and each one after it the next.\n", len(listed)+1)
 	prompt.WriteString("\nClosed tasks:\n")
 	for _, task := range tasks {
 		if !task.Answered.IsZero() {

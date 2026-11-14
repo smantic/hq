@@ -1853,7 +1853,14 @@ func TestWorkerIsGivenWhatIsLeftOfItsProjectsBudget(t *testing.T) {
 	assert.Contains(t, again.flags, "--max-budget-usd\n3.50\n")
 	// What a session reports is its running total, so a later, larger figure replaces the earlier one.
 	again.print <- costing(greetingAsk, "2.25")
-	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	latest := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$2.25 spent of $5.00</span>")
+	// A run that fails without a figure, or a session that starts over, never lowers what the task has spent.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {latest}, "q0": {"Period"}}).status)
+	next(t, turns).print <- costing(greetingAsk, "0.4")
+	require.Eventually(t, func() bool {
+		return card(page(started, cookie, "/").body, "Which mark") != latest && card(page(started, cookie, "/").body, "Which mark") != ""
+	}, patience, tick)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$2.25 spent of $5.00</span>")
 }
 

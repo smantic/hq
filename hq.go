@@ -184,6 +184,8 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 		trees:        filepath.Join(store, "work"),
 		ctx:          ctx,
 		waiting:      map[string]chan struct{}{},
+		doing:        map[string]time.Time{},
+		sessions:     filepath.Join(home, ".claude", "projects"),
 		cancels:      map[string]context.CancelFunc{},
 		token:        token,
 		device:       device,
@@ -252,8 +254,8 @@ func (s *server) start(task entry) {
 // line puts a task in line for a worker slot and returns a channel that is closed once it has one. The caller holds the lock.
 func (s *server) line(id string) chan struct{} {
 	wake := make(chan struct{})
-	if s.busy < workers {
-		s.busy++
+	if len(s.doing) < workers {
+		s.doing[id] = time.Now()
 		close(wake)
 	} else {
 		s.waiting[id] = wake
@@ -290,7 +292,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 			s.mu.Unlock()
 			// A slot already handed to a task that has been canceled goes on to the next one.
 			if !queued {
-				s.free()
+				s.free(task.ID)
 			}
 			return
 		}
@@ -334,7 +336,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 			}
 			s.mu.Unlock()
 		}
-		s.free()
+		s.free(task.ID)
 		kind, report, options := review, result.Report, []option{{Label: accept}}
 		switch {
 		case err != nil:
@@ -656,18 +658,19 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 	}
 }
 
-// free hands a worker slot to the waiting task that is first in the order, or returns it when none waits.
-func (s *server) free() {
+// free gives up a task's worker slot and hands it to the waiting task that is first in the order, if one waits.
+func (s *server) free(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, id := range s.order {
-		if wake, waits := s.waiting[id]; waits {
-			delete(s.waiting, id)
+	delete(s.doing, id)
+	for _, next := range s.order {
+		if wake, waits := s.waiting[next]; waits {
+			delete(s.waiting, next)
+			s.doing[next] = time.Now()
 			close(wake)
 			return
 		}
 	}
-	s.busy--
 }
 
 // run runs one command in dir to its end, with input on stdin, and returns what it printed.

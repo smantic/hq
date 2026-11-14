@@ -156,6 +156,14 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 - `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`. A pushed workflow runs on GitHub at once with the repository's secrets, so that work comes to you unpushed.
 - Accepting work merges it into your checkout. `hq` does not push that branch: publishing it stays with you.
 
+### Who is working
+
+The top of the Tasks page says how many agents are working, and for each one its task's number and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The strip refreshes every few seconds without disturbing what you are typing below.
+
+- A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
+- `hq` reads this from the transcript Claude Code keeps for each session under `~/.claude/projects/`, as the run appends to it. Nothing extra is asked of a model.
+- An agent that has not called a tool yet in this run shows as "Thinking".
+
 ### Budgets
 
 Under Budgets on the Tasks page, set an amount in dollars for any repository that has had a task. Only that form sets a budget; the orchestrator cannot.
@@ -274,7 +282,10 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A message to the orchestrator holds its request open for the whole turn, a few seconds. A turn cut short by an `hq` restart leaves the message with no reply.
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
-- The pages do not refresh themselves.
+- Only the "who is working" strip refreshes itself. The rest of each page shows what was true when it loaded.
+- What an agent is doing comes from files Claude Code keeps for itself. If a later version moves or reshapes them, or `CLAUDE_CONFIG_DIR` points elsewhere, every agent shows as "Thinking"; the count and the numbers stay right.
+- A blurb can show part of a command line, and so anything a worker put on one.
+- `hq` testing or judging finished work is not shown as an agent working.
 - A notification cannot be answered from the lock screen and is not withdrawn when its card is settled.
 - A harness that does not raise Claude Code's `Notification` hook sends no push.
 - Measured on Claude Code 2.1.323 in terminal sessions, with a stand-in push service; tasks and the orchestrator on 2.1.325 against one toy repository. Not yet tried: a real phone (the page script, the worker, Apple's and Google's push services), the desktop app, the VS Code extension, holds longer than a few minutes, holds through `tailscale serve`, and the systemd unit above running as a service (its syntax passes `systemd-analyze verify`).
