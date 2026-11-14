@@ -2,6 +2,7 @@ package hq
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -57,13 +58,19 @@ const (
 	review     = "review"
 	failure    = "failure"
 	idle       = "idle"
+	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
+	principle = "principle"
 
-	// A chat turn has no tools and reads a short prompt; one slower than this has hung.
+	// A turn with no tools reads one prompt and answers; one slower than this has hung.
 	chatTimeout = 2 * time.Minute
 	chatRules   = "You are the orchestrator of hq, the user's task list. A worker agent is started for every task you add; you do no work yourself. " +
 		"Reply in one or two plain sentences. Add a task only when the user asks for work to be done, in the user's words, and only in a directory from the list you are given. " +
-		"Never add a task the user did not ask for. You cannot cancel or change a task: tell the user to use the Tasks page for that, and for the first task in a new directory."
-	chatSchema = `{"type":"object","properties":{"reply":{"type":"string"},"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"}},"required":["text","dir"]}}},"required":["reply","tasks"]}`
+		"Never add a task the user did not ask for. You cannot cancel a task or change its text: tell the user to use the Tasks page for that, and for the first task in a new directory. " +
+		"order decides which open task gets the next free worker: give the numbers of the open tasks, most urgent first, following what the user and their principles say. " +
+		"A task you add in this turn takes the next number after the listed ones. Leave order empty to keep the order as it is. " +
+		"Set principle to true only when the message states a standing rule for how work is to be done or decided, not a single request: " +
+		"the message is then kept word for word and used to answer workers' questions for the user."
+	chatSchema = `{"type":"object","properties":{"reply":{"type":"string"},"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"}},"required":["text","dir"]}},"order":{"type":"array","items":{"type":"integer"}},"principle":{"type":"boolean"}},"required":["reply","tasks","order","principle"]}`
 )
 
 // errUsed answers a form whose id has already stored something else.
@@ -112,7 +119,6 @@ type server struct {
 	chat         string
 	trees        string // one git worktree per task
 	ctx          context.Context
-	slots        chan struct{} // one per worker that may run a turn at once
 	workers      sync.WaitGroup
 	token        string
 	device       string
@@ -124,6 +130,9 @@ type server struct {
 	devices map[string]string             // SHA-256 of each paired device's cookie, to its push subscription as JSON, empty until it subscribes
 	code    string                        // one-time pairing code; empty means pairing is closed
 	cancels map[string]context.CancelFunc // stops the worker of each open task, by task id
+	order   []string                      // open task ids; the first gets the next free worker slot
+	busy    int                           // worker slots in use, at most workers
+	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
 }
 
 func (s *server) routes() http.Handler {
@@ -372,7 +381,7 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 	}
 	// A copy is filled in: the queue page may be rendering this card outside the lock.
 	stored := ask.entry
-	stored.Answer, stored.Answered, stored.By = summary(r.PostForm), time.Now().UTC(), "device"
+	stored.Answer, stored.Answered, stored.By = summary(r.PostForm), time.Now().UTC(), device
 	// The card stays open if the answer cannot be stored, so it is never lost silently.
 	if err := write(s.asks, stored); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -475,13 +484,16 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	cards := slices.Clone(s.open)
+	cards, order := slices.Clone(s.open), slices.Clone(s.order)
 	key, code := s.vapidPublic, s.code
 	if s.devices[hash] != "" {
 		key = ""
 	}
 	s.mu.Unlock()
-	slices.SortStableFunc(cards, func(a, b *held) int { return slices.Index(kinds, a.Kind) - slices.Index(kinds, b.Kind) })
+	// Within a kind, the card of the task the orchestrator ranks first leads. A session's card has no rank.
+	slices.SortStableFunc(cards, func(a, b *held) int {
+		return cmp.Or(slices.Index(kinds, a.Kind)-slices.Index(kinds, b.Kind), slices.Index(order, a.Session)-slices.Index(order, b.Session))
+	})
 	render(w, http.StatusOK, "queue", struct {
 		Cards []*held
 		Key   string
@@ -515,26 +527,34 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	for _, card := range s.open {
 		waiting[card.Session] = true
 	}
+	queued := map[string]bool{}
+	for id := range s.waiting {
+		queued[id] = true
+	}
+	order := slices.Clone(s.order)
 	s.mu.Unlock()
 	if err = errors.Join(err, failed); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Closed tasks come first from the store, newest close first; open ones follow and are shown oldest first.
+	// Closed tasks come first from the store, newest close first; open ones follow, in the order their workers get a slot.
 	closed := slices.IndexFunc(tasks, func(task entry) bool { return task.Answered.IsZero() })
 	if closed < 0 {
 		closed = len(tasks)
 	}
-	slices.SortFunc(tasks[closed:], func(a, b entry) int { return a.Created.Compare(b.Created) })
+	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	render(w, http.StatusOK, "tasks", struct {
-		Fresh     string
-		Exchanges []entry
-		Open      []entry
-		Closed    []entry
-		Waiting   map[string]bool
-		Dirs      []string
-	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, dirs(tasks)})
+		Fresh      string
+		Exchanges  []entry
+		Open       []entry
+		Closed     []entry
+		Waiting    map[string]bool
+		Queued     map[string]bool
+		Dirs       []string
+		Principles []entry
+	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks),
+		slices.DeleteFunc(slices.Clone(exchanges), func(said entry) bool { return said.Kind != principle })})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
@@ -550,9 +570,9 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	if r.PostForm.Has("cancel") {
-		err = s.settle(r.PostForm.Get("cancel"), "cancel")
+		err = s.settle(r.PostForm.Get("cancel"), "cancel", device)
 	} else {
-		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), r.PostForm.Get("dir"))
+		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), r.PostForm.Get("dir"), "")
 	}
 	if errors.Is(err, errUsed) {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -566,7 +586,8 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 }
 
 // add stores a task and starts its worker. The id comes from the form, so a resent form adds nothing.
-func (s *server) add(ctx context.Context, id, text, dir string) error {
+// from names the message a task was made from when the orchestrator, not the user, worded it.
+func (s *server) add(ctx context.Context, id, text, dir, from string) error {
 	// The id is also the worker's Claude session id, which must be a UUID.
 	parsed, err := uuid.Parse(id)
 	if err != nil {
@@ -580,7 +601,7 @@ func (s *server) add(ctx context.Context, id, text, dir string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	task := entry{ID: parsed.String(), Kind: "task", Dir: filepath.Clean(dir), Created: time.Now().UTC(), Subject: text}
+	task := entry{ID: parsed.String(), Kind: "task", Session: from, Dir: filepath.Clean(dir), Created: time.Now().UTC(), Subject: text}
 	// A form sent twice adds one task. A form from a stale page, sent with new text, must not vanish silently.
 	if sent, err := load(s.tasks, task.ID); err == nil {
 		if sent.Subject != task.Subject || sent.Dir != task.Dir {
@@ -595,18 +616,20 @@ func (s *server) add(ctx context.Context, id, text, dir string) error {
 	return nil
 }
 
-// settle closes a task once, with how it ended, then stops its worker and withdraws its card.
-func (s *server) settle(id, answer string) error {
+// settle closes a task once, with how it ended and who decided, then stops its worker and withdraws its card.
+func (s *server) settle(id, answer, by string) error {
 	s.mu.Lock()
 	task, err := load(s.tasks, id)
-	if err == nil && task.Answered.IsZero() {
-		task.Answer, task.Answered, task.By = answer, time.Now().UTC(), "device"
+	// Accept is only sent once the work has landed, so it also replaces a cancel that lost the race with the merge.
+	if err == nil && (task.Answered.IsZero() || answer == accept && task.Answer != accept) {
+		task.Answer, task.Answered, task.By = answer, time.Now().UTC(), by
 		err = write(s.tasks, task)
 	}
 	if cancel := s.cancels[id]; err == nil && cancel != nil {
 		cancel()
 		// Once closed, the id is an ordinary session again: the user may resume it by hand.
 		delete(s.cancels, id)
+		s.order = slices.DeleteFunc(s.order, func(open string) bool { return open == id })
 		// The card goes under the same lock, so no tap lands on a task that has just closed.
 		s.withdraw(func(h *held) bool { return h.Session == id })
 	}
@@ -654,27 +677,37 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 	for _, card := range s.open {
 		waiting[card.Session] = true
 	}
+	// The turn names open tasks by their number in this list, so the list is kept to read its order back.
+	listed := slices.Clone(s.order)
 	s.mu.Unlock()
 
 	// The prompt holds the user's words and the orchestrator's own. A worker's report is left out: it could ask for tasks.
 	known := dirs(tasks)
+	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	var prompt strings.Builder
-	prompt.WriteString("Directories you may add tasks in:\n")
+	prompt.WriteString("Principles the user has stated:\n" + principles(exchanges) + "\nDirectories you may add tasks in:\n")
 	for _, dir := range known {
 		prompt.WriteString("- " + dir + "\n")
 	}
-	prompt.WriteString("\nTasks:\n")
-	for _, task := range tasks {
-		state := "closed (" + task.Answer + ")"
-		if task.Answered.IsZero() {
-			state = "open"
-			if waiting[task.ID] {
-				state = "open, waiting on the user"
-			}
+	prompt.WriteString("\nOpen tasks, the next to get a free worker first:\n")
+	for number, id := range listed {
+		at := slices.IndexFunc(tasks, func(task entry) bool { return task.ID == id })
+		// A task whose file has been removed by hand keeps its number, so the others keep theirs.
+		if at < 0 {
+			continue
 		}
-		prompt.WriteString("- " + state + ", in " + task.Dir + ": " + strings.Join(strings.Fields(task.Subject), " ") + "\n")
+		task, state := tasks[at], "open"
+		if waiting[id] {
+			state = "open, waiting on the user"
+		}
+		_, _ = fmt.Fprintf(&prompt, "%d. %s, in %s: %s\n", number+1, state, task.Dir, flat(task.Subject))
 	}
-	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
+	prompt.WriteString("\nClosed tasks:\n")
+	for _, task := range tasks {
+		if !task.Answered.IsZero() {
+			prompt.WriteString("- closed (" + task.Answer + "), in " + task.Dir + ": " + flat(task.Subject) + "\n")
+		}
+	}
 	prompt.WriteString("\nConversation so far:\n")
 	for _, earlier := range exchanges[max(0, len(exchanges)-shown):] {
 		prompt.WriteString("User: " + earlier.Subject + "\nYou: " + earlier.Answer + "\n")
@@ -687,26 +720,41 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 			Text string `json:"text"`
 			Dir  string `json:"dir"`
 		} `json:"tasks"`
+		Order     []int `json:"order"`
+		Principle bool  `json:"principle"`
 	}
 	// The turn runs under hq's own context: a phone that drops the connection still finds the reply on the page.
 	ctx, cancel := context.WithTimeout(s.ctx, chatTimeout)
 	defer cancel()
-	if err := claude(ctx, filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, "--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt", chatRules); err != nil {
-		// A result that could not be read in full adds nothing.
-		turn.Reply, turn.Tasks = "The orchestrator did not answer: "+err.Error(), nil
+	if err := claude(ctx, filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
+		// A result that could not be read in full adds nothing, orders nothing and keeps no principle.
+		turn.Reply, turn.Tasks, turn.Order, turn.Principle = "The orchestrator did not answer: "+err.Error(), nil, nil, false
 	}
 	for _, task := range turn.Tasks {
 		// Only a directory the user typed into the form may be used, so the model cannot send a worker somewhere new.
-		err := fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
+		id, err := uuid.New().String(), fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
 		if slices.Contains(known, filepath.Clean(task.Dir)) {
-			err = s.add(ctx, uuid.New().String(), task.Text, task.Dir)
+			err = s.add(ctx, id, task.Text, task.Dir, exchange.ID)
 		}
 		if err != nil {
 			turn.Reply += "\nNot added: " + err.Error()
+			id = ""
+		}
+		listed = append(listed, id)
+	}
+	exchange.Answer, exchange.Answered, exchange.By = turn.Reply, time.Now().UTC(), orchestrator
+	if turn.Principle {
+		exchange.Kind = principle
+	}
+	s.mu.Lock()
+	// The tasks the turn ordered lead, in its order. One it left out, or that closed meanwhile, keeps its place behind them.
+	var ranked []string
+	for _, number := range turn.Order {
+		if number >= 1 && number <= len(listed) && slices.Contains(s.order, listed[number-1]) && !slices.Contains(ranked, listed[number-1]) {
+			ranked = append(ranked, listed[number-1])
 		}
 	}
-	exchange.Answer, exchange.Answered, exchange.By = turn.Reply, time.Now().UTC(), "orchestrator"
-	s.mu.Lock()
+	s.order = append(ranked, slices.DeleteFunc(s.order, func(id string) bool { return slices.Contains(ranked, id) })...)
 	err = write(s.chat, exchange)
 	s.mu.Unlock()
 	if err != nil {
@@ -714,6 +762,20 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+// flat puts text on one line, so a list in a prompt keeps one item to a line and a quote matches across line breaks.
+func flat(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+// principles lists the messages the orchestrator kept as standing rules, in the user's own words, one to a line.
+func principles(exchanges []entry) string {
+	var stated strings.Builder
+	for _, said := range exchanges {
+		if said.Kind == principle {
+			stated.WriteString("- " + flat(said.Subject) + "\n")
+		}
+	}
+	return stated.String()
 }
 
 // dirs lists each repository a task has run in, once, in the order given.

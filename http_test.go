@@ -1183,7 +1183,7 @@ func TestAcceptingAWorkersReviewClosesTheTask(t *testing.T) {
 	assert.Contains(t, string(stored), "by: device\nanswer: Accept\n")
 	// The decision is in the log, and the worker is not run again.
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<span>review</span>")
+	assert.Contains(t, log, "<span>review</span> <span>device</span>")
 	assert.Contains(t, log, `<p class="answer">Accept</p>`)
 	assert.Empty(t, turns)
 }
@@ -1211,6 +1211,8 @@ func TestWorkersQuestionIsAnsweredFromThePhone(t *testing.T) {
 	id := assign(t, started, cookie, greeting, repository(t))
 	begin(t, turns, id).print <- typed(askResult)
 	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	// With no principle on file the orchestrator has nothing of the user's to answer from, so it is not asked.
+	assert.Empty(t, turns)
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, "<span>decision</span>")
 	assert.Contains(t, queue, `<button name="q0" value="Exclamation mark">`)
@@ -1482,7 +1484,7 @@ func TestMessageToTheOrchestratorAddsATask(t *testing.T) {
 	}
 	assert.NotContains(t, orchestrator.flags, "--resume")
 	assert.Contains(t, orchestrator.stdin, "Directories you may add tasks in:\n- "+repo+"\n")
-	assert.Contains(t, orchestrator.stdin, "- open, waiting on the user, in "+repo+": "+greeting+"\n")
+	assert.Contains(t, orchestrator.stdin, "Open tasks, the next to get a free worker first:\n1. open, waiting on the user, in "+repo+": "+greeting+"\n\nClosed tasks:\n")
 	assert.True(t, strings.HasSuffix(orchestrator.stdin, "Message from the user:\nAlso greet in French\n"))
 	// What a worker reported is not part of the prompt.
 	assert.NotContains(t, orchestrator.stdin, "go test passes")
@@ -1496,6 +1498,7 @@ func TestMessageToTheOrchestratorAddsATask(t *testing.T) {
 	stored, err := os.ReadFile(filepath.Join(store, "chat", message+".md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "kind: chat\n")
+	assert.NotContains(t, tasks, "<summary>Principles</summary>")
 	assert.Contains(t, string(stored), "by: orchestrator\nanswer: Added a task to greet in French.\n")
 	assert.True(t, strings.HasSuffix(string(stored), "---\n\nAlso greet in French\n"))
 	// The new task has a worker of its own, started from the task's text.
@@ -1539,13 +1542,14 @@ func TestOrchestratorResultThatCannotBeReadAddsNothing(t *testing.T) {
 	stopped(t, worker)
 
 	sent := say(started, cookie, uuid.New().String(), "Also greet in French")
-	next(t, turns).print <- typed(`{"tasks":[{"text":"Greet in French","dir":"` + repo + `"}],"reply":7}`)
+	next(t, turns).print <- typed(`{"tasks":[{"text":"Greet in French","dir":"` + repo + `"}],"principle":true,"reply":7}`)
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "The orchestrator did not answer: read claude result")
 	assert.Contains(t, tasks, "No open tasks.")
 	assert.NotContains(t, tasks, "<pre>Greet in French</pre>")
+	assert.NotContains(t, tasks, "<summary>Principles</summary>")
 	assert.Empty(t, turns)
 }
 
@@ -1677,4 +1681,189 @@ func TestTasksPageOffersTheDirectoriesAlreadyUsed(t *testing.T) {
 	assert.NotContains(t, page(started, cookie, "/tasks").body, fresh)
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
 	stopped(t, worker)
+}
+
+func TestOrchestratorsOrderDecidesWhichWaitingTaskGetsTheNextWorker(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	running := begin(t, turns, assign(t, started, cookie, "First task", repo))
+	begin(t, turns, assign(t, started, cookie, "Second task", repo))
+	third := assign(t, started, cookie, "Third task", repo)
+	fourth := assign(t, started, cookie, "Fourth task", repo)
+	tasks := page(started, cookie, "/tasks").body
+	assert.Less(t, strings.Index(tasks, "<pre>Third task</pre>"), strings.Index(tasks, "<pre>Fourth task</pre>"))
+
+	sent := say(started, cookie, uuid.New().String(), "The fourth task is urgent")
+	orchestrator := next(t, turns)
+	assert.Contains(t, orchestrator.stdin, "Open tasks, the next to get a free worker first:\n1. open, in "+repo+": First task\n2. open, in "+repo+": Second task\n3. open, in "+repo+": Third task\n4. open, in "+repo+": Fourth task\n")
+	// A number that names no task, and one given twice, are passed over.
+	orchestrator.print <- typed(`{"reply":"The fourth task goes first.","tasks":[],"order":[4,9,4],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+
+	tasks = page(started, cookie, "/tasks").body
+	assert.Less(t, strings.Index(tasks, "<pre>Fourth task</pre>"), strings.Index(tasks, "<pre>First task</pre>"))
+	assert.Less(t, strings.Index(tasks, "<pre>Second task</pre>"), strings.Index(tasks, "<pre>Third task</pre>"))
+	// The slot the first worker frees goes to the fourth task, not to the third, which has waited longer.
+	running.print <- typed(askResult)
+	begin(t, turns, fourth)
+	assert.Empty(t, turns)
+	waitForCard(t, started, cookie, "Task: First task")
+
+	// The next message shows the orchestrator the order it gave.
+	later := say(started, cookie, uuid.New().String(), "What runs next?")
+	second := next(t, turns)
+	assert.Contains(t, second.stdin, "\n1. open, in "+repo+": Fourth task\n2. open, waiting on the user, in "+repo+": First task\n")
+	second.print <- typed(`{"reply":"The third task.","tasks":[],"order":[],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, later).status)
+	// An empty order keeps the one given before.
+	assert.Less(t, strings.Index(page(started, cookie, "/tasks").body, "<pre>Fourth task</pre>"), strings.Index(page(started, cookie, "/tasks").body, "<pre>First task</pre>"))
+	// A task that closes leaves the order: the ones behind it move up a number.
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, fourth).status)
+	begin(t, turns, third)
+	last := say(started, cookie, uuid.New().String(), "And now?")
+	final := next(t, turns)
+	assert.Contains(t, final.stdin, "first:\n1. open, waiting on the user, in "+repo+": First task\n2. open, in "+repo+": Second task\n3. open, in "+repo+": Third task\n\nClosed tasks:\n- closed (cancel), in "+repo+": Fourth task\n")
+	final.print <- typed(`{"reply":"The third task.","tasks":[],"order":[],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, last).status)
+}
+
+func TestTaskAddedInAMessageCanGoAheadOfTheTasksThatWait(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	running := begin(t, turns, assign(t, started, cookie, "First task", repo))
+	begin(t, turns, assign(t, started, cookie, "Second task", repo))
+	assign(t, started, cookie, "Third task", repo)
+
+	sent := say(started, cookie, uuid.New().String(), "Greet in French, before anything that waits")
+	// Each task the turn adds takes the next number after the three it was shown, one that is refused included.
+	next(t, turns).print <- typed(`{"reply":"Added, and it goes next.","tasks":[{"text":"Fix the build","dir":"/nowhere"},{"text":"Greet in French","dir":"` + repo + `"}],"order":[5],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "Not added: no task has used")
+
+	running.print <- typed(askResult)
+	resumed := next(t, turns)
+	require.Contains(t, resumed.flags, "--resume\n")
+	resumed.print <- ""
+	assert.Equal(t, "Greet in French", next(t, turns).stdin)
+}
+
+func TestCancelingATaskThatWaitsLeavesItsTurnToTheNext(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	running := begin(t, turns, assign(t, started, cookie, "First task", repo))
+	begin(t, turns, assign(t, started, cookie, "Second task", repo))
+	third := assign(t, started, cookie, "Third task", repo)
+	fourth := assign(t, started, cookie, "Fourth task", repo)
+
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, third).status)
+
+	running.print <- typed(askResult)
+	begin(t, turns, fourth)
+	assert.Empty(t, turns)
+}
+
+func TestWorkersCardsQueueInTheOrchestratorsOrder(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, "First task", repo)).print <- typed(doneResult)
+	waitForCard(t, started, cookie, "Task: First task")
+	begin(t, turns, assign(t, started, cookie, "Second task", repo)).print <- typed(doneResult)
+	waitForCard(t, started, cookie, "Task: Second task")
+	queue := page(started, cookie, "/").body
+	assert.Less(t, strings.Index(queue, "Task: First task"), strings.Index(queue, "Task: Second task"))
+
+	sent := say(started, cookie, uuid.New().String(), "Review the second task first")
+	next(t, turns).print <- typed(`{"reply":"The second task leads.","tasks":[],"order":[2,1],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+
+	queue = page(started, cookie, "/").body
+	assert.Less(t, strings.Index(queue, "Task: Second task"), strings.Index(queue, "Task: First task"))
+}
+
+func TestMessageThatStatesAPrincipleIsKeptWordForWord(t *testing.T) {
+	const rule = "Never add a dependency\nfor a few lines of code."
+	turns := agents(t)
+	store := t.TempDir()
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	message := uuid.New().String()
+
+	sent := say(started, cookie, message, rule)
+	first := next(t, turns)
+	assert.True(t, strings.HasPrefix(first.stdin, "Principles the user has stated:\n\nDirectories you may add tasks in:\n"))
+	first.print <- typed(`{"reply":"Kept as a principle.","tasks":[],"order":[],"principle":true}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+
+	stored, err := os.ReadFile(filepath.Join(store, "chat", message+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "kind: principle\n")
+	assert.True(t, strings.HasSuffix(string(stored), "---\n\n"+rule+"\n"))
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "<summary>Principles</summary>")
+	assert.Contains(t, tasks, "<pre>"+rule+"</pre>")
+	assert.Contains(t, tasks, `<p class="reply">Kept as a principle.</p>`)
+	// Every later turn of the orchestrator reads it, on one line.
+	later := say(started, cookie, uuid.New().String(), "What do you go by?")
+	second := next(t, turns)
+	assert.True(t, strings.HasPrefix(second.stdin, "Principles the user has stated:\n- Never add a dependency for a few lines of code.\n\nDirectories you may add tasks in:\n"))
+	second.print <- typed(`{"reply":"No dependency for a few lines.","tasks":[],"order":[],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, later).status)
+	assert.Equal(t, 1, strings.Count(page(started, cookie, "/tasks").body, "<pre>"))
+}
+
+func TestMessageIsAnsweredAfterATaskFileIsRemovedByHand(t *testing.T) {
+	turns := agents(t)
+	store, repo := t.TempDir(), repository(t)
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, "First task", repo)
+	begin(t, turns, first)
+	begin(t, turns, assign(t, started, cookie, "Second task", repo))
+	require.NoError(t, os.Remove(filepath.Join(store, "tasks", first+".md")))
+
+	sent := say(started, cookie, uuid.New().String(), "What is open?")
+
+	// The task that is left keeps its number, so an order the turn gives still names the right one.
+	orchestrator := next(t, turns)
+	assert.Contains(t, orchestrator.stdin, "first:\n2. open, in "+repo+": Second task\n\nClosed tasks:\n")
+	orchestrator.print <- typed(`{"reply":"The second task.","tasks":[],"order":[2],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<p class="reply">The second task.</p>`)
+}
+
+func TestTaskAnsweredWhileBothWorkersAreBusyWaitsForOne(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, "First task", repo)
+	asking := begin(t, turns, first)
+	busy := begin(t, turns, assign(t, started, cookie, "Second task", repo))
+	third := assign(t, started, cookie, "Third task", repo)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting for a worker</span>")
+	// The first task's question frees its slot for the third task, which now runs beside the second.
+	asking.print <- typed(askResult)
+	begin(t, turns, third)
+	asked := waitForCard(t, started, cookie, "Task: First task")
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>waiting for a worker</span>")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+
+	// The answer does not jump the queue: the first task's worker goes on only when a slot is free.
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>waiting for a worker</span>")
+	}, patience, tick)
+	assert.Empty(t, turns)
+	busy.print <- typed(askResult)
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--resume\n"+first+"\n")
+	assert.Equal(t, "Period", again.stdin)
 }

@@ -2,9 +2,9 @@
 
 A command center for Claude sessions. Sessions you run yourself send their permission prompts, questions and idle waits to `hq`; you answer from a phone; the answer goes back into the live session and is kept as a log entry.
 
-It also keeps a task list. Each task goes to a Claude worker in its own git worktree, and the worker's questions and finished work arrive on the same queue. A chat box on the Tasks page talks to an orchestrator that can add tasks for you.
+It also keeps a task list. Each task goes to a Claude worker in its own git worktree. An orchestrator stands between the workers and you: it orders the tasks, answers a worker's question when your own stated principles settle it, and merges finished work that passes its tests and a judge. Everything else arrives on the same queue, and every answer it gave and every merge it made is in the log. A chat box on the Tasks page talks to it.
 
-Still to come: merging a worker's branch from the phone, merging low-risk work without asking, a second brain with an intake agent, and a mail and calendar sweep.
+Still to come: a boundary that keeps a worker away from your files, a second brain with an intake agent, and a mail and calendar sweep.
 
 ## Run
 
@@ -121,23 +121,57 @@ On the Tasks page, add a task: what you want, in your words, and the full path o
 
 1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`;
 2. runs a Claude worker there, which edits files, may run `go test`, `go vet` and `gofmt`, and commits on that branch;
-3. puts the worker's result on the Queue and sends a push at once.
+3. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a push.
+
+### What the orchestrator settles without you
+
+| The worker | The orchestrator | You get a card when |
+|---|---|---|
+| asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, you have stated no principle, or it has already answered three questions in a row for that task |
+| says it is finished | merges the work into the repository, if `hq`'s own `go test ./...` passes and a judge finds the diff does what you asked, adds nothing else and is low risk | the repository is not a Go module, a test fails, no test ran, the worker left a file uncommitted, or the judge objects or does not answer |
+
+Every answer and every merge it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
+
+The judge is a Claude turn with no tools. It reads what you wrote and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes; a verdict with one missing counts as no.
+
+`hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
+
+### Principles
+
+State a standing rule in the chat box, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`. The Tasks page lists your principles. To retract one, delete its file there (`grep -l 'kind: principle' <store>/chat/*`).
+
+### Cards
 
 | Card | When | Your answers |
 |---|---|---|
-| `decision` | The worker needs a call only you can make. | One of its options, or your own text. The worker carries on with it. |
-| `review` | The worker says it is finished. | Accept closes the task. Any other text goes back to the worker as feedback. |
+| `decision` | The worker needs a call the orchestrator could not make for you. | One of its options, or your own text. The worker carries on with it. |
+| `review` | The worker says it is finished and the orchestrator did not merge it. The card shows the report, why it was not merged, and the files that would land once `hq` could list them. | Accept merges the work and closes the task. Any other text goes back to the worker as feedback. |
 | `failure` | The run did not produce a usable result. The card shows the error. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
 
-Cancel on the Tasks page stops the worker and closes the task. At most two workers run at once; the rest wait their turn.
+### Merging
 
-A worker never pushes or merges. To take its work, merge the branch yourself:
+A merge, yours or the orchestrator's, has the same steps:
 
-```sh
-git -C /path/to/repository merge hq/<task id>
-```
+1. `hq` merges the repository's checked-out branch into the task's branch, in the worktree.
+2. It lists the files that differ. The orchestrator then runs the tests and the judge on exactly that commit.
+3. It fast-forwards the repository to that commit.
 
-The chat box at the top of the Tasks page sends a message to the orchestrator: a Claude turn with no tools that sees the task list and the last ten exchanges. It answers, and it can add tasks, which start at once. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel or change a task.
+What protects your checkout:
+
+- `hq` runs one command there, `git merge --ff-only --no-overwrite-ignore`. Git refuses it when it would overwrite an uncommitted change or an ignored file of yours.
+- Nothing lands if the repository is on no branch, as in the middle of a rebase, or if its branch or commit changed while the work was checked.
+- Your Accept is for the list of files on the card. If the list has changed since, for example because you switched branches, you get a new card with the new list first.
+- It never pushes.
+
+If a step fails, the next card shows git's message, and the task's branch is put back to the worker's own commits.
+
+### Order
+
+At most two workers run at once; the Tasks page marks the rest "waiting for a worker". When a slot frees, it goes to the waiting task that is first in the orchestrator's order, which is also the order of the Tasks page and of workers' cards on the Queue. Each message you send lets the orchestrator reorder the open tasks; say what is urgent. A task added from the form goes last until then.
+
+Cancel on the Tasks page stops the worker and closes the task.
+
+The chat box at the top of the Tasks page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. It answers, it can add tasks, which start at once, and it can reorder them. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
 
 ## How it works
 
@@ -151,9 +185,9 @@ The plugin is one script, `plugin/hooks/post.sh`, run by seven hooks. It posts t
 | You type, or the session ends | `UserPromptSubmit`, `SessionEnd` | Removes that session's cards. |
 | A prompt or an idle wait has sat unanswered | `Notification` | Sends one push for that session's oldest card. |
 
-A session's card exists only while its hook request is held, and a worker's card while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first.
+A session's card exists only while its hook request is held, and a worker's card while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first.
 
-Queue order: `permission`, `question`, `decision`, `review`, `failure`, then `idle`; oldest first within each. A session's prompt leads because it blocks that session now.
+Queue order: `permission`, `question`, `decision`, `review`, `failure`, then `idle`. Within a kind, workers' cards follow the orchestrator's order of their tasks, and sessions' cards are oldest first. A session's prompt leads because it blocks that session now.
 
 The device cookie opens the pages and answers cards. The token can only raise cards. A session can read the token, so it must not be able to approve its own prompt.
 
@@ -163,9 +197,9 @@ A page that answers, subscribes or opens pairing must be `hq`'s own. The cookie 
 
 A permission card shows the whole tool input: a shell command first, then every other field.
 
-A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is also its worker's Claude session id, so a worker is resumed by task id alone. Open means it has no `answered` time; closing writes `answer: Accept` or `answer: cancel`. Each turn of a worker is one `claude -p --restricted` run that returns a typed result; `hq` turns that result into the card. A message to the orchestrator is a file in `<store>/chat/`.
+A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is also its worker's Claude session id, so a worker is resumed by task id alone. Open means it has no `answered` time; closing writes `answer: Accept` or `answer: cancel`, and `by: device` or `by: orchestrator`. Each turn of a worker is one `claude -p --restricted` run that returns a typed result; the orchestrator settles that result or `hq` turns it into a card. A message to the orchestrator is a file in `<store>/chat/`, of kind `chat` or `principle`.
 
-Only a paired device can add or cancel a task or message the orchestrator. A session cannot post events in a worker's name, so it cannot dismiss a worker's card. The orchestrator's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks.
+Only a paired device can add or cancel a task or message the orchestrator. A session cannot post events in a worker's name, so it cannot dismiss a worker's card. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task and the diff alone, so an answer the orchestrator gave cannot widen what merges.
 
 A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: `go test` runs code the worker wrote, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
 
@@ -176,16 +210,28 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A prompt answered at the terminal leaves no log entry.
 - After you deny a prompt at the terminal, its card stays until the session's next event.
 - Two identical tool calls waiting at once cannot be told apart; settling one removes the older card.
-- Cards do not survive an `hq` restart. An idle session reappears at its next stop. Each open task's worker is run once more to give its result again, which costs one model turn and one push per open task.
-- Tasks start in the order they were added. There is no priority.
+- Cards do not survive an `hq` restart. An idle session reappears at its next stop. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you.
+- The orchestrator's order is not stored. After a restart the oldest task leads until your next message.
+- The orchestrator reorders only when you send it a message.
+- Work the judge or the tests reject comes to you as a card; the orchestrator does not send it back to the worker itself.
+- A restart judges every finished task again, so work that waited for your tap may be merged by the orchestrator instead.
+- A principle is used to answer workers' questions and to order tasks. The judge does not read principles, so "always ask me before touching sign-in" does not stop a merge.
+- A worker can read `<store>/chat/`, so it can word a question to fit a principle. It still gets only one of its own options back.
+- Work is merged into whatever branch is checked out in the repository at that moment, which may not be the branch the task started from. The card's file list is made against that branch.
+- Two tasks in one repository that finish at the same moment: the second is not merged and comes to you as a card.
+- A merge commit `hq` makes carries the machine's git identity and signing settings. A git step that takes longer than two minutes, such as one waiting for a passphrase or on a slow hook, is stopped and reported on the card.
+- A cancel that arrives while a merge is under way loses: the work lands and the task is recorded as accepted.
+- The order is not in the log.
 - A task needs a git repository with at least one commit.
 - Every worker gets the same commands (`go test`, `go vet`, `gofmt`, `git add`, `git commit`), so only a Go repository can be tested by its worker.
 - The first run of a new task begins with a resume that fails after about two seconds; that is how `hq` learns the session does not exist yet.
-- A review card shows the worker's report, not the diff.
-- A worker's turn has no time limit. One that hangs holds one of the two slots until you cancel its task, and the Tasks page shows a waiting task and a running one both as open.
+- A review card shows the worker's report and the files changed, not the diff.
+- Only a Go module can be merged without your tap: `go test ./...` is the one test `hq` runs itself.
+- A file the worker leaves uncommitted stops the merge. For the orchestrator that includes a file git ignores, such as a build artefact, because its tests would have read it.
+- A worker's turn has no time limit. One that hangs holds one of the two slots until you cancel its task.
 - If `hq` is killed with SIGKILL outside systemd, its workers keep running. Stop them before the next start, or two workers share one worktree. Ctrl-C, SIGTERM and a closed terminal stop them.
 - An answer tapped in the second `hq` takes to stop can be logged without reaching the worker, which then asks again after the restart.
-- Worktrees and `hq/<task id>` branches are never removed. Prune them with `git worktree remove` and `git branch -d`.
+- Worktrees and `hq/<task id>` branches are never removed, merged ones included. Prune them with `git worktree remove` and `git branch -d`. Until then the branch is the record of what a merge brought in.
 - A message to the orchestrator holds its request open for the whole turn, a few seconds. A turn cut short by an `hq` restart leaves the message with no reply.
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
