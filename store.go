@@ -13,7 +13,8 @@ import (
 
 const fence = "---\n"
 
-// entry is an ask as it is stored once answered: YAML frontmatter, then what was asked.
+// entry is what the store keeps, one file each: an answered ask, a task, or a message to the orchestrator.
+// YAML frontmatter comes first, then what was asked.
 type entry struct {
 	ID       string    `yaml:"id"`
 	Kind     string    `yaml:"kind"`
@@ -40,45 +41,51 @@ func replace(path string, data []byte) error {
 	return os.Rename(path+".tmp", path)
 }
 
-// write stores an answered ask.
+// write stores one entry.
 func write(dir string, e entry) error {
+	// These fields carry text from a model or a session, and YAML cannot always carry edge whitespace back.
+	e.Answer, e.Dir = strings.TrimSpace(e.Answer), strings.TrimSpace(e.Dir)
 	head, err := yaml.Marshal(e)
+	if err == nil {
+		// An entry that cannot be read back would break every page that lists its directory.
+		err = yaml.Unmarshal(head, new(entry))
+	}
 	if err != nil {
-		return fmt.Errorf("encode ask %s: %w", e.ID, err)
+		return fmt.Errorf("encode entry %s: %w", e.ID, err)
 	}
 	if err := replace(filepath.Join(dir, e.ID+".md"), []byte(fence+string(head)+fence+"\n"+e.Subject+"\n")); err != nil {
-		return fmt.Errorf("store ask %s: %w", e.ID, err)
+		return fmt.Errorf("store entry %s: %w", e.ID, err)
 	}
 	return nil
 }
 
-// load reads one stored ask. The id arrives from a form, so it must be a bare file name.
+// load reads one entry. The id arrives from a form, so it must be a bare file name.
 func load(dir, id string) (entry, error) {
 	if id != filepath.Base(id) || strings.HasPrefix(id, ".") {
-		return entry{}, fmt.Errorf("bad ask id %q", id)
+		return entry{}, fmt.Errorf("bad id %q", id)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, id+".md"))
 	if err != nil {
-		return entry{}, fmt.Errorf("read ask %s: %w", id, err)
+		return entry{}, fmt.Errorf("read entry %s: %w", id, err)
 	}
 	// The closing fence is matched at the start of a line: an indented "---" inside a YAML block is text.
 	head, body, found := strings.Cut(strings.TrimPrefix(string(data), fence), "\n"+fence)
 	if !found {
-		return entry{}, fmt.Errorf("ask %s has no frontmatter", id)
+		return entry{}, fmt.Errorf("entry %s has no frontmatter", id)
 	}
 	var e entry
 	if err := yaml.Unmarshal([]byte(head), &e); err != nil {
-		return entry{}, fmt.Errorf("decode ask %s: %w", id, err)
+		return entry{}, fmt.Errorf("decode entry %s: %w", id, err)
 	}
 	e.Subject = strings.TrimSpace(body)
 	return e, nil
 }
 
-// answered lists every stored ask, newest answer first.
+// answered lists every entry in dir, newest answer first. One with no answer yet sorts last.
 func answered(dir string) ([]entry, error) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("list asks: %w", err)
+		return nil, fmt.Errorf("list entries: %w", err)
 	}
 	var entries []entry
 	for _, file := range files {

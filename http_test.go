@@ -16,9 +16,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -422,6 +426,8 @@ func TestQueueListsPermissionsThenQuestionsThenIdleOldestFirst(t *testing.T) {
 }
 
 func TestAccessIsChecked(t *testing.T) {
+	turns := agents(t)
+	repo, fresh := repository(t), uuid.New().String()
 	started := start(t, t.TempDir(), t.TempDir())
 	pairing := strings.TrimPrefix(started.notice, pairPrefix)
 	require.Equal(t, http.StatusForbidden, page(started, "", "/pair?code=wrong").status)
@@ -451,6 +457,13 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "asking for a pairing code without a cookie", method: http.MethodPost, path: "/pair", wantStatus: http.StatusUnauthorized},
 		{name: "asking for a pairing code with the session token", method: http.MethodPost, path: "/pair", header: "Authorization", value: "Bearer " + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "asking for a pairing code with the session token as the cookie", method: http.MethodPost, path: "/pair", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
+		{name: "tasks without a cookie", method: http.MethodGet, path: "/tasks", wantStatus: http.StatusUnauthorized},
+		{name: "tasks with the session token as the cookie", method: http.MethodGet, path: "/tasks", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
+		{name: "new task without a cookie", method: http.MethodPost, path: "/tasks", body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
+		{name: "new task with the session token", method: http.MethodPost, path: "/tasks", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
+		{name: "new task with the session token as the cookie", method: http.MethodPost, path: "/tasks", header: "Cookie", value: "hq=" + started.token, body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
+		{name: "message without a cookie", method: http.MethodPost, path: "/chat", body: "id=" + fresh + "&message=Tidy", wantStatus: http.StatusUnauthorized},
+		{name: "message with the session token", method: http.MethodPost, path: "/chat", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&message=Tidy", wantStatus: http.StatusUnauthorized},
 		{name: "queue with the paired cookie", method: http.MethodGet, path: "/", header: "Cookie", value: cookie, wantStatus: http.StatusOK},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -459,6 +472,8 @@ func TestAccessIsChecked(t *testing.T) {
 			assert.Equal(t, test.wantStatus, got.status)
 		})
 	}
+	assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
+	assert.Empty(t, turns)
 }
 
 func TestPairingSetsACookieTheBrowserKeepsPrivate(t *testing.T) {
@@ -569,7 +584,7 @@ func TestPagesRefuseToBeFramed(t *testing.T) {
 	assert.Equal(t, "frame-ancestors 'none'", unpaired.Header.Get("Content-Security-Policy"))
 	cookie := pair(t, started)
 
-	for _, path := range []string{"/", "/log"} {
+	for _, path := range []string{"/", "/log", "/tasks"} {
 		sent, err := http.NewRequest(http.MethodGet, started.url+path, nil)
 		require.NoError(t, err)
 		sent.Header.Set("Cookie", cookie)
@@ -1087,4 +1102,579 @@ func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
 	assert.NotContains(t, shown.body, "applicationServerKey")
 	// The form submits the code the same way the printed link does.
 	assert.Equal(t, http.StatusOK, page(started, pair(t, started), "/").status)
+}
+
+const (
+	greeting   = "End the greeting with punctuation"
+	doneResult = `{"status":"done","report":"The greeting ends with an exclamation mark. go test passes.","options":[]}`
+	askResult  = `{"status":"needs_decision","report":"Which mark should the greeting end with?","options":["Exclamation mark","Period"]}`
+)
+
+// cancel taps Cancel on a task.
+func cancel(started site, cookie, id string) reply {
+	return request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"cancel": {id}}.Encode())
+}
+
+// say sends a message to the orchestrator and delivers the reply to that post, which hq holds for the whole turn.
+func say(started site, cookie, id, message string) <-chan reply {
+	sent := make(chan reply, 1)
+	go func() {
+		sent <- request(context.Background(), http.MethodPost, started.url+"/chat", "Cookie", cookie, url.Values{"id": {id}, "message": {message}}.Encode())
+	}()
+	return sent
+}
+
+func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
+	turns := agents(t)
+	store, repo := t.TempDir(), repository(t)
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+
+	id := assign(t, started, cookie, greeting, repo)
+
+	worker := begin(t, turns, id)
+	assert.Equal(t, greeting, worker.stdin)
+	assert.Equal(t, filepath.Join(store, "work", id), worker.dir)
+	branch, err := exec.Command("git", "-C", worker.dir, "branch", "--show-current").Output()
+	require.NoError(t, err)
+	assert.Equal(t, "hq/"+id+"\n", string(branch))
+	// The worker is kept to its worktree and a short list of commands, and loads no MCP tool schemas.
+	for _, flag := range []string{"-p\n", "--restricted\n", "--strict-mcp-config\n", "--permission-prompts\nnone\n", "--permission-mode\nacceptEdits\n",
+		"--tools\nRead,Edit,Write,Glob,Grep,Bash\n", "--allowedTools\nBash(go test:*)\nBash(go vet:*)\nBash(gofmt:*)\nBash(git add:*)\nBash(git commit:*)\n", "--output-format\njson\n", "--json-schema\n"} {
+		assert.Contains(t, worker.flags, flag)
+	}
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
+	assert.Contains(t, tasks, "<b>"+filepath.Base(repo)+"</b> <span>open</span>")
+	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "id: "+id+"\nkind: task\n")
+	assert.Contains(t, string(stored), "dir: "+repo+"\n")
+	assert.True(t, strings.HasSuffix(string(stored), "---\n\n"+greeting+"\n"))
+}
+
+func TestAcceptingAWorkersReviewClosesTheTask(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repo)
+	begin(t, turns, id).print <- typed(doneResult)
+	review := waitForCard(t, started, cookie, "go test passes")
+	queue := page(started, cookie, "/").body
+	assert.Contains(t, queue, "<b>"+filepath.Base(repo)+"</b> <span>review</span>")
+	assert.Contains(t, queue, "Task: "+greeting+"\n\nThe greeting ends with an exclamation mark. go test passes.")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+	}, patience, tick)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
+	assert.Empty(t, card(page(started, cookie, "/").body, "go test passes"))
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "by: device\nanswer: Accept\n")
+	// A task closes once: a cancel that arrives afterwards does not change how it ended.
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	stored, err = os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "by: device\nanswer: Accept\n")
+	// The decision is in the log, and the worker is not run again.
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, "<span>review</span>")
+	assert.Contains(t, log, `<p class="answer">Accept</p>`)
+	assert.Empty(t, turns)
+}
+
+func TestReplyOnAReviewGoesBackToTheWorker(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	begin(t, turns, id).print <- typed(doneResult)
+	review := waitForCard(t, started, cookie, "go test passes")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0other": {"Use a period instead"}}).status)
+
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+	assert.Equal(t, "Use a period instead", again.stdin)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>open</span>")
+}
+
+func TestWorkersQuestionIsAnsweredFromThePhone(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	begin(t, turns, id).print <- typed(askResult)
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	queue := page(started, cookie, "/").body
+	assert.Contains(t, queue, "<span>decision</span>")
+	assert.Contains(t, queue, `<button name="q0" value="Exclamation mark">`)
+	assert.Contains(t, queue, `<button name="q0" value="Period">`)
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+	assert.Equal(t, "Period", again.stdin)
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, "<span>decision</span>")
+	assert.Contains(t, log, `<p class="answer">Period</p>`)
+}
+
+func TestWorkersOptionNamedAcceptDoesNotCloseTheTask(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	begin(t, turns, id).print <- typed(`{"status":"needs_decision","report":"Take the upstream change?","options":["Accept","Reject"]}`)
+	asked := waitForCard(t, started, cookie, "Take the upstream change?")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Accept"}}).status)
+
+	assert.Equal(t, "Accept", next(t, turns).stdin)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>open</span>")
+}
+
+func TestWorkerThatCannotGiveAResultRaisesAFailureCard(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	for _, test := range []struct {
+		name    string
+		printed string
+		wantErr string
+	}{
+		{name: "the run exits with an error", printed: "", wantErr: "exit status 22"},
+		{name: "the run reports an error", printed: `{"is_error":true,"result":"Usage limit reached"}`, wantErr: "Usage limit reached"},
+		{name: "the run gives no typed result", printed: `{"is_error":false,"result":"Just prose"}`, wantErr: "claude gave no typed result: Just prose"},
+		{name: "the run prints something that is not JSON", printed: "Segmentation fault", wantErr: "read claude output"},
+		{name: "the typed result has the wrong shape", printed: typed(`{"status":7}`), wantErr: "read claude result"},
+		{name: "the typed result is null", printed: typed("null"), wantErr: "claude gave no typed result"},
+		{name: "the worker reports neither done nor a question", printed: typed(`{"status":"blocked","report":"Waiting on CI","options":[]}`), wantErr: "Waiting on CI"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			id := assign(t, started, cookie, test.name, repo)
+			begin(t, turns, id).print <- test.printed
+
+			failed := waitForCard(t, started, cookie, "Task: "+test.name)
+
+			queue := page(started, cookie, "/").body
+			assert.Contains(t, queue, "<span>failure</span>")
+			assert.Contains(t, queue, test.wantErr)
+			assert.NotContains(t, queue, `value="Accept"`)
+			// Retry sends the worker back into the same session.
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0": {"Retry"}}).status)
+			retried := next(t, turns)
+			assert.Contains(t, retried.flags, "--resume\n"+id+"\n")
+			require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+			stopped(t, retried)
+		})
+	}
+}
+
+func TestRetryAfterAFailedTurnSendsTheAnswerAgain(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	begin(t, turns, id).print <- typed(askResult)
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	// The turn that carries the answer fails, and so does the attempt to start the session anew.
+	next(t, turns).print <- ""
+	next(t, turns).print <- ""
+	failed := waitForCard(t, started, cookie, "exit status 22")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0": {"Retry"}}).status)
+
+	retried := next(t, turns)
+	assert.Contains(t, retried.flags, "--resume\n"+id+"\n")
+	assert.Equal(t, "Period", retried.stdin)
+	// Text typed on a failure card is the next turn instead.
+	retried.print <- ""
+	next(t, turns).print <- ""
+	require.Eventually(t, func() bool {
+		failed = card(page(started, cookie, "/").body, "exit status 22")
+		return failed != ""
+	}, patience, tick)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0other": {"Stop and report what you have"}}).status)
+	assert.Equal(t, "Stop and report what you have", next(t, turns).stdin)
+}
+
+func TestTaskInARepositoryThatCannotBranchRaisesAFailureCard(t *testing.T) {
+	turns := agents(t)
+	// A repository with no commit has nothing for a worktree to branch from.
+	empty := t.TempDir()
+	require.NoError(t, exec.Command("git", "-C", empty, "init", "-q").Run())
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	assign(t, started, cookie, greeting, empty)
+
+	waitForCard(t, started, cookie, "git worktree")
+	queue := page(started, cookie, "/").body
+	assert.Contains(t, queue, "<span>failure</span>")
+	// With no worktree there is nowhere to run the worker, so the card names git alone.
+	assert.NotContains(t, queue, "claude")
+	assert.Empty(t, turns)
+}
+
+func TestCancelStopsTheWorkerAndClosesTheTask(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	worker := begin(t, turns, id)
+
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+
+	stopped(t, worker)
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "<span>cancel</span>")
+	assert.Contains(t, tasks, "No open tasks.")
+	assert.Empty(t, turns)
+}
+
+func TestCancelWithdrawsTheWorkersCard(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	begin(t, turns, id).print <- typed(doneResult)
+	review := waitForCard(t, started, cookie, "go test passes")
+
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+
+	assert.Empty(t, card(page(started, cookie, "/").body, "go test passes"))
+	// The outcome stays cancel: the card can no longer be accepted, and a second cancel changes nothing.
+	assert.Equal(t, http.StatusConflict, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "answer: cancel\n")
+	assert.Empty(t, turns)
+	// Once the task is closed its session is an ordinary one: resumed by hand, its prompts reach the queue.
+	resumed := hold(started, strings.Replace(bashPrompt, `"s1"`, `"`+id+`"`, 1))
+	prompt := waitForCard(t, started, cookie, "rm -rf build")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {"deny"}}).status)
+	await(t, resumed)
+}
+
+func TestOnlyTwoWorkersRunAtOnce(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	ids := []string{assign(t, started, cookie, "one", repo), assign(t, started, cookie, "two", repo), assign(t, started, cookie, "three", repo)}
+	// session reads the task a run belongs to from the session its flags name.
+	session := func(run turn) string {
+		_, rest, _ := strings.Cut(run.flags, "--resume\n")
+		id, _, _ := strings.Cut(rest, "\n")
+		return id
+	}
+	first, second := next(t, turns), next(t, turns)
+	assert.Empty(t, turns)
+
+	// The first worker goes on to its second run in the slot it holds, then frees the slot with its result.
+	first.print <- ""
+	created := next(t, turns)
+	require.Contains(t, created.flags, "--session-id\n"+session(first)+"\n")
+	created.print <- typed(doneResult)
+
+	third := next(t, turns)
+	assert.ElementsMatch(t, ids, []string{session(first), session(second), session(third)})
+}
+
+func TestSessionCannotSpeakForATasksWorker(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	begin(t, turns, id).print <- typed(doneResult)
+	review := waitForCard(t, started, cookie, "go test passes")
+
+	for _, test := range []struct {
+		name    string
+		payload string
+	}{
+		{name: "the session ends", payload: `{"hook_event_name":"SessionEnd","session_id":"` + id + `","cwd":"/home/me/shop"}`},
+		{name: "the user types", payload: `{"hook_event_name":"UserPromptSubmit","session_id":"` + id + `","cwd":"/home/me/shop"}`},
+		{name: "the turn ends", payload: `{"hook_event_name":"Stop","session_id":"` + id + `","cwd":"/home/me/shop","last_assistant_message":"Done."}`},
+		{name: "a prompt opens", payload: `{"hook_event_name":"PermissionRequest","session_id":"` + id + `","cwd":"/home/me/shop","tool_name":"Bash","tool_input":{"command":"git push"}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// An event that is wrongly held ends at the deadline instead of hanging the suite.
+			ctx, stop := context.WithTimeout(context.Background(), patience)
+			defer stop()
+			got := request(ctx, http.MethodPost, started.url+"/hook", "Authorization", "Bearer "+started.token, test.payload)
+			require.NoError(t, got.err)
+			assert.Equal(t, http.StatusBadRequest, got.status)
+			queue := page(started, cookie, "/").body
+			assert.Equal(t, review, card(queue, "go test passes"))
+			assert.NotContains(t, queue, "git push")
+		})
+	}
+}
+
+func TestWorkersCardIsPushedAtOnce(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	id := assign(t, started, cookie, greeting, repo)
+
+	begin(t, turns, id).print <- typed(doneResult)
+
+	review := waitForCard(t, started, cookie, "go test passes")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	// The push names the repository and the kind, and nothing of the worker's report.
+	assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · review", "body": "Waiting on you.", "url": "/?" + review + "#" + review},
+		device.open(t, device.received()[0].body))
+}
+
+func TestWorkersCardsQueueAfterASessionsPromptsAndBeforeIdleSessions(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	stop := hold(started, stopEvent)
+	waitForCard(t, started, cookie, "Migration written")
+	id := assign(t, started, cookie, greeting, repository(t))
+	begin(t, turns, id).print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+	prompt := hold(started, strings.Replace(bashPrompt, `"s1"`, `"s2"`, 1))
+	waitForCard(t, started, cookie, "rm -rf build")
+
+	queue := page(started, cookie, "/").body
+
+	assert.Less(t, strings.Index(queue, "<span>permission</span>"), strings.Index(queue, "<span>review</span>"))
+	assert.Less(t, strings.Index(queue, "<span>review</span>"), strings.Index(queue, "<span>idle</span>"))
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {card(queue, "rm -rf build")}, "answer": {"deny"}}).status)
+	await(t, prompt)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {card(queue, "Migration written")}, "reply": {"Yes"}}).status)
+	await(t, stop)
+}
+
+func TestMessageToTheOrchestratorAddsATask(t *testing.T) {
+	turns := agents(t)
+	store, repo := t.TempDir(), repository(t)
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repo)
+	begin(t, turns, id).print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+	message := uuid.New().String()
+
+	sent := say(started, cookie, message, "Also greet in French")
+
+	orchestrator := next(t, turns)
+	// The orchestrator has no tools, loads none of the user's customizations, and keeps no session.
+	for _, flag := range []string{"-p\n", "--safe-mode\n", "--tools\n\n", "--no-session-persistence\n", "--strict-mcp-config\n", "--permission-prompts\nnone\n", "--system-prompt\n"} {
+		assert.Contains(t, orchestrator.flags, flag)
+	}
+	assert.NotContains(t, orchestrator.flags, "--resume")
+	assert.Contains(t, orchestrator.stdin, "Directories you may add tasks in:\n- "+repo+"\n")
+	assert.Contains(t, orchestrator.stdin, "- open, waiting on the user, in "+repo+": "+greeting+"\n")
+	assert.True(t, strings.HasSuffix(orchestrator.stdin, "Message from the user:\nAlso greet in French\n"))
+	// What a worker reported is not part of the prompt.
+	assert.NotContains(t, orchestrator.stdin, "go test passes")
+	orchestrator.print <- typed(`{"reply":"Added a task to greet in French.","tasks":[{"text":"Greet in French","dir":"` + repo + `"}]}`)
+
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, `<p class="answer">Also greet in French</p>`)
+	assert.Contains(t, tasks, `<p class="reply">Added a task to greet in French.</p>`)
+	assert.Contains(t, tasks, "<pre>Greet in French</pre>")
+	stored, err := os.ReadFile(filepath.Join(store, "chat", message+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "kind: chat\n")
+	assert.Contains(t, string(stored), "by: orchestrator\nanswer: Added a task to greet in French.\n")
+	assert.True(t, strings.HasSuffix(string(stored), "---\n\nAlso greet in French\n"))
+	// The new task has a worker of its own, started from the task's text.
+	resumed := next(t, turns)
+	require.Contains(t, resumed.flags, "--resume\n")
+	resumed.print <- ""
+	assert.Equal(t, "Greet in French", next(t, turns).stdin)
+
+	// The next message carries the conversation so far.
+	later := say(started, cookie, uuid.New().String(), "What is open?")
+	second := next(t, turns)
+	assert.Contains(t, second.stdin, "Conversation so far:\nUser: Also greet in French\nYou: Added a task to greet in French.\n")
+	second.print <- typed(`{"reply":"Two tasks are open.","tasks":[]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, later).status)
+}
+
+func TestOrchestratorCannotSendAWorkerToADirectoryNoTaskHasUsed(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	sent := say(started, cookie, uuid.New().String(), "Fix the build")
+	next(t, turns).print <- typed(`{"reply":"On it.","tasks":[{"text":"Fix the build","dir":"` + repo + `"}]}`)
+
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "On it.\nNot added: no task has used")
+	assert.Contains(t, tasks, "No open tasks.")
+	assert.Empty(t, turns)
+}
+
+func TestOrchestratorResultThatCannotBeReadAddsNothing(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repo)
+	worker := next(t, turns)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	stopped(t, worker)
+
+	sent := say(started, cookie, uuid.New().String(), "Also greet in French")
+	next(t, turns).print <- typed(`{"tasks":[{"text":"Greet in French","dir":"` + repo + `"}],"reply":7}`)
+
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "The orchestrator did not answer: read claude result")
+	assert.Contains(t, tasks, "No open tasks.")
+	assert.NotContains(t, tasks, "<pre>Greet in French</pre>")
+	assert.Empty(t, turns)
+}
+
+func TestMessageIsKeptWhenTheOrchestratorDoesNotAnswer(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	sent := say(started, cookie, uuid.New().String(), "What is running?")
+	// While the turn runs, the message is already on the page.
+	orchestrator := next(t, turns)
+	waiting := page(started, cookie, "/tasks").body
+	assert.Contains(t, waiting, `<p class="answer">What is running?</p>`)
+	assert.Contains(t, waiting, "No reply yet.")
+	orchestrator.print <- ""
+
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, `<p class="answer">What is running?</p>`)
+	assert.Contains(t, tasks, "The orchestrator did not answer: claude: exit status 22")
+}
+
+func TestReplyIsStoredWhenThePhoneDropsTheConnection(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	ctx, hangUp := context.WithCancel(context.Background())
+	dropped := make(chan reply, 1)
+	go func() {
+		dropped <- request(ctx, http.MethodPost, started.url+"/chat", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "message": {"What is open?"}}.Encode())
+	}()
+	orchestrator := next(t, turns)
+
+	hangUp()
+	require.Error(t, (<-dropped).err)
+	orchestrator.print <- typed(`{"reply":"Nothing is open.","tasks":[]}`)
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, `<p class="reply">Nothing is open.</p>`)
+	}, patience, tick)
+}
+
+func TestResentFormsActOnce(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	task, message := uuid.New().String(), uuid.New().String()
+	form := url.Values{"id": {task}, "text": {greeting}, "dir": {repo}}.Encode()
+
+	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, form).status)
+	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, form).status)
+
+	assert.Equal(t, 1, strings.Count(page(started, cookie, "/tasks").body, "<pre>"+greeting+"</pre>"))
+	begin(t, turns, task).print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+	assert.Empty(t, turns)
+
+	// A message sent again while its turn is running starts no second turn.
+	sent := say(started, cookie, message, "What is open?")
+	orchestrator := next(t, turns)
+	require.Equal(t, http.StatusSeeOther, await(t, say(started, cookie, message, "What is open?")).status)
+	assert.Empty(t, turns)
+	orchestrator.print <- typed(`{"reply":"One task is open.","tasks":[]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	assert.Equal(t, 1, strings.Count(page(started, cookie, "/tasks").body, "What is open?"))
+
+	// A stale page sends its old ids with new text: that is refused out loud, not dropped.
+	stale := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {task}, "text": {"Greet in French"}, "dir": {repo}}.Encode())
+	assert.Equal(t, http.StatusConflict, stale.status)
+	assert.Contains(t, stale.body, "reload the page")
+	assert.Equal(t, http.StatusConflict, await(t, say(started, cookie, message, "Cancel everything")).status)
+	tasks := page(started, cookie, "/tasks").body
+	assert.NotContains(t, tasks, "Greet in French")
+	assert.NotContains(t, tasks, "Cancel everything")
+	assert.Empty(t, turns)
+}
+
+func TestTaskAndMessageFormsAreValidated(t *testing.T) {
+	turns := agents(t)
+	repo, plain, fresh := repository(t), t.TempDir(), uuid.New().String()
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	for _, test := range []struct {
+		name string
+		path string
+		form url.Values
+	}{
+		{name: "a task with no text", path: "/tasks", form: url.Values{"id": {fresh}, "text": {" "}, "dir": {repo}}},
+		{name: "a task in a directory that is not a repository", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {plain}}},
+		{name: "a task in a directory given by a relative path", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"."}}},
+		{name: "a task with no directory", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}}},
+		{name: "a task whose id is not a UUID", path: "/tasks", form: url.Values{"id": {"../asks/x"}, "text": {greeting}, "dir": {repo}}},
+		{name: "a cancel for a task that does not exist", path: "/tasks", form: url.Values{"cancel": {fresh}}},
+		{name: "a cancel whose id is a path", path: "/tasks", form: url.Values{"cancel": {"../asks/x"}}},
+		{name: "a message with no text", path: "/chat", form: url.Values{"id": {fresh}, "message": {" "}}},
+		{name: "a message whose id is not a UUID", path: "/chat", form: url.Values{"id": {"../asks/x"}, "message": {"What is open?"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := request(context.Background(), http.MethodPost, started.url+test.path, "Cookie", cookie, test.form.Encode())
+			require.NoError(t, got.err)
+			assert.Equal(t, http.StatusBadRequest, got.status)
+		})
+	}
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "No open tasks.")
+	assert.NotContains(t, tasks, `class="answer"`)
+	assert.Empty(t, turns)
+}
+
+func TestTasksPageOffersTheDirectoriesAlreadyUsed(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	first := page(started, cookie, "/tasks").body
+	assert.NotContains(t, first, "<option")
+
+	id := assign(t, started, cookie, greeting, repo+"/")
+	worker := next(t, turns)
+
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<option value="`+repo+`">`)
+	// Each load of the page carries a new id for its forms.
+	_, rest, _ := strings.Cut(first, `name="id" value="`)
+	fresh, _, _ := strings.Cut(rest, `"`)
+	_, err := uuid.Parse(fresh)
+	require.NoError(t, err)
+	assert.NotContains(t, page(started, cookie, "/tasks").body, fresh)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	stopped(t, worker)
 }

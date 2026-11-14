@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,13 +16,40 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"uuid"
 )
 
-const usage = "usage: hq [-port 8700] <store>"
+const (
+	usage = "usage: hq [-port 8700] <store>"
+	// More workers at once would spend the Claude account's limits faster than one person can review their work.
+	workers = 2
+
+	accept   = "Accept"
+	retry    = "Retry"
+	finished = "done"
+	asking   = "needs_decision"
+	nudge    = "hq restarted. If you were waiting on the user's answer, give the same result again and change nothing. Otherwise finish the task and give your result."
+
+	workerRules = "You are a worker for hq, the user's task list. Do only what the task asks, inside this directory. " +
+		"When the task is finished, commit your work on the current branch, then return status " + finished + " with a short report of what you changed and how you checked it. " +
+		"Never push, merge or switch branches. " +
+		"If you need a decision only the user can make, return status " + asking + " with the question in report and two to four options."
+	workerSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["` + finished + `","` + asking + `"]},"report":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}},"required":["status","report","options"]}`
+)
+
+// workerFlags keep a worker to its worktree and these commands. It still runs as the user, so they guard against slips, not attacks.
+var workerFlags = []string{
+	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits",
+	"--allowedTools", "Bash(go test:*)", "Bash(go vet:*)", "Bash(gofmt:*)", "Bash(git add:*)", "Bash(git commit:*)",
+	"--append-system-prompt", workerRules,
+}
 
 // Options carries the process streams, so a caller can drive Run without a terminal.
 type Options struct {
@@ -50,9 +78,23 @@ func Run(ctx context.Context, args []string, opts Options) int {
 }
 
 func serve(ctx context.Context, store string, port int, out io.Writer) error {
-	asks := filepath.Join(store, "asks")
-	if err := os.MkdirAll(asks, 0o700); err != nil {
-		return fmt.Errorf("create store: %w", err)
+	// Every way out of serve ends this context, which is what stops the workers and the held requests.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// With a key set, every worker would bill the API account instead of the signed-in Claude account.
+	if os.Getenv("ANTHROPIC_API_KEY") != "" {
+		return errors.New("ANTHROPIC_API_KEY is set: unset it, so workers use the signed-in Claude account")
+	}
+	// Worktrees are handed to git by path, which reads a relative one against the task's repository.
+	store, err := filepath.Abs(store)
+	if err != nil {
+		return fmt.Errorf("find store: %w", err)
+	}
+	asks, tasks, chat := filepath.Join(store, "asks"), filepath.Join(store, "tasks"), filepath.Join(store, "chat")
+	for _, dir := range []string{asks, tasks, chat} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("create store: %w", err)
+		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -100,6 +142,12 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	}
 	site := &server{
 		asks:         asks,
+		tasks:        tasks,
+		chat:         chat,
+		trees:        filepath.Join(store, "work"),
+		ctx:          ctx,
+		slots:        make(chan struct{}, workers),
+		cancels:      map[string]context.CancelFunc{},
 		token:        token,
 		device:       device,
 		devices:      devices,
@@ -114,6 +162,16 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	} else {
 		_, _ = fmt.Fprintf(out, "devices paired: %d\n", len(devices))
 	}
+	// Cards live in memory, so every open task's worker is asked again for where it stands.
+	stored, err := answered(tasks)
+	if err != nil {
+		return fmt.Errorf("load tasks: %w", err)
+	}
+	for _, task := range stored {
+		if task.Answered.IsZero() {
+			site.start(task)
+		}
+	}
 	web := &http.Server{
 		Handler: site.routes(),
 		// Held hook requests end when ctx does, which lets Shutdown return.
@@ -124,17 +182,159 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	go func() {
 		<-ctx.Done()
 		// Held requests end with ctx. One still open a second later, such as a stalled upload, is cut off.
-		grace, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		defer cancel()
+		grace, release := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer release()
 		if web.Shutdown(grace) != nil {
 			_ = web.Close()
 		}
 		close(stopped)
 	}()
-	if err := web.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("serve: %w", err)
-	}
+	failed := web.Serve(listener)
+	cancel()
 	<-stopped
+	// A worker left running would keep writing into the store after hq has gone.
+	site.workers.Wait()
+	if !errors.Is(failed, http.ErrServerClosed) {
+		return fmt.Errorf("serve: %w", failed)
+	}
+	return nil
+}
+
+// start runs a worker for an open task. The task is registered before the worker runs, so a cancel never misses it.
+func (s *server) start(task entry) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.cancels[task.ID] = cancel
+	s.workers.Go(func() { s.work(ctx, task) })
+}
+
+// work runs a task's worker one turn at a time and files a card after each, until the task is settled or hq stops.
+func (s *server) work(ctx context.Context, task entry) {
+	tree, turn := filepath.Join(s.trees, task.ID), nudge
+	for {
+		select {
+		case s.slots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		var result struct {
+			Status  string   `json:"status"`
+			Report  string   `json:"report"`
+			Options []string `json:"options"`
+		}
+		var err error
+		if _, missing := os.Stat(tree); missing != nil {
+			var said []byte
+			// Not stopped half way: a tree cut off in the making would pass for a whole one at the next start.
+			if said, err = exec.CommandContext(context.WithoutCancel(ctx), "git", "-C", task.Dir, "worktree", "add", "-b", "hq/"+task.ID, tree).CombinedOutput(); err != nil {
+				err = fmt.Errorf("git worktree: %w: %s", err, strings.TrimSpace(string(said)))
+			}
+		}
+		if err == nil {
+			// A session that does not exist cannot be resumed; the same id then starts one, with the task itself.
+			if err = claude(ctx, tree, turn, workerSchema, &result, slices.Concat(workerFlags, []string{"--resume", task.ID})...); err != nil {
+				if started := claude(ctx, tree, task.Subject, workerSchema, &result, slices.Concat(workerFlags, []string{"--session-id", task.ID})...); started == nil {
+					err = nil
+				} else {
+					err = errors.Join(err, started)
+				}
+			}
+		}
+		<-s.slots
+		kind, said, options := review, result.Report, []option{{Label: accept}}
+		switch {
+		case err != nil:
+			kind, said, options = failure, err.Error(), []option{{Label: retry}}
+		case result.Status == asking:
+			kind, options = decision, nil
+			for _, label := range result.Options {
+				options = append(options, option{Label: label})
+			}
+		// Accept is offered only for work the worker itself calls finished.
+		case result.Status != finished:
+			kind, said, options = failure, fmt.Sprintf("the worker returned status %q: %s", result.Status, result.Report), []option{{Label: retry}}
+		}
+		title, _, _ := strings.Cut(task.Subject, "\n")
+		card := &held{
+			entry: entry{
+				ID:      uuid.New().String(),
+				Kind:    kind,
+				Session: task.ID,
+				Dir:     task.Dir,
+				Created: time.Now().UTC(),
+				Subject: "Task: " + title + "\n\n" + said,
+			},
+			Choices: []choice{{Question: "Reply to the worker", Options: options}},
+			done:    make(chan string, 1),
+		}
+		s.mu.Lock()
+		// Checked under the lock that settle holds, so a canceled task never gains a card.
+		if ctx.Err() != nil {
+			s.mu.Unlock()
+			return
+		}
+		s.open = append(s.open, card)
+		s.mu.Unlock()
+		// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
+		_ = s.push(ctx, card.entry)
+		select {
+		case reply, answered := <-card.done:
+			if !answered {
+				return
+			}
+			if kind == review && reply == accept {
+				// A close that cannot be stored leaves the task open; its worker is asked again at the next start.
+				_ = s.settle(task.ID, accept)
+				return
+			}
+			// Retry sends the turn that failed again: the user's last answer may never have reached the session.
+			if kind != failure || reply != retry {
+				turn = reply
+			}
+		case <-ctx.Done():
+			// The card goes with its worker, so a tap while hq stops is refused instead of logged and lost.
+			s.release(func(h *held) bool { return h == card })
+			return
+		}
+	}
+}
+
+// claude runs one headless Claude Code turn in dir, with the prompt on stdin, and decodes its typed result.
+func claude(ctx context.Context, dir, prompt, schema string, result any, flags ...string) error {
+	// Without --strict-mcp-config every turn would load the account's MCP tool schemas, hundreds of thousands of tokens.
+	command := exec.CommandContext(ctx, "claude", slices.Concat([]string{
+		"-p", "--strict-mcp-config", "--permission-prompts", "none", "--output-format", "json", "--json-schema", schema,
+	}, flags)...)
+	command.Dir, command.Stdin = dir, strings.NewReader(prompt)
+	// The whole process group is stopped: a tool the turn started would outlive it and hold the output pipe open.
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGTERM) }
+	command.WaitDelay = time.Second
+	printed, err := command.Output()
+	if ctx.Err() != nil && command.Process != nil {
+		// A tool that ignored the request to stop is still in the group.
+		_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
+	}
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return fmt.Errorf("claude: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
+		return fmt.Errorf("claude: %w", err)
+	}
+	var turn struct {
+		Failed bool            `json:"is_error"`
+		Text   string          `json:"result"`
+		Typed  json.RawMessage `json:"structured_output"`
+	}
+	if err := json.Unmarshal(printed, &turn); err != nil {
+		return fmt.Errorf("read claude output: %w", err)
+	}
+	if turn.Failed || len(turn.Typed) == 0 || string(turn.Typed) == "null" {
+		return fmt.Errorf("claude gave no typed result: %s", turn.Text)
+	}
+	if err := json.Unmarshal(turn.Typed, result); err != nil {
+		return fmt.Errorf("read claude result: %w", err)
+	}
 	return nil
 }
 

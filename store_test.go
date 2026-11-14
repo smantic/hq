@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -99,6 +100,38 @@ func TestReplyWithAFenceLineStaysOneEntry(t *testing.T) {
 	assert.Contains(t, log.body, "Notes:\n---\nall migrations applied")
 }
 
+func TestReplyWithEdgeWhitespaceIsStoredSoItCanBeReadBack(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	sent := say(started, cookie, uuid.New().String(), "What is open?")
+	next(t, turns).print <- typed(`{"reply":"\tNothing is open.\nAdd a task with the form.\u2028","tasks":[]}`)
+
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	tasks := page(started, cookie, "/tasks")
+	require.Equal(t, http.StatusOK, tasks.status)
+	assert.Contains(t, tasks.body, `<p class="reply">Nothing is open.`+"\nAdd a task with the form.</p>")
+}
+
+func TestAnswerIsNotStoredWhenItCouldNotBeReadBack(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// A session id no real session has: YAML writes it in a form it cannot read again.
+	odd := strings.Replace(bashPrompt, `"s1"`, `"\ts1\nx"`, 1)
+	held := hold(started, odd)
+	id := waitForCard(t, started, cookie, "rm -rf build")
+
+	got := tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}})
+
+	// The card stays open and the log stays readable.
+	assert.Equal(t, http.StatusInternalServerError, got.status)
+	assert.Equal(t, id, card(page(started, cookie, "/").body, "rm -rf build"))
+	assert.Equal(t, http.StatusOK, page(started, cookie, "/log").status)
+	require.Equal(t, http.StatusNoContent, hook(started, strings.Replace(odd, "PermissionRequest", "SessionEnd", 1)).status)
+	assert.Empty(t, await(t, held).body)
+}
+
 func TestLogNamesAnAskFileItCannotRead(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
@@ -107,5 +140,5 @@ func TestLogNamesAnAskFileItCannotRead(t *testing.T) {
 	log := page(started, cookie, "/log")
 
 	assert.Equal(t, http.StatusInternalServerError, log.status)
-	assert.Contains(t, log.body, "ask handwritten has no frontmatter")
+	assert.Contains(t, log.body, "entry handwritten has no frontmatter")
 }

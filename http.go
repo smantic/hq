@@ -16,11 +16,14 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/SherClockHolmes/webpush-go"
 )
@@ -45,14 +48,29 @@ const (
 	// A push the phone cannot take within the hour describes a card that has probably gone.
 	pushTTL     = 3600
 	pushTimeout = 10 * time.Second
+	// The Tasks page and the orchestrator's prompt both carry this many of the latest exchanges.
+	shown = 10
 
 	permission = "permission"
 	question   = "question"
+	decision   = "decision"
+	review     = "review"
+	failure    = "failure"
 	idle       = "idle"
+
+	// A chat turn has no tools and reads a short prompt; one slower than this has hung.
+	chatTimeout = 2 * time.Minute
+	chatRules   = "You are the orchestrator of hq, the user's task list. A worker agent is started for every task you add; you do no work yourself. " +
+		"Reply in one or two plain sentences. Add a task only when the user asks for work to be done, in the user's words, and only in a directory from the list you are given. " +
+		"Never add a task the user did not ask for. You cannot cancel or change a task: tell the user to use the Tasks page for that, and for the first task in a new directory."
+	chatSchema = `{"type":"object","properties":{"reply":{"type":"string"},"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"}},"required":["text","dir"]}}},"required":["reply","tasks"]}`
 )
 
-// kinds is the queue order.
-var kinds = []string{permission, question, idle}
+// errUsed answers a form whose id has already stored something else.
+var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
+
+// kinds is the queue order. A session's cards lead: its prompt blocks it now, while a worker's card blocks one task.
+var kinds = []string{permission, question, decision, review, failure, idle}
 
 // choice is one question of an AskUserQuestion call.
 type choice struct {
@@ -90,15 +108,22 @@ func (h *held) OneTap() bool { return len(h.Choices) == 1 && !h.Choices[0].Multi
 
 type server struct {
 	asks         string
+	tasks        string
+	chat         string
+	trees        string // one git worktree per task
+	ctx          context.Context
+	slots        chan struct{} // one per worker that may run a turn at once
+	workers      sync.WaitGroup
 	token        string
 	device       string
 	vapidPublic  string
 	vapidPrivate string
 
 	mu      sync.Mutex
-	open    []*held           // arrival order
-	devices map[string]string // SHA-256 of each paired device's cookie, to its push subscription as JSON, empty until it subscribes
-	code    string            // one-time pairing code; empty means pairing is closed
+	open    []*held                       // arrival order
+	devices map[string]string             // SHA-256 of each paired device's cookie, to its push subscription as JSON, empty until it subscribes
+	code    string                        // one-time pairing code; empty means pairing is closed
+	cancels map[string]context.CancelFunc // stops the worker of each open task, by task id
 }
 
 func (s *server) routes() http.Handler {
@@ -107,10 +132,13 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /answer", s.answer)
 	mux.HandleFunc("POST /subscribe", s.subscribe)
 	mux.HandleFunc("POST /pair", s.invite)
+	mux.HandleFunc("POST /tasks", s.assign)
+	mux.HandleFunc("POST /chat", s.talk)
 	mux.Handle("GET /sw.js", http.FileServerFS(static))
 	mux.Handle("GET /manifest.json", http.FileServerFS(static))
 	mux.HandleFunc("GET /pair", s.pair)
 	mux.HandleFunc("GET /log", s.logPage)
+	mux.HandleFunc("GET /tasks", s.taskPage)
 	mux.HandleFunc("GET /{$}", s.queue)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
 	return http.NewCrossOriginProtection().Handler(mux)
@@ -134,6 +162,14 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, hookLimit))
 	if err != nil || json.Unmarshal(body, &event) != nil || event.Session == "" {
 		http.Error(w, "bad hook payload", http.StatusBadRequest)
+		return
+	}
+	// A task's worker is hq's own child. No session may raise or release cards in its name.
+	s.mu.Lock()
+	_, worker := s.cancels[event.Session]
+	s.mu.Unlock()
+	if worker {
+		http.Error(w, "this session is a task's worker", http.StatusBadRequest)
 		return
 	}
 	card := func(kind, subject string) *held {
@@ -196,7 +232,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	case "Notification":
 		// Claude Code raises this once a prompt or an idle wait has sat unanswered, which is when a push is worth sending.
 		s.mu.Lock()
-		at, devices := slices.IndexFunc(s.open, fromSession), maps.Clone(s.devices)
+		at := slices.IndexFunc(s.open, fromSession)
 		if at < 0 {
 			s.mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
@@ -204,55 +240,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 		}
 		card := s.open[at].entry
 		s.mu.Unlock()
-		// The push names the session and the kind only: what was asked stays off the lock screen.
-		message, err := json.Marshal(map[string]string{
-			"title": card.Where() + " · " + card.Kind,
-			"body":  "Waiting on you.",
-			"url":   "/?" + card.ID + "#" + card.ID,
-		})
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		// Every subscribed device is tried: one that fails does not keep the push from the rest.
-		var failed string
-		for hash, stored := range devices {
-			if stored == "" {
-				continue
-			}
-			var device subscriber
-			if err := json.Unmarshal([]byte(stored), &device); err != nil {
-				failed = "stored subscription: " + err.Error()
-				continue
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), pushTimeout)
-			response, err := webpush.SendNotificationWithContext(ctx, message, &device.Subscription, &webpush.Options{
-				Subscriber:      device.Origin,
-				TTL:             pushTTL,
-				Urgency:         webpush.UrgencyHigh,
-				VAPIDPublicKey:  s.vapidPublic,
-				VAPIDPrivateKey: s.vapidPrivate,
-			})
-			cancel()
-			if err != nil {
-				failed = "push: " + err.Error()
-				continue
-			}
-			_ = response.Body.Close()
-			if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
-				// The push service has dropped this subscription; forgetting it brings that device's button back.
-				s.mu.Lock()
-				if s.devices[hash] == stored {
-					s.devices[hash] = ""
-					_ = s.save()
-				}
-				s.mu.Unlock()
-			}
-			if response.StatusCode >= http.StatusMultipleChoices {
-				failed = "push service: " + response.Status
-			}
-		}
-		if failed != "" {
+		if failed := s.push(r.Context(), card); failed != "" {
 			http.Error(w, failed, http.StatusBadGateway)
 			return
 		}
@@ -260,6 +248,61 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "unknown hook event", http.StatusBadRequest)
 	}
+}
+
+// push tells every subscribed device that a card is waiting, and returns what failed, if anything did.
+func (s *server) push(ctx context.Context, card entry) string {
+	s.mu.Lock()
+	devices := maps.Clone(s.devices)
+	s.mu.Unlock()
+	// The push names the session and the kind only: what was asked stays off the lock screen.
+	message, err := json.Marshal(map[string]string{
+		"title": card.Where() + " · " + card.Kind,
+		"body":  "Waiting on you.",
+		"url":   "/?" + card.ID + "#" + card.ID,
+	})
+	if err != nil {
+		return err.Error()
+	}
+	// Every subscribed device is tried: one that fails does not keep the push from the rest.
+	var failed string
+	for hash, stored := range devices {
+		if stored == "" {
+			continue
+		}
+		var device subscriber
+		if err := json.Unmarshal([]byte(stored), &device); err != nil {
+			failed = "stored subscription: " + err.Error()
+			continue
+		}
+		limited, cancel := context.WithTimeout(ctx, pushTimeout)
+		response, err := webpush.SendNotificationWithContext(limited, message, &device.Subscription, &webpush.Options{
+			Subscriber:      device.Origin,
+			TTL:             pushTTL,
+			Urgency:         webpush.UrgencyHigh,
+			VAPIDPublicKey:  s.vapidPublic,
+			VAPIDPrivateKey: s.vapidPrivate,
+		})
+		cancel()
+		if err != nil {
+			failed = "push: " + err.Error()
+			continue
+		}
+		_ = response.Body.Close()
+		if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
+			// The push service has dropped this subscription; forgetting it brings that device's button back.
+			s.mu.Lock()
+			if s.devices[hash] == stored {
+				s.devices[hash] = ""
+				_ = s.save()
+			}
+			s.mu.Unlock()
+		}
+		if response.StatusCode >= http.StatusMultipleChoices {
+			failed = "push service: " + response.Status
+		}
+	}
+	return failed
 }
 
 // hold keeps the hook request open until the ask is answered, released, or the caller gives up.
@@ -283,6 +326,11 @@ func (s *server) hold(w http.ResponseWriter, r *http.Request, ask *held) {
 func (s *server) release(match func(*held) bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.withdraw(match)
+}
+
+// withdraw is release for a caller that already holds the lock.
+func (s *server) withdraw(match func(*held) bool) {
 	s.open = slices.DeleteFunc(s.open, func(h *held) bool {
 		if !match(h) {
 			return false
@@ -454,6 +502,231 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 	render(w, http.StatusOK, "log", entries)
 }
 
+// taskPage shows the conversation with the orchestrator and the task list it adds to.
+func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	s.mu.Lock()
+	tasks, err := answered(s.tasks)
+	exchanges, failed := answered(s.chat)
+	waiting := map[string]bool{}
+	for _, card := range s.open {
+		waiting[card.Session] = true
+	}
+	s.mu.Unlock()
+	if err = errors.Join(err, failed); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Closed tasks come first from the store, newest close first; open ones follow and are shown oldest first.
+	closed := slices.IndexFunc(tasks, func(task entry) bool { return task.Answered.IsZero() })
+	if closed < 0 {
+		closed = len(tasks)
+	}
+	slices.SortFunc(tasks[closed:], func(a, b entry) int { return a.Created.Compare(b.Created) })
+	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
+	render(w, http.StatusOK, "tasks", struct {
+		Fresh     string
+		Exchanges []entry
+		Open      []entry
+		Closed    []entry
+		Waiting   map[string]bool
+		Dirs      []string
+	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, dirs(tasks)})
+}
+
+// assign takes the Tasks page's forms: a new task, or the cancel of an open one.
+func (s *server) assign(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	var err error
+	if r.PostForm.Has("cancel") {
+		err = s.settle(r.PostForm.Get("cancel"), "cancel")
+	} else {
+		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), r.PostForm.Get("dir"))
+	}
+	if errors.Is(err, errUsed) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+// add stores a task and starts its worker. The id comes from the form, so a resent form adds nothing.
+func (s *server) add(ctx context.Context, id, text, dir string) error {
+	// The id is also the worker's Claude session id, which must be a UUID.
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return fmt.Errorf("bad task id %q", id)
+	}
+	if text, dir = strings.TrimSpace(text), strings.TrimSpace(dir); text == "" {
+		return errors.New("the task is empty")
+	}
+	if !filepath.IsAbs(dir) || exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--git-dir").Run() != nil {
+		return fmt.Errorf("%q is not the full path of a git repository", dir)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	task := entry{ID: parsed.String(), Kind: "task", Dir: filepath.Clean(dir), Created: time.Now().UTC(), Subject: text}
+	// A form sent twice adds one task. A form from a stale page, sent with new text, must not vanish silently.
+	if sent, err := load(s.tasks, task.ID); err == nil {
+		if sent.Subject != task.Subject || sent.Dir != task.Dir {
+			return errUsed
+		}
+		return nil
+	}
+	if err := write(s.tasks, task); err != nil {
+		return err
+	}
+	s.start(task)
+	return nil
+}
+
+// settle closes a task once, with how it ended, then stops its worker and withdraws its card.
+func (s *server) settle(id, answer string) error {
+	s.mu.Lock()
+	task, err := load(s.tasks, id)
+	if err == nil && task.Answered.IsZero() {
+		task.Answer, task.Answered, task.By = answer, time.Now().UTC(), "device"
+		err = write(s.tasks, task)
+	}
+	if cancel := s.cancels[id]; err == nil && cancel != nil {
+		cancel()
+		// Once closed, the id is an ordinary session again: the user may resume it by hand.
+		delete(s.cancels, id)
+		// The card goes under the same lock, so no tap lands on a task that has just closed.
+		s.withdraw(func(h *held) bool { return h.Session == id })
+	}
+	s.mu.Unlock()
+	return err
+}
+
+// talk runs one turn with the orchestrator: it answers the message and may add tasks, which Go checks and stores.
+func (s *server) talk(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	id, err := uuid.Parse(r.PostForm.Get("id"))
+	message := strings.TrimSpace(r.PostForm.Get("message"))
+	if err != nil || message == "" {
+		http.Error(w, "bad message", http.StatusBadRequest)
+		return
+	}
+	exchange := entry{ID: id.String(), Kind: "chat", Created: time.Now().UTC(), Subject: message}
+	s.mu.Lock()
+	// The message is stored before the turn runs: a resent form finds it, and a failed turn does not lose it.
+	if sent, err := load(s.chat, exchange.ID); err == nil {
+		s.mu.Unlock()
+		if sent.Subject != message {
+			http.Error(w, errUsed.Error(), http.StatusConflict)
+			return
+		}
+		http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+		return
+	}
+	tasks, err := answered(s.tasks)
+	exchanges, failed := answered(s.chat)
+	if err = errors.Join(err, failed, write(s.chat, exchange)); err != nil {
+		s.mu.Unlock()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	waiting := map[string]bool{}
+	for _, card := range s.open {
+		waiting[card.Session] = true
+	}
+	s.mu.Unlock()
+
+	// The prompt holds the user's words and the orchestrator's own. A worker's report is left out: it could ask for tasks.
+	known := dirs(tasks)
+	var prompt strings.Builder
+	prompt.WriteString("Directories you may add tasks in:\n")
+	for _, dir := range known {
+		prompt.WriteString("- " + dir + "\n")
+	}
+	prompt.WriteString("\nTasks:\n")
+	for _, task := range tasks {
+		state := "closed (" + task.Answer + ")"
+		if task.Answered.IsZero() {
+			state = "open"
+			if waiting[task.ID] {
+				state = "open, waiting on the user"
+			}
+		}
+		prompt.WriteString("- " + state + ", in " + task.Dir + ": " + strings.Join(strings.Fields(task.Subject), " ") + "\n")
+	}
+	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
+	prompt.WriteString("\nConversation so far:\n")
+	for _, earlier := range exchanges[max(0, len(exchanges)-shown):] {
+		prompt.WriteString("User: " + earlier.Subject + "\nYou: " + earlier.Answer + "\n")
+	}
+	prompt.WriteString("\nMessage from the user:\n" + message + "\n")
+
+	var turn struct {
+		Reply string `json:"reply"`
+		Tasks []struct {
+			Text string `json:"text"`
+			Dir  string `json:"dir"`
+		} `json:"tasks"`
+	}
+	// The turn runs under hq's own context: a phone that drops the connection still finds the reply on the page.
+	ctx, cancel := context.WithTimeout(s.ctx, chatTimeout)
+	defer cancel()
+	if err := claude(ctx, filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, "--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt", chatRules); err != nil {
+		// A result that could not be read in full adds nothing.
+		turn.Reply, turn.Tasks = "The orchestrator did not answer: "+err.Error(), nil
+	}
+	for _, task := range turn.Tasks {
+		// Only a directory the user typed into the form may be used, so the model cannot send a worker somewhere new.
+		err := fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
+		if slices.Contains(known, filepath.Clean(task.Dir)) {
+			err = s.add(ctx, uuid.New().String(), task.Text, task.Dir)
+		}
+		if err != nil {
+			turn.Reply += "\nNot added: " + err.Error()
+		}
+	}
+	exchange.Answer, exchange.Answered, exchange.By = turn.Reply, time.Now().UTC(), "orchestrator"
+	s.mu.Lock()
+	err = write(s.chat, exchange)
+	s.mu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+// dirs lists each repository a task has run in, once, in the order given.
+func dirs(tasks []entry) []string {
+	var known []string
+	for _, task := range tasks {
+		if !slices.Contains(known, task.Dir) {
+			known = append(known, task.Dir)
+		}
+	}
+	return known
+}
+
 // paired returns the hash the calling device is stored under, and whether it is paired.
 func (s *server) paired(r *http.Request) (string, bool) {
 	sent, err := r.Cookie(cookieName)
@@ -478,9 +751,9 @@ func (h *held) reply(form url.Values) (string, error) {
 	case permission:
 		switch form.Get("answer") {
 		case "allow":
-			return decision(map[string]any{"behavior": "allow"})
+			return envelope(map[string]any{"behavior": "allow"})
 		case "deny":
-			return decision(map[string]any{"behavior": "deny", "message": "Denied by the user from the hq command center."})
+			return envelope(map[string]any{"behavior": "deny", "message": "Denied by the user from the hq command center."})
 		}
 		return "", errors.New("the answer must be allow or deny")
 	}
@@ -499,14 +772,18 @@ func (h *held) reply(form url.Values) (string, error) {
 		}
 		answers[c.Question] = picked(form, i)
 	}
-	return decision(map[string]any{
+	// A worker's card has one question, and the worker takes the answer as plain text.
+	if h.Kind != question {
+		return picked(form, 0), nil
+	}
+	return envelope(map[string]any{
 		"behavior":     "allow",
 		"updatedInput": map[string]any{"questions": h.questions, "answers": answers},
 	})
 }
 
-// decision wraps a permission decision in the envelope a PermissionRequest hook must print.
-func decision(body map[string]any) (string, error) {
+// envelope wraps a permission decision the way a PermissionRequest hook must print it.
+func envelope(body map[string]any) (string, error) {
 	out, err := json.Marshal(map[string]any{
 		"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": body},
 	})

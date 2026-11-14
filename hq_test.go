@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -197,6 +199,112 @@ func waitForCard(t *testing.T, started site, cookie, want string) string {
 	return id
 }
 
+// turn is one run of the fake claude: what hq handed it, and how the test ends it.
+type turn struct {
+	flags string // one per line
+	dir   string
+	stdin string
+	// print takes what the run prints. An empty string makes it exit with an error instead.
+	print chan<- string
+	// gone is closed when hq stops the run.
+	gone <-chan struct{}
+}
+
+// agents puts a fake claude first on PATH. Each run of it waits for the test to say what it prints.
+func agents(t *testing.T) <-chan turn {
+	t.Helper()
+	turns, over := make(chan turn, 16), make(chan struct{})
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		prompt, _ := io.ReadAll(r.Body)
+		flags, _ := base64.StdEncoding.DecodeString(r.Header.Get("Flags"))
+		print := make(chan string, 1)
+		turns <- turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), print: print, gone: r.Context().Done()}
+		select {
+		case printed := <-print:
+			if printed == "" {
+				http.Error(w, "the run failed", http.StatusInternalServerError)
+				return
+			}
+			_, _ = io.WriteString(w, printed)
+		case <-r.Context().Done():
+		case <-over:
+		}
+	}))
+	t.Cleanup(func() {
+		close(over)
+		fake.Close()
+	})
+	bin := t.TempDir()
+	// The script hands the run to the test: its flags and directory as headers, the prompt as the body.
+	// Like the real one it has a child of its own, and it leaves a marker once it has been told to stop.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"+
+		`trap 'touch "$0.stopped"; exit 143' TERM`+"\n"+
+		// A background command reads /dev/null unless it is handed the prompt on a descriptor saved beforehand.
+		"exec 3<&0\n"+
+		`curl -sS -f --max-time 30 --data-binary @- -H "Dir: $(pwd)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
+		"wait $!\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return turns
+}
+
+// next returns the fake claude's next run, failing the test if hq starts none.
+func next(t *testing.T, turns <-chan turn) turn {
+	t.Helper()
+	select {
+	case got := <-turns:
+		return got
+	case <-time.After(patience):
+		require.FailNow(t, "hq did not run claude")
+		return turn{}
+	}
+}
+
+// typed is a typed result the way claude -p prints it.
+func typed(result string) string {
+	return `{"is_error":false,"result":"","structured_output":` + result + `}`
+}
+
+// repository makes a git repository with one commit, which a task's worktree branches from.
+func repository(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, exec.Command("git", "-C", dir, "init", "-q", "-b", "main").Run())
+	require.NoError(t, exec.Command("git", "-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+		"-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "start").Run())
+	return dir
+}
+
+// assign adds a task on the Tasks page and returns its id.
+func assign(t *testing.T, started site, cookie, text, dir string) string {
+	t.Helper()
+	id := uuid.New().String()
+	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {id}, "text": {text}, "dir": {dir}}.Encode())
+	require.NoError(t, added.err)
+	require.Equal(t, http.StatusSeeOther, added.status)
+	return id
+}
+
+// begin plays the start of a new task's worker: a resume that finds no session, then the run that creates it.
+func begin(t *testing.T, turns <-chan turn, id string) turn {
+	t.Helper()
+	resumed := next(t, turns)
+	require.Contains(t, resumed.flags, "--resume\n"+id+"\n")
+	resumed.print <- ""
+	created := next(t, turns)
+	require.Contains(t, created.flags, "--session-id\n"+id+"\n")
+	return created
+}
+
+// stopped fails the test unless hq has stopped the run.
+func stopped(t *testing.T, run turn) {
+	t.Helper()
+	select {
+	case <-run.gone:
+	case <-time.After(patience):
+		require.FailNow(t, "the run was left going")
+	}
+}
+
 func TestRunRejectsBadArguments(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	file := filepath.Join(t.TempDir(), "file")
@@ -244,6 +352,91 @@ func TestEmptyTokenFileIsRefused(t *testing.T) {
 
 	assert.Equal(t, 1, code)
 	assert.Contains(t, stderr.String(), "token is empty")
+}
+
+func TestAPIKeyInTheEnvironmentIsRefused(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
+	defer cancel()
+	var stderr bytes.Buffer
+	code := hq.Run(ctx, []string{"-port", "0", t.TempDir()}, hq.Options{Stdout: io.Discard, Stderr: &stderr})
+
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), "ANTHROPIC_API_KEY is set")
+}
+
+func TestOpenTaskIsAskedAgainAfterARestart(t *testing.T) {
+	turns := agents(t)
+	store, home, repo := t.TempDir(), t.TempDir(), repository(t)
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	closed := assign(t, started, cookie, "Name the binary in the usage line", repo)
+	begin(t, turns, closed).print <- typed(doneResult)
+	review := waitForCard(t, started, cookie, "go test passes")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+	}, patience, tick)
+	open := assign(t, started, cookie, "End the greeting with punctuation", repo)
+	begin(t, turns, open).print <- typed(askResult)
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, 0, started.stop())
+
+	restarted := start(t, store, home)
+
+	// The open task's worker is resumed in its session; the closed task gets no run.
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--resume\n"+open+"\n")
+	assert.Contains(t, again.stdin, "hq restarted")
+	assert.Equal(t, filepath.Join(store, "work", open), again.dir)
+	again.print <- typed(askResult)
+	assert.NotEmpty(t, waitForCard(t, restarted, cookie, "Which mark should the greeting end with?"))
+	assert.Empty(t, turns)
+}
+
+func TestTaskWhoseSessionWasNeverCreatedStartsFromItsText(t *testing.T) {
+	turns := agents(t)
+	store, home := t.TempDir(), t.TempDir()
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, "End the greeting with punctuation", repository(t))
+	// hq stops while the first resume is still running, so no session exists yet.
+	interrupted := next(t, turns)
+	require.Equal(t, 0, started.stop())
+	stopped(t, interrupted)
+
+	start(t, store, home)
+
+	assert.Equal(t, "End the greeting with punctuation", begin(t, turns, id).stdin)
+}
+
+func TestRelativeStoreGivesEachWorkerAWorktreeUnderIt(t *testing.T) {
+	turns := agents(t)
+	repo, home, base := repository(t), t.TempDir(), t.TempDir()
+	t.Chdir(base)
+	started := start(t, "store", home)
+
+	id := assign(t, started, pair(t, started), "End the greeting with punctuation", repo)
+
+	// git reads a relative path against the task's repository, so the worktree is named in full.
+	assert.Equal(t, filepath.Join(base, "store", "work", id), begin(t, turns, id).dir)
+}
+
+func TestRunStopsItsWorkers(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	id := assign(t, started, pair(t, started), "End the greeting with punctuation", repository(t))
+	worker := begin(t, turns, id)
+	binary, err := exec.LookPath("claude")
+	require.NoError(t, err)
+
+	assert.Equal(t, 0, started.stop())
+
+	// By the time Run returns the worker has been told to stop and has exited, along with its own child.
+	assert.FileExists(t, binary+".stopped")
+	stopped(t, worker)
 }
 
 func TestStartCreatesAPrivateToken(t *testing.T) {
