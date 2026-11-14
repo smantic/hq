@@ -808,8 +808,13 @@ func TestWorkThatPassesItsTestsAndTheJudgeIsMergedWithoutACard(t *testing.T) {
 	for _, flag := range []string{"-p\n", "--safe-mode\n", "--tools\n\n", "--no-session-persistence\n", "--strict-mcp-config\n", "--system-prompt\n"} {
 		assert.Contains(t, judge.flags, flag)
 	}
-	assert.True(t, strings.HasPrefix(judge.stdin, "What the user wrote:\n"+greetingTask+"\n\nThe diff:\ndiff --git a/greet.go b/greet.go\n"))
-	assert.Contains(t, judge.stdin, "+const Greeting = \"Hello!\"\n")
+	// The diff sits between two copies of a marker made for this turn, so nothing in it can pass for its end.
+	asked, rest, _ := strings.Cut(judge.stdin, "\n\nThe diff, between two lines that read ")
+	assert.Equal(t, "What the user wrote:\n"+greetingTask, asked)
+	fence, diff, _ := strings.Cut(rest, ":\n")
+	assert.Len(t, fence, 26)
+	assert.True(t, strings.HasPrefix(diff, fence+"\ndiff --git a/greet.go b/greet.go\n"))
+	assert.True(t, strings.HasSuffix(diff, "+const Greeting = \"Hello!\"\n"+fence+"\n"))
 	assert.NotContains(t, judge.stdin, "go test passes")
 	_, err := os.Stat(filepath.Join(repo, "greet.go"))
 	require.ErrorIs(t, err, os.ErrNotExist)
@@ -908,9 +913,24 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 		}, "Not merged: the diff is too large to judge.", "greet.go"},
 		// Git would show a binary file as one line. The judge is given its bytes, which here are too many.
 		{"LargeBinaryFile", func(t *testing.T, tree string) {
-			commit(t, tree, "greeting.bin", strings.Repeat("\x00\x01binary", 20<<10))
+			commit(t, tree, "greeting.md", strings.Repeat("\x00\x01binary", 20<<10))
 		},
-			"Not merged: the diff is too large to judge.", "greeting.bin"},
+			"Not merged: the diff is too large to judge.", "greeting.md"},
+		// What kind of file changed decides this in code, before the tests run and whatever a judge would say.
+		{"BuildFile", func(t *testing.T, tree string) { commit(t, tree, "Makefile", "test:\n\tgo test ./...\n") },
+			"Not merged: Makefile is not plain Go source or Markdown, and only those merge without you.", "Makefile | 2 "},
+		{"DependencyFile", func(t *testing.T, tree string) {
+			commit(t, tree, "greet.go", greetingCode)
+			commit(t, tree, "go.mod", "module greet\n\ngo 1.22\n")
+		}, "Not merged: go.mod is not plain Go source or Markdown, and only those merge without you.", "go.mod"},
+		{"FileInAHiddenDirectory", func(t *testing.T, tree string) {
+			require.NoError(t, os.Mkdir(filepath.Join(tree, ".github"), 0o700))
+			commit(t, tree, ".github/check.go", "package check\n")
+		}, "Not merged: .github/check.go is not plain Go source or Markdown, and only those merge without you.", ".github/check.go"},
+		{"VendoredCode", func(t *testing.T, tree string) {
+			require.NoError(t, os.MkdirAll(filepath.Join(tree, "vendor", "dep"), 0o700))
+			commit(t, tree, "vendor/dep/dep.go", "package dep\n")
+		}, "Not merged: vendor/dep/dep.go is not plain Go source or Markdown, and only those merge without you.", "vendor/dep/dep.go"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -1372,7 +1392,8 @@ func TestOrchestratorsOwnWordingOfATaskIsNotTheUsersWords(t *testing.T) {
 	commit(t, finishing.dir, "greet.go", greetingCode)
 	finishing.print <- typed(greetingDone)
 	judge := next(t, turns)
-	assert.True(t, strings.HasPrefix(judge.stdin, "What the user wrote:\nAlso end the greeting with punctuation\n\nThe task the orchestrator made from it:\nEnd the greeting with an exclamation mark\n\nThe diff:\ndiff --git a/greet.go b/greet.go\n"))
+	assert.True(t, strings.HasPrefix(judge.stdin, "What the user wrote:\nAlso end the greeting with punctuation\n\nThe task the orchestrator made from it:\nEnd the greeting with an exclamation mark\n\nThe diff, between two lines that read "))
+	assert.Contains(t, judge.stdin, "\ndiff --git a/greet.go b/greet.go\n")
 	judge.print <- typed(passed)
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(filepath.Join(repo, "greet.go"))

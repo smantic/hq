@@ -128,11 +128,13 @@ On the Tasks page, add a task: what you want, in your words, and the full path o
 | The worker | The orchestrator | You get a card when |
 |---|---|---|
 | asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, you have stated no principle, or it has already answered three questions in a row for that task |
-| says it is finished | merges the work into the repository, if `hq`'s own `go test ./...` passes and a judge finds the diff does what you asked, adds nothing else and is low risk | the repository is not a Go module, a test fails, no test ran, the worker left a file uncommitted, or the judge objects or does not answer |
+| says it is finished | merges the work into the repository, if it changes only plain Go source and Markdown, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the repository is not a Go module, another kind of file changed, a test fails, no test ran, the worker left a file uncommitted, or the judge objects or does not answer |
 
 Every answer and every merge it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
 
-The judge is a Claude turn with no tools. It reads what you wrote and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes; a verdict with one missing counts as no.
+The judge is a Claude turn with no tools. It reads what you wrote and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes; a verdict with one missing counts as no. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
+
+The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches ends in `.go` or `.md` and sits outside hidden directories and `vendor/`. `go.mod`, CI and build files, scripts and anything under `.github/` always come to you.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
