@@ -1107,6 +1107,7 @@ func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
 
 const (
 	greeting   = "End the greeting with punctuation"
+	cloneFirst = "is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project"
 	doneResult = `{"status":"done","report":"The greeting ends with an exclamation mark. go test passes.","options":[]}`
 	askResult  = `{"status":"needs_decision","report":"Which mark should the greeting end with?","options":["Exclamation mark","Period"]}`
 )
@@ -1637,24 +1638,28 @@ func TestTaskAndMessageFormsAreValidated(t *testing.T) {
 	cookie := pair(t, started)
 
 	for _, test := range []struct {
-		name string
-		path string
-		form url.Values
+		name    string
+		path    string
+		form    url.Values
+		wantErr string
 	}{
-		{name: "a task with no text", path: "/tasks", form: url.Values{"id": {fresh}, "text": {" "}, "dir": {repo}}},
-		{name: "a task in a directory that is not a repository", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {plain}}},
-		{name: "a task in a directory given by a relative path", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"."}}},
-		{name: "a task with no directory", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}}},
-		{name: "a task whose id is not a UUID", path: "/tasks", form: url.Values{"id": {"../asks/x"}, "text": {greeting}, "dir": {repo}}},
-		{name: "a cancel for a task that does not exist", path: "/tasks", form: url.Values{"cancel": {fresh}}},
-		{name: "a cancel whose id is a path", path: "/tasks", form: url.Values{"cancel": {"../asks/x"}}},
-		{name: "a message with no text", path: "/chat", form: url.Values{"id": {fresh}, "message": {" "}}},
-		{name: "a message whose id is not a UUID", path: "/chat", form: url.Values{"id": {"../asks/x"}, "message": {"What is open?"}}},
+		{name: "a task with no text", path: "/tasks", form: url.Values{"id": {fresh}, "text": {" "}, "dir": {repo}}, wantErr: "the task is empty"},
+		{name: "a task in a directory that is not a repository", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {plain}}, wantErr: cloneFirst},
+		{name: "a task in a directory given by a relative path", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"."}}, wantErr: cloneFirst},
+		{name: "a task in a repository given by its address", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"git@github.com:me/shop.git"}}, wantErr: cloneFirst},
+		{name: "a task in a directory under a tilde", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"~/shop"}}, wantErr: cloneFirst},
+		{name: "a task with no directory", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}}, wantErr: cloneFirst},
+		{name: "a task whose id is not a UUID", path: "/tasks", form: url.Values{"id": {"../asks/x"}, "text": {greeting}, "dir": {repo}}, wantErr: "bad task id"},
+		{name: "a cancel for a task that does not exist", path: "/tasks", form: url.Values{"cancel": {fresh}}, wantErr: fresh},
+		{name: "a cancel whose id is a path", path: "/tasks", form: url.Values{"cancel": {"../asks/x"}}, wantErr: "bad id"},
+		{name: "a message with no text", path: "/chat", form: url.Values{"id": {fresh}, "message": {" "}}, wantErr: "bad message"},
+		{name: "a message whose id is not a UUID", path: "/chat", form: url.Values{"id": {"../asks/x"}, "message": {"What is open?"}}, wantErr: "bad message"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := request(context.Background(), http.MethodPost, started.url+test.path, "Cookie", cookie, test.form.Encode())
 			require.NoError(t, got.err)
 			assert.Equal(t, http.StatusBadRequest, got.status)
+			assert.Contains(t, got.body, test.wantErr)
 		})
 	}
 	tasks := page(started, cookie, "/tasks").body

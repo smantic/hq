@@ -117,7 +117,7 @@ A session on another machine needs its own `~/.hq/url` holding the HTTPS address
 
 ## Tasks
 
-On the Tasks page, add a task: what you want, in your words, and the full path of the git repository it is for. `hq` then:
+On the Tasks page, add a task: what you want, in your words, and the full path of the git repository it is for. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
 
 1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`;
 2. runs a Claude worker there, which edits files, may run `go test`, `go vet` and `gofmt`, and commits on that branch;

@@ -771,7 +771,7 @@ func (s *server) add(ctx context.Context, id, text, dir, from string) error {
 		return errors.New("the task is empty")
 	}
 	if !filepath.IsAbs(dir) || exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--git-dir").Run() != nil {
-		return fmt.Errorf("%q is not the full path of a git repository", dir)
+		return fmt.Errorf("%q is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project", dir)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
