@@ -109,9 +109,9 @@ func TestReplyWithEdgeWhitespaceIsStoredSoItCanBeReadBack(t *testing.T) {
 	next(t, turns).print <- typed(`{"reply":"\tNothing is open.\nAdd a task with the form.\u2028","tasks":[]}`)
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	tasks := page(started, cookie, "/tasks")
-	require.Equal(t, http.StatusOK, tasks.status)
-	assert.Contains(t, tasks.body, `<p class="reply">Nothing is open.`+"\nAdd a task with the form.</p>")
+	chat := page(started, cookie, "/chat")
+	require.Equal(t, http.StatusOK, chat.status)
+	assert.Contains(t, chat.body, `<p class="reply">Nothing is open.`+"\nAdd a task with the form.</p>")
 }
 
 func TestAnswerIsNotStoredWhenItCouldNotBeReadBack(t *testing.T) {
