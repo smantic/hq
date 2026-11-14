@@ -53,6 +53,10 @@ These are fixed. Do not reopen them.
 - The two instances "should share the decision log and queue, tasks and principles", and "I want the chat principles to be included on the home machine too". The three principles he had stated in chat are now in `principles/`.
 - "I want to eventually have a single place where i can orchastrate work and personal project tasks, but we dont have to implement tha tyet"
 - "I do want notifications to reach the lock screen with information. no concern about privacy". A notification carries a very brief summary of what is asked.
+- "I want a single HQ instance to be able to delegate work to multiple different machines. Eventually including my workstation"
+- "All of the machines will be on my tailnet, and I would like to use my tailnet as a shim to manage the machines."
+- "I only review pull requests, only if the orchastrator decides that it needs escalating". Commits and merges in this repository no longer wait for his word.
+- Temporal carries the work to each machine: "I agree on the plan to use temporal". He is installing it in a Kubernetes cluster on lime and ripper.
 
 ## Status
 
@@ -69,6 +73,7 @@ These are fixed. Do not reopen them.
 | 2 | Brain | Not started |
 | 3 | Sweep | Not started |
 | 4 | One queue across the home and work copies | Not started |
+| 7 | Work on other machines | Started: every command on a task's repository but one check goes through `run` |
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
@@ -152,6 +157,28 @@ Open before any design:
 - **Where the store lives.** He wants `hq` to run inside the repository and use it as its data store. A checkout used as a database is exposed to `git clean -x` and to branch switches, and a worker's merge can plant a file, which is why `principles/` needed its own guard.
 
 The advice so far: every task and log entry carries its repository, only entries from repositories he marks as personal are shared, each instance runs only its own machine's tasks, and the other machine's waiting cards show as links.
+
+### 7. Work on other machines
+
+One `hq` hands tasks to several machines on his tailnet: lime and ripper first, his workstation later.
+
+- **A runner on each machine.** It is `hq` started in a second mode. It asks Temporal for work on a queue named after its machine, runs each command there and reports what it printed. A dropped connection stops the asking, not the command.
+- **A task names its machine** beside its repository. Its worktree is made on that machine, and the merge and the push run there with that machine's GitHub login.
+- **A machine that is off keeps its queue.** Its tasks wait and start when its runner is back. Temporal says which machines have a runner, so `hq` keeps no list of them.
+- **`hq` moves into the cluster.** It then has no repository and no Claude login of its own, so the judge and the orchestrator's other turns run on a runner too. The store needs a volume that outlives the pod.
+- **Budgets** are per machine and repository.
+
+Built so far: `hq` reaches a task's repository only by running a command there, through `run` in `hq.go`. That is the one call a runner replaces. The machine field on a task is left out until a runner can act on it.
+
+Open before the runner is built:
+
+- **The workstation.** On 2026-11-13 he ruled that the work workstation gets its own copy so work questions stay on his employer's systems. If the workstation he means here is that one, a task's report and diff would reach the home store. His to settle.
+- **The principles check.** The merge rule finds the store's principles folder by comparing folders on disk. With the store in a pod and the repository on another machine, there is nothing to compare. This check still reads the disk directly.
+- **A held prompt.** A worker's permission prompt is one request that waits up to a day. Across the tailnet it can drop, so the hook must send it again and find the same card.
+- **The live view** reads Claude Code's transcripts under `~/.claude` on the machine `hq` runs on. A remote worker's are elsewhere.
+- **Two runs of one turn.** A runner cut off for too long is given the turn again. The worktree needs a lock so two workers never share it.
+- **Temporal is down.** Then no worker runs anywhere. Today `hq` needs nothing but its own files.
+- **The dependency.** The Temporal SDK is far larger than everything `hq` imports today.
 
 ### Smaller pieces
 

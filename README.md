@@ -2,7 +2,7 @@
 
 A command center for Claude sessions. Sessions you run yourself send their permission prompts, questions and idle waits to `hq`; you answer from a phone; the answer goes back into the live session and is kept as a log entry.
 
-It also keeps a task list. Each task goes to a Claude worker in its own git worktree. An orchestrator stands between the workers and you: it orders the tasks, answers a worker's question when your own stated principles settle it, and merges finished work that passes its tests and a judge. Everything else arrives on the same queue, and every answer it gave and every merge it made is in the log. A chat box on the Tasks page talks to it.
+It also keeps a task list. Each task goes to a Claude worker in its own git worktree. An orchestrator stands between the workers and you: it orders the tasks, answers a worker's question when your own stated principles settle it, and merges finished work that passes its tests and a judge. Everything else arrives on the same queue, and every answer it gave and every merge it made is in the log. The Chat page talks to it.
 
 Still to come: a boundary that keeps a worker away from your files, a second brain with an intake agent, and a mail and calendar sweep.
 
@@ -153,7 +153,7 @@ A worker starts with `make`, `go test`, `go vet`, `gofmt`, `git add` and `git co
 
 ### Principles
 
-State a standing rule in the chat box, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`.
+State a standing rule on the Chat page, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`.
 
 The Principles page lists every principle, oldest first. On each card the pen opens the rule for editing and the trash can deletes it, on a second tap.
 
@@ -237,7 +237,7 @@ At most two workers run at once; the Tasks page marks the rest "waiting for a wo
 
 Cancel on the Tasks page stops the worker and closes the task.
 
-The chat box at the top of the Tasks page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. It answers, it can add tasks, which start at once, and it can reorder them. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
+The Chat page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. The page shows those exchanges above the box. It answers, it can add tasks, which start at once, and it can reorder them. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
 
 ## How it works
 

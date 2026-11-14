@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -56,7 +55,7 @@ const (
 	pushTimeout = 10 * time.Second
 	// pushBrief is the most characters of what was asked that a push carries.
 	pushBrief = 100
-	// The Tasks page and the orchestrator's prompt both carry this many of the latest exchanges.
+	// The Chat page and the orchestrator's prompt both carry this many of the latest exchanges.
 	shown = 10
 
 	permission = "permission"
@@ -186,6 +185,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /principles", s.principlePage)
 	mux.HandleFunc("GET /tasks", s.taskPage)
 	mux.HandleFunc("GET /workers", s.workerPage)
+	mux.HandleFunc("GET /chat", s.chatPage)
 	mux.HandleFunc("GET /{$}", s.queue)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
 	return http.NewCrossOriginProtection().Handler(mux)
@@ -272,12 +272,14 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 				// The rule no verdict overrides: a build tool, no word that reaches outside the project, and no character the shell could turn into one.
 				if event.Tool == "Bash" && len(words) > 0 && slices.Contains(builders, words[0]) && !strings.ContainsFunc(wanted.Command, func(r rune) bool { return !strings.ContainsRune(plain, r) }) &&
 					!slices.ContainsFunc(words, func(word string) bool { return slices.Contains(outward, strings.ToLower(word)) }) {
-					files, _ := os.ReadDir(task.Dir)
+					// Sorted here: ls orders names by the locale of whoever runs it.
+					printed, _ := run(r.Context(), task.Dir, "", "ls", "-A")
+					files := slices.Sorted(strings.Lines(printed))
 					names := make([]string, 0, listed)
 					for _, file := range files[:min(len(files), listed)] {
 						// A name is another party's text too. One that is more than a plain word is left out.
-						if !strings.ContainsFunc(file.Name(), func(r rune) bool { return r == ' ' || !strings.ContainsRune(plain, r) }) {
-							names = append(names, file.Name())
+						if file = strings.TrimSuffix(file, "\n"); !strings.ContainsFunc(file, func(r rune) bool { return r == ' ' || !strings.ContainsRune(plain, r) }) {
+							names = append(names, file)
 						}
 					}
 					var verdict struct {
@@ -309,7 +311,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 				}
 				ask.Subject += "\n\nThe orchestrator left this to you: " + note
 				// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
-				_ = s.push(r.Context(), ask.entry, ask.Subject)
+				_ = s.push(r.Context(), ask.entry, describe(event.Tool, event.Input))
 			}
 			s.hold(w, r, ask)
 			return
@@ -693,7 +695,28 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "no such principle", http.StatusNotFound)
 }
 
-// taskPage shows the conversation with the orchestrator and the task list it adds to.
+// chatPage shows the conversation with the orchestrator, the latest exchange last.
+func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	s.mu.Lock()
+	exchanges, err := answered(s.chat)
+	s.mu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	exchanges = slices.DeleteFunc(exchanges, loaded)
+	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
+	render(w, http.StatusOK, "chat", struct {
+		Fresh     string
+		Exchanges []entry
+	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):]})
+}
+
+// taskPage shows the form for a new task, then the task list.
 func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -701,7 +724,6 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
-	exchanges, failed := answered(s.chat)
 	waiting := map[string]bool{}
 	for _, card := range s.open {
 		waiting[card.Session] = true
@@ -712,7 +734,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	order := slices.Clone(s.order)
 	s.mu.Unlock()
-	if err = errors.Join(err, failed); err != nil {
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -722,8 +744,6 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		closed = len(tasks)
 	}
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
-	exchanges = slices.DeleteFunc(exchanges, loaded)
-	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	// A task's number is its place among all tasks by when it was added, so it stays the same for as long as the task is kept.
 	number := map[string]int{}
 	for at, task := range slices.SortedFunc(slices.Values(tasks), func(a, b entry) int { return a.Created.Compare(b.Created) }) {
@@ -744,16 +764,15 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		projects = append(projects, project{dir, spent, limit})
 	}
 	render(w, http.StatusOK, "tasks", struct {
-		Fresh     string
-		Exchanges []entry
-		Open      []entry
-		Closed    []entry
-		Waiting   map[string]bool
-		Queued    map[string]bool
-		Dirs      []string
-		Projects  []project
-		Number    map[string]int
-	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number})
+		Fresh    string
+		Open     []entry
+		Closed   []entry
+		Waiting  map[string]bool
+		Queued   map[string]bool
+		Dirs     []string
+		Projects []project
+		Number   map[string]int
+	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number})
 }
 
 // workerPage shows each agent that holds a slot: its task, and the last thing its run is known to have started.
@@ -946,7 +965,7 @@ func (s *server) add(ctx context.Context, id, text, dir, from string) error {
 	if text, dir = strings.TrimSpace(text), strings.TrimSpace(dir); text == "" {
 		return errors.New("the task is empty")
 	}
-	if !filepath.IsAbs(dir) || exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--git-dir").Run() != nil {
+	if _, err := run(ctx, dir, "", "git", "rev-parse", "--git-dir"); !filepath.IsAbs(dir) || err != nil {
 		return fmt.Errorf("%q is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project", dir)
 	}
 	s.mu.Lock()
@@ -1013,7 +1032,7 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, errUsed.Error(), http.StatusConflict)
 			return
 		}
-		http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+		http.Redirect(w, r, "/chat", http.StatusSeeOther)
 		return
 	}
 	err = write(s.chat, exchange)
@@ -1038,7 +1057,7 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+	http.Redirect(w, r, "/chat", http.StatusSeeOther)
 }
 
 // orchestrate runs one orchestrator turn over the task list. Given a message it answers it, may add tasks from it and says

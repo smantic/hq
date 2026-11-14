@@ -47,6 +47,7 @@
   <a href="/"{{if eq . "Queue"}} aria-current="page"{{end}}>Queue</a>
   <a href="/tasks"{{if eq . "Tasks"}} aria-current="page"{{end}}>Tasks</a>
   <a href="/workers"{{if eq . "Workers"}} aria-current="page"{{end}}>Workers</a>
+  <a href="/chat"{{if eq . "Chat"}} aria-current="page"{{end}}>Chat</a>
   <a href="/log"{{if eq . "Log"}} aria-current="page"{{end}}>Log</a>
   <a href="/principles"{{if eq . "Principles"}} aria-current="page"{{end}}>Principles</a>
 </nav>
@@ -155,7 +156,7 @@ document.getElementById('notify').onclick = async () => {
   </div>
 </article>
 {{else}}
-<p class="empty">No principles yet. State one in the chat box on the Tasks page.</p>
+<p class="empty">No principles yet. State one on the Chat page.</p>
 {{end}}
 </main>
 </body>
@@ -164,26 +165,6 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "tasks"}}{{template "head" "Tasks"}}
 <main>
-{{range .Exchanges}}
-<article>
-  <p class="answer">{{.Subject}}</p>
-  {{if .Answer}}<p class="reply">{{.Answer}}</p>{{else}}<p class="empty">No reply yet.</p>{{end}}
-</article>
-{{end}}
-<form method="post" action="/chat">
-  <input type="hidden" name="id" value="{{.Fresh}}">
-  <textarea name="message" required aria-label="Message to the orchestrator" placeholder="Tell the orchestrator what you need"></textarea>
-  <button>Send</button>
-</form>
-{{range .Open}}
-<article>
-  <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b> <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time></header>
-  <pre>{{.Subject}}</pre>
-  <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
-</article>
-{{else}}
-<p class="empty">No open tasks.</p>
-{{end}}
 <article>
   <form method="post" action="/tasks">
     <input type="hidden" name="id" value="{{.Fresh}}">
@@ -193,6 +174,15 @@ document.getElementById('notify').onclick = async () => {
     <button>Add task</button>
   </form>
 </article>
+{{range .Open}}
+<article>
+  <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b> <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time></header>
+  <pre>{{.Subject}}</pre>
+  <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
+</article>
+{{else}}
+<p class="empty">No open tasks.</p>
+{{end}}
 {{if .Projects}}
 <details>
   <summary>Budgets</summary>
@@ -245,6 +235,26 @@ setInterval(async () => {
   if (fresh) document.getElementById('working').replaceWith(fresh);
 }, 4000);
 </script>
+</body>
+</html>
+{{end}}
+
+{{define "chat"}}{{template "head" "Chat"}}
+<main>
+{{range .Exchanges}}
+<article>
+  <p class="answer">{{.Subject}}</p>
+  {{if .Answer}}<p class="reply">{{.Answer}}</p>{{else}}<p class="empty">No reply yet.</p>{{end}}
+</article>
+{{else}}
+<p class="empty">No messages yet.</p>
+{{end}}
+<form method="post" action="/chat">
+  <input type="hidden" name="id" value="{{.Fresh}}">
+  <textarea name="message" required aria-label="Message to the orchestrator" placeholder="Tell the orchestrator what you need"></textarea>
+  <button>Send</button>
+</form>
+</main>
 </body>
 </html>
 {{end}}
