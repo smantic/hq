@@ -54,7 +54,7 @@ Rules for a Claude session working in this repository.
 go vet ./... && go test -race ./... && golangci-lint run ./...
 ```
 
-Use `golangci-lint` with its standard config. Commit titles start with `hq: `. Commit or push only when Tyler asks.
+Use `golangci-lint` with its standard config. Commit titles start with `hq: `.
 
 ## Running it
 

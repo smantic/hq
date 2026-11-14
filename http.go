@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -271,12 +270,14 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 				// The rule no verdict overrides: a build tool, no word that reaches outside the project, and no character the shell could turn into one.
 				if event.Tool == "Bash" && len(words) > 0 && slices.Contains(builders, words[0]) && !strings.ContainsFunc(wanted.Command, func(r rune) bool { return !strings.ContainsRune(plain, r) }) &&
 					!slices.ContainsFunc(words, func(word string) bool { return slices.Contains(outward, strings.ToLower(word)) }) {
-					files, _ := os.ReadDir(task.Dir)
+					// Sorted here: ls orders names by the locale of whoever runs it.
+					printed, _ := run(r.Context(), task.Dir, "", "ls", "-A")
+					files := slices.Sorted(strings.Lines(printed))
 					names := make([]string, 0, listed)
 					for _, file := range files[:min(len(files), listed)] {
 						// A name is another party's text too. One that is more than a plain word is left out.
-						if !strings.ContainsFunc(file.Name(), func(r rune) bool { return r == ' ' || !strings.ContainsRune(plain, r) }) {
-							names = append(names, file.Name())
+						if file = strings.TrimSuffix(file, "\n"); !strings.ContainsFunc(file, func(r rune) bool { return r == ' ' || !strings.ContainsRune(plain, r) }) {
+							names = append(names, file)
 						}
 					}
 					var verdict struct {
@@ -921,7 +922,7 @@ func (s *server) add(ctx context.Context, id, text, dir, from string) error {
 	if text, dir = strings.TrimSpace(text), strings.TrimSpace(dir); text == "" {
 		return errors.New("the task is empty")
 	}
-	if !filepath.IsAbs(dir) || exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--git-dir").Run() != nil {
+	if _, err := run(ctx, dir, "", "git", "rev-parse", "--git-dir"); !filepath.IsAbs(dir) || err != nil {
 		return fmt.Errorf("%q is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project", dir)
 	}
 	s.mu.Lock()

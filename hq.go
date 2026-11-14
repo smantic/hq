@@ -325,7 +325,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 		} else if limit >= 0 {
 			flags = slices.Concat(workerFlags, []string{"--max-budget-usd", strconv.FormatFloat(limit-spent, 'f', 2, 64)})
 		}
-		if _, missing := os.Stat(tree); err == nil && missing != nil {
+		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); err == nil && missing != nil {
 			// Not stopped half way: a tree cut off in the making would pass for a whole one at the next start.
 			if _, err = run(context.WithoutCancel(ctx), task.Dir, "", "git", "worktree", "add", "-b", "hq/"+task.ID, tree); err != nil {
 				err = fmt.Errorf("git worktree: %w", err)
@@ -560,7 +560,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 							return "Not merged: the message this task was made from is gone, so nothing shows what you asked for."
 						}
 						// Only the tests hq runs itself are evidence: the worker's report is a claim.
-						if _, missing := os.Stat(filepath.Join(tree, "go.mod")); missing != nil {
+						if _, missing := git(ctx, tree, "ls-files", "--error-unmatch", "go.mod"); missing != nil {
 							return "Not merged: hq can only test a Go module, and nothing merges untested without you."
 						}
 						// A model's word alone never merges a file that runs outside the tests, decides what code is pulled in, or instructs an agent.
