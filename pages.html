@@ -46,6 +46,7 @@
 <nav>
   <a href="/"{{if eq . "Queue"}} aria-current="page"{{end}}>Queue</a>
   <a href="/tasks"{{if eq . "Tasks"}} aria-current="page"{{end}}>Tasks</a>
+  <a href="/workers"{{if eq . "Workers"}} aria-current="page"{{end}}>Workers</a>
   <a href="/log"{{if eq . "Log"}} aria-current="page"{{end}}>Log</a>
   <a href="/principles"{{if eq . "Principles"}} aria-current="page"{{end}}>Principles</a>
 </nav>
@@ -163,19 +164,6 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "tasks"}}{{template "head" "Tasks"}}
 <main>
-<section id="working">
-  <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working</p>
-  {{range .Working}}<p class="doing"><b>#{{.Number}}</b> {{.Doing}}</p>
-  {{end}}
-</section>
-<script>
-// Only this strip is replaced, so what is being typed into the forms below stays.
-setInterval(async () => {
-  if (document.hidden) return;
-  const fresh = new DOMParser().parseFromString(await (await fetch('/tasks')).text(), 'text/html').getElementById('working');
-  if (fresh) document.getElementById('working').replaceWith(fresh);
-}, 4000);
-</script>
 {{range .Exchanges}}
 <article>
   <p class="answer">{{.Subject}}</p>
@@ -232,6 +220,31 @@ setInterval(async () => {
 </details>
 {{end}}
 </main>
+</body>
+</html>
+{{end}}
+
+{{define "workers"}}{{template "head" "Workers"}}
+<main id="working">
+  <p class="doing"><b>{{len .}}</b> {{if eq (len .) 1}}agent{{else}}agents{{end}} working</p>
+  {{range .}}
+  <article>
+    <header><span>#{{.Number}}</span> <b>{{.Where}}</b></header>
+    <p class="answer">{{.Task}}</p>
+    <p class="doing">{{.Doing}}</p>
+  </article>
+  {{else}}
+  <p class="empty">No agent is working.</p>
+  {{end}}
+</main>
+<script>
+// Only the list is replaced, so the page does not jump.
+setInterval(async () => {
+  if (document.hidden) return;
+  const fresh = new DOMParser().parseFromString(await (await fetch('/workers')).text(), 'text/html').getElementById('working');
+  if (fresh) document.getElementById('working').replaceWith(fresh);
+}, 4000);
+</script>
 </body>
 </html>
 {{end}}
