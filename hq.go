@@ -572,20 +572,24 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						if raw == "" {
 							return "Not merged: the worker committed nothing."
 						}
-						// The folder the store's principles are linked to holds the user's words whatever it is named, so it is found by where it is.
+						// The folder the store's principles are linked to holds the user's words whatever it is named, so it is found on disk.
 						top, err := git(ctx, task.Dir, "rev-parse", "--show-toplevel")
-						if err == nil {
-							top, err = filepath.EvalSymlinks(top)
-						}
-						shared, lost := filepath.EvalSymlinks(s.principles)
+						shared, lost := os.Stat(s.principles)
 						if err = errors.Join(err, lost); err != nil {
 							return "Not merged: the folder your principles are kept in cannot be found, so nothing shows this change leaves them alone: " + err.Error()
 						}
 						// Each change is two fields: the old and new file modes with the kind of change, then the path as it is on disk.
 						changed := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
 						for at := 0; at < len(changed); at += 2 {
-							if kept, err := filepath.Rel(shared, filepath.Join(top, changed[min(at+1, len(changed)-1)])); err == nil && filepath.IsLocal(kept) {
-								return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is in the folder your principles are kept in, and they change only with you."
+							// Each folder above the file is asked of the disk, which knows two spellings of one folder where a comparison of names does not.
+							for dir := filepath.Dir(filepath.Join(top, changed[min(at+1, len(changed)-1)])); ; dir = filepath.Dir(dir) {
+								above, err := os.Stat(dir)
+								if err == nil && os.SameFile(above, shared) || err != nil && !errors.Is(err, os.ErrNotExist) {
+									return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is in the folder your principles are kept in, and they change only with you."
+								}
+								if dir == top || dir == filepath.Dir(dir) {
+									break
+								}
 							}
 							modes, path := strings.Fields(changed[at]), strings.ToLower(changed[min(at+1, len(changed)-1)])
 							// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
