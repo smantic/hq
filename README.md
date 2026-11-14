@@ -144,7 +144,9 @@ Nothing in code limits how many questions it answers for one task. It is shown e
 
 ### Principles
 
-State a standing rule in the chat box, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`. The Tasks page lists your principles. To retract one, delete its file there (`grep -l 'kind: principle' <store>/chat/*`).
+State a standing rule in the chat box, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`. The Principles page lists them, oldest first. To retract one, delete its file there (`grep -l 'kind: principle' <store>/chat/*`).
+
+A principle can also be put there as a file: frontmatter with `kind: principle`, `created` and `answered`, then the rule. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there. To carry your principles to another machine, copy those files.
 
 ### Review on GitHub
 

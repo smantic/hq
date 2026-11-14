@@ -166,6 +166,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /manifest.json", http.FileServerFS(static))
 	mux.HandleFunc("GET /pair", s.pair)
 	mux.HandleFunc("GET /log", s.logPage)
+	mux.HandleFunc("GET /principles", s.principlePage)
 	mux.HandleFunc("GET /tasks", s.taskPage)
 	mux.HandleFunc("GET /{$}", s.queue)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
@@ -540,6 +541,22 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 	render(w, http.StatusOK, "log", entries)
 }
 
+// principlePage lists every principle the user has stated, oldest first.
+func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	exchanges, err := answered(s.chat)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	exchanges = slices.DeleteFunc(exchanges, func(said entry) bool { return said.Kind != principle })
+	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
+	render(w, http.StatusOK, "principles", exchanges)
+}
+
 // taskPage shows the conversation with the orchestrator and the task list it adds to.
 func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
@@ -569,6 +586,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		closed = len(tasks)
 	}
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
+	exchanges = slices.DeleteFunc(exchanges, loaded)
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	// A task's number is its place among all tasks by when it was added, so it stays the same for as long as the task is kept.
 	number := map[string]int{}
@@ -664,19 +682,17 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		projects = append(projects, project{dir, spent, limit})
 	}
 	render(w, http.StatusOK, "tasks", struct {
-		Fresh      string
-		Exchanges  []entry
-		Open       []entry
-		Closed     []entry
-		Waiting    map[string]bool
-		Queued     map[string]bool
-		Dirs       []string
-		Projects   []project
-		Number     map[string]int
-		Working    []agent
-		Principles []entry
-	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number, working,
-		slices.DeleteFunc(slices.Clone(exchanges), func(said entry) bool { return said.Kind != principle })})
+		Fresh     string
+		Exchanges []entry
+		Open      []entry
+		Closed    []entry
+		Waiting   map[string]bool
+		Queued    map[string]bool
+		Dirs      []string
+		Projects  []project
+		Number    map[string]int
+		Working   []agent
+	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number, working})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
@@ -890,6 +906,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	var prompt strings.Builder
 	prompt.WriteString("Principles the user has stated:\n" + principles(exchanges) + "\nDirectories you may add tasks in:\n")
+	exchanges = slices.DeleteFunc(exchanges, loaded)
 	for _, dir := range known {
 		prompt.WriteString("- " + dir + "\n")
 	}
@@ -985,6 +1002,9 @@ func principles(exchanges []entry) string {
 	}
 	return stated.String()
 }
+
+// loaded reports a principle put in the store as a file. It was never said in the chat, so it is no part of the conversation.
+func loaded(said entry) bool { return said.Kind == principle && said.Answer == "" }
 
 // dirs lists each repository a task has run in, once, in the order given.
 func dirs(tasks []entry) []string {

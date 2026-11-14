@@ -41,6 +41,7 @@
   <a href="/"{{if eq . "Queue"}} aria-current="page"{{end}}>Queue</a>
   <a href="/tasks"{{if eq . "Tasks"}} aria-current="page"{{end}}>Tasks</a>
   <a href="/log"{{if eq . "Log"}} aria-current="page"{{end}}>Log</a>
+  <a href="/principles"{{if eq . "Principles"}} aria-current="page"{{end}}>Principles</a>
 </nav>
 {{end}}
 
@@ -122,6 +123,21 @@ document.getElementById('notify').onclick = async () => {
 </html>
 {{end}}
 
+{{define "principles"}}{{template "head" "Principles"}}
+<main>
+{{range .}}
+<article>
+  <header><time>{{.Created.Local.Format "Jan 2 2006"}}</time></header>
+  <pre>{{.Subject}}</pre>
+</article>
+{{else}}
+<p class="empty">No principles yet. State one in the chat box on the Tasks page.</p>
+{{end}}
+</main>
+</body>
+</html>
+{{end}}
+
 {{define "tasks"}}{{template "head" "Tasks"}}
 <main>
 <section id="working">
@@ -177,17 +193,6 @@ setInterval(async () => {
       <input name="budget" required inputmode="decimal" aria-label="Budget in dollars for {{.Dir}}" placeholder="Budget in dollars">
       <button class="quiet">Set budget</button>
     </form>
-  </article>
-  {{end}}
-</details>
-{{end}}
-{{if .Principles}}
-<details>
-  <summary>Principles</summary>
-  {{range .Principles}}
-  <article>
-    <header><time>{{.Created.Local.Format "Jan 2 15:04"}}</time></header>
-    <pre>{{.Subject}}</pre>
   </article>
   {{end}}
 </details>
