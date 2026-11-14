@@ -213,12 +213,25 @@ type turn struct {
 // agents puts a fake claude first on PATH. Each run of it waits for the test to say what it prints.
 func agents(t *testing.T) <-chan turn {
 	t.Helper()
-	turns, over := make(chan turn, 16), make(chan struct{})
+	turns, _ := crew(t)
+	return turns
+}
+
+// crew is agents for a test about the order of tasks: the runs that only put tasks in order arrive on their own channel.
+// hq starts those by itself after a task is added, so they would otherwise fall between the runs a test expects.
+func crew(t *testing.T) (<-chan turn, <-chan turn) {
+	t.Helper()
+	turns, orders, over := make(chan turn, 16), make(chan turn, 16), make(chan struct{})
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		prompt, _ := io.ReadAll(r.Body)
 		flags, _ := base64.StdEncoding.DecodeString(r.Header.Get("Flags"))
 		print := make(chan string, 1)
-		turns <- turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), print: print, gone: r.Context().Done()}
+		started := turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), print: print, gone: r.Context().Done()}
+		if strings.HasSuffix(started.stdin, "Give the order of the open tasks.\n") {
+			orders <- started
+		} else {
+			turns <- started
+		}
 		select {
 		case printed := <-print:
 			if printed == "" {
@@ -244,7 +257,7 @@ func agents(t *testing.T) <-chan turn {
 		`curl -sS -f --max-time 30 --data-binary @- -H "Dir: $(pwd)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
 		"wait $!\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return turns
+	return turns, orders
 }
 
 // next returns the fake claude's next run, failing the test if hq starts none.
@@ -319,6 +332,18 @@ func identity(t *testing.T) {
 	for _, name := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
 		t.Setenv(name, "test@example.invalid")
 	}
+}
+
+// origin gives a repository a remote that reads as hosted at url, while pushes land in a bare repository on disk.
+// It returns that bare repository, which already holds the main branch.
+func origin(t *testing.T, repo, url string) string {
+	t.Helper()
+	bare := t.TempDir()
+	require.NoError(t, exec.Command("git", "init", "-q", "--bare", bare).Run())
+	for _, args := range [][]string{{"remote", "add", "origin", url}, {"config", "remote.origin.pushurl", bare}, {"push", "-q", "origin", "main"}} {
+		require.NoError(t, exec.Command("git", append([]string{"-C", repo}, args...)...).Run())
+	}
+	return bare
 }
 
 // module makes a repository that holds a Go module with one passing test, which hq can test itself.
@@ -842,11 +867,9 @@ func TestWorkTheJudgeDoesNotPassGoesToTheUser(t *testing.T) {
 		verdict string
 		finding string
 	}{
-		{"NotWhatWasAsked", `{"meets":false,"nothing_extra":true,"low_risk":true,"why":"greet.go leaves the greeting without punctuation."}`, "Not merged. The judge: greet.go leaves the greeting without punctuation."},
-		{"MoreThanWasAsked", `{"meets":true,"nothing_extra":false,"low_risk":true,"why":"greet.go also exports a new constant."}`, "Not merged. The judge: greet.go also exports a new constant."},
 		{"Risky", `{"meets":true,"nothing_extra":true,"low_risk":false,"why":"greet.go is read by the sign-in page."}`, "Not merged. The judge: greet.go is read by the sign-in page."},
 		{"VerdictLeftEmpty", `{}`, "Not merged. The judge: "},
-		{"VerdictWithAPartMissing", `{"meets":true,"why":"greet.go ends the greeting."}`, "Not merged. The judge: greet.go ends the greeting."},
+		{"NotWhatWasAskedWithNoReasonGiven", `{"meets":false,"nothing_extra":true,"low_risk":true,"why":""}`, "Not merged. The judge: "},
 		{"NoVerdict", "", "Not merged: the judge did not answer: claude: exit status 22"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -886,27 +909,6 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 		finding string
 		detail  string
 	}{
-		{"FailingTest", func(t *testing.T, tree string) {
-			commit(t, tree, "greet_test.go", "package greet\n\nimport \"testing\"\n\nfunc TestGreet(t *testing.T) { t.Fatal(\"no greeting yet\") }\n")
-		}, "Not merged: go test did not pass.", "no greeting yet"},
-		{"BrokenBuild", func(t *testing.T, tree string) {
-			commit(t, tree, "greet.go", "package greet\n\nconst Greeting = missing\n")
-		},
-			"Not merged: go test did not pass.", "undefined: missing"},
-		{"TestFileWithoutATest", func(t *testing.T, tree string) { commit(t, tree, "greet_test.go", "package greet\n") },
-			"Not merged: go test did not pass.", "[no tests to run]"},
-		{"NoTestFile", func(t *testing.T, tree string) {
-			commit(t, tree, "greet.go", greetingCode)
-			require.NoError(t, exec.Command("git", "-C", tree, "rm", "-q", "greet_test.go").Run())
-			require.NoError(t, exec.Command("git", "-C", tree, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
-				"-c", "commit.gpgsign=false", "commit", "-q", "-m", "remove").Run())
-		}, "Not merged: go test did not pass.", "[no test files]"},
-		// The tests would pass with a file that the merge does not carry.
-		{"IgnoredFileTheTestsRead", func(t *testing.T, tree string) {
-			commit(t, tree, ".gitignore", "helper.go\n")
-			commit(t, tree, "greet.go", "package greet\n\nconst Greeting = \"Hello\" + mark\n")
-			require.NoError(t, os.WriteFile(filepath.Join(tree, "helper.go"), []byte("package greet\n\nconst mark = \"!\"\n"), 0o600))
-		}, "Not merged: the worker left files uncommitted:\n!! helper.go", "go test passes"},
 		{"NothingCommitted", func(*testing.T, string) {}, "Not merged: the worker committed nothing.", "go test passes"},
 		{"DiffTooLarge", func(t *testing.T, tree string) {
 			commit(t, tree, "greet.go", "package greet\n\n// "+strings.Repeat("long ", 25<<10)+"\n")
@@ -988,6 +990,8 @@ func TestAcceptOnAReviewMergesTheWorkIntoTheRepository(t *testing.T) {
 	// Without a Go module hq has no test of its own to run, so nothing is judged and nothing merges before the tap.
 	review := waitForCard(t, started, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
 	assert.Contains(t, page(started, cookie, "/").body, "greeting.txt | 1 ")
+	// A repository with no origin has nowhere to push to, so there is nothing to link.
+	assert.NotContains(t, page(started, cookie, "/").body, "Review on GitHub")
 	assert.Empty(t, turns)
 	_, err := os.Stat(filepath.Join(repo, "greeting.txt"))
 	require.ErrorIs(t, err, os.ErrNotExist)
@@ -1154,16 +1158,14 @@ func TestAcceptShowsTheNewListWhenWhatWouldLandHasChanged(t *testing.T) {
 func TestWorkThatCannotBeMergedStaysOnItsBranch(t *testing.T) {
 	for _, test := range []struct {
 		name string
-		// left is what the worker leaves in its worktree besides its commit; edited is what the user has changed meanwhile.
-		left    string
+		// edited is what the user has done in their repository while the worker ran.
 		edited  func(t *testing.T, repo string)
 		finding string
 		kept    string
 	}{
-		{"UncommittedFile", "draft.txt", func(*testing.T, string) {}, "Not merged: the worker left files uncommitted:\n?? draft.txt", "Hello\n"},
-		{"ConflictWithTheRepository", "", func(t *testing.T, repo string) { commit(t, repo, "greeting.txt", "Good day\n") },
+		{"ConflictWithTheRepository", func(t *testing.T, repo string) { commit(t, repo, "greeting.txt", "Good day\n") },
 			"Not merged: the repository's branch does not merge into the work.\nAuto-merging greeting.txt\nCONFLICT", "Good day\n"},
-		{"RepositoryOnNoBranch", "", func(t *testing.T, repo string) {
+		{"RepositoryOnNoBranch", func(t *testing.T, repo string) {
 			require.NoError(t, exec.Command("git", "-C", repo, "checkout", "-q", "--detach").Run())
 		}, "Not merged: the repository is not on a branch", "Hello\n"},
 	} {
@@ -1177,9 +1179,6 @@ func TestWorkThatCannotBeMergedStaysOnItsBranch(t *testing.T) {
 			id := assign(t, started, cookie, greetingTask, repo)
 			worker := begin(t, turns, id)
 			commit(t, worker.dir, "greeting.txt", "Hello!\n")
-			if test.left != "" {
-				require.NoError(t, os.WriteFile(filepath.Join(worker.dir, test.left), []byte("draft\n"), 0o600))
-			}
 			test.edited(t, repo)
 			worker.print <- typed(greetingDone)
 			review := waitForCard(t, started, cookie, strings.ReplaceAll(test.finding, "'", "&#39;"))
@@ -1297,7 +1296,7 @@ func TestOrchestratorAnswersAWorkersQuestionFromAPrinciple(t *testing.T) {
 	}
 	assert.NotContains(t, asked.flags, "--resume")
 	assert.Equal(t, "Principles the user has stated:\n- "+periodRule+"\n\nWhat the user wrote:\n"+greetingTask+
-		"\n\nThe worker's question:\nWhich mark should the greeting end with?\n\nOptions:\n- Exclamation mark\n- Period\n", asked.stdin)
+		"\n\nQuestions already answered for this task, oldest first:\n\nThe worker's question:\nWhich mark should the greeting end with?\n\nOptions:\n- Exclamation mark\n- Period\n", asked.stdin)
 	// The quote may break its lines differently from the user's message; it is still their words.
 	asked.print <- typed(`{"answer":"Period","quote":"End every sentence a program prints\nwith a period","why":"The principle names the period."}`)
 
@@ -1401,7 +1400,7 @@ func TestOrchestratorsOwnWordingOfATaskIsNotTheUsersWords(t *testing.T) {
 	// A quote of the orchestrator's wording is refused: the user never wrote "exclamation mark" for this task.
 	worker.print <- typed(greetingAsk)
 	asked := next(t, turns)
-	assert.Contains(t, asked.stdin, "\n\nWhat the user wrote:\nAlso end the greeting with punctuation\n\nThe task the orchestrator made from it:\nEnd the greeting with an exclamation mark\n\nThe worker's question:\n")
+	assert.Contains(t, asked.stdin, "\n\nWhat the user wrote:\nAlso end the greeting with punctuation\n\nThe task the orchestrator made from it:\nEnd the greeting with an exclamation mark\n\nQuestions already answered for this task, oldest first:\n\nThe worker's question:\n")
 	asked.print <- typed(`{"answer":"Exclamation mark","quote":"End the greeting with an exclamation mark","why":"The task names the mark."}`)
 	question := waitForCard(t, started, cookie, "The orchestrator left this to you: it chose &#34;Exclamation mark&#34; and quoted &#34;End the greeting with an exclamation mark&#34;")
 
@@ -1449,7 +1448,7 @@ func TestTaskWhoseMessageIsGoneIsNotMergedWithoutTheUser(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
-func TestOrchestratorAnswersThreeQuestionsInARowThenAsksTheUser(t *testing.T) {
+func TestOrchestratorKeepsAnsweringAndIsShownWhatWasAnsweredBefore(t *testing.T) {
 	const answer = `{"answer":"Period","quote":"End every sentence a program prints with a period","why":"The principle names the period."}`
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
@@ -1464,15 +1463,131 @@ func TestOrchestratorAnswersThreeQuestionsInARowThenAsksTheUser(t *testing.T) {
 	next(t, turns).print <- typed(answer)
 	next(t, turns).print <- typed(greetingAsk)
 	next(t, turns).print <- typed(answer)
+	next(t, turns).print <- typed(greetingAsk)
+	next(t, turns).print <- typed(answer)
 
 	next(t, turns).print <- typed(greetingAsk)
 
-	fourth := waitForCard(t, started, cookie, "The orchestrator has answered 3 questions in a row for this task, so this one is yours.")
+	// No count stops it. What stops it is its own reading of what it has already answered, which it is shown each time.
+	fifth := next(t, turns)
+	assert.Contains(t, fifth.flags, "--safe-mode\n")
+	assert.Equal(t, 4, strings.Count(fifth.stdin, "Which mark should the greeting end with? Evidence, in your words: End every sentence a program prints with a period The principle names the period. Answered by the orchestrator: Period\n"))
+	assert.Contains(t, fifth.stdin, "\n\nQuestions already answered for this task, oldest first:\n- Task: "+greetingTask+" Which mark")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+}
+
+func TestOrchestratorIsShownTheUsersOwnEarlierAnswer(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repository(t))
+	begin(t, turns, id).print <- typed(greetingAsk)
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	again := next(t, turns)
+	stated := say(started, cookie, uuid.New().String(), periodRule)
+	next(t, turns).print <- typed(`{"reply":"Kept as a principle.","tasks":[],"order":[],"principle":true}`)
+	require.Equal(t, http.StatusSeeOther, await(t, stated).status)
+
+	again.print <- typed(greetingAsk)
+
+	assert.Contains(t, next(t, turns).stdin, "Which mark should the greeting end with? Answered by the user: Period\n\nThe worker's question:\n")
+}
+
+func TestWorkItsWorkerCanPutRightGoesBackToIt(t *testing.T) {
+	const broken = "package greet\n\nimport \"testing\"\n\nfunc TestGreet(t *testing.T) { t.Fatal(\"no greeting yet\") }\n"
+	for _, test := range []struct {
+		name string
+		// work is what the worker leaves in its worktree; verdict is what the judge says of it, when it gets that far.
+		work    func(t *testing.T, tree string)
+		verdict string
+		finding string
+	}{
+		{"FailingTest", func(t *testing.T, tree string) { commit(t, tree, "greet_test.go", broken) }, "", "Not merged: go test did not pass.\n"},
+		{"BrokenBuild", func(t *testing.T, tree string) {
+			commit(t, tree, "greet.go", "package greet\n\nconst Greeting = missing\n")
+		}, "",
+			"Not merged: go test did not pass.\n"},
+		{"TestFileWithoutATest", func(t *testing.T, tree string) { commit(t, tree, "greet_test.go", "package greet\n") }, "",
+			"Not merged: go test did not pass.\n"},
+		{"NoTestFile", func(t *testing.T, tree string) {
+			commit(t, tree, "greet.go", greetingCode)
+			require.NoError(t, exec.Command("git", "-C", tree, "rm", "-q", "greet_test.go").Run())
+			require.NoError(t, exec.Command("git", "-C", tree, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+				"-c", "commit.gpgsign=false", "commit", "-q", "-m", "remove").Run())
+		}, "", "Not merged: go test did not pass.\n"},
+		// The tests would pass with a file that the merge does not carry.
+		{"IgnoredFileTheTestsRead", func(t *testing.T, tree string) {
+			commit(t, tree, ".gitignore", "helper.go\n")
+			commit(t, tree, "greet.go", "package greet\n\nconst Greeting = \"Hello\" + mark\n")
+			require.NoError(t, os.WriteFile(filepath.Join(tree, "helper.go"), []byte("package greet\n\nconst mark = \"!\"\n"), 0o600))
+		}, "", "Not merged: the worker left files uncommitted:\n!! helper.go"},
+		{"UncommittedFile", func(t *testing.T, tree string) {
+			commit(t, tree, "greet.go", greetingCode)
+			require.NoError(t, os.WriteFile(filepath.Join(tree, "draft.go"), []byte("package greet\n"), 0o600))
+		}, "", "Not merged: the worker left files uncommitted:\n?? draft.go"},
+		{"NotWhatWasAsked", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
+			`{"meets":false,"nothing_extra":true,"low_risk":true,"why":"greet.go leaves the greeting without punctuation."}`,
+			"Not merged. The judge: greet.go leaves the greeting without punctuation."},
+		{"MoreThanWasAsked", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
+			`{"meets":true,"nothing_extra":false,"low_risk":true,"why":"greet.go also exports a new constant."}`,
+			"Not merged. The judge: greet.go also exports a new constant."},
+		// A part the judge left out counts as a no, and its reason still tells the worker what to do.
+		{"VerdictWithAPartMissing", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
+			`{"meets":true,"why":"greet.go ends the greeting."}`, "Not merged. The judge: greet.go ends the greeting."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := module(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			test.work(t, worker.dir)
+
+			worker.print <- typed(greetingDone)
+			if test.verdict != "" {
+				next(t, turns).print <- typed(test.verdict)
+			}
+
+			again := next(t, turns)
+			assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+			assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+test.finding))
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			log := page(started, cookie, "/log").body
+			assert.Contains(t, log, "<span>review</span> <span>orchestrator</span>")
+			assert.Contains(t, log, `<p class="answer">Sent back to the worker. Not merged`)
+			merged, err := os.ReadFile(filepath.Join(repo, "greet_test.go"))
+			require.NoError(t, err)
+			assert.Contains(t, string(merged), "func TestGreet(t *testing.T) {}")
+			_, err = os.Stat(filepath.Join(repo, "greet.go"))
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	}
+}
+
+func TestWorkSentBackThreeTimesInARowGoesToTheUser(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, module(t))
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet_test.go", "package greet\n\nimport \"testing\"\n\nfunc TestGreet(t *testing.T) { t.Fatal(\"no greeting yet\") }\n")
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(greetingDone)
+	next(t, turns).print <- typed(greetingDone)
+
+	next(t, turns).print <- typed(greetingDone)
+
+	fourth := waitForCard(t, started, cookie, "Not merged: go test did not pass.")
 	assert.Empty(t, turns)
-	// Once the user has answered, the orchestrator may answer for them again.
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {fourth}, "q0": {"Period"}}).status)
-	next(t, turns).print <- typed(greetingAsk)
-	assert.Contains(t, next(t, turns).flags, "--safe-mode\n")
+	assert.Equal(t, 3, strings.Count(page(started, cookie, "/log").body, "Sent back to the worker."))
+	// Once the user has replied, the orchestrator may send work back again.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {fourth}, "q0other": {"Make the test pass"}}).status)
+	told := next(t, turns)
+	assert.Equal(t, "Make the test pass", told.stdin)
+	told.print <- typed(greetingDone)
+	assert.True(t, strings.HasPrefix(next(t, turns).stdin, "hq checked your work and did not accept it."))
 }
 
 func TestDecisionThatCannotBeLoggedIsNotMadeForTheUser(t *testing.T) {
@@ -1485,6 +1600,7 @@ func TestDecisionThatCannotBeLoggedIsNotMadeForTheUser(t *testing.T) {
 	}{
 		{"Answer", greetingAsk, `{"answer":"Period","quote":"End every sentence a program prints with a period","why":"The principle names the period."}`, "The orchestrator left this to you: store entry"},
 		{"Merge", greetingDone, passed, "Not merged: store entry"},
+		{"SendBack", greetingDone, `{"meets":false,"nothing_extra":true,"low_risk":true,"why":"greet.go leaves the greeting bare."}`, "Not merged. The judge: greet.go leaves the greeting bare."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -1533,4 +1649,118 @@ func TestOldestOpenTasksGetTheWorkersAfterARestart(t *testing.T) {
 	assert.Contains(t, running, "--resume\n"+second+"\n")
 	assert.NotContains(t, running, third)
 	assert.Empty(t, turns)
+}
+
+func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		url  string
+		// link is what the card offers to tap, up to the commit the task branched from.
+		link string
+	}{
+		{"GitHubOverSSH", "git@github.com:acme/greet.git", `<a class="review" href="https://github.com/acme/greet/compare/`},
+		{"GitHubOverHTTPS", "https://github.com/acme/greet", `<a class="review" href="https://github.com/acme/greet/compare/`},
+		{"AnotherHost", "git@example.com:acme/greet.git", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			bare := origin(t, repo, test.url)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			made, err := exec.Command("git", "-C", worker.dir, "rev-parse", "HEAD").Output()
+			require.NoError(t, err)
+			fork, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+			require.NoError(t, err)
+
+			worker.print <- typed(greetingDone)
+
+			review := waitForCard(t, started, cookie, "go test passes")
+			pushed, err := exec.Command("git", "-C", bare, "rev-parse", "refs/heads/hq/"+id).Output()
+			require.NoError(t, err)
+			assert.Equal(t, string(made), string(pushed))
+			queue := page(started, cookie, "/").body
+			if test.link == "" {
+				assert.NotContains(t, queue, "Review on GitHub")
+				return
+			}
+			assert.Contains(t, queue, test.link+strings.TrimSpace(string(fork))+"...hq/"+id+`">Review on GitHub</a>`)
+			// Accepting does not push the repository's own branch: that stays the user's to publish.
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+			}, patience, tick)
+			assert.Contains(t, page(started, cookie, "/log").body, "https://github.com/acme/greet/compare/"+strings.TrimSpace(string(fork))+"...hq/"+id)
+			main, err := exec.Command("git", "-C", bare, "rev-parse", "refs/heads/main").Output()
+			require.NoError(t, err)
+			assert.Equal(t, string(fork), string(main))
+		})
+	}
+}
+
+func TestWorkThatCannotBePushedForReviewGoesToTheUser(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// before is what happens in the repository after its origin is set up and before the task is added.
+		before  func(t *testing.T, repo string)
+		finding string
+	}{
+		// The task's branch would carry the user's own commit to GitHub before they chose to push it.
+		{"CommitsTheUserHasNotPushed", func(t *testing.T, repo string) { commit(t, repo, "notes.txt", "not pushed yet\n") },
+			"Not pushed for review: the branch this task started from has commits that origin does not have. Push or fetch in "},
+		{"OriginRefusesThePush", func(t *testing.T, repo string) {
+			require.NoError(t, exec.Command("git", "-C", repo, "config", "remote.origin.pushurl", filepath.Join(t.TempDir(), "gone")).Run())
+		}, "Not pushed for review: git: exit status 128"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := module(t)
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			test.before(t, repo)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greet.go", greetingCode)
+
+			worker.print <- typed(greetingDone)
+
+			// The orchestrator does not test, judge or merge work the user would have nowhere to read.
+			waitForCard(t, started, cookie, test.finding)
+			assert.NotContains(t, page(started, cookie, "/").body, "Review on GitHub")
+			assert.Error(t, exec.Command("git", "-C", bare, "rev-parse", "--verify", "-q", "refs/heads/hq/"+id).Run())
+			_, err := os.Stat(filepath.Join(repo, "greet.go"))
+			require.ErrorIs(t, err, os.ErrNotExist)
+			assert.Empty(t, turns)
+		})
+	}
+}
+
+func TestReviewBranchFollowsACommitTheWorkerAmended(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	bare := origin(t, repo, "git@github.com:acme/greet.git")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	review := waitForCard(t, started, cookie, "go test passes")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0other": {"Say what changed in the commit message"}}).status)
+	again := next(t, turns)
+	require.NoError(t, exec.Command("git", "-C", again.dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+		"-c", "commit.gpgsign=false", "commit", "-q", "--amend", "-m", "End the greeting with an exclamation mark").Run())
+	amended, err := exec.Command("git", "-C", again.dir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+
+	again.print <- typed(`{"status":"done","report":"The commit message now says what changed.","options":[]}`)
+
+	waitForCard(t, started, cookie, "The commit message now says what changed.")
+	pushed, err := exec.Command("git", "-C", bare, "rev-parse", "refs/heads/hq/"+id).Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(amended), string(pushed))
 }

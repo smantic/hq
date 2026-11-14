@@ -70,6 +70,8 @@ const (
 		"A task you add in this turn takes the next number after the listed ones. Leave order empty to keep the order as it is. " +
 		"Set principle to true only when the message states a standing rule for how work is to be done or decided, not a single request: " +
 		"the message is then kept word for word and used to answer workers' questions for the user."
+	// orderOnly ends the prompt of a turn that has no message to answer.
+	orderOnly  = "\nA task was added from the Tasks page. Give the order of the open tasks.\n"
 	chatSchema = `{"type":"object","properties":{"reply":{"type":"string"},"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"}},"required":["text","dir"]}},"order":{"type":"array","items":{"type":"integer"}},"principle":{"type":"boolean"}},"required":["reply","tasks","order","principle"]}`
 )
 
@@ -94,6 +96,8 @@ type option struct {
 // held is an open ask: a hook request waiting for the phone or the session to settle it.
 type held struct {
 	entry
+	// Link is where a worker's finished work can be read on GitHub. Other cards have none.
+	Link    string
 	Choices []choice
 	tool    string
 	// input is the part of tool_input that is unchanged once the prompt is settled.
@@ -133,6 +137,7 @@ type server struct {
 	order   []string                      // open task ids; the first gets the next free worker slot
 	busy    int                           // worker slots in use, at most workers
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
+	asked   int                           // orchestrator turns begun; only the latest may set the order
 }
 
 func (s *server) routes() http.Handler {
@@ -490,9 +495,10 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		key = ""
 	}
 	s.mu.Unlock()
-	// Within a kind, the card of the task the orchestrator ranks first leads. A session's card has no rank.
+	// Sessions' cards keep their places by kind. Workers' cards sit together between them, the first-ranked task's card leading.
+	group := func(kind string) int { return min(slices.Index(kinds, kind), 2) + max(slices.Index(kinds, kind)-4, 0) }
 	slices.SortStableFunc(cards, func(a, b *held) int {
-		return cmp.Or(slices.Index(kinds, a.Kind)-slices.Index(kinds, b.Kind), slices.Index(order, a.Session)-slices.Index(order, b.Session))
+		return cmp.Or(group(a.Kind)-group(b.Kind), slices.Index(order, a.Session)-slices.Index(order, b.Session), slices.Index(kinds, a.Kind)-slices.Index(kinds, b.Kind))
 	})
 	render(w, http.StatusOK, "queue", struct {
 		Cards []*held
@@ -582,6 +588,13 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.mu.Lock()
+	several := !r.PostForm.Has("cancel") && len(s.order) > 1
+	s.mu.Unlock()
+	// With more than one open task there is an order to decide. The page does not wait for it.
+	if several {
+		s.workers.Go(func() { _, _, _ = s.orchestrate(s.ctx, "", "") })
+	}
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
 }
 
@@ -637,7 +650,7 @@ func (s *server) settle(id, answer, by string) error {
 	return err
 }
 
-// talk runs one turn with the orchestrator: it answers the message and may add tasks, which Go checks and stores.
+// talk takes a message to the orchestrator and stores its reply. Go checks and stores whatever the turn adds.
 func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -666,23 +679,54 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/tasks", http.StatusSeeOther)
 		return
 	}
-	tasks, err := answered(s.tasks)
-	exchanges, failed := answered(s.chat)
-	if err = errors.Join(err, failed, write(s.chat, exchange)); err != nil {
-		s.mu.Unlock()
+	err = write(s.chat, exchange)
+	s.mu.Unlock()
+	kept := false
+	if err == nil {
+		// The turn runs under hq's own context: a phone that drops the connection still finds the reply on the page.
+		exchange.Answer, kept, err = s.orchestrate(s.ctx, exchange.ID, message)
+	}
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	exchange.Answered, exchange.By = time.Now().UTC(), orchestrator
+	if kept {
+		exchange.Kind = principle
+	}
+	s.mu.Lock()
+	err = write(s.chat, exchange)
+	s.mu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+// orchestrate runs one orchestrator turn over the task list. Given a message it answers it, may add tasks from it and says
+// whether it is a principle. Given none, as after a task added from the form, it only puts the open tasks in order.
+func (s *server) orchestrate(ctx context.Context, from, message string) (string, bool, error) {
+	s.mu.Lock()
+	tasks, err := answered(s.tasks)
+	exchanges, failed := answered(s.chat)
 	waiting := map[string]bool{}
 	for _, card := range s.open {
 		waiting[card.Session] = true
 	}
 	// The turn names open tasks by their number in this list, so the list is kept to read its order back.
 	listed := slices.Clone(s.order)
+	s.asked++
+	latest := s.asked
 	s.mu.Unlock()
+	if err = errors.Join(err, failed); err != nil {
+		return "", false, err
+	}
 
 	// The prompt holds the user's words and the orchestrator's own. A worker's report is left out: it could ask for tasks.
 	known := dirs(tasks)
+	// A message still waiting for its reply, this one included, is not part of the conversation yet.
+	exchanges = slices.DeleteFunc(exchanges, func(said entry) bool { return said.Answered.IsZero() })
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	var prompt strings.Builder
 	prompt.WriteString("Principles the user has stated:\n" + principles(exchanges) + "\nDirectories you may add tasks in:\n")
@@ -712,7 +756,11 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 	for _, earlier := range exchanges[max(0, len(exchanges)-shown):] {
 		prompt.WriteString("User: " + earlier.Subject + "\nYou: " + earlier.Answer + "\n")
 	}
-	prompt.WriteString("\nMessage from the user:\n" + message + "\n")
+	if message == "" {
+		prompt.WriteString(orderOnly)
+	} else {
+		prompt.WriteString("\nMessage from the user:\n" + message + "\n")
+	}
 
 	var turn struct {
 		Reply string `json:"reply"`
@@ -723,18 +771,21 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 		Order     []int `json:"order"`
 		Principle bool  `json:"principle"`
 	}
-	// The turn runs under hq's own context: a phone that drops the connection still finds the reply on the page.
-	ctx, cancel := context.WithTimeout(s.ctx, chatTimeout)
-	defer cancel()
-	if err := claude(ctx, filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
+	limited, stop := context.WithTimeout(ctx, chatTimeout)
+	defer stop()
+	if err := claude(limited, filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
 		// A result that could not be read in full adds nothing, orders nothing and keeps no principle.
 		turn.Reply, turn.Tasks, turn.Order, turn.Principle = "The orchestrator did not answer: "+err.Error(), nil, nil, false
+	}
+	// With no message there is nothing of the user's to add a task from or to keep: the turn may only order.
+	if message == "" {
+		turn.Tasks, turn.Principle = nil, false
 	}
 	for _, task := range turn.Tasks {
 		// Only a directory the user typed into the form may be used, so the model cannot send a worker somewhere new.
 		id, err := uuid.New().String(), fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
 		if slices.Contains(known, filepath.Clean(task.Dir)) {
-			err = s.add(ctx, id, task.Text, task.Dir, exchange.ID)
+			err = s.add(limited, id, task.Text, task.Dir, from)
 		}
 		if err != nil {
 			turn.Reply += "\nNot added: " + err.Error()
@@ -742,11 +793,12 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 		}
 		listed = append(listed, id)
 	}
-	exchange.Answer, exchange.Answered, exchange.By = turn.Reply, time.Now().UTC(), orchestrator
-	if turn.Principle {
-		exchange.Kind = principle
-	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A turn that began before a later one saw an older list, so its order is dropped.
+	if latest != s.asked {
+		return turn.Reply, turn.Principle, nil
+	}
 	// The tasks the turn ordered lead, in its order. One it left out, or that closed meanwhile, keeps its place behind them.
 	var ranked []string
 	for _, number := range turn.Order {
@@ -755,13 +807,7 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.order = append(ranked, slices.DeleteFunc(s.order, func(id string) bool { return slices.Contains(ranked, id) })...)
-	err = write(s.chat, exchange)
-	s.mu.Unlock()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+	return turn.Reply, turn.Principle, nil
 }
 
 // flat puts text on one line, so a list in a prompt keeps one item to a line and a quote matches across line breaks.

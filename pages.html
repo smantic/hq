@@ -30,6 +30,7 @@
   button.quiet { background: var(--card); color: var(--ink); border-color: var(--line); }
   .answer { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
   .reply { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .review { display: block; margin: 0 0 12px; padding: 10px 0; color: var(--go); font-weight: 600; }
   .empty { color: var(--soft); text-align: center; padding: 32px 0; }
   details summary { color: var(--soft); min-height: 32px; }
 </style>
@@ -60,6 +61,7 @@ document.getElementById('notify').onclick = async () => {
 <article id="{{.ID}}">
   <header><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
   {{if ne .Kind "question"}}<pre>{{.Subject}}</pre>{{end}}
+  {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
   <form method="post" action="/answer">
     <input type="hidden" name="id" value="{{.ID}}">
     {{if eq .Kind "permission"}}

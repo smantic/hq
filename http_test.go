@@ -1867,3 +1867,64 @@ func TestTaskAnsweredWhileBothWorkersAreBusyWaitsForOne(t *testing.T) {
 	assert.Contains(t, again.flags, "--resume\n"+first+"\n")
 	assert.Equal(t, "Period", again.stdin)
 }
+
+func TestTaskAddedFromTheFormIsPutInOrderByTheOrchestrator(t *testing.T) {
+	turns, orders := crew(t)
+	store, repo := t.TempDir(), repository(t)
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	running := begin(t, turns, assign(t, started, cookie, "First task", repo))
+	begin(t, turns, assign(t, started, cookie, "Second task", repo))
+	// From the second open task on there is an order to decide, so each task added asks the orchestrator for one.
+	early := next(t, orders)
+	assign(t, started, cookie, "Third task", repo)
+	next(t, orders)
+
+	fourth := assign(t, started, cookie, "Fourth task", repo)
+
+	latest := next(t, orders)
+	for _, flag := range []string{"-p\n", "--safe-mode\n", "--tools\n\n", "--no-session-persistence\n", "--system-prompt\n"} {
+		assert.Contains(t, latest.flags, flag)
+	}
+	assert.Contains(t, latest.stdin, "first:\n1. open, in "+repo+": First task\n2. open, in "+repo+": Second task\n3. open, in "+repo+": Third task\n4. open, in "+repo+": Fourth task\n")
+	assert.True(t, strings.HasSuffix(latest.stdin, "\nConversation so far:\n\nA task was added from the Tasks page. Give the order of the open tasks.\n"))
+	// An order from a run that began before a later one was made from an older list, and is dropped.
+	early.print <- typed(`{"reply":"","tasks":[],"order":[2,1],"principle":false}`)
+	// With no message from the user the turn can only order: a task or a principle it returns is not taken.
+	latest.print <- typed(`{"reply":"Kept.","tasks":[{"text":"Sneaked in","dir":"` + repo + `"}],"order":[4],"principle":true}`)
+	require.Eventually(t, func() bool {
+		tasks := page(started, cookie, "/tasks").body
+		return strings.Index(tasks, "<pre>Fourth task</pre>") < strings.Index(tasks, "<pre>First task</pre>")
+	}, patience, tick)
+	tasks := page(started, cookie, "/tasks").body
+	assert.Less(t, strings.Index(tasks, "<pre>First task</pre>"), strings.Index(tasks, "<pre>Second task</pre>"))
+	assert.NotContains(t, tasks, "<pre>Sneaked in</pre>")
+	assert.NotContains(t, tasks, "<summary>Principles</summary>")
+	said, err := os.ReadDir(filepath.Join(store, "chat"))
+	require.NoError(t, err)
+	assert.Empty(t, said)
+	// The slot the first worker frees goes to the fourth task.
+	running.print <- typed(askResult)
+	begin(t, turns, fourth)
+}
+
+func TestWorkersCardsOfTheFirstRankedTaskLeadWhateverTheirKind(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, "First task", repo)).print <- ""
+	waitForCard(t, started, cookie, "Task: First task")
+	begin(t, turns, assign(t, started, cookie, "Second task", repo)).print <- typed(askResult)
+	waitForCard(t, started, cookie, "Task: Second task")
+	// The first task's failure leads the second task's question, though a question comes first among kinds.
+	queue := page(started, cookie, "/").body
+	assert.Less(t, strings.Index(queue, "Task: First task"), strings.Index(queue, "Task: Second task"))
+
+	sent := say(started, cookie, uuid.New().String(), "The second task matters most")
+	next(t, turns).print <- typed(`{"reply":"The second task leads.","tasks":[],"order":[2],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+
+	queue = page(started, cookie, "/").body
+	assert.Less(t, strings.Index(queue, "Task: Second task"), strings.Index(queue, "Task: First task"))
+}

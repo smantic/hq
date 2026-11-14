@@ -121,16 +121,18 @@ On the Tasks page, add a task: what you want, in your words, and the full path o
 
 1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`;
 2. runs a Claude worker there, which edits files, may run `go test`, `go vet` and `gofmt`, and commits on that branch;
-3. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a push.
+3. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, so you can review it on GitHub;
+4. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
 
 ### What the orchestrator settles without you
 
 | The worker | The orchestrator | You get a card when |
 |---|---|---|
-| asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, you have stated no principle, or it has already answered three questions in a row for that task |
-| says it is finished | merges the work into the repository, if it changes only Go source and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the repository is not a Go module, another kind of file changed, a test fails, no test ran, the worker left a file uncommitted, or the judge objects or does not answer |
+| asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, or you have stated no principle |
+| says it is finished | merges the work into the repository, if it changes only Go source and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the work could not be pushed for review, the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, or the worker has been sent back three times in a row |
+| leaves a test failing, a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card | that has happened three times in a row since you last replied |
 
-Every answer and every merge it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
+Every answer, every merge and every send-back it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
 
 The judge is a Claude turn with no tools. It reads what you wrote and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes; a verdict with one missing counts as no. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
 
@@ -138,9 +140,20 @@ The judge is a model, and a diff can be written to mislead one. So one rule is i
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
+Nothing in code limits how many questions it answers for one task. It is shown every question already answered for that task, yours and its own, and its rules tell it to leave a question to you when the answer would change what gets built, when the options differ in cost or risk your words do not settle, or when the worker asks again or keeps asking without getting further.
+
 ### Principles
 
 State a standing rule in the chat box, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`. The Tasks page lists your principles. To retract one, delete its file there (`grep -l 'kind: principle' <store>/chat/*`).
+
+### Review on GitHub
+
+Each time a worker reports that it is finished, `hq` pushes its commits to the branch `hq/<task id>` on `origin`. For a GitHub repository the review card has a link that compares that branch with the commit the task started from. A worker cannot push; `hq` does, and only to that one branch, with force, since a worker may amend a commit.
+
+- A repository with no `origin` is not pushed, and everything else works as before.
+- Work that could not be pushed is never settled by the orchestrator. It comes to you with git's message.
+- `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. Push them yourself, or `git fetch`, and the next report is pushed.
+- Accepting work merges it into your checkout. `hq` does not push that branch: publishing it stays with you.
 
 ### Cards
 
@@ -169,7 +182,7 @@ If a step fails, the next card shows git's message, and the task's branch is put
 
 ### Order
 
-At most two workers run at once; the Tasks page marks the rest "waiting for a worker". When a slot frees, it goes to the waiting task that is first in the orchestrator's order, which is also the order of the Tasks page and of workers' cards on the Queue. Each message you send lets the orchestrator reorder the open tasks; say what is urgent. A task added from the form goes last until then.
+At most two workers run at once; the Tasks page marks the rest "waiting for a worker". When a slot frees, it goes to the waiting task that is first in the orchestrator's order, which is also the order of the Tasks page and of workers' cards on the Queue. The orchestrator sets the order again whenever you send it a message and whenever a task is added from the form while another is open; say what is urgent, or state it as a principle.
 
 Cancel on the Tasks page stops the worker and closes the task.
 
@@ -189,7 +202,7 @@ The plugin is one script, `plugin/hooks/post.sh`, run by seven hooks. It posts t
 
 A session's card exists only while its hook request is held, and a worker's card while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first.
 
-Queue order: `permission`, `question`, `decision`, `review`, `failure`, then `idle`. Within a kind, workers' cards follow the orchestrator's order of their tasks, and sessions' cards are oldest first. A session's prompt leads because it blocks that session now.
+Queue order: a session's `permission` cards, then its `question` cards, then workers' cards, then `idle` sessions. Workers' cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads. Sessions' cards are oldest first within a kind. A session's prompt leads because it blocks that session now.
 
 The device cookie opens the pages and answers cards. The token can only raise cards. A session can read the token, so it must not be able to approve its own prompt.
 
@@ -214,8 +227,11 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - Two identical tool calls waiting at once cannot be told apart; settling one removes the older card.
 - Cards do not survive an `hq` restart. An idle session reappears at its next stop. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you.
 - The orchestrator's order is not stored. After a restart the oldest task leads until your next message.
-- The orchestrator reorders only when you send it a message.
-- Work the judge or the tests reject comes to you as a card; the orchestrator does not send it back to the worker itself.
+- The orchestrator does not rank your own sessions' cards, and it orders tasks, not single cards: a task's card takes the task's place.
+- `hq` pushes a worker's commits before any check. A changed workflow file under `.github/` therefore runs on GitHub when pushed, and on a public repository the branch is public at once. The rule on what may merge unattended does not cover the push.
+- `hq/<task id>` branches on GitHub are never deleted, and no pull request is opened for you. A pull request you merge on GitHub is not seen by `hq`: the task stays open until you accept or cancel it.
+- Every repository with an `origin` gets these pushes, a shared one included.
+- Work sent back to the worker has already been pushed to its branch.
 - A restart judges every finished task again, so work that waited for your tap may be merged by the orchestrator instead.
 - A principle is used to answer workers' questions and to order tasks. The judge does not read principles, so "always ask me before touching sign-in" does not stop a merge.
 - A worker can read `<store>/chat/`, so it can word a question to fit a principle. It still gets only one of its own options back.
@@ -223,7 +239,7 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - Two tasks in one repository that finish at the same moment: the second is not merged and comes to you as a card.
 - A merge commit `hq` makes carries the machine's git identity and signing settings. A git step that takes longer than two minutes, such as one waiting for a passphrase or on a slow hook, is stopped and reported on the card.
 - A cancel that arrives while a merge is under way loses: the work lands and the task is recorded as accepted.
-- The order is not in the log.
+- The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
 - Every worker gets the same commands (`go test`, `go vet`, `gofmt`, `git add`, `git commit`), so only a Go repository can be tested by its worker.
 - The first run of a new task begins with a resume that fails after about two seconds; that is how `hq` learns the session does not exist yet.
