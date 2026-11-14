@@ -55,7 +55,7 @@ const (
 	pushTimeout = 10 * time.Second
 	// pushBrief is the most characters of what was asked that a push carries.
 	pushBrief = 100
-	// The Tasks page and the orchestrator's prompt both carry this many of the latest exchanges.
+	// The Chat page and the orchestrator's prompt both carry this many of the latest exchanges.
 	shown = 10
 
 	permission = "permission"
@@ -184,6 +184,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /log", s.logPage)
 	mux.HandleFunc("GET /principles", s.principlePage)
 	mux.HandleFunc("GET /tasks", s.taskPage)
+	mux.HandleFunc("GET /chat", s.chatPage)
 	mux.HandleFunc("GET /{$}", s.queue)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
 	return http.NewCrossOriginProtection().Handler(mux)
@@ -693,7 +694,28 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "no such principle", http.StatusNotFound)
 }
 
-// taskPage shows the conversation with the orchestrator and the task list it adds to.
+// chatPage shows the conversation with the orchestrator, the latest exchange last.
+func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	s.mu.Lock()
+	exchanges, err := answered(s.chat)
+	s.mu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	exchanges = slices.DeleteFunc(exchanges, loaded)
+	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
+	render(w, http.StatusOK, "chat", struct {
+		Fresh     string
+		Exchanges []entry
+	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):]})
+}
+
+// taskPage shows the form for a new task, then the agents at work and the task list.
 func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -701,7 +723,6 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
-	exchanges, failed := answered(s.chat)
 	waiting := map[string]bool{}
 	for _, card := range s.open {
 		waiting[card.Session] = true
@@ -712,7 +733,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	order, doing := slices.Clone(s.order), maps.Clone(s.doing)
 	s.mu.Unlock()
-	if err = errors.Join(err, failed); err != nil {
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -722,8 +743,6 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		closed = len(tasks)
 	}
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
-	exchanges = slices.DeleteFunc(exchanges, loaded)
-	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	// A task's number is its place among all tasks by when it was added, so it stays the same for as long as the task is kept.
 	number := map[string]int{}
 	for at, task := range slices.SortedFunc(slices.Values(tasks), func(a, b entry) int { return a.Created.Compare(b.Created) }) {
@@ -818,17 +837,16 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		projects = append(projects, project{dir, spent, limit})
 	}
 	render(w, http.StatusOK, "tasks", struct {
-		Fresh     string
-		Exchanges []entry
-		Open      []entry
-		Closed    []entry
-		Waiting   map[string]bool
-		Queued    map[string]bool
-		Dirs      []string
-		Projects  []project
-		Number    map[string]int
-		Working   []agent
-	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):], tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number, working})
+		Fresh    string
+		Open     []entry
+		Closed   []entry
+		Waiting  map[string]bool
+		Queued   map[string]bool
+		Dirs     []string
+		Projects []project
+		Number   map[string]int
+		Working  []agent
+	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number, working})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
@@ -989,7 +1007,7 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, errUsed.Error(), http.StatusConflict)
 			return
 		}
-		http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+		http.Redirect(w, r, "/chat", http.StatusSeeOther)
 		return
 	}
 	err = write(s.chat, exchange)
@@ -1014,7 +1032,7 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+	http.Redirect(w, r, "/chat", http.StatusSeeOther)
 }
 
 // orchestrate runs one orchestrator turn over the task list. Given a message it answers it, may add tasks from it and says
