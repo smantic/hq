@@ -131,6 +131,7 @@ On the Tasks page, add a task: what you want, in your words, and the full path o
 | asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, or you have stated no principle |
 | says it is finished | merges the work into the repository, if it changes only Go source and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the work could not be pushed for review, the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, or the worker has been sent back three times in a row |
 | wants to run a command that is not on its list | allows it, if it starts with a build tool, holds no word that reaches outside the project, and the task needs it | the command starts with anything else, holds such a word, is not a shell command, or the orchestrator has any doubt |
+| finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it; the resolved work is then tested and judged like any other | that has happened three times in a row since you last replied, or the merge brought in a commit of yours that `origin` does not have |
 | leaves a test of its own failing, a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card | that has happened three times in a row since you last replied, the judge also calls the work risky, or the fault is not the worker's: a test your own branch brought in, a run that found no test, a file git ignores |
 
 Every answer, every merge and every send-back it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
@@ -184,6 +185,7 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 - A repository with no `origin` is not pushed, and everything else works as before.
 - Work that could not be pushed is never settled by the orchestrator. It comes to you with git's message.
 - `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. Push them yourself, or `git fetch`, and the next report is pushed.
+- The same holds after a worker has resolved a conflict: the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work comes to you unpushed.
 - `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`. A pushed workflow runs on GitHub at once with the repository's secrets, so that work comes to you unpushed.
 - Accepting work merges it into your checkout. `hq` does not push that branch: publishing it stays with you.
 
@@ -230,6 +232,12 @@ What protects your checkout:
 - It never pushes the repository's own branch. The only push is the worker's commits to `hq/<task id>`, for review.
 
 If a step fails, the next card shows git's message, and the task's branch is put back to the worker's own commits.
+
+A conflict in step 1 is the one exception. `hq` leaves the merge open in the worktree and names the files. The worker resolves them and commits, which ends the merge, and the steps start again.
+
+- When the orchestrator finds the conflict, the worker gets it as its next turn, with no card. It is on the Log page as a send-back.
+- When your Accept finds it, you get a card that says so. Any reply sends the worker to resolve it.
+- The task's branch then holds a merge of your branch. The files listed, the diff the judge reads and the GitHub link all start from the commit of yours that was merged in, so they show the worker's change alone.
 
 ### Order
 
@@ -290,6 +298,9 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A principle is used to answer workers' questions and to order tasks. The judge does not read principles, so "always ask me before touching sign-in" does not stop a merge.
 - A worker can read `<store>/chat/`, so it can word a question to fit a principle. It still gets only one of its own options back.
 - Work is merged into whatever branch is checked out in the repository at that moment, which may not be the branch the task started from. The card's file list is made against that branch.
+- The orchestrator does not order tasks to keep them off the same files. Two tasks that change the same lines both run, and the second to finish resolves the conflict.
+- A worker that resolves a conflict can also be sent back for a failing test your branch brought in, since its resolution may be the cause.
+- A merge left open stays open if you reply about something else or `hq` restarts. The worker's next report is sent back for the unresolved files.
 - Two tasks in one repository that finish at the same moment: the second is not merged and comes to you as a card.
 - A merge commit `hq` makes carries the machine's git identity and signing settings. A git step that takes longer than two minutes, such as one waiting for a passphrase or on a slow hook, is stopped and reported on the card.
 - A cancel that arrives while a merge is under way loses: the work lands and the task is recorded as accepted.

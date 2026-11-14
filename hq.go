@@ -383,19 +383,25 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 				err = errors.New("the branch has no record of where it started")
 			}
 			if err == nil {
-				shown, _ = git(ctx, tree, "diff", "--stat", fork, "HEAD")
 				// Commits the user has not pushed themselves are theirs to publish: the branch must start from one origin has,
-				// and hold no merge, which a worker cannot make and hq does not leave.
-				var theirs, merges string
+				// and a merge the worker resolved must bring in none that origin lacks. The worker's own are the first parents.
+				var theirs string
 				theirs, err = git(ctx, tree, "rev-list", "-n", "1", fork, "--not", "--remotes=origin")
-				merges, failed := git(ctx, tree, "rev-list", "-n", "1", "--merges", fork+"..HEAD")
-				switch err = errors.Join(err, failed); {
+				own, lost := git(ctx, tree, "rev-list", "--first-parent", fork+"..HEAD")
+				unpublished, gone := git(ctx, tree, "rev-list", fork+"..HEAD", "--not", "--remotes=origin")
+				merge, failed := git(ctx, tree, "rev-list", "-n", "1", "--first-parent", "--merges", "--parents", fork+"..HEAD")
+				switch err = errors.Join(err, lost, gone, failed); {
 				case err != nil:
 				case theirs != "":
 					err = errors.New("the commit this task started from is not on origin. Push or fetch in " + task.Dir + " first")
-				case merges != "":
-					err = errors.New("the task's branch holds a merge, which may carry commits of yours that origin does not have")
+				case slices.ContainsFunc(strings.Fields(unpublished), func(commit string) bool { return !slices.Contains(strings.Fields(own), commit) }):
+					err = errors.New("the task's branch holds a merge that carries commits of yours that origin does not have. Push or fetch in " + task.Dir + " first")
 				}
+				// What a merge brought in is the user's, so the worker's change is read from the commit that was merged in last.
+				if parents := strings.Fields(merge); len(parents) == 3 {
+					fork = parents[2]
+				}
+				shown, _ = git(ctx, tree, "diff", "--stat", fork, "HEAD")
 			}
 			if err == nil {
 				// A pushed workflow can run on the host with the repository's secrets before anyone has read it.
@@ -533,14 +539,20 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						return "Not merged: " + err.Error()
 					}
 					// The repository's branch goes into the work first, so what is listed, tested and judged is what lands.
-					// Unless it lands, the task's branch is put back, so it only ever holds the worker's own commits.
-					merged := false
+					// Unless it lands or stops on a conflict, the task's branch is put back to the worker's own commits.
+					keep := false
 					defer func() {
-						if !merged {
+						if !keep {
 							_, _ = git(context.WithoutCancel(ctx), tree, "reset", "--hard", before)
 						}
 					}()
 					if printed, err := git(context.WithoutCancel(ctx), tree, "merge", "--no-edit", head); err != nil {
+						// A conflict is left open for the worker, which knows what its change is for. Its commit ends the merge.
+						if clashing, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U"); clashing != "" {
+							keep, back = true, true
+							return "Not merged: the repository's branch changed the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\n" + clashing +
+								"\nThe worker resolves each one so that both changes hold, then adds the files and commits, which ends the merge."
+						}
 						return "Not merged: the repository's branch does not merge into the work.\n" + printed + "\n" + err.Error()
 					}
 					tip, err := git(ctx, tree, "rev-parse", "HEAD")
@@ -666,7 +678,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						}
 						return "Not merged: the repository refused the merge.\n" + err.Error() + "\n" + printed
 					}
-					merged = true
+					keep = true
 					return ""
 				}()
 				if note == "" {
