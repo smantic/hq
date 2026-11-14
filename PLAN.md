@@ -43,6 +43,10 @@ These are fixed. Do not reopen them.
 - "I want to be able to allocate my claude limit to the different projects that are for the delegated tasks. The orchastrator should also be able to stop any agents if it is using an inapropriate amount of context beyond what I had budgeted for the project."
 - "I would like to see the number of agents working, what task number they are working on and a very short blurb of what they are currently doing."
 - "I want to decide on changes to all of my other projects." Not built yet: see phase 5.
+- "the agents need to be able to run and test code"
+- "The orchastrator should be intelligent enough to allowlist commands depending on the project, and it should know what permissions should be granted to the agent in order to execute my instructions."
+- "claude -p runs without an approval surface, but the whole point of this project to provide a unified approval surface for all of my claude projects."
+- "Can we have a page with listed principles? Then translate the principles in my claude.md to the principles tab"
 
 ## Status
 
@@ -53,7 +57,7 @@ These are fixed. Do not reopen them.
 | 1b | Web push and home-screen install | Built |
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
-| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view | Built |
+| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page, workers' permission prompts on the Queue with the orchestrator allowing plain build commands | Built |
 | 5 | Ready for real projects | Not started, next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
@@ -62,7 +66,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-140 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+146 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -73,6 +77,7 @@ Proven with the real `claude`, on toy Go repositories on the work workstation:
 - an unattended merge, for a task from the form and for one the chat added;
 - a merge on his tap;
 - a budget stopping a worker;
+- a worker's permission prompt answered by a tap, and one allowed by the orchestrator with its reason logged;
 - the live view following a worker through a task.
 
 Not proven anywhere:
@@ -104,7 +109,7 @@ In order.
 ### 5. Ready for real projects
 
 - **Ask by default.** Unattended merging is off until Tyler turns it on for a repository. He said he wants to decide on changes to his other projects, and today any Go module merges alone.
-- **Per-project commands.** Each project names its test command and what a worker may run. Today every worker gets `make`, `go test`, `go vet`, `gofmt`, `git add` and `git commit`. A project that is not Go and has no Makefile cannot be tested by its worker, a worker can run any target including one that deploys, and `hq` itself can test only a Go module.
+- **Per-project tests.** Each project names the test command `hq` runs before an unattended merge. Today that is `go test ./...` only, so nothing but a Go module merges without Tyler. Workers themselves can now ask to run any command: the orchestrator allows plain build and test commands, and the rest are his cards.
 - **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine.
 
 Projects stay one repository each. Tyler asked whether to use a monorepo; the advice was no, because `hq` treats the repository as the project: a worker's worktree is the whole repository, the budget is per repository, the tests run from its root, and every merge moves its one branch under the other open tasks.
@@ -154,6 +159,9 @@ Claude made these. They are his to overrule.
 - The judge does not read his principles, or the answers a worker was given.
 - A notification names the session's directory and the kind of card, never what was asked.
 - Workers commit with the machine's git identity.
+- The orchestrator may allow a worker's command only if it starts with one of eleven build tools and holds none of ten outward words; the lists are in `http.go`.
+- A worker's command with shell syntax is sent back to be asked plainly, with no card.
+- A worker waiting on his permission card keeps its slot.
 - The commits in this repository carry his work email as author.
 
 ## Risks

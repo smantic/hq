@@ -1143,7 +1143,7 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	assert.Equal(t, "hq/"+id+"\n", string(branch))
 	// The worker is kept to its worktree and a short list of commands, and loads no MCP tool schemas.
 	for _, flag := range []string{"-p\n", "--restricted\n", "--strict-mcp-config\n", "--permission-prompts\nnone\n", "--permission-mode\nacceptEdits\n",
-		"--tools\nRead,Edit,Write,Glob,Grep,Bash\n", "--allowedTools\nBash(make:*)\nBash(go test:*)\nBash(go vet:*)\nBash(gofmt:*)\nBash(git add:*)\nBash(git commit:*)\n", "--output-format\njson\n", "--json-schema\n"} {
+		"--tools\nRead,Edit,Write,Glob,Grep,Bash\n", "--settings\n{\"hooks\":{\"PermissionRequest\":", "--allowedTools\nBash(make:*)\nBash(go test:*)\nBash(go vet:*)\nBash(gofmt:*)\nBash(git add:*)\nBash(git commit:*)\n", "--output-format\njson\n", "--json-schema\n"} {
 		assert.Contains(t, worker.flags, flag)
 	}
 	tasks := page(started, cookie, "/tasks").body
@@ -1395,6 +1395,244 @@ func TestOnlyTwoWorkersRunAtOnce(t *testing.T) {
 
 	third := next(t, turns)
 	assert.ElementsMatch(t, ids, []string{session(first), session(second), session(third)})
+}
+
+const (
+	allowed    = `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`
+	leftToUser = "The orchestrator left this to you: "
+	notPlain   = leftToUser + "it may allow a plain command of a build tool, and this is not one"
+)
+
+// wants is the permission prompt Claude Code raises when a worker's command is not on its list.
+func wants(id, dir, tool, input string) string {
+	return `{"hook_event_name":"PermissionRequest","session_id":"` + id + `","cwd":"` + dir + `","tool_name":"` + tool + `","tool_input":` + input + `}`
+}
+
+func TestWorkersPermissionPromptIsAnsweredFromTheQueue(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		answer    string
+		wantReply string
+	}{
+		{name: "Allow", answer: "allow", wantReply: allowed},
+		{name: "Deny", answer: "deny", wantReply: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied by the user from the hq command center."}}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			device := newPhone(t, http.StatusCreated)
+			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+			id := assign(t, started, cookie, greeting, repo)
+			worker := begin(t, turns, id)
+
+			asked := prompting(t, worker.flags, wants(id, worker.dir, "Bash", `{"command":"git push origin main","description":"Publish the branch"}`))
+			prompt := waitForCard(t, started, cookie, "git push origin main")
+			// Nobody sits at a worker's terminal, so the push goes with the card.
+			assert.Len(t, device.received(), 1)
+			queue := page(started, cookie, "/").body
+			assert.Contains(t, queue, "<b>"+filepath.Base(repo)+"</b> <span>permission</span>")
+			assert.Contains(t, queue, "Task: "+greeting+"\n\nBash: git push origin main\nPublish the branch\n\n"+notPlain)
+			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
+
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {test.answer}}).status)
+			got := finished(t, asked)
+			assert.Zero(t, got.code)
+			assert.JSONEq(t, test.wantReply, got.stdout)
+			assert.Empty(t, card(page(started, cookie, "/").body, "git push origin main"))
+			log := page(started, cookie, "/log").body
+			assert.Contains(t, log, "<span>permission</span> <span>device</span>")
+			assert.Contains(t, log, `<p class="answer">`+test.answer+`</p>`)
+			// No build tool starts the command, so no orchestrator turn was spent on it.
+			assert.Empty(t, turns)
+			worker.print <- typed(doneResult)
+			waitForCard(t, started, cookie, "go test passes")
+		})
+	}
+}
+
+func TestOrchestratorAllowsACommandTheTaskNeeds(t *testing.T) {
+	const rule = "Run the tests before you report."
+	turns := agents(t)
+	store, repo := t.TempDir(), repository(t)
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	require.NoError(t, os.WriteFile(filepath.Join(store, "chat", uuid.New().String()+".md"),
+		[]byte("---\nkind: principle\ncreated: 2026-01-02T03:04:05Z\nanswered: 2026-01-02T03:04:05Z\nby: import\n---\n\n"+rule+"\n"), 0o600))
+	commit(t, repo, "package.json", "{}\n")
+	id := assign(t, started, cookie, greeting, repo)
+	worker := begin(t, turns, id)
+
+	asked := prompting(t, worker.flags, wants(id, worker.dir, "Bash", `{"command":"npm test","description":"Run the unit tests"}`))
+	grant := next(t, turns)
+	// The turn that decides has no tools, and reads the worker's words as data between two marker lines.
+	for _, flag := range []string{"--safe-mode\n", "--tools\n\n", "--no-session-persistence\n", "--json-schema\n"} {
+		assert.Contains(t, grant.flags, flag)
+	}
+	assert.True(t, strings.HasPrefix(grant.stdin, "Principles the user has stated:\n- "+rule+"\n\nThe task:\n"+greeting+"\n\nFiles at the top of the project:\n"))
+	assert.Contains(t, grant.stdin, "\npackage.json\n")
+	lines := strings.Split(strings.TrimSuffix(grant.stdin, "\n"), "\n")
+	require.Greater(t, len(lines), 4)
+	fence := lines[len(lines)-1]
+	assert.Equal(t, []string{"The command and the worker's reason, between two lines that read " + fence + ":", fence, "npm test", "Run the unit tests", fence}, lines[len(lines)-5:])
+	assert.Empty(t, card(page(started, cookie, "/").body, "npm test"))
+	grant.print <- typed(`{"allow":true,"why":"The task changes code, and its tests show the change works."}`)
+
+	got := finished(t, asked)
+	assert.Zero(t, got.code)
+	assert.JSONEq(t, allowed, got.stdout)
+	assert.Empty(t, card(page(started, cookie, "/").body, "npm test"))
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, "<b>"+filepath.Base(repo)+"</b> <span>permission</span> <span>orchestrator</span>")
+	assert.Contains(t, log, `<p class="answer">allow</p>`)
+	assert.Contains(t, log, "Task: "+greeting+"\n\nBash: npm test\nRun the unit tests\n\nThe task changes code, and its tests show the change works.")
+	worker.print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+}
+
+func TestWorkersCommandTheOrchestratorMayNotAllowGoesToTheUser(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		tool     string
+		input    string
+		verdict  string
+		wantCard string
+		wantNote string
+	}{
+		{name: "NotABuildTool", tool: "Bash", input: `{"command":"./deploy.sh"}`, wantCard: "Bash: ./deploy.sh", wantNote: notPlain},
+		{name: "AnEscapedWord", tool: "Bash", input: `{"command":"npm pu\\blish"}`, wantCard: `Bash: npm pu\blish`, wantNote: notPlain},
+		{name: "AQuotedWord", tool: "Bash", input: `{"command":"npm 'publish'"}`, wantCard: "Bash: npm &#39;publish&#39;", wantNote: notPlain},
+		{name: "ABrace", tool: "Bash", input: `{"command":"npm pu{b,}lish"}`, wantCard: "Bash: npm pu{b,}lish", wantNote: notPlain},
+		{name: "AGlob", tool: "Bash", input: `{"command":"npm p*"}`, wantCard: "Bash: npm p*", wantNote: notPlain},
+		{name: "AWordThatPublishes", tool: "Bash", input: `{"command":"npm publish"}`, wantCard: "Bash: npm publish", wantNote: notPlain},
+		{name: "AWordThatDeploysInCapitals", tool: "Bash", input: `{"command":"npm run Deploy"}`, wantCard: "Bash: npm run Deploy", wantNote: notPlain},
+		{name: "AVariableSetFirst", tool: "Bash", input: `{"command":"CI=1 npm test"}`, wantCard: "Bash: CI=1 npm test", wantNote: notPlain},
+		{name: "AnotherShell", tool: "PowerShell", input: `{"command":"npm test"}`, wantCard: "PowerShell: npm test", wantNote: notPlain},
+		{name: "AnotherTool", tool: "WebFetch", input: `{"url":"https://example.com/npm"}`, wantCard: "https://example.com/npm", wantNote: notPlain},
+		{name: "OrchestratorSaysNo", tool: "Bash", input: `{"command":"npm install left-pad"}`, verdict: `{"allow":false,"why":"The task does not ask for a new dependency."}`, wantCard: "Bash: npm install left-pad", wantNote: leftToUser + "The task does not ask for a new dependency."},
+		{name: "OrchestratorGivesNoReason", tool: "Bash", input: `{"command":"go run ."}`, verdict: `{"allow":true,"why":""}`, wantCard: "Bash: go run .", wantNote: leftToUser + "it gave no reason"},
+		{name: "OrchestratorLeavesAnAnswerOut", tool: "Bash", input: `{"command":"cargo test"}`, verdict: `{"why":"Tests are part of the task."}`, wantCard: "Bash: cargo test", wantNote: leftToUser + "Tests are part of the task."},
+		{name: "OrchestratorFails", tool: "Bash", input: `{"command":"pytest"}`, verdict: "fails", wantCard: "Bash: pytest", wantNote: leftToUser + "claude: "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greeting, repository(t))
+			worker := begin(t, turns, id)
+
+			asked := prompting(t, worker.flags, wants(id, worker.dir, test.tool, test.input))
+			switch test.verdict {
+			case "":
+			case "fails":
+				next(t, turns).print <- ""
+			default:
+				next(t, turns).print <- typed(test.verdict)
+			}
+			prompt := waitForCard(t, started, cookie, test.wantCard)
+			assert.Contains(t, page(started, cookie, "/").body, test.wantNote)
+			assert.NotContains(t, page(started, cookie, "/log").body, "<span>orchestrator</span>")
+			assert.Empty(t, turns)
+
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {"allow"}}).status)
+			assert.JSONEq(t, allowed, finished(t, asked).stdout)
+		})
+	}
+}
+
+func TestCommandIsNotAllowedWhenTheGrantCannotBeLogged(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	worker := begin(t, turns, id)
+
+	asked := prompting(t, worker.flags, wants(id, worker.dir, "Bash", `{"command":"npm test"}`))
+	grant := next(t, turns)
+	log := filepath.Join(started.store, "asks")
+	require.NoError(t, os.Chmod(log, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(log, 0o700) })
+	grant.print <- typed(`{"allow":true,"why":"The task changes code, and its tests show the change works."}`)
+
+	prompt := waitForCard(t, started, cookie, "Bash: npm test")
+	assert.Contains(t, page(started, cookie, "/").body, leftToUser+"its decision could not be written to the log")
+	assert.Empty(t, asked)
+	require.NoError(t, os.Chmod(log, 0o700))
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {"allow"}}).status)
+	assert.JSONEq(t, allowed, finished(t, asked).stdout)
+	assert.NotContains(t, page(started, cookie, "/log").body, "<span>orchestrator</span>")
+	worker.print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+}
+
+func TestWorkersCommandWithShellSyntaxIsSentBackToAskPlainly(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	worker := begin(t, turns, id)
+
+	for _, test := range []struct {
+		name    string
+		command string
+	}{
+		{name: "TwoCommandsInOne", command: "npm test; npm run lint"},
+		{name: "AChain", command: "go build ./... && touch built"},
+		{name: "APipe", command: "go build ./... | tee log"},
+		{name: "ARedirect", command: "go build ./... 2>log"},
+		{name: "AFileRead", command: "node run.js <input"},
+		{name: "ASubstitution", command: "node $(which evil)"},
+		{name: "ABacktick", command: "node `which evil`"},
+		{name: "AVariable", command: "python $HOME/x.py"},
+		{name: "ASecondLine", command: "npm test\nnpm publish"},
+		{name: "AnEscapedSeparator", command: "npm test \\; npm publish"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input, err := json.Marshal(map[string]string{"command": test.command})
+			require.NoError(t, err)
+			got := finished(t, prompting(t, worker.flags, wants(id, worker.dir, "Bash", string(input))))
+			assert.Zero(t, got.code)
+			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"hq takes one plain command at a time: no ;, &&, |, redirect, substitution or variable. Change files with the edit tools, then ask again."}}}`, got.stdout)
+			assert.NotContains(t, page(started, cookie, "/").body, "<span>permission</span>")
+			assert.Empty(t, turns)
+		})
+	}
+	assert.Contains(t, page(started, cookie, "/log").body, "No answers yet.")
+	worker.print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+}
+
+func TestOnlyAWorkingWorkersPermissionPromptIsTakenInItsName(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	worker := begin(t, turns, id)
+
+	for _, test := range []struct {
+		name    string
+		payload string
+	}{
+		{name: "the session ends", payload: `{"hook_event_name":"SessionEnd","session_id":"` + id + `","cwd":"/home/me/shop"}`},
+		{name: "the user types", payload: `{"hook_event_name":"UserPromptSubmit","session_id":"` + id + `","cwd":"/home/me/shop"}`},
+		{name: "the turn ends", payload: `{"hook_event_name":"Stop","session_id":"` + id + `","cwd":"/home/me/shop","last_assistant_message":"Done."}`},
+		{name: "a tool finishes", payload: `{"hook_event_name":"PostToolUse","session_id":"` + id + `","cwd":"/home/me/shop","tool_name":"Bash","tool_input":{"command":"git push"}}`},
+		{name: "a question opens", payload: wants(id, "/home/me/shop", "AskUserQuestion", `{"questions":[{"question":"Push?","header":"Push","options":[{"label":"Yes"},{"label":"No"}]}]}`)},
+		{name: "a prompt names no tool", payload: wants(id, "/home/me/shop", "", `{"command":"git push"}`)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// An event that is wrongly held ends at the deadline instead of hanging the suite.
+			ctx, stop := context.WithTimeout(context.Background(), patience)
+			defer stop()
+			got := request(ctx, http.MethodPost, started.url+"/hook", "Authorization", "Bearer "+started.token, test.payload)
+			require.NoError(t, got.err)
+			assert.Equal(t, http.StatusBadRequest, got.status)
+			assert.NotContains(t, page(started, cookie, "/").body, "Push")
+		})
+	}
+	worker.print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
 }
 
 func TestSessionCannotSpeakForATasksWorker(t *testing.T) {
