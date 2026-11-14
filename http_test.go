@@ -863,8 +863,8 @@ func TestPushIsSentWhenAPromptHasSatUnanswered(t *testing.T) {
 	require.NoError(t, json.Unmarshal(claims, &signed))
 	assert.Equal(t, phoneOrigin, signed["sub"])
 	assert.Equal(t, device.service.URL, signed["aud"])
-	// The notification names the session and the kind and says nothing of the command.
-	assert.Equal(t, map[string]string{"title": "shop · permission", "body": "Waiting on you.", "url": "/?" + id + "#" + id}, device.open(t, sent.body))
+	// The notification names the session and the kind, and carries the first line of what was asked.
+	assert.Equal(t, map[string]string{"title": "shop · permission", "body": "Bash: rm -rf build", "url": "/?" + id + "#" + id}, device.open(t, sent.body))
 	assert.Contains(t, page(started, cookie, "/").body, `<article id="`+id+`">`)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	await(t, held)
@@ -881,9 +881,12 @@ func TestPushNamesTheKindOfCard(t *testing.T) {
 		event     string
 		card      string
 		wantTitle string
+		wantBody  string
 	}{
-		{name: "a question", event: `{"hook_event_name":"PermissionRequest","session_id":"s7","cwd":"/home/me/blog","tool_name":"AskUserQuestion","tool_input":{"questions":` + questions + `}}`, card: "Which database?", wantTitle: "blog · question"},
-		{name: "an idle session", event: `{"hook_event_name":"Stop","session_id":"s7","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready."}`, card: "Blog draft ready.", wantTitle: "blog · idle"},
+		{name: "a question", event: `{"hook_event_name":"PermissionRequest","session_id":"s7","cwd":"/home/me/blog","tool_name":"AskUserQuestion","tool_input":{"questions":` + questions + `}}`, card: "Which database?", wantTitle: "blog · question", wantBody: "Which database?"},
+		{name: "an idle session", event: `{"hook_event_name":"Stop","session_id":"s7","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready.\nPublish it?"}`, card: "Blog draft ready.", wantTitle: "blog · idle", wantBody: "Blog draft ready."},
+		// A long first line is cut to 100 characters, counted as characters and not bytes.
+		{name: "a long message", event: `{"hook_event_name":"Stop","session_id":"s7","cwd":"/home/me/blog","last_assistant_message":"` + strings.Repeat("é", 150) + `"}`, card: "ééé", wantTitle: "blog · idle", wantBody: strings.Repeat("é", 99) + "…"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			before := len(device.received())
@@ -895,6 +898,7 @@ func TestPushNamesTheKindOfCard(t *testing.T) {
 			assert.Equal(t, http.StatusNoContent, notified.status)
 			require.Len(t, device.received(), before+1)
 			assert.Equal(t, test.wantTitle, device.open(t, device.received()[before].body)["title"])
+			assert.Equal(t, test.wantBody, device.open(t, device.received()[before].body)["body"])
 			assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s7"}`).status)
 			await(t, held)
 		})
@@ -1441,8 +1445,8 @@ func TestWorkersCardIsPushedAtOnce(t *testing.T) {
 
 	review := waitForCard(t, started, cookie, "go test passes")
 	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
-	// The push names the repository and the kind, and nothing of the worker's report.
-	assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · review", "body": "Waiting on you.", "url": "/?" + review + "#" + review},
+	// The push names the repository and the kind, and carries the worker's report.
+	assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · review", "body": "The greeting ends with an exclamation mark. go test passes.", "url": "/?" + review + "#" + review},
 		device.open(t, device.received()[0].body))
 }
 

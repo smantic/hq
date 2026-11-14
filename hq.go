@@ -425,7 +425,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 				s.open = append(s.open, card)
 				s.mu.Unlock()
 				// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
-				_ = s.push(ctx, card.entry)
+				_ = s.push(ctx, card.entry, report)
 				select {
 				case answer, answered := <-card.done:
 					if !answered {

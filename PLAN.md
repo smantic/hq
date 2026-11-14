@@ -152,7 +152,7 @@ Claude made these. They are his to overrule.
 - A task the chat adds starts with no confirming tap.
 - Only a Go module can merge without his tap.
 - The judge does not read his principles, or the answers a worker was given.
-- A notification names the session's directory and the kind of card, never what was asked.
+- A notification's summary of what was asked is its first line, cut to 100 characters. No model writes it.
 - Workers commit with the machine's git identity.
 - The commits in this repository carry his work email as author.
 

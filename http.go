@@ -54,6 +54,8 @@ const (
 	// A push the phone cannot take within the hour describes a card that has probably gone.
 	pushTTL     = 3600
 	pushTimeout = 10 * time.Second
+	// pushBrief is the most characters of what was asked that a push carries.
+	pushBrief = 100
 	// The Tasks page and the orchestrator's prompt both carry this many of the latest exchanges.
 	shown = 10
 
@@ -269,7 +271,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 		}
 		card := s.open[at].entry
 		s.mu.Unlock()
-		if failed := s.push(r.Context(), card); failed != "" {
+		if failed := s.push(r.Context(), card, card.Subject); failed != "" {
 			http.Error(w, failed, http.StatusBadGateway)
 			return
 		}
@@ -279,15 +281,19 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// push tells every subscribed device that a card is waiting, and returns what failed, if anything did.
-func (s *server) push(ctx context.Context, card entry) string {
+// push tells every subscribed device that a card is waiting and what it asks, and returns what failed, if anything did.
+func (s *server) push(ctx context.Context, card entry, asked string) string {
 	s.mu.Lock()
 	devices := maps.Clone(s.devices)
 	s.mu.Unlock()
-	// The push names the session and the kind only: what was asked stays off the lock screen.
+	// Only the first line of what was asked is sent, cut short: enough to judge it from the lock screen.
+	line, _, _ := strings.Cut(strings.TrimSpace(asked), "\n")
+	if brief := []rune(line); len(brief) > pushBrief {
+		line = strings.TrimSpace(string(brief[:pushBrief-1])) + "…"
+	}
 	message, err := json.Marshal(map[string]string{
 		"title": card.Where() + " · " + card.Kind,
-		"body":  "Waiting on you.",
+		"body":  line,
 		"url":   "/?" + card.ID + "#" + card.ID,
 	})
 	if err != nil {

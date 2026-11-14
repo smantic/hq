@@ -96,7 +96,7 @@ Devices are not named, so one cannot be removed alone. To unpair them all, stop 
 
 Tap "Turn on notifications" on the Queue page. `hq` then sends a push when Claude Code reports that a prompt or an idle session has sat unanswered: 6 seconds for a permission prompt or a question, 60 seconds for an idle session, and not at all if you are typing in that session. Those delays are Claude Code's, not `hq`'s.
 
-A push names the session's directory and the kind of card, for example "shop · permission". What was asked is not in it, so nothing from a session reaches the lock screen or the push service. Tapping it opens the queue at that card.
+A push names the session's directory and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, the question, or a worker's report. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
 
 ## Link sessions
 
