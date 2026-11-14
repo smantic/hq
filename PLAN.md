@@ -49,6 +49,9 @@ These are fixed. Do not reopen them.
 - "Can we have a page with listed principles? Then translate the principles in my claude.md to the principles tab"
 - "smantic hq is private. Yes do build the principles folder that can be generic across all work"
 - "I would like to be able to edit the principle or delete them on the page. Can you add a pen icon to the cards for editing and a trash icon for deleting"
+- "I was thinking the hq binary should have to run inside the repo so it can use the repo as a data store"
+- The two instances "should share the decision log and queue, tasks and principles", and "I want the chat principles to be included on the home machine too". The three principles he had stated in chat are now in `principles/`.
+- "I want to eventually have a single place where i can orchastrate work and personal project tasks, but we dont have to implement tha tyet"
 
 ## Status
 
@@ -138,7 +141,16 @@ Projects stay one repository each. Tyler asked whether to use a monorepo; the ad
 
 ### 4. One queue across both copies
 
-Needs its own design. Tyler floated a git repository as the transport. The advice so far: send stubs only (directory, kind, time and a link back) through a second private repository, because work questions stay on his employer's systems.
+Not to be built yet, by his word. The goal is one place to orchestrate work and personal tasks, with the two instances sharing the log, the queue, tasks and principles. Principles are shared today through `principles/`.
+
+Open before any design:
+
+- **Work content.** On 2026-11-13 he ruled that work questions stay on his employer's systems. On 2026-11-14 the work machine's store held a task in the employer's repository and six log entries about it. Sharing the log and tasks through this repository would carry those to his personal GitHub and home machine. The two wishes are not yet reconciled, and the employer's data is not only his to move.
+- **A waiting card is a held request** on the machine where the agent runs. Another instance can show it and link to it, not answer it.
+- **A shared task would run on both machines** unless each task names its machine.
+- **Where the store lives.** He wants `hq` to run inside the repository and use it as its data store. A checkout used as a database is exposed to `git clean -x` and to branch switches, and a worker's merge can plant a file, which is why `principles/` needed its own guard.
+
+The advice so far: every task and log entry carries its repository, only entries from repositories he marks as personal are shared, each instance runs only its own machine's tasks, and the other machine's waiting cards show as links.
 
 ### Smaller pieces
 
@@ -164,7 +176,7 @@ Claude made these. They are his to overrule.
 - The orchestrator may allow a worker's command only if it starts with one of eleven build tools and holds none of ten outward words; the lists are in `http.go`.
 - A worker's command with shell syntax is sent back to be asked plainly, with no card.
 - A worker waiting on his permission card keeps its slot.
-- 44 of the 52 rules loaded from his rules file are in `principles/` as generic. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
+- 44 of the 52 rules loaded from his rules file are in `principles/` as generic, beside the 3 he stated in chat. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
 - The shared folder is linked into the store by hand, and `hq` commits and pushes nothing in it.
 - Editing a principle he stated in chat drops the orchestrator's reply to the old words.
 - The commits in this repository carry his work email as author.
