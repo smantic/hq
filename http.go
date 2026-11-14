@@ -309,7 +309,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 				}
 				ask.Subject += "\n\nThe orchestrator left this to you: " + note
 				// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
-				_ = s.push(r.Context(), ask.entry, ask.Subject)
+				_ = s.push(r.Context(), ask.entry, describe(event.Tool, event.Input))
 			}
 			s.hold(w, r, ask)
 			return
