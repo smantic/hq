@@ -83,12 +83,13 @@ const (
 )
 
 // relay sends a worker's permission prompt to hq, as plugin/hooks/post.sh sends a session's. The token is read when it runs.
-const relay = `{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","timeout":86400,"command":"curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 86400 -H \"Authorization: Bearer $(cat \"$HOME/.hq/token\")\" --data-binary @- \"$(cat \"$HOME/.hq/url\")/hook\""}]}]}}`
+// The Worker header carries the key hq gives its own workers alone: a session holds the token and must not pass for one.
+const relay = `{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","timeout":86400,"command":"curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 86400 -H \"Authorization: Bearer $(cat \"$HOME/.hq/token\")\" -H \"Worker: %s\" --data-binary @- \"$(cat \"$HOME/.hq/url\")/hook\""}]}]}}`
 
-// workerFlags keep a worker to its worktree and these commands, and send what else it asks to run to hq.
+// workerFlags keep a worker to its worktree and these commands. What else it asks to run goes to hq through relay.
 // It still runs as the user, so they guard against slips, not attacks.
 var workerFlags = []string{
-	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits", "--settings", relay,
+	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits",
 	"--allowedTools", "Bash(make:*)", "Bash(go test:*)", "Bash(go vet:*)", "Bash(gofmt:*)", "Bash(git add:*)", "Bash(git commit:*)",
 	"--append-system-prompt", workerRules,
 }
@@ -196,6 +197,7 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 		sessions:     filepath.Join(home, ".claude", "projects"),
 		cancels:      map[string]context.CancelFunc{},
 		token:        token,
+		key:          rand.Text(),
 		device:       device,
 		devices:      devices,
 		vapidPublic:  base64.RawURLEncoding.EncodeToString(signer.PublicKey().Bytes()),
@@ -310,12 +312,12 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 			Options []string `json:"options"`
 		}
 		// A project with a budget gives its worker what is left of it, and Claude Code stops the run there. With none left, nothing runs.
-		flags := workerFlags
+		flags := slices.Concat(workerFlags, []string{"--settings", fmt.Sprintf(relay, s.key)})
 		limit, spent, err := s.budget(task.Dir)
 		if err == nil && limit >= 0 && limit-spent < 0.01 {
 			err = fmt.Errorf("the budget for %s is used up: $%.2f spent of $%.2f. Raise it on the Tasks page, then tap Retry", task.Where(), spent, limit)
 		} else if limit >= 0 {
-			flags = slices.Concat(workerFlags, []string{"--max-budget-usd", strconv.FormatFloat(limit-spent, 'f', 2, 64)})
+			flags = slices.Concat(flags, []string{"--max-budget-usd", strconv.FormatFloat(limit-spent, 'f', 2, 64)})
 		}
 		if _, missing := os.Stat(tree); err == nil && missing != nil {
 			// Not stopped half way: a tree cut off in the making would pass for a whole one at the next start.
