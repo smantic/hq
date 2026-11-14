@@ -1435,8 +1435,10 @@ func TestWorkersPermissionPromptIsAnsweredFromTheQueue(t *testing.T) {
 
 			asked := prompting(t, worker.flags, wants(id, worker.dir, "Bash", `{"command":"git push origin main","description":"Publish the branch"}`))
 			prompt := waitForCard(t, started, cookie, "git push origin main")
-			// Nobody sits at a worker's terminal, so the push goes with the card.
-			assert.Len(t, device.received(), 1)
+			// Nobody sits at a worker's terminal, so the push goes with the card, and says what the worker wants to run.
+			require.Len(t, device.received(), 1)
+			assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · permission", "body": "Bash: git push origin main", "url": "/?" + prompt + "#" + prompt},
+				device.open(t, device.received()[0].body))
 			queue := page(started, cookie, "/").body
 			assert.Contains(t, queue, "<b>"+filepath.Base(repo)+"</b> <span>permission</span>")
 			assert.Contains(t, queue, "Task: "+greeting+"\n\nBash: git push origin main\nPublish the branch\n\n"+notPlain)
