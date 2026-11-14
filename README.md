@@ -130,7 +130,7 @@ On the Tasks page, add a task: what you want, in your words, and the full path o
 |---|---|---|
 | asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, or you have stated no principle |
 | says it is finished | merges the work into the repository, if it changes only Go source and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the work could not be pushed for review, the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, or the worker has been sent back three times in a row |
-| leaves a test failing, a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card | that has happened three times in a row since you last replied |
+| leaves a test of its own failing, a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card | that has happened three times in a row since you last replied, the judge also calls the work risky, or the fault is not the worker's: a test your own branch brought in, a run that found no test, a file git ignores |
 
 Every answer, every merge and every send-back it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
 
@@ -187,7 +187,7 @@ What protects your checkout:
 - `hq` runs one command there, `git merge --ff-only --no-overwrite-ignore`. Git refuses it when it would overwrite an uncommitted change or an ignored file of yours.
 - Nothing lands if the repository is on no branch, as in the middle of a rebase, or if its branch or commit changed while the work was checked.
 - Your Accept is for the list of files on the card. If the list has changed since, for example because you switched branches, you get a new card with the new list first.
-- It never pushes.
+- It never pushes the repository's own branch. The only push is the worker's commits to `hq/<task id>`, for review.
 
 If a step fails, the next card shows git's message, and the task's branch is put back to the worker's own commits.
 
@@ -236,12 +236,15 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A prompt answered at the terminal leaves no log entry.
 - After you deny a prompt at the terminal, its card stays until the session's next event.
 - Two identical tool calls waiting at once cannot be told apart; settling one removes the older card.
-- Cards do not survive an `hq` restart. An idle session reappears at its next stop. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you.
+- Cards do not survive an `hq` restart. An idle session reappears at its next stop. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you. The count of send-backs starts again too, so a task that fails its tests can take three more turns before you see it.
 - The orchestrator's order is not stored. After a restart the oldest task leads until your next message.
 - The orchestrator does not rank your own sessions' cards, and it orders tasks, not single cards: a task's card takes the task's place.
 - `hq` pushes a worker's commits before the tests and the judge, since the push is how you get to read them. On a public repository the branch is public at once, and whatever CI the repository already runs on a push runs the worker's code. Only a change to a hidden file or directory holds the push back.
 - `hq/<task id>` branches on GitHub are never deleted, and no pull request is opened for you. A pull request you merge on GitHub is not seen by `hq`: the task stays open until you accept or cancel it.
 - Every repository with an `origin` gets these pushes, a shared one included.
+- The link on a card is made from `origin`'s fetch address, and only for an address that is plainly GitHub's. If the remote has a separate push address, the link may not be where the branch went.
+- After a push that failed, only the worker's next report pushes again: send it any reply. Accept still merges into your checkout.
+- Orchestrator turns over the task list run one at a time, so a message sent while tasks are being put in order waits for that turn.
 - Work sent back to the worker has already been pushed to its branch.
 - A restart judges every finished task again, so work that waited for your tap may be merged by the orchestrator instead.
 - A principle is used to answer workers' questions and to order tasks. The judge does not read principles, so "always ask me before touching sign-in" does not stop a merge.

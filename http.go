@@ -142,7 +142,9 @@ type server struct {
 	order   []string                      // open task ids; the first gets the next free worker slot
 	busy    int                           // worker slots in use, at most workers
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
-	asked   int                           // orchestrator turns begun; only the latest may set the order
+
+	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
+	turn sync.Mutex
 }
 
 func (s *server) routes() http.Handler {
@@ -500,10 +502,16 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		key = ""
 	}
 	s.mu.Unlock()
-	// Sessions' cards keep their places by kind. Workers' cards sit together between them, the first-ranked task's card leading.
-	group := func(kind string) int { return min(slices.Index(kinds, kind), 2) + max(slices.Index(kinds, kind)-4, 0) }
+	// Sessions' cards keep their places by kind. The cards of open tasks sit together where a worker's first kind does,
+	// the first-ranked task's card leading whatever its kind.
+	place := func(card *held) int {
+		if slices.Contains(order, card.Session) {
+			return slices.Index(kinds, decision)
+		}
+		return slices.Index(kinds, card.Kind)
+	}
 	slices.SortStableFunc(cards, func(a, b *held) int {
-		return cmp.Or(group(a.Kind)-group(b.Kind), slices.Index(order, a.Session)-slices.Index(order, b.Session), slices.Index(kinds, a.Kind)-slices.Index(kinds, b.Kind))
+		return cmp.Or(place(a)-place(b), slices.Index(order, a.Session)-slices.Index(order, b.Session))
 	})
 	render(w, http.StatusOK, "queue", struct {
 		Cards []*held
@@ -594,6 +602,9 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
+	s.mu.Lock()
+	open := len(s.order)
+	s.mu.Unlock()
 	var err error
 	if r.PostForm.Has("cancel") {
 		err = s.settle(r.PostForm.Get("cancel"), "cancel", device)
@@ -628,9 +639,9 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	several := !r.PostForm.Has("cancel") && !r.PostForm.Has("budget") && len(s.order) > 1
+	several := len(s.order) > max(open, 1)
 	s.mu.Unlock()
-	// With more than one open task there is an order to decide. The page does not wait for it.
+	// A task was added beside another open one, so there is an order to decide. The page does not wait for it.
 	if several {
 		s.workers.Go(func() { _, _, _ = s.orchestrate(s.ctx, "", "") })
 	}
@@ -769,6 +780,8 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 // orchestrate runs one orchestrator turn over the task list. Given a message it answers it, may add tasks from it and says
 // whether it is a principle. Given none, as after a task added from the form, it only puts the open tasks in order.
 func (s *server) orchestrate(ctx context.Context, from, message string) (string, bool, error) {
+	s.turn.Lock()
+	defer s.turn.Unlock()
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
 	exchanges, failed := answered(s.chat)
@@ -778,8 +791,6 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	}
 	// The turn names open tasks by their number in this list, so the list is kept to read its order back.
 	listed := slices.Clone(s.order)
-	s.asked++
-	latest := s.asked
 	s.mu.Unlock()
 	if err = errors.Join(err, failed); err != nil {
 		return "", false, err
@@ -857,10 +868,6 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// A turn that began before a later one saw an older list, so its order is dropped.
-	if latest != s.asked {
-		return turn.Reply, turn.Principle, nil
-	}
 	// The tasks the turn ordered lead, in its order. One it left out, or that closed meanwhile, keeps its place behind them.
 	var ranked []string
 	for _, number := range turn.Order {

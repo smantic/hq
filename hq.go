@@ -348,10 +348,16 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 		case result.Status != finished:
 			kind, report, options = failure, fmt.Sprintf("the worker returned status %q: %s", result.Status, result.Report), []option{{Label: retry}}
 		}
-		// shown is the list of files the last card gave; note is why the orchestrator or the merge stopped short.
-		shown, note, link := "", "", ""
+		// shown is the list of files the last card gave; note is why the orchestrator or the merge stopped short;
+		// unpushed is why the work is not on origin to be read, which bars the orchestrator from settling it.
+		shown, note, link, unpushed := "", "", "", ""
 		// Finished work goes to the task's own branch on origin, where it can be read and reviewed. A worker cannot push; hq does.
 		if origin, missing := git(ctx, task.Dir, "remote", "get-url", "origin"); kind == review && missing == nil {
+			// hq merges the user's branch into this one to check the work, and takes that merge off again. One left behind
+			// when hq was stopped would carry the user's own commits to origin, so it is taken off before anything is pushed.
+			if last, _ := git(ctx, task.Dir, "reflog", "-1", "--format=%gs", "hq/"+task.ID); strings.HasPrefix(last, "merge ") {
+				_, _ = git(context.WithoutCancel(ctx), tree, "reset", "--hard", "hq/"+task.ID+"@{1}")
+			}
 			// The oldest entry in the branch's own log is the commit the worktree was made from. All above it is the worker's.
 			made, err := git(ctx, task.Dir, "reflog", "show", "--format=%H", "hq/"+task.ID)
 			fork := made[strings.LastIndex(made, "\n")+1:]
@@ -359,9 +365,12 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 				err = errors.New("the branch has no record of where it started")
 			}
 			if err == nil {
-				// Commits the user has not pushed themselves are theirs to publish, so the branch must start from one origin has.
-				var unpushed string
-				if unpushed, err = git(ctx, tree, "rev-list", "-n", "1", fork, "--not", "--remotes=origin"); err == nil && unpushed != "" {
+				shown, _ = git(ctx, tree, "diff", "--stat", fork, "HEAD")
+				// Commits the user has not pushed themselves are theirs to publish: the branch must start from one origin has,
+				// and hold no merge, which a worker cannot make and hq does not leave.
+				var theirs, merges string
+				theirs, err = git(ctx, tree, "rev-list", "-n", "1", fork, "--not", "--remotes=origin")
+				if merges, _ = git(ctx, tree, "rev-list", "-n", "1", "--merges", fork+"..HEAD"); err == nil && theirs+merges != "" {
 					err = errors.New("the commit this task started from is not on origin. Push or fetch in " + task.Dir + " first")
 				}
 			}
@@ -377,13 +386,17 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 				}
 			}
 			if err == nil {
-				// Forced, on hq's own branch alone: a worker may have amended a commit that was pushed before.
-				_, err = git(ctx, tree, "push", "origin", "+HEAD:refs/heads/hq/"+task.ID)
+				// One branch and nothing else: forced, since a worker may amend a pushed commit, and without the tags the user's settings might add.
+				_, err = git(ctx, tree, "push", "--no-follow-tags", "origin", "+HEAD:refs/heads/hq/"+task.ID)
 			}
 			if err != nil {
-				note = "Not pushed for review: " + err.Error()
-			} else if _, path, hosted := strings.Cut(origin, "github.com"); hosted {
-				link = "https://github.com/" + strings.TrimSuffix(strings.TrimLeft(path, ":/"), ".git") + "/compare/" + fork + "...hq/" + task.ID
+				unpushed = "Not pushed for review: " + err.Error()
+			}
+			// A link only for an address that is plainly GitHub's: a host that merely contains its name is another site.
+			for _, hosted := range []string{"git@github.com:", "https://github.com/", "ssh://git@github.com/"} {
+				if path, found := strings.CutPrefix(origin, hosted); found && err == nil {
+					link = "https://github.com/" + strings.TrimSuffix(path, ".git") + "/compare/" + fork + "...hq/" + task.ID
+				}
 			}
 		}
 		subject := func(parts ...string) string {
@@ -391,7 +404,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 		}
 		// The orchestrator decides first. What it cannot settle from the user's words, or cannot merge, goes to the user.
 		for by := orchestrator; ; by = device {
-			asked, reply := entry{ID: uuid.New().String(), Kind: kind, Session: task.ID, Dir: task.Dir, Created: time.Now().UTC(), Subject: subject(shown, link, note)}, ""
+			asked, reply := entry{ID: uuid.New().String(), Kind: kind, Session: task.ID, Dir: task.Dir, Created: time.Now().UTC(), Subject: subject(shown, link, unpushed, note)}, ""
 			switch {
 			case by == device:
 				card := &held{entry: asked, Link: link, Choices: []choice{{Question: "Reply to the worker", Options: options}}, done: make(chan string, 1)}
@@ -417,16 +430,21 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 					return
 				}
 			// Work that could not be pushed for review is not accepted for the user: they would have nowhere to read it.
-			case kind == review && note == "":
+			case kind == review && unpushed == "":
 				reply = accept
 			case kind == decision:
 				s.mu.Lock()
 				exchanges, _ := answered(s.chat)
-				logged, _ := answered(s.asks)
+				logged, unread := answered(s.asks)
 				s.mu.Unlock()
 				stated := principles(exchanges)
 				// With no principle on file there is only the task, which the worker has already read.
 				if stated == "" {
+					continue
+				}
+				// What was answered before is what keeps a worker from asking in circles, so without it nothing is answered.
+				if unread != nil {
+					note = "The orchestrator left this to you: " + unread.Error()
 					continue
 				}
 				// The turn keeps no memory, so it is shown what was asked before: a worker going in circles is a reason to escalate.
@@ -477,7 +495,9 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 					}
 					dirty, err := git(ctx, tree, status...)
 					if err == nil && dirty != "" {
-						err, back = errors.New("the worker left files uncommitted:\n"+dirty), true
+						// A file git ignores may be hq's own doing, such as what its test run wrote, so it is not put to the worker.
+						err = errors.New("the worker left files uncommitted:\n" + dirty)
+						back = slices.ContainsFunc(strings.Split(dirty, "\n"), func(line string) bool { return !strings.HasPrefix(line, "!!") })
 					}
 					// A checkout that is on no branch, as in the middle of a rebase, has nowhere for the work to go.
 					branch, detached := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
@@ -550,7 +570,10 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						if err != nil || !slices.ContainsFunc(strings.Split(tested, "\n"), func(line string) bool {
 							return strings.HasPrefix(line, "ok ") && !strings.Contains(line, "[no tests to run]")
 						}) {
-							back = true
+							// The worker can mend a test that ran and failed on its own commits. It cannot mend one the user's
+							// branch brought in, a go that would not start, or a run that hq itself cut short.
+							var exit *exec.ExitError
+							back = errors.As(err, &exit) && exit.Exited() && tip == before
 							return "Not merged: go test did not pass.\n" + strings.ToValidUTF8(tested[max(0, len(tested)-outputLimit):], "")
 						}
 						// As text and with no outside driver: the judge must be shown the bytes that land, whatever git is set to display.
@@ -579,7 +602,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						}
 						if !verdict.Meets || !verdict.Exact || !verdict.Safe {
 							// A worker can finish a task or take out an extra, given a reason. A risk is the user's to weigh.
-							back = (!verdict.Meets || !verdict.Exact) && verdict.Why != ""
+							back = verdict.Safe && (!verdict.Meets || !verdict.Exact) && verdict.Why != ""
 							return "Not merged. The judge: " + verdict.Why
 						}
 						reason = "The judge: " + verdict.Why
@@ -613,7 +636,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 				}
 				asked.Subject, asked.Answer, asked.Answered, asked.By = subject(shown, link), "Sent back to the worker. "+note, time.Now().UTC(), orchestrator
 				// Work the worker can put right goes back to it without a card, a few times and never unlogged. Then the user sees it.
-				if by == device || !back || streak == unattended || write(s.asks, asked) != nil {
+				if by == device || !back || streak == unattended || ctx.Err() != nil || write(s.asks, asked) != nil {
 					continue
 				}
 				reply, streak, note = sentBack+note, streak+1, ""
