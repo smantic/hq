@@ -137,7 +137,7 @@ Every answer, every merge and every send-back it makes is on the Log page marked
 
 The judge is a Claude turn with no tools. It reads what you wrote and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes; a verdict with one missing counts as no. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
 
-The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`) or a `README.md`, and sits outside hidden directories, `vendor/` and `principles/`. `go.mod`, CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
+The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`) or a `README.md`, and sits outside hidden directories, `vendor/`, `principles/` and the folder your principles are linked to. `go.mod`, CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -175,7 +175,7 @@ ln -sT ~/hq/principles ~/hq-store/principles
 - A rule that belongs to one machine, such as an employer's, stays out of that folder. State it in chat, or put its file in `<store>/chat/`.
 - Every `.md` file in the folder must be a principle file. Any other, a README included, makes the page and every orchestrator turn fail to read principles.
 - `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. On a branch without the folder the link points nowhere: the page shows the error and the orchestrator answers and allows nothing until it is back.
-- A change under `principles/` never merges without you, whatever the judge says.
+- A change inside the folder the link points to, whatever it is called, never merges without you. Neither does a change under any folder named `principles/`. If the link points nowhere, nothing merges without you.
 
 ### Review on GitHub
 

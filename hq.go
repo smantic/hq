@@ -572,9 +572,21 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						if raw == "" {
 							return "Not merged: the worker committed nothing."
 						}
+						// The folder the store's principles are linked to holds the user's words whatever it is named, so it is found by where it is.
+						top, err := git(ctx, task.Dir, "rev-parse", "--show-toplevel")
+						if err == nil {
+							top, err = filepath.EvalSymlinks(top)
+						}
+						shared, lost := filepath.EvalSymlinks(s.principles)
+						if err = errors.Join(err, lost); err != nil {
+							return "Not merged: the folder your principles are kept in cannot be found, so nothing shows this change leaves them alone: " + err.Error()
+						}
 						// Each change is two fields: the old and new file modes with the kind of change, then the path as it is on disk.
 						changed := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
 						for at := 0; at < len(changed); at += 2 {
+							if kept, err := filepath.Rel(shared, filepath.Join(top, changed[min(at+1, len(changed)-1)])); err == nil && filepath.IsLocal(kept) {
+								return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is in the folder your principles are kept in, and they change only with you."
+							}
 							modes, path := strings.Fields(changed[at]), strings.ToLower(changed[min(at+1, len(changed)-1)])
 							// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
 							ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") && (modes[1] == "100644" || modes[1] == "000000")
