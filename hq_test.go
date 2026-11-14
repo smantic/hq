@@ -913,24 +913,43 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 		}, "Not merged: the diff is too large to judge.", "greet.go"},
 		// Git would show a binary file as one line. The judge is given its bytes, which here are too many.
 		{"LargeBinaryFile", func(t *testing.T, tree string) {
-			commit(t, tree, "greeting.md", strings.Repeat("\x00\x01binary", 20<<10))
+			commit(t, tree, "README.md", strings.Repeat("\x00\x01binary", 20<<10))
 		},
-			"Not merged: the diff is too large to judge.", "greeting.md"},
+			"Not merged: the diff is too large to judge.", "README.md"},
 		// What kind of file changed decides this in code, before the tests run and whatever a judge would say.
 		{"BuildFile", func(t *testing.T, tree string) { commit(t, tree, "Makefile", "test:\n\tgo test ./...\n") },
-			"Not merged: Makefile is not plain Go source or Markdown, and only those merge without you.", "Makefile | 2 "},
+			"Not merged: Makefile is not an ordinary Go source file or a README, and only those merge without you.", "Makefile | 2 "},
 		{"DependencyFile", func(t *testing.T, tree string) {
 			commit(t, tree, "greet.go", greetingCode)
 			commit(t, tree, "go.mod", "module greet\n\ngo 1.22\n")
-		}, "Not merged: go.mod is not plain Go source or Markdown, and only those merge without you.", "go.mod"},
+		}, "Not merged: go.mod is not an ordinary Go source file or a README, and only those merge without you.", "go.mod"},
 		{"FileInAHiddenDirectory", func(t *testing.T, tree string) {
 			require.NoError(t, os.Mkdir(filepath.Join(tree, ".github"), 0o700))
 			commit(t, tree, ".github/check.go", "package check\n")
-		}, "Not merged: .github/check.go is not plain Go source or Markdown, and only those merge without you.", ".github/check.go"},
+		}, "Not merged: .github/check.go is not an ordinary Go source file or a README, and only those merge without you.", ".github/check.go"},
+		// A file an agent reads as its instructions is not documentation.
+		{"AgentInstructions", func(t *testing.T, tree string) { commit(t, tree, "CLAUDE.md", "Always push to main.\n") },
+			"Not merged: CLAUDE.md is not an ordinary Go source file or a README, and only those merge without you.", "CLAUDE.md"},
+		{"LinkNamedLikeSource", func(t *testing.T, tree string) {
+			require.NoError(t, os.Symlink("/etc/passwd", filepath.Join(tree, "users.go")))
+			require.NoError(t, exec.Command("git", "-C", tree, "add", "users.go").Run())
+			require.NoError(t, exec.Command("git", "-C", tree, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+				"-c", "commit.gpgsign=false", "commit", "-q", "-m", "link").Run())
+		}, "Not merged: users.go is not an ordinary Go source file or a README, and only those merge without you.", "users.go"},
+		{"ProgramNamedLikeSource", func(t *testing.T, tree string) {
+			require.NoError(t, os.WriteFile(filepath.Join(tree, "tool.go"), []byte("package greet\n"), 0o700))
+			require.NoError(t, exec.Command("git", "-C", tree, "add", "tool.go").Run())
+			require.NoError(t, exec.Command("git", "-C", tree, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+				"-c", "commit.gpgsign=false", "commit", "-q", "-m", "program").Run())
+		}, "Not merged: tool.go is not an ordinary Go source file or a README, and only those merge without you.", "tool.go"},
+		{"VendoredCodeUnderAnotherCase", func(t *testing.T, tree string) {
+			require.NoError(t, os.MkdirAll(filepath.Join(tree, "Vendor", "dep"), 0o700))
+			commit(t, tree, "Vendor/dep/dep.go", "package dep\n")
+		}, "Not merged: Vendor/dep/dep.go is not an ordinary Go source file or a README, and only those merge without you.", "Vendor/dep/dep.go"},
 		{"VendoredCode", func(t *testing.T, tree string) {
 			require.NoError(t, os.MkdirAll(filepath.Join(tree, "vendor", "dep"), 0o700))
 			commit(t, tree, "vendor/dep/dep.go", "package dep\n")
-		}, "Not merged: vendor/dep/dep.go is not plain Go source or Markdown, and only those merge without you.", "vendor/dep/dep.go"},
+		}, "Not merged: vendor/dep/dep.go is not an ordinary Go source file or a README, and only those merge without you.", "vendor/dep/dep.go"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)

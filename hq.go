@@ -451,20 +451,25 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						if _, missing := os.Stat(filepath.Join(tree, "go.mod")); missing != nil {
 							return "Not merged: hq can only test a Go module, and nothing merges untested without you."
 						}
-						// A model's word alone never merges a file that runs outside the tests or decides what code is pulled in:
-						// only Go source and Markdown, outside hidden and vendored directories, can land without the user.
-						paths, err := git(ctx, tree, "diff", "--name-only", "--no-renames", head, tip)
+						// A model's word alone never merges a file that runs outside the tests, decides what code is pulled in, or instructs an agent.
+						// Only ordinary files that are Go source or a README, outside hidden and vendored directories, land without the user.
+						raw, err := git(ctx, tree, "diff", "--raw", "--no-renames", "-z", head, tip)
 						if err != nil {
 							return "Not merged: " + err.Error()
 						}
-						if paths == "" {
+						if raw == "" {
 							return "Not merged: the worker committed nothing."
 						}
-						for path := range strings.SplitSeq(paths, "\n") {
-							if !strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, ".md") || slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
+						// Each change is two fields: the old and new file modes with the kind of change, then the path as it is on disk.
+						changed := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
+						for at := 0; at < len(changed); at += 2 {
+							modes, path := strings.Fields(changed[at]), strings.ToLower(changed[min(at+1, len(changed)-1)])
+							// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
+							ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") && (modes[1] == "100644" || modes[1] == "000000")
+							if !ordinary || !strings.HasSuffix(path, ".go") && !strings.HasSuffix("/"+path, "/readme.md") || slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
 								return strings.HasPrefix(part, ".") || part == "vendor"
 							}) {
-								return "Not merged: " + path + " is not plain Go source or Markdown, and only those merge without you."
+								return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is not an ordinary Go source file or a README, and only those merge without you."
 							}
 						}
 						tested, err := run(ctx, tree, "", "go", "test", "./...")
