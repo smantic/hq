@@ -13,6 +13,8 @@
   nav a { padding: 10px 14px; border-radius: 8px; color: var(--ink); text-decoration: none; font-weight: 600; }
   nav a[aria-current] { background: var(--paper); }
   main { max-width: 42rem; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
+  div[data-live] { display: grid; gap: 12px; }
+  .closed:not(:has(article)) { display: none; }
   article { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
   article header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px; }
   article header span { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--soft); }
@@ -49,6 +51,37 @@
   <a href="/log"{{if eq . "Log"}} aria-current="page"{{end}}>Log</a>
   <a href="/principles"{{if eq . "Principles"}} aria-current="page"{{end}}>Principles</a>
 </nav>
+<script>
+// Each data-live list is brought up to date from a fresh copy of the page. An item that stays keeps what is typed into it; only its header is renewed.
+setInterval(async () => {
+  if (document.hidden || !document.querySelector('[data-live]')) return;
+  const response = await fetch(location.pathname).catch(() => null);
+  if (!response || !response.ok) return;
+  const fresh = new DOMParser().parseFromString(await response.text(), 'text/html');
+  for (const live of document.querySelectorAll('[data-live]')) {
+    const next = fresh.getElementById(live.id);
+    if (!next) continue;
+    let at = live.firstElementChild;
+    for (const item of [...next.children]) {
+      const have = item.id && [...live.children].find(child => child.id === item.id);
+      if (have) {
+        const header = have.querySelector('header');
+        if (header.outerHTML !== item.querySelector('header').outerHTML) header.replaceWith(item.querySelector('header'));
+        if (have === at) at = at.nextElementSibling; else live.insertBefore(have, at);
+      } else if (at && !at.id && at.outerHTML === item.outerHTML) {
+        at = at.nextElementSibling;
+      } else {
+        live.insertBefore(item, at);
+      }
+    }
+    while (at) {
+      const gone = at;
+      at = at.nextElementSibling;
+      gone.remove();
+    }
+  }
+}, 4000);
+</script>
 {{end}}
 
 {{define "queue"}}{{template "head" "Queue"}}
@@ -65,6 +98,7 @@ document.getElementById('notify').onclick = async () => {
 };
 </script>
 {{end}}
+<div id="cards" data-live>
 {{range .Cards}}
 <article id="{{.ID}}">
   <header><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
@@ -100,6 +134,7 @@ document.getElementById('notify').onclick = async () => {
 {{else}}
 <p class="empty">Nothing is waiting on you.</p>
 {{end}}
+</div>
 {{if .Code}}
 <article>
   <p>On the device to pair, open this page's address and enter this code. It works once.</p>
@@ -163,19 +198,11 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "tasks"}}{{template "head" "Tasks"}}
 <main>
-<section id="working">
+<section id="working" data-live>
   <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working</p>
   {{range .Working}}<p class="doing"><b>#{{.Number}}</b> {{.Doing}}</p>
   {{end}}
 </section>
-<script>
-// Only this strip is replaced, so what is being typed into the forms below stays.
-setInterval(async () => {
-  if (document.hidden) return;
-  const fresh = new DOMParser().parseFromString(await (await fetch('/tasks')).text(), 'text/html').getElementById('working');
-  if (fresh) document.getElementById('working').replaceWith(fresh);
-}, 4000);
-</script>
 {{range .Exchanges}}
 <article>
   <p class="answer">{{.Subject}}</p>
@@ -187,8 +214,9 @@ setInterval(async () => {
   <textarea name="message" required aria-label="Message to the orchestrator" placeholder="Tell the orchestrator what you need"></textarea>
   <button>Send</button>
 </form>
+<div id="open" data-live>
 {{range .Open}}
-<article>
+<article id="{{.ID}}">
   <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b> <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time></header>
   <pre>{{.Subject}}</pre>
   <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
@@ -196,6 +224,7 @@ setInterval(async () => {
 {{else}}
 <p class="empty">No open tasks.</p>
 {{end}}
+</div>
 <article>
   <form method="post" action="/tasks">
     <input type="hidden" name="id" value="{{.Fresh}}">
@@ -220,17 +249,17 @@ setInterval(async () => {
   {{end}}
 </details>
 {{end}}
-{{if .Closed}}
-<details>
+<details class="closed">
   <summary>Closed tasks</summary>
+  <div id="closed" data-live>
   {{range .Closed}}
-  <article>
+  <article id="{{.ID}}">
     <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b> <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
     <pre>{{.Subject}}</pre>
   </article>
   {{end}}
+  </div>
 </details>
-{{end}}
 </main>
 </body>
 </html>

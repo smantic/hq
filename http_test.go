@@ -2440,7 +2440,12 @@ func TestTasksPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	assign(t, started, cookie, "Third task", repo)
 	// Each task shows its number, and the strip at the top the two that hold a worker. The third waits.
 	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, `<section id="working">`)
+	assert.Contains(t, tasks, `<section id="working" data-live>`)
+	// The page's script renews each list marked live, and finds a task that stays by its id.
+	assert.Contains(t, tasks, `<div id="open" data-live>`)
+	assert.Contains(t, tasks, `<div id="closed" data-live>`)
+	assert.Contains(t, tasks, `<article id="`+first+`">`)
+	assert.Contains(t, page(started, cookie, "/").body, `<div id="cards" data-live>`)
 	assert.Contains(t, tasks, "<b>2</b> agents working")
 	assert.Contains(t, tasks, `<p class="doing"><b>#1</b> Thinking</p>`)
 	assert.Contains(t, tasks, `<p class="doing"><b>#2</b> Thinking</p>`)
