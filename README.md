@@ -120,7 +120,7 @@ A session on another machine needs its own `~/.hq/url` holding the HTTPS address
 On the Tasks page, add a task: what you want, in your words, and the full path of the git repository it is for. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
 
 1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`;
-2. runs a Claude worker there, which edits files, may run `go test`, `go vet` and `gofmt`, and commits on that branch;
+2. runs a Claude worker there, which edits files, may run `make`, `go test`, `go vet` and `gofmt`, and commits on that branch;
 3. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, so you can review it on GitHub;
 4. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
 
@@ -235,7 +235,7 @@ A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is al
 
 Only a paired device can add or cancel a task or message the orchestrator. A session cannot post events in a worker's name, so it cannot dismiss a worker's card. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task and the diff alone, so an answer the orchestrator gave cannot widen what merges.
 
-A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: `go test` runs code the worker wrote, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
+A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: `go test` runs code the worker wrote, `make` runs whatever a Makefile the worker can edit says, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
 
 Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUDE_CODE_SESSION_ATTENDED` is `0`.
 
@@ -270,7 +270,8 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A worker session that is lost and started again counts from zero, so the task shows the larger of the two totals.
 - The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
-- Every worker gets the same commands (`go test`, `go vet`, `gofmt`, `git add`, `git commit`), so only a Go repository can be tested by its worker.
+- Every worker gets the same commands: `make`, `go test`, `go vet`, `gofmt`, `git add` and `git commit`. A worker builds, runs and tests a project through its Makefile or the Go commands. Any other tool it calls directly, such as `npm` or `pytest`, is refused; a Makefile target may call it.
+- A worker is told never to run a target that deploys, publishes, releases, pushes or deletes data. That is an instruction to a model, not a rule in code, so a Makefile with such a target needs its credentials kept away from the machine that runs workers.
 - The first run of a new task begins with a resume that fails after about two seconds; that is how `hq` learns the session does not exist yet.
 - A review card shows the worker's report and the files changed, not the diff.
 - Only a Go module can be merged without your tap: `go test ./...` is the one test `hq` runs itself.

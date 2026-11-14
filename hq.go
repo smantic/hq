@@ -41,6 +41,7 @@ const (
 	nudge    = "hq restarted. If you were waiting on the user's answer, give the same result again and change nothing. Otherwise finish the task and give your result."
 
 	workerRules = "You are a worker for hq, the user's task list. Do only what the task asks, inside this directory. " +
+		"You may run make to build, run, lint and test. Never run a target that deploys, publishes, releases, pushes or deletes data. " +
 		"When the task is finished, commit your work on the current branch, then return status " + finished + " with a short report of what you changed and how you checked it. " +
 		"Never push, merge or switch branches. " +
 		"If you need a decision only the user can make, return status " + asking + " with the question in report and two to four options."
@@ -81,7 +82,7 @@ const (
 // workerFlags keep a worker to its worktree and these commands. It still runs as the user, so they guard against slips, not attacks.
 var workerFlags = []string{
 	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits",
-	"--allowedTools", "Bash(go test:*)", "Bash(go vet:*)", "Bash(gofmt:*)", "Bash(git add:*)", "Bash(git commit:*)",
+	"--allowedTools", "Bash(make:*)", "Bash(go test:*)", "Bash(go vet:*)", "Bash(gofmt:*)", "Bash(git add:*)", "Bash(git commit:*)",
 	"--append-system-prompt", workerRules,
 }
 

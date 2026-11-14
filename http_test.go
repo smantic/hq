@@ -1142,7 +1142,7 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	assert.Equal(t, "hq/"+id+"\n", string(branch))
 	// The worker is kept to its worktree and a short list of commands, and loads no MCP tool schemas.
 	for _, flag := range []string{"-p\n", "--restricted\n", "--strict-mcp-config\n", "--permission-prompts\nnone\n", "--permission-mode\nacceptEdits\n",
-		"--tools\nRead,Edit,Write,Glob,Grep,Bash\n", "--allowedTools\nBash(go test:*)\nBash(go vet:*)\nBash(gofmt:*)\nBash(git add:*)\nBash(git commit:*)\n", "--output-format\njson\n", "--json-schema\n"} {
+		"--tools\nRead,Edit,Write,Glob,Grep,Bash\n", "--allowedTools\nBash(make:*)\nBash(go test:*)\nBash(go vet:*)\nBash(gofmt:*)\nBash(git add:*)\nBash(git commit:*)\n", "--output-format\njson\n", "--json-schema\n"} {
 		assert.Contains(t, worker.flags, flag)
 	}
 	tasks := page(started, cookie, "/tasks").body

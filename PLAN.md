@@ -104,7 +104,7 @@ In order.
 ### 5. Ready for real projects
 
 - **Ask by default.** Unattended merging is off until Tyler turns it on for a repository. He said he wants to decide on changes to his other projects, and today any Go module merges alone.
-- **Per-project commands.** Each project names its test command and what a worker may run. Today every worker gets `go test`, `go vet`, `gofmt`, `git add` and `git commit`, so a worker in a project that is not Go cannot test its work, and `hq` cannot test it either.
+- **Per-project commands.** Each project names its test command and what a worker may run. Today every worker gets `make`, `go test`, `go vet`, `gofmt`, `git add` and `git commit`. A project that is not Go and has no Makefile cannot be tested by its worker, a worker can run any target including one that deploys, and `hq` itself can test only a Go module.
 - **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine.
 
 Projects stay one repository each. Tyler asked whether to use a monorepo; the advice was no, because `hq` treats the repository as the project: a worker's worktree is the whole repository, the budget is per repository, the tests run from its root, and every merge moves its one branch under the other open tasks.
@@ -160,7 +160,7 @@ Claude made these. They are his to overrule.
 
 | # | Risk | Owner |
 |---|---|---|
-| 1 | Workers run as Tyler with no sandbox, and `go test` runs code a worker wrote. A misled worker has his file access and whatever GitHub access git has on that machine, and it can add a line to `~/.hq/device`. Until phase 5, run tasks only in repositories whose content he trusts. | Tyler |
+| 1 | Workers run as Tyler with no sandbox, and `go test` and `make` run code a worker wrote. A misled worker has his file access and whatever GitHub access git has on that machine, and it can add a line to `~/.hq/device`. Until phase 5, run tasks only in repositories whose content he trusts. | Tyler |
 | 2 | The Claude Code docs say `--bare` "will become the default for `-p` in a future release", and bare mode never reads the subscription login. An upgrade of `claude` could stop every run from signing in. Read the headless docs before upgrading it on the `hq` machine. | Tyler |
 | 3 | Whether an always-on personal daemon is a permitted use of a Pro or Max subscription is unconfirmed. | Tyler |
 | 4 | `hq` pushes a worker's commits before its tests and the judge run, so CI on that repository runs unjudged code. | Tyler |
