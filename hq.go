@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	usage = "usage: hq [-port 8700] <store>"
+	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] <store>"
 	// More workers at once would spend the Claude account's limits faster than one person can review their work.
 	workers = 2
 
@@ -108,7 +108,9 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	flags := flag.NewFlagSet("hq", flag.ContinueOnError)
 	flags.SetOutput(opts.Stderr)
 	flags.Usage = func() { _, _ = fmt.Fprintln(opts.Stderr, usage) }
-	port := flags.Int("port", 8700, "loopback port to listen on")
+	port := flags.Int("port", 8700, "port to listen on")
+	// Loopback unless told otherwise: a container has no "this machine" for a proxy in another container to reach.
+	listen := flags.String("listen", "127.0.0.1", "address to listen on")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -116,14 +118,14 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		flags.Usage()
 		return 2
 	}
-	if err := serve(ctx, flags.Arg(0), *port, opts.Stdout); err != nil {
+	if err := serve(ctx, flags.Arg(0), *listen, *port, opts.Stdout); err != nil {
 		_, _ = fmt.Fprintln(opts.Stderr, "hq:", err)
 		return 1
 	}
 	return 0
 }
 
-func serve(ctx context.Context, store string, port int, out io.Writer) error {
+func serve(ctx context.Context, store, host string, port int, out io.Writer) error {
 	// Every way out of serve ends this context, which is what stops the workers and the held requests.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -177,8 +179,8 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("derive push key: %w", err)
 	}
-	// Loopback only: the phone arrives through a proxy on this machine, never directly.
-	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	// Loopback by default: the phone arrives through a proxy, never directly. Another address is for a proxy that is not on this machine.
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
@@ -188,7 +190,7 @@ func serve(ctx context.Context, store string, port int, out io.Writer) error {
 	if err := replace(filepath.Join(config, "worker"), []byte(key+"\n")); err != nil {
 		return fmt.Errorf("write worker key: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(config, "url"), []byte("http://"+listener.Addr().String()+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(config, "url"), []byte("http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))+"\n"), 0o600); err != nil {
 		return fmt.Errorf("publish address: %w", err)
 	}
 	site := &server{

@@ -13,7 +13,7 @@ go build -o hq ./cmd/hq
 ./hq ~/hq-store            # or: ./hq -port 8700 ~/hq-store
 ```
 
-`hq` listens on `127.0.0.1` only and prints two lines:
+`hq` listens on `127.0.0.1` only, unless you pass `-listen`, and prints two lines:
 
 ```
 listening on http://127.0.0.1:8700
@@ -21,6 +21,8 @@ pair a device at /pair?code=…
 ```
 
 Once a device is paired the second line is `devices paired: 1` instead, and no code is printed again. A count you do not recognise means something added a device to `~/.hq/device`.
+
+`-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` still names `127.0.0.1`, because sessions and workers run beside `hq`.
 
 It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
@@ -191,7 +193,7 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 ### Who is working
 
-The Tasks page starts with the form for a new task. Under it, a strip says how many agents are working, and for each one its task's number and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The open tasks follow. The strip refreshes every few seconds without disturbing what you are typing.
+The Workers page says how many agents are working, and for each one its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes every few seconds.
 
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
 - `hq` reads this from the transcript Claude Code keeps for each session under `~/.claude/projects/`, as the run appends to it. Nothing extra is asked of a model.
@@ -332,7 +334,7 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
-- Only the "who is working" strip refreshes itself. The rest of each page shows what was true when it loaded.
+- Only the Workers page's list refreshes itself. The rest of each page shows what was true when it loaded.
 - What an agent is doing comes from files Claude Code keeps for itself. If a later version moves or reshapes them, or `CLAUDE_CONFIG_DIR` points elsewhere, every agent shows as "Thinking"; the count and the numbers stay right.
 - A blurb can show part of a command line, and so anything a worker put on one.
 - `hq` testing or judging finished work is not shown as an agent working.

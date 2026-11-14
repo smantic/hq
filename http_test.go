@@ -462,6 +462,8 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "asking for a pairing code with the session token", method: http.MethodPost, path: "/pair", header: "Authorization", value: "Bearer " + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "asking for a pairing code with the session token as the cookie", method: http.MethodPost, path: "/pair", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "tasks without a cookie", method: http.MethodGet, path: "/tasks", wantStatus: http.StatusUnauthorized},
+		{name: "workers without a cookie", method: http.MethodGet, path: "/workers", wantStatus: http.StatusUnauthorized},
+		{name: "workers with the session token as the cookie", method: http.MethodGet, path: "/workers", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "tasks with the session token as the cookie", method: http.MethodGet, path: "/tasks", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "new task without a cookie", method: http.MethodPost, path: "/tasks", body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
 		{name: "new task with the session token", method: http.MethodPost, path: "/tasks", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
@@ -590,7 +592,7 @@ func TestPagesRefuseToBeFramed(t *testing.T) {
 	assert.Equal(t, "frame-ancestors 'none'", unpaired.Header.Get("Content-Security-Policy"))
 	cookie := pair(t, started)
 
-	for _, path := range []string{"/", "/log", "/tasks", "/chat", "/principles"} {
+	for _, path := range []string{"/", "/log", "/tasks", "/workers", "/chat", "/principles"} {
 		sent, err := http.NewRequest(http.MethodGet, started.url+path, nil)
 		require.NoError(t, err)
 		sent.Header.Set("Cookie", cookie)
@@ -1958,7 +1960,6 @@ func TestOrchestratorsOrderDecidesWhichWaitingTaskGetsTheNextWorker(t *testing.T
 	assert.Less(t, strings.Index(tasks, "<pre>Third task</pre>"), strings.Index(tasks, "<pre>Fourth task</pre>"))
 	// The form for a new task leads the page, and the open tasks follow it.
 	assert.Less(t, strings.Index(tasks, `aria-label="New task"`), strings.Index(tasks, "<pre>"))
-	assert.Less(t, strings.Index(tasks, `aria-label="New task"`), strings.Index(tasks, `id="working"`))
 
 	sent := say(started, cookie, uuid.New().String(), "The fourth task is urgent")
 	orchestrator := next(t, turns)
@@ -2433,7 +2434,7 @@ func TestBudgetFormIsValidated(t *testing.T) {
 	}
 }
 
-func TestTasksPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
+func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	turns := agents(t)
 	home, repo := t.TempDir(), repository(t)
 	started := start(t, t.TempDir(), home)
@@ -2443,14 +2444,13 @@ func TestTasksPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	second := assign(t, started, cookie, "Second task", repo)
 	begin(t, turns, second)
 	assign(t, started, cookie, "Third task", repo)
-	// Each task shows its number, and the strip at the top the two that hold a worker. The third waits.
-	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, `<section id="working">`)
-	assert.Contains(t, tasks, "<b>2</b> agents working")
-	assert.Contains(t, tasks, `<p class="doing"><b>#1</b> Thinking</p>`)
-	assert.Contains(t, tasks, `<p class="doing"><b>#2</b> Thinking</p>`)
-	assert.NotContains(t, tasks, "<b>#3</b>")
-	assert.Contains(t, tasks, "<span>#3</span> <b>"+filepath.Base(repo)+"</b> <span>waiting for a worker</span>")
+	// The Workers page lists the two tasks that hold a worker, with their text. The third waits.
+	workers := page(started, cookie, "/workers").body
+	assert.Contains(t, workers, "<b>2</b> agents working")
+	assert.Contains(t, workers, "<span>#1</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">First task</p>\n    <p class=\"doing\">Thinking</p>")
+	assert.Contains(t, workers, "<span>#2</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">Second task</p>\n    <p class=\"doing\">Thinking</p>")
+	assert.NotContains(t, workers, "#3")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>#3</span> <b>"+filepath.Base(repo)+"</b> <span>waiting for a worker</span>")
 
 	// Claude Code appends each tool call to the session's transcript. The newest one made in this run is what the agent is doing.
 	sessions := filepath.Join(home, ".claude", "projects", "-some-project")
@@ -2479,10 +2479,10 @@ func TestTasksPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(sessions, first+".jsonl"), []byte(test.lines), 0o600))
 
-			tasks := page(started, cookie, "/tasks").body
+			workers := page(started, cookie, "/workers").body
 
-			assert.Contains(t, tasks, `<p class="doing"><b>#1</b> `+test.doing+"</p>")
-			assert.Contains(t, tasks, `<p class="doing"><b>#2</b> Thinking</p>`)
+			assert.Contains(t, workers, "First task</p>\n    <p class=\"doing\">"+test.doing+"</p>")
+			assert.Contains(t, workers, "Second task</p>\n    <p class=\"doing\">Thinking</p>")
 		})
 	}
 }

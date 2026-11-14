@@ -184,6 +184,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /log", s.logPage)
 	mux.HandleFunc("GET /principles", s.principlePage)
 	mux.HandleFunc("GET /tasks", s.taskPage)
+	mux.HandleFunc("GET /workers", s.workerPage)
 	mux.HandleFunc("GET /chat", s.chatPage)
 	mux.HandleFunc("GET /{$}", s.queue)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
@@ -715,7 +716,7 @@ func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
 	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):]})
 }
 
-// taskPage shows the form for a new task, then the agents at work and the task list.
+// taskPage shows the form for a new task, then the task list.
 func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -731,7 +732,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	for id := range s.waiting {
 		queued[id] = true
 	}
-	order, doing := slices.Clone(s.order), maps.Clone(s.doing)
+	order := slices.Clone(s.order)
 	s.mu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -748,9 +749,57 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	for at, task := range slices.SortedFunc(slices.Values(tasks), func(a, b entry) int { return a.Created.Compare(b.Created) }) {
 		number[task.ID] = at + 1
 	}
-	// agent is one worker that holds a slot, with the last thing its run is known to have started.
+	// project is one repository with what its workers have cost and may cost.
+	type project struct {
+		Dir          string
+		Spent, Limit float64
+	}
+	var projects []project
+	for _, dir := range dirs(tasks) {
+		limit, spent, err := s.budget(dir)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		projects = append(projects, project{dir, spent, limit})
+	}
+	render(w, http.StatusOK, "tasks", struct {
+		Fresh    string
+		Open     []entry
+		Closed   []entry
+		Waiting  map[string]bool
+		Queued   map[string]bool
+		Dirs     []string
+		Projects []project
+		Number   map[string]int
+	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number})
+}
+
+// workerPage shows each agent that holds a slot: its task, and the last thing its run is known to have started.
+func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	s.mu.Lock()
+	tasks, err := answered(s.tasks)
+	doing := maps.Clone(s.doing)
+	s.mu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// A task's number is the one the Tasks page gives it.
+	number := map[string]int{}
+	byID := map[string]entry{}
+	for at, task := range slices.SortedFunc(slices.Values(tasks), func(a, b entry) int { return a.Created.Compare(b.Created) }) {
+		number[task.ID] = at + 1
+		byID[task.ID] = task
+	}
 	type agent struct {
 		Number int
+		Where  string
+		Task   string
 		Doing  string
 	}
 	var working []agent
@@ -819,34 +868,10 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 			}
 			return -1
 		}, blurb))
-		working = append(working, agent{number[id], string(shown[:min(len(shown), blurbLength)])})
+		working = append(working, agent{number[id], byID[id].Where(), flat(byID[id].Subject), string(shown[:min(len(shown), blurbLength)])})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
-	// project is one repository with what its workers have cost and may cost.
-	type project struct {
-		Dir          string
-		Spent, Limit float64
-	}
-	var projects []project
-	for _, dir := range dirs(tasks) {
-		limit, spent, err := s.budget(dir)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		projects = append(projects, project{dir, spent, limit})
-	}
-	render(w, http.StatusOK, "tasks", struct {
-		Fresh    string
-		Open     []entry
-		Closed   []entry
-		Waiting  map[string]bool
-		Queued   map[string]bool
-		Dirs     []string
-		Projects []project
-		Number   map[string]int
-		Working  []agent
-	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number, working})
+	render(w, http.StatusOK, "workers", working)
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.

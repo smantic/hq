@@ -408,8 +408,8 @@ func TestRunRejectsBadArguments(t *testing.T) {
 		wantCode int
 		wantErr  string
 	}{
-		{name: "no store", args: nil, wantCode: 2, wantErr: "usage: hq [-port 8700] <store>"},
-		{name: "two stores", args: []string{"one", "two"}, wantCode: 2, wantErr: "usage: hq [-port 8700] <store>"},
+		{name: "no store", args: nil, wantCode: 2, wantErr: "usage: hq [-port 8700] [-listen 127.0.0.1] <store>"},
+		{name: "two stores", args: []string{"one", "two"}, wantCode: 2, wantErr: "usage: hq [-port 8700] [-listen 127.0.0.1] <store>"},
 		{name: "unknown flag", args: []string{"-nope", "store"}, wantCode: 2, wantErr: "flag provided but not defined"},
 		{name: "store under a file", args: []string{file}, wantCode: 1, wantErr: "create store"},
 		{name: "port in use", args: []string{"-port", port, t.TempDir()}, wantCode: 1, wantErr: "listen"},
@@ -2272,4 +2272,37 @@ func TestQuestionIsLeftToTheUserWhenWhatWasAnsweredBeforeCannotBeRead(t *testing
 
 	waitForCard(t, started, cookie, "The orchestrator left this to you: entry torn has no frontmatter")
 	assert.Empty(t, turns)
+}
+
+func TestListenFlagWidensTheAddressButSessionsKeepLoopback(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ctx, cancel := context.WithCancel(context.Background())
+	reader, writer := io.Pipe()
+	exit := make(chan int, 1)
+	go func() {
+		exit <- hq.Run(ctx, []string{"-listen", "0.0.0.0", "-port", "0", t.TempDir()}, hq.Options{Stdout: writer, Stderr: io.Discard})
+		_ = writer.Close()
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-exit
+	})
+	lines := bufio.NewReader(reader)
+	listening, err := lines.ReadString('\n')
+	require.NoError(t, err)
+	// Go reports an all-addresses listener as [::] when the machine has IPv6.
+	assert.Regexp(t, `(\[::\]|0\.0\.0\.0):`, listening)
+	assert.NotContains(t, listening, "127.0.0.1")
+	// The second line must be read too: hq blocks on printing it until someone does.
+	_, err = lines.ReadString('\n')
+	require.NoError(t, err)
+
+	// Sessions and workers run beside hq and read this file, so it names loopback whatever hq listens on.
+	address, err := os.ReadFile(filepath.Join(home, ".hq", "url"))
+	require.NoError(t, err)
+	assert.Regexp(t, `^http://127\.0\.0\.1:\d+\n$`, string(address))
+	conn, err := net.Dial("tcp", strings.TrimSpace(strings.TrimPrefix(string(address), "http://")))
+	require.NoError(t, err)
+	_ = conn.Close()
 }
