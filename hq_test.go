@@ -2193,9 +2193,8 @@ func TestListenFlagWidensTheAddressButSessionsKeepLoopback(t *testing.T) {
 	// Sessions and workers run beside hq and read this file, so it names loopback whatever hq listens on.
 	address, err := os.ReadFile(filepath.Join(home, ".hq", "url"))
 	require.NoError(t, err)
-	host := strings.TrimSpace(strings.TrimPrefix(string(address), "http://"))
-	assert.True(t, strings.HasPrefix(host, "127.0.0.1:"), host)
-	conn, err := net.Dial("tcp", host)
+	assert.Regexp(t, `^http://127\.0\.0\.1:\d+\n$`, string(address))
+	conn, err := net.Dial("tcp", strings.TrimSpace(strings.TrimPrefix(string(address), "http://")))
 	require.NoError(t, err)
 	_ = conn.Close()
 }

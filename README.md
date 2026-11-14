@@ -13,7 +13,7 @@ go build -o hq ./cmd/hq
 ./hq ~/hq-store            # or: ./hq -port 8700 ~/hq-store
 ```
 
-`hq` listens on `127.0.0.1` only and prints two lines:
+`hq` listens on `127.0.0.1` only, unless you pass `-listen`, and prints two lines:
 
 ```
 listening on http://127.0.0.1:8700
@@ -21,6 +21,8 @@ pair a device at /pair?code=…
 ```
 
 Once a device is paired the second line is `devices paired: 1` instead, and no code is printed again. A count you do not recognise means something added a device to `~/.hq/device`.
+
+`-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` still names `127.0.0.1`, because sessions and workers run beside `hq`.
 
 It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
