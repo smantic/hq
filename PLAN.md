@@ -1,0 +1,172 @@
+# hq: plan and status
+
+Brought up to date on 2026-11-14, at commit `6282827`.
+
+`README.md` says how `hq` works today and lists its limits. This file says why `hq` exists, what Tyler decided, what is built, what is not, and what comes next.
+
+## Why
+
+Tyler runs dozens of Claude sessions at once, plus delegated agents. They stall on decisions only he can make, and those decisions reach him in four places: a ticket tracker, a team dashboard, chat and terminal panes. Personal projects and real life have no queue at all. He wants:
+
+1. An orchestrator that triages one task queue across personal coding projects, work and real life, and delegates tasks to agents.
+2. A command center, reachable from his phone, showing one priority queue of decisions that need him.
+3. Answered decisions kept as a decision log.
+4. A second brain in the same command center, with a second agent that files intake into it.
+5. The Claude sessions he runs himself linked to that same queue.
+
+## Decided by Tyler
+
+These are fixed. Do not reopen them.
+
+2026-11-13:
+
+- Hosted on his own always-on Linux machine at home. His phone reaches it over Tailscale.
+- It must fix four pains: too many places to look, no priority order, slow to answer on a phone, answers leave no record.
+- No Linear in the loop: "I dont like the linear workflow". Agents exchange asks and decisions with `hq` directly.
+- `hq` is the task list.
+- Agents run on his personal Claude subscription through the Claude Code CLI.
+- Life items arrive two ways: he captures them, and agents watch personal Gmail and Google Calendar.
+- Autonomy: "Agents can only implement functionality that I have asked for. A orchastrator can determine whether it needs to escalate to me, but low risk changes that have a high confidence of meeting the expected functional ask can be merged automonlously."
+- "I want to be integrated into claude harnesses as well." The sessions he runs himself, in a terminal, the desktop app and IDE extensions, send their permission prompts, questions and idle waits to the queue, and can use the brain and the log. They must not hand tasks to the orchestrator.
+- The work workstation gets its own copy of `hq`, so work questions stay on his employer's systems.
+- "I want to be able to view the HQ from my chrome box as well." Any number of devices pair.
+- "can we build a chat box on the page to talk to the orchastrator, and i want to maintain a list of tasks that the orchastrator will delegate to ai agents"
+
+2026-11-14:
+
+- "I want the orchastrator to rank tasks, judge work and decide what to escalate."
+- "Orchastrator should answer agent's questions if it knows what I would say. ideally it can cite evidence and then log the decision. If it has a doubt it will has to escalte to me. I will espouse my principles to the orchastrator for it to reason answers to for the agents."
+- "Sending rejected work back to the worker."
+- "it can push, and it is expected that agents will push code to a branch that can be reviewed on github."
+- "Unlimted question answering, but the orchastrator needs to have good judgement on whether or not the question needs to be escalated."
+- "the orchastrator can re-order tasks or decisions in the decision queue depending on priority"
+- "I want to be able to allocate my claude limit to the different projects that are for the delegated tasks. The orchastrator should also be able to stop any agents if it is using an inapropriate amount of context beyond what I had budgeted for the project."
+- "I would like to see the number of agents working, what task number they are working on and a very short blurb of what they are currently doing."
+- "I want to decide on changes to all of my other projects." Not built yet: see phase 5.
+
+## Status
+
+| Phase | What | State |
+|---|---|---|
+| 0 | Spike of the hook and headless behaviour the design rests on | Done |
+| 1a | Session link: store, asks, Queue and Log pages, pairing, hooks, plugin | Built |
+| 1b | Web push and home-screen install | Built |
+| 1c | Tasks page, workers, review cards, merge on a tap | Built |
+| 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
+| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view | Built |
+| 5 | Ready for real projects | Not started, next |
+| 6 | Home install | Not started |
+| 2 | Brain | Not started |
+| 3 | Sweep | Not started |
+| 4 | One queue across the home and work copies | Not started |
+
+Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
+
+139 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+
+### Proven and not proven
+
+Proven with the real `claude`, on toy Go repositories on the work workstation:
+
+- a principle kept word for word;
+- a worker's question left to Tyler with the reason shown;
+- an unattended merge, for a task from the form and for one the chat added;
+- a merge on his tap;
+- a budget stopping a worker;
+- the live view following a worker through a task.
+
+Not proven anywhere:
+
+- a real phone, the desktop app, the VS Code extension;
+- a push to real GitHub (tests push to a local bare repository);
+- the home machine, Tailscale and the systemd unit;
+- the orchestrator answering a real worker's question end to end;
+- any project that is not Go, and any real repository of his.
+
+## What was built differently from the first plan
+
+- **No project config.** A task names the full path of a clone. There is no `hq.yaml`, so no per-project test command, allowed commands or protected paths.
+- **Workers run as Tyler.** The plan had them run as a second Unix user. That boundary is not built.
+- **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards are not built.
+- **A rule in code, not protected paths.** Work merges without him only if it changes ordinary `.go` and `README.md` files outside hidden directories and `vendor/`.
+- **Merge, not rebase.** `hq` merges the checked-out branch into the task's branch, tests that commit, and fast-forwards the checkout to it.
+- **Pushes.** The plan had workers never push. `hq` now pushes each task's branch to `hq/<task id>` for review. It never pushes the repository's own branch.
+- **Tasks need a repository.** Life items with no repository are not built. Tasks have no priority or due date; the orchestrator's order replaces them.
+- **Failures.** Every failed run raises a `failure` card. The three-in-a-row rule and the pause on a usage-limit message are not built.
+- **The store is plain files.** It is not a git repository and `hq` commits nothing in it.
+- **Session cards are not stored.** They live while a hook request is held and are dropped on a restart.
+- **The Log page lists, newest first.** It has no search and no filters.
+
+## Next phases
+
+In order.
+
+### 5. Ready for real projects
+
+- **Ask by default.** Unattended merging is off until Tyler turns it on for a repository. He said he wants to decide on changes to his other projects, and today any Go module merges alone.
+- **Per-project commands.** Each project names its test command and what a worker may run. Today every worker gets `go test`, `go vet`, `gofmt`, `git add` and `git commit`, so a worker in a project that is not Go cannot test its work, and `hq` cannot test it either.
+- **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine.
+
+Projects stay one repository each. Tyler asked whether to use a monorepo; the advice was no, because `hq` treats the repository as the project: a worker's worktree is the whole repository, the budget is per repository, the tests run from its root, and every merge moves its one branch under the other open tasks.
+
+### 6. Home install
+
+`hq` on the home machine under systemd, his projects cloned there, phone and Chromebox paired over Tailscale. The README has the steps; none has been run. Mostly Tyler's hands, with fixes for what breaks.
+
+### 2. Brain
+
+- Store: `brain/raw/` holds captures and is never edited. `brain/wiki/` holds pages an agent owns, with `index.md` and `log.md`.
+- Capture from the page and from his sessions.
+- An intake agent files each capture into wiki pages. It reads `brain/`, writes `brain/wiki/` only, and has no shell. It returns the pages filed, a summary and, if it sees work to do, a proposal for Tyler.
+- A Brain page: search and rendered pages.
+- An MCP server over HTTP for linked sessions, with two tools: `capture` into the brain, and `search` over the brain and the log.
+- It also gives the orchestrator his past answers as evidence.
+
+### 3. Sweep
+
+- An agent on a timer with read-only Gmail and Calendar and nothing else. It files captures keyed by message id.
+- Home only: it needs his personal Google account.
+- First find out whether the subscription's Gmail and Calendar connectors load in `claude -p`. If not, call Google's API from Go.
+- Mail is text an attacker controls. The sweep agent has no shell, file-write or network tools, workers cannot read the store, and only Go code creates a task. A message must never cause code to run without his tap.
+
+### 4. One queue across both copies
+
+Needs its own design. Tyler floated a git repository as the transport. The advice so far: send stubs only (directory, kind, time and a link back) through a second private repository, because work questions stay on his employer's systems.
+
+### Smaller pieces
+
+- Tasks with no repository, and proposal cards.
+- A pause when his Claude usage limit is hit.
+- The task order kept across a restart.
+- Worktrees and branches removed after a task closes.
+- Pull requests in place of compare links.
+- The orchestrator ranking his own sessions' cards.
+- Search and filters on the Log page.
+
+## Calls Tyler has not confirmed
+
+Claude made these. They are his to overrule.
+
+- A budget is a standing total and does not renew. A weekly reset was cut because `hq` cannot read when his subscription week starts.
+- `hq` never pushes the repository's own branch after a merge, only `hq/<task id>`.
+- A task the chat adds starts with no confirming tap.
+- Only a Go module can merge without his tap.
+- The judge does not read his principles, or the answers a worker was given.
+- A notification names the session's directory and the kind of card, never what was asked.
+- Workers commit with the machine's git identity.
+- The commits in this repository carry his work email as author.
+
+## Risks
+
+| # | Risk | Owner |
+|---|---|---|
+| 1 | Workers run as Tyler with no sandbox, and `go test` runs code a worker wrote. A misled worker has his file access and whatever GitHub access git has on that machine, and it can add a line to `~/.hq/device`. Until phase 5, run tasks only in repositories whose content he trusts. | Tyler |
+| 2 | The Claude Code docs say `--bare` "will become the default for `-p` in a future release", and bare mode never reads the subscription login. An upgrade of `claude` could stop every run from signing in. Read the headless docs before upgrading it on the `hq` machine. | Tyler |
+| 3 | Whether an always-on personal daemon is a permitted use of a Pro or Max subscription is unconfirmed. | Tyler |
+| 4 | `hq` pushes a worker's commits before its tests and the judge run, so CI on that repository runs unjudged code. | Tyler |
+| 5 | Nothing in code limits how many questions the orchestrator answers for one task. Only a project's budget stops a loop. | Claude |
+| 6 | The live view reads transcript files Claude Code keeps for itself. A later version can move them. | Claude |
+| 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. | Tyler |
+| 8 | Settings his employer delivers to Claude Code from a server could block the plugin on the work workstation. | Tyler |
+
+The Mandate is the rule at Tyler's work that even a compromised backend must not lose customer funds. All work on `hq` must respect The Mandate: the work copy must never become a way around the reviews that protect it.
