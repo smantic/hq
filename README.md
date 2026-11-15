@@ -260,10 +260,10 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 - A repository with no `origin` is not pushed, and everything else works as before.
 - Work that could not be pushed is tested, judged and merged like any other. The Log entry for the merge says why it was not pushed. If it is not merged, the card says so with git's message.
-- `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. Push them yourself, or `git fetch`, and the next report is pushed. Each merge into your checkout is such a commit until you push it, so tasks added after a merge have no branch on GitHub until then.
+- `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. Push them yourself, or `git fetch`, and the next report is pushed. A merge that landed in your checkout alone is such a commit until you push it.
 - The same holds after a worker has resolved a conflict: the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work is not pushed.
 - `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`. A pushed workflow runs on GitHub at once with the repository's secrets, so that work is not pushed, and it comes to you because it is not a kind of file that merges without you.
-- Accepting work merges it into your checkout. `hq` does not push that branch: publishing it stays with you.
+- Accepting work merges it into your checkout and pushes it to the same branch on `origin`. See [Merging](#merging) for when it lands in the checkout alone.
 
 ### Who is working
 
@@ -296,16 +296,20 @@ Under Budgets on the Tasks page, set an amount in dollars for any repository tha
 
 A merge, yours or the orchestrator's, has the same steps:
 
-1. `hq` merges the repository's checked-out branch into the task's branch, in the worktree.
-2. It lists the files that differ. The orchestrator then runs the tests and the judge on exactly that commit.
-3. It fast-forwards the repository to that commit.
+1. With an `origin`, `hq` fetches the checked-out branch from it and fast-forwards your checkout to it.
+2. `hq` merges the repository's checked-out branch into the task's branch, in the worktree.
+3. It lists the files that differ. The orchestrator then runs the tests and the judge on exactly that commit.
+4. It pushes that commit to the branch on `origin`, as a step on from what `origin` holds and never forced.
+5. It fast-forwards the repository to that commit.
+
+The work lands in your checkout alone, with no push, when the repository has no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.
 
 What protects your checkout:
 
 - `hq` runs one command there, `git merge --ff-only --no-overwrite-ignore`. Git refuses it when it would overwrite an uncommitted change or an ignored file of yours.
 - Nothing lands if the repository is on no branch, as in the middle of a rebase, or if its branch or commit changed while the work was checked.
 - Your Accept is for the list of files on the card. If the list has changed since, for example because you switched branches, you get a new card with the new list first.
-- It never pushes the repository's own branch. The only push is the worker's commits to `hq/<task id>`, for review.
+- It pushes the repository's own branch only as the last step of a merge. Before that the only push is the worker's commits to `hq/<task id>`, for review.
 
 If a step fails, the next card shows git's message, and the task's branch is put back to the worker's own commits.
 
@@ -365,7 +369,9 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - The orchestrator does not rank your own sessions' cards, and it orders tasks, not single cards: a task's card takes the task's place.
 - `hq` pushes a worker's commits before the tests and the judge, since the push is how you get to read them. On a public repository the branch is public at once, and whatever CI the repository already runs on a push runs the worker's code. Only a change to a hidden file or directory holds the push back.
 - `hq/<task id>` branches on GitHub are never deleted, and no pull request is opened for you. A pull request you merge on GitHub is not seen by `hq`: the task stays open until you accept or cancel it.
-- Every repository with an `origin` gets these pushes, a shared one included.
+- Every repository with an `origin` gets these pushes, a shared one included, and its branch gets each merge.
+- A repository whose branch takes changes only through a pull request refuses the push. `hq` opens no pull request, so work there waits on a card until you merge the `hq/<task id>` branch yourself.
+- If `hq` stops in the instant between the push and the task being closed, the task comes back with a card that says the worker committed nothing. Accept, twice, closes it.
 - The link on a card is made from `origin`'s fetch address, and only for an address that is plainly GitHub's. If the remote has a separate push address, the link may not be where the branch went.
 - After a push that failed, only the worker's next report pushes again: send it any reply. Accept still merges into your checkout.
 - Orchestrator turns over the task list run one at a time, so a message sent while tasks are being put in order waits for that turn.

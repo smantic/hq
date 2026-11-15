@@ -2266,7 +2266,7 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 				return
 			}
 			assert.Contains(t, queue, test.link+strings.TrimSpace(string(fork))+"...hq/"+id+`">Review on GitHub</a>`)
-			// Accepting does not push the repository's own branch: that stays the user's to publish.
+			// Accepting lands the work on origin's branch as well as in the checkout, which was level with it.
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 			require.Eventually(t, func() bool {
 				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
@@ -2274,7 +2274,70 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 			assert.Contains(t, page(started, cookie, "/log").body, "https://github.com/acme/greet/compare/"+strings.TrimSpace(string(fork))+"...hq/"+id)
 			main, err := exec.Command("git", "-C", bare, "rev-parse", "refs/heads/main").Output()
 			require.NoError(t, err)
-			assert.Equal(t, string(fork), string(main))
+			assert.Equal(t, string(made), string(main))
+			landed, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+			require.NoError(t, err)
+			assert.Equal(t, string(made), string(landed))
+		})
+	}
+}
+
+func TestAcceptedWorkLandsOnOriginOnlyAsAStepOnFromWhatOriginHolds(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// during changes the checkout or origin while the worker is at work.
+		during     func(t *testing.T, repo, bare string)
+		wantCard   string
+		wantOrigin string
+		wantLocal  string
+	}{
+		// Someone else's commit reached origin meanwhile. The checkout is brought up to it, and both land together.
+		{"OriginMovedOn", func(t *testing.T, _, bare string) {
+			other := t.TempDir()
+			require.NoError(t, exec.Command("git", "clone", "-q", "-b", "main", bare, other).Run())
+			commit(t, other, "notes.txt", "from elsewhere\n")
+			require.NoError(t, exec.Command("git", "-C", other, "push", "-q", "origin", "HEAD:main").Run())
+		}, "", "greeting.txt notes.txt", "greeting.txt notes.txt"},
+		// A commit the user has not pushed is theirs to publish, so the work lands in the checkout and origin is left as it was.
+		{"CheckoutHoldsACommitOriginLacks", func(t *testing.T, repo, _ string) {
+			commit(t, repo, "notes.txt", "not pushed yet\n")
+		}, "", "", "greeting.txt notes.txt"},
+		// What origin will not take does not land in the checkout either, so the two never part.
+		{"OriginRefusesTheBranch", func(t *testing.T, _, bare string) {
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "hooks", "pre-receive"), []byte("#!/bin/sh\n"+
+				`while read old new ref; do test "$ref" != refs/heads/main || { echo "main takes pull requests only" >&2; exit 1; }; done`+"\n"), 0o700))
+		}, "Not merged: origin refused the push", "", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns := agents(t)
+			repo := repository(t)
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			test.during(t, repo, bare)
+			worker.print <- typed(greetingDone)
+			review := waitForCard(t, started, cookie, "go test passes")
+
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+			if test.wantCard != "" {
+				waitForCard(t, started, cookie, test.wantCard)
+			} else {
+				require.Eventually(t, func() bool {
+					return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				}, patience, tick)
+			}
+			for where, want := range map[string]string{bare: test.wantOrigin, repo: test.wantLocal} {
+				// The files at the top of the branch, apart from the ones every case starts with.
+				listed, err := exec.Command("git", "-C", where, "ls-tree", "--name-only", "main").Output()
+				require.NoError(t, err)
+				assert.Equal(t, want, strings.Join(strings.Fields(string(listed)), " "))
+			}
+			assert.Empty(t, turns)
 		})
 	}
 }
