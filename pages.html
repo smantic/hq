@@ -55,7 +55,8 @@
 </nav>
 <script>
 // Each data-live list is brought up to date from a fresh copy of the page. An item that stays keeps what is typed into it; only its header is renewed.
-setInterval(async () => {
+// The server also says when something changed, so a page does not wait for the next turn of the timer.
+async function refresh() {
   if (document.hidden || !document.querySelector('[data-live]')) return;
   const response = await fetch(location.pathname).catch(() => null);
   if (!response || !response.ok) return;
@@ -82,7 +83,9 @@ setInterval(async () => {
       gone.remove();
     }
   }
-}, 4000);
+}
+setInterval(refresh, 4000);
+if (document.querySelector('[data-live]')) new EventSource('/events').onmessage = refresh;
 </script>
 {{end}}
 

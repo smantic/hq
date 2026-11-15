@@ -440,6 +440,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 					return
 				}
 				s.open = append(s.open, card)
+				s.touch()
 				s.mu.Unlock()
 				// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
 				_ = s.push(ctx, card.entry, report)
@@ -702,6 +703,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 func (s *server) free(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.touch()
 	delete(s.doing, id)
 	for _, next := range s.order {
 		if wake, waits := s.waiting[next]; waits {

@@ -164,6 +164,7 @@ type server struct {
 	order   []string                      // open task ids; the first gets the next free worker slot
 	doing   map[string]time.Time          // when each task's worker got the slot it holds, at most workers of them
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
+	changed chan struct{}                 // closed, and replaced, whenever the queue or the tasks may have changed
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
 	turn sync.Mutex
@@ -187,8 +188,51 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /workers", s.workerPage)
 	mux.HandleFunc("GET /chat", s.chatPage)
 	mux.HandleFunc("GET /{$}", s.queue)
+	mux.HandleFunc("GET /events", s.events)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
-	return http.NewCrossOriginProtection().Handler(mux)
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r)
+		if r.Method == http.MethodPost {
+			s.mu.Lock()
+			s.touch()
+			s.mu.Unlock()
+		}
+	}))
+}
+
+// touch tells every open page that something may have changed. The caller holds the lock.
+func (s *server) touch() {
+	if s.changed != nil {
+		close(s.changed)
+	}
+	s.changed = make(chan struct{})
+}
+
+// events holds a page's connection open and sends a line each time something may have changed.
+func (s *server) events(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	flusher := http.NewResponseController(w)
+	for {
+		s.mu.Lock()
+		if s.changed == nil {
+			s.changed = make(chan struct{})
+		}
+		changed := s.changed
+		s.mu.Unlock()
+		if _, err := io.WriteString(w, "data: change\n\n"); err != nil || flusher.Flush() != nil {
+			return
+		}
+		select {
+		case <-changed:
+		case <-r.Context().Done():
+			return
+		}
+	}
 }
 
 // hook takes every event the plugin forwards. Prompts and stops are held open; the rest settle held asks.
@@ -429,6 +473,7 @@ func (s *server) push(ctx context.Context, card entry, asked string) string {
 func (s *server) hold(w http.ResponseWriter, r *http.Request, ask *held) {
 	s.mu.Lock()
 	s.open = append(s.open, ask)
+	s.touch()
 	s.mu.Unlock()
 	select {
 	case reply, answered := <-ask.done:

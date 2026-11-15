@@ -323,7 +323,7 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
-- The Queue's cards, the Workers page's list and the Tasks page's open and closed tasks refresh every four seconds while the page is in view. The chat, the budgets, the Log and the Principles show what was true when the page loaded.
+- The Queue's cards, the Workers page's list and the Tasks page's open and closed tasks refresh every four seconds while the page is in view. They also refresh at once when a card arrives or a task changes: `hq` keeps a stream open at `/events` and the page refreshes on each line. If the stream drops, the four-second refresh carries on. A change that no request or card causes, such as what a worker is doing, shows at the next four-second refresh. The chat, the budgets, the Log and the Principles show what was true when the page loaded.
 - What an agent is doing comes from files Claude Code keeps for itself. If a later version moves or reshapes them, or `CLAUDE_CONFIG_DIR` points elsewhere, every agent shows as "Thinking"; the count and the numbers stay right.
 - A blurb can show part of a command line, and so anything a worker put on one.
 - `hq` testing or judging finished work is not shown as an agent working.

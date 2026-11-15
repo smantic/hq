@@ -1,6 +1,7 @@
 package hq_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/aes"
@@ -426,6 +427,36 @@ func TestQueueListsPermissionsThenQuestionsThenIdleOldestFirst(t *testing.T) {
 	await(t, heldPermission2)
 }
 
+func TestEventStreamSaysWhenACardArrives(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	ctx, hangup := context.WithCancel(context.Background())
+	defer hangup()
+	call, err := http.NewRequestWithContext(ctx, http.MethodGet, started.url+"/events", nil)
+	require.NoError(t, err)
+	call.Header.Set("Cookie", cookie)
+	response, err := client.Do(call)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	require.Equal(t, "text/event-stream", response.Header.Get("Content-Type"))
+	lines := bufio.NewReader(response.Body)
+	// The first line comes as the stream opens.
+	line, err := lines.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "data: change\n", line)
+	_, err = lines.ReadString('\n')
+	require.NoError(t, err)
+
+	held := hold(started, bashPrompt)
+
+	line, err = lines.ReadString('\n')
+	require.NoError(t, err)
+	assert.Equal(t, "data: change\n", line)
+	id := waitForCard(t, started, cookie, "rm -rf build")
+	require.NoError(t, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).err)
+	await(t, held)
+}
+
 func TestAccessIsChecked(t *testing.T) {
 	turns := agents(t)
 	repo, fresh := repository(t), uuid.New().String()
@@ -472,6 +503,8 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "message with the session token", method: http.MethodPost, path: "/chat", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&message=Tidy", wantStatus: http.StatusUnauthorized},
 		{name: "chat without a cookie", method: http.MethodGet, path: "/chat", wantStatus: http.StatusUnauthorized},
 		{name: "chat with the session token as the cookie", method: http.MethodGet, path: "/chat", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
+		{name: "events without a cookie", method: http.MethodGet, path: "/events", wantStatus: http.StatusUnauthorized},
+		{name: "events with the session token as the cookie", method: http.MethodGet, path: "/events", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "queue with the paired cookie", method: http.MethodGet, path: "/", header: "Cookie", value: cookie, wantStatus: http.StatusOK},
 	} {
 		t.Run(test.name, func(t *testing.T) {
