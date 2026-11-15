@@ -22,6 +22,8 @@ pair a device at /pair?code=…
 
 Once a device is paired the second line is `devices paired: 1` instead, and no code is printed again. A count you do not recognise means something added a device to `~/.hq/device`.
 
+`-repo` names a repository on this machine for the Tasks page to offer before any task has used it: `./hq -repo /home/you/project -repo /home/you/other ~/hq-store`. Give it once for each repository. `hq` does not start if one is not the full path of a git repository. The orchestrator's chat still adds tasks only in repositories an earlier task used.
+
 `-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` names the address `hq` listens on, or `127.0.0.1` when it listens on every address.
 
 It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
@@ -147,7 +149,7 @@ When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier
 
 ## Tasks
 
-On the Tasks page, add a task: what you want, in your words, and the git repository it is for. Pick it from the list of repositories earlier tasks used, or type the full path of another beside it; with no task yet, type the path. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
+On the Tasks page, add a task: what you want, in your words, and the git repository it is for. Pick it from the list, which holds the repositories given with `-repo` and those earlier tasks used, or type the full path of another beside it; with neither, type the path. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
 
 1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`;
 2. runs a Claude worker there, which edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;

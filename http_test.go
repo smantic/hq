@@ -2075,6 +2075,22 @@ func TestTasksPageOffersTheDirectoriesAlreadyUsed(t *testing.T) {
 	stopped(t, worker)
 }
 
+func TestTasksPageOffersTheRepositoriesHqWasStartedWith(t *testing.T) {
+	turns := agents(t)
+	given := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", given+"/")
+	cookie := pair(t, started)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+given+`">`)
+
+	id := assign(t, started, cookie, greeting, given)
+	worker := next(t, turns)
+
+	// A repository both given and used is offered once.
+	assert.Equal(t, 1, strings.Count(page(started, cookie, "/tasks").body, `<option value="`+given+`">`))
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	stopped(t, worker)
+}
+
 func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
 	turns := agents(t)
 	picked, typed := repository(t), repository(t)

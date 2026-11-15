@@ -147,9 +147,10 @@ type server struct {
 	asks         string
 	tasks        string
 	chat         string
-	principles   string // principles kept as files of their own; the user may link it to a folder that git carries between machines
-	trees        string // one git worktree per task
-	sessions     string // where Claude Code keeps each session's transcript, in a directory per project
+	principles   string   // principles kept as files of their own; the user may link it to a folder that git carries between machines
+	trees        string   // one git worktree per task
+	repos        []string // the repositories hq was started with, offered on the Tasks page before any task names them
+	sessions     string   // where Claude Code keeps each session's transcript, in a directory per project
 	ctx          context.Context
 	workers      sync.WaitGroup
 	token        string
@@ -842,6 +843,13 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		}
 		projects = append(projects, project{dir, spent, limit})
 	}
+	// The repositories hq was started with come first, then those of earlier tasks, each once.
+	offered := slices.Clone(s.repos)
+	for _, dir := range dirs(tasks) {
+		if !slices.Contains(offered, dir) {
+			offered = append(offered, dir)
+		}
+	}
 	render(w, http.StatusOK, "tasks", struct {
 		Fresh    string
 		Open     []entry
@@ -853,7 +861,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Remote   bool
 		Projects []project
 		Number   map[string]int
-	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), machines(tasks), s.temporal != nil, projects, number})
+	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, machines(tasks), s.temporal != nil, projects, number})
 }
 
 // workerPage shows the machines that run workers, then each agent that holds a slot: its task, and the last thing its run is known to have started.
@@ -1090,10 +1098,8 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from st
 	if !slices.Contains(models, model) {
 		model = ""
 	}
-	if _, err := s.run(ctx, machine, "", dir, "", "git", "rev-parse", "--git-dir"); machine != "" && (!filepath.IsAbs(dir) || err != nil) {
-		return fmt.Errorf("%q is not the full path of a git repository on %s: %w", dir, machine, cmp.Or(err, errors.New("give the full path")))
-	} else if !filepath.IsAbs(dir) || err != nil {
-		return fmt.Errorf("%q is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project", dir)
+	if err := s.cloned(ctx, machine, dir); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1327,6 +1333,18 @@ func dirs(tasks []entry) []string {
 		}
 	}
 	return known
+}
+
+// cloned reports whether dir is the full path of a git repository on machine, or on this one when machine is empty.
+func (s *server) cloned(ctx context.Context, machine, dir string) error {
+	_, err := s.run(ctx, machine, "", dir, "", "git", "rev-parse", "--git-dir")
+	switch {
+	case machine != "" && (!filepath.IsAbs(dir) || err != nil):
+		return fmt.Errorf("%q is not the full path of a git repository on %s: %w", dir, machine, cmp.Or(err, errors.New("give the full path")))
+	case !filepath.IsAbs(dir) || err != nil:
+		return fmt.Errorf("%q is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project", dir)
+	}
+	return nil
 }
 
 // machines lists each other machine a task has named, once, in the order given.
