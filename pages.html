@@ -48,24 +48,21 @@
   form { display: grid; gap: 8px; }
   fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
   legend { padding: 0 0 6px; font-size: 16px; font-weight: 600; line-height: 1.35; }
-  fieldset label { display: flex; gap: 10px; align-items: flex-start; min-height: 48px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
-  fieldset label:has(:checked) { border-color: var(--go); background: var(--blue-back); }
-  input[type=radio], input[type=checkbox] { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--go); }
   small { display: block; color: var(--soft); font-size: 13px; font-weight: 400; }
-  button, input:not([type=radio]):not([type=checkbox]), select, textarea { width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--ink); font: inherit; }
+  button, input, select, textarea { width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--ink); font: inherit; }
   textarea { min-height: 5.5rem; resize: vertical; }
   select { background: var(--card); }
   /* The box beside a list is for a value the list lacks, so it shows only once its last choice is picked. */
   select:not(:has(option[value="(another)"]:checked)) + input { display: none; }
   button { background: var(--go); border-color: var(--go); color: #fff; font-weight: 600; text-align: center; cursor: pointer; }
-  button.quiet, button:has(small) { background: var(--card); color: var(--ink); border-color: var(--line); }
-  button:has(small) { text-align: left; }
+  button.quiet, fieldset button, button:has(small) { background: var(--card); color: var(--ink); border-color: var(--line); }
+  fieldset button, button:has(small) { text-align: left; }
   button:active { filter: brightness(0.94); }
   /* A pair of choices sits side by side, the main one on the right where the thumb lands. */
-  form:has(> button[value=allow]), form:has(> textarea[name=reply]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  form > textarea[name=reply] { grid-column: 1 / -1; order: -2; }
-  button[value=deny], button[name=dismiss] { order: -1; }
+  form:has(> button[value=allow]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  button[value=deny] { order: -1; }
   button[name=cancel] { justify-self: end; width: auto; min-height: 44px; padding: 0 12px; border: 0; background: none; color: var(--soft); }
+  article header a { font-size: 13px; font-weight: 600; text-decoration: none; }
   .answer { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
   .reply { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .doing { margin: 0; overflow-wrap: anywhere; }
@@ -182,33 +179,24 @@ document.getElementById('notify').onclick = async () => {
 {{range .Cards}}
 <article id="{{.ID}}">
   <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
-  {{if ne .Kind "question"}}<pre>{{.Subject}}</pre>{{end}}
+  <pre>{{.Subject}}</pre>
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
   <form method="post" action="/answer">
     <input type="hidden" name="id" value="{{.ID}}">
     {{if eq .Kind "permission"}}
     <button name="answer" value="allow">Allow</button>
     <button name="answer" value="deny" class="quiet">Deny</button>
-    {{else if eq .Kind "idle"}}
-    <textarea name="reply" required aria-label="Reply to this session" placeholder="Reply to this session"></textarea>
-    <button>Send</button>
-    <button name="dismiss" value="idle" formnovalidate class="quiet">Dismiss</button>
     {{else}}
-    {{$oneTap := .OneTap}}
     {{range $i, $choice := .Choices}}
     <fieldset>
       <legend>{{$choice.Question}}</legend>
       {{range $choice.Options}}
-      {{if $oneTap}}
-      <button name="q{{$i}}" value="{{.Label}}">{{.Label}}<small>{{.Description}}</small></button>
-      {{else}}
-      <label><input type="{{if $choice.MultiSelect}}checkbox{{else}}radio{{end}}" name="q{{$i}}" value="{{.Label}}"><span>{{.Label}}<small>{{.Description}}</small></span></label>
-      {{end}}
+      <button name="q{{$i}}" value="{{.Label}}">{{.Label}}</button>
       {{end}}
       <input name="q{{$i}}other" aria-label="Another answer to: {{$choice.Question}}" placeholder="Something else">
     </fieldset>
     {{end}}
-    <button class="{{if $oneTap}}quiet{{end}}">Send</button>
+    <button class="quiet">Send</button>
     {{end}}
   </form>
 </article>
@@ -259,7 +247,19 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "principles"}}{{template "head" "Principles"}}
 <main>
-{{range .}}
+{{if .Principles}}
+<article>
+  <header><span>In the orchestrator's words</span></header>
+  {{if .Essay}}<p class="reply">{{.Essay}}</p>{{end}}
+  {{if not .Current}}
+  <p class="about">{{if .Essay}}Written before your latest change to the principles.{{else}}The orchestrator has not written about your principles yet.{{end}}</p>
+  <form method="post" action="/principles">
+    <button name="essay" value="1">{{if .Essay}}Have it write them again{{else}}Have it write them in its own words{{end}}<small>This takes a few minutes.</small></button>
+  </form>
+  {{end}}
+</article>
+{{end}}
+{{range .Principles}}
 <article>
   <header><time>{{.Created.Local.Format "Jan 2 2006"}}</time></header>
   <pre>{{.Subject}}</pre>
@@ -316,7 +316,7 @@ document.getElementById('notify').onclick = async () => {
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time></header>
+  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
   <pre>{{.Subject}}</pre>
   <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
 </article>
@@ -344,7 +344,7 @@ document.getElementById('notify').onclick = async () => {
   <div id="closed" data-live>
   {{range .Closed}}
   <article id="{{.ID}}">
-    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <pre>{{.Subject}}</pre>
   </article>
   {{end}}
@@ -374,7 +374,7 @@ document.getElementById('notify').onclick = async () => {
   <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working, {{.Free}} of {{.Slots}} workers free</p>
   {{range .Working}}
   <article>
-    <header><span>#{{.Number}}</span> <b>{{.Where}}</b></header>
+    <header><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <p class="answer">{{.Task}}</p>
     <p class="doing">{{.Doing}}</p>
   </article>

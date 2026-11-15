@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,7 +38,7 @@ import (
 )
 
 const (
-	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-temporal host:7233 [-workers <machine>]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 	// More workers at once would spend the Claude account's limits faster than one person can review their work.
 	workers = 2
 
@@ -115,7 +116,7 @@ const (
 	answerSchema = `{"type":"object","properties":{"answer":{"type":"string"},"quote":{"type":"string"},"why":{"type":"string"}},"required":["answer","quote","why"]}`
 )
 
-// relay sends hq a worker's permission prompts, the calls auto mode blocks and each call it is about to make, as plugin/hooks/post.sh sends a session's.
+// relay sends hq a worker's permission prompts, the calls auto mode blocks and each call it is about to make.
 // The Worker header carries the key hq makes at each start for its own workers: a session on another machine holds the token and not this.
 const (
 	post  = `[{"hooks":[{"type":"command","timeout":86400,"command":"curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 86400 -H \"Authorization: Bearer $(cat \"$HOME/.hq/token\")\" -H \"Worker: $(cat \"$HOME/.hq/worker\")\" --data-binary @- \"$(cat \"$HOME/.hq/url\")/hook\""}]}]`
@@ -190,6 +191,14 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	carrier := flags.String("temporal", "", "address of the Temporal server that carries commands to other machines")
 	machine := flags.String("runner", "", "run commands for hq on the machine of this name, and serve nothing")
 	pool := flags.String("workers", "", "run the workers of tasks that name no machine on the runner of this name, which shares hq's disk")
+	var history string
+	flags.Func("temporal-ui", "address of the Temporal UI, which the Tasks and Workers pages link each task's workflow to", func(address string) error {
+		if parsed, err := url.Parse(address); err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" {
+			return errors.New("not an http or https address")
+		}
+		history = strings.TrimSuffix(address, "/") + "/namespaces/default/workflows/" + url.PathEscape(tasked+"/")
+		return nil
+	})
 	var repos []string
 	flags.Func("repo", "a repository on this machine to offer on the Tasks page; repeat for more", func(dir string) error {
 		repos = append(repos, filepath.Clean(dir))
@@ -199,7 +208,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		return 2
 	}
 	// A runner has no store, and nothing to do without the server its commands arrive through.
-	if *machine == "" && flags.NArg() != 1 || *machine != "" && (flags.NArg() != 0 || *carrier == "") || *pool != "" && (*carrier == "" || *machine != "") || len(repos) > 0 && *machine != "" {
+	if *machine == "" && flags.NArg() != 1 || *machine != "" && (flags.NArg() != 0 || *carrier == "") || *pool != "" && (*carrier == "" || *machine != "") || len(repos) > 0 && *machine != "" || history != "" && (*carrier == "" || *machine != "") {
 		flags.Usage()
 		return 2
 	}
@@ -209,7 +218,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	case os.Getenv("ANTHROPIC_API_KEY") != "":
 		err = errors.New("ANTHROPIC_API_KEY is set: unset it, so workers use the signed-in Claude account")
 	case *machine == "":
-		err = serve(ctx, flags.Arg(0), *listen, *port, *carrier, *pool, repos, opts.Stdout)
+		err = serve(ctx, flags.Arg(0), *listen, *port, *carrier, *pool, history, repos, opts.Stdout)
 	default:
 		var reached client.Client
 		if reached, err = dial(*carrier); err != nil {
@@ -270,7 +279,7 @@ func dial(address string) (client.Client, error) {
 	return reached, nil
 }
 
-func serve(ctx context.Context, store, host string, port int, carrier, pool string, repos []string, out io.Writer) error {
+func serve(ctx context.Context, store, host string, port int, carrier, pool, history string, repos []string, out io.Writer) error {
 	// Every way out of serve ends this context, which is what stops the workers and the held requests.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -354,6 +363,7 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool stri
 	site := &server{
 		temporal:     reached,
 		pool:         pool,
+		history:      history,
 		asks:         asks,
 		tasks:        tasks,
 		chat:         chat,
@@ -525,6 +535,12 @@ func (s *server) work(ctx context.Context, task entry) {
 		if at, err = s.step(ctx, task, at); err != nil {
 			return
 		}
+		// A step may have changed the task's text, which the next step reads.
+		s.mu.Lock()
+		if stored, failed := load(s.tasks, task.ID); failed == nil {
+			task = stored
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -762,12 +778,21 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		s.open = append(s.open, card)
 		s.mu.Unlock()
 		// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
-		_ = s.push(ctx, card.entry, report)
+		s.push(ctx, card.entry, report)
 		select {
 		case answer, answered := <-card.done:
 			// A card that was withdrawn unanswered went with its task.
 			if !answered {
 				return at, context.Canceled
+			}
+			// Changes the user asks for on a review become part of the task, which the judge and a fresh worker read.
+			if at.Kind == review && answer != accept {
+				s.mu.Lock()
+				if stored, err := load(s.tasks, task.ID); err == nil {
+					stored.Subject += "\n\nChanges you asked for:\n" + answer
+					_ = write(s.tasks, stored)
+				}
+				s.mu.Unlock()
 			}
 			at.Phase, at.By, at.Reply, at.Streak = settling, device, answer, 0
 			return at, nil

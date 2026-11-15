@@ -1,6 +1,7 @@
 package hq_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,10 +16,14 @@ import (
 )
 
 func TestAnsweredAskIsStoredAsMarkdown(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`)
-	id := waitForCard(t, started, cookie, "rm -rf build")
+	task := assign(t, started, cookie, greeting, repo)
+	worker := begin(t, turns, task)
+	held := hold(context.Background(), t, started, wants(task, worker.dir, "Bash", push))
+	id := waitForCard(t, started, cookie, "git push origin main")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	await(t, held)
 
@@ -36,23 +41,26 @@ func TestAnsweredAskIsStoredAsMarkdown(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal([]byte(head), &fields))
 	assert.Equal(t, id, fields["id"])
 	assert.Equal(t, "permission", fields["kind"])
-	assert.Equal(t, "s1", fields["session"])
-	assert.Equal(t, "/home/me/shop", fields["dir"])
+	assert.Equal(t, task, fields["session"])
+	assert.Equal(t, repo, fields["dir"])
 	assert.Equal(t, "device", fields["by"])
 	assert.Equal(t, "allow", fields["answer"])
 	assert.NotEmpty(t, fields["created"])
 	assert.NotEmpty(t, fields["answered"])
-	assert.Equal(t, "\nBash: rm -rf build\nClear the build directory\n", body)
+	assert.Equal(t, "\nTask: "+greeting+"\n\nBash: git push origin main\nPublish the branch\n", body)
 }
 
-func TestSettledAskLeavesNoFile(t *testing.T) {
+func TestWithdrawnAskLeavesNoFile(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_name":"Bash","tool_input":{"command":"rm -rf build"}}`)
-	waitForCard(t, started, cookie, "rm -rf build")
+	task := assign(t, started, cookie, greeting, repository(t))
+	worker := begin(t, turns, task)
+	held := hold(context.Background(), t, started, wants(task, worker.dir, "Bash", push))
+	waitForCard(t, started, cookie, "git push origin main")
 
-	require.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/home/me/shop","prompt":"never mind"}`).status)
-	await(t, held)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, task).status)
+	assert.Equal(t, http.StatusNoContent, await(t, held).status)
 
 	files, err := os.ReadDir(filepath.Join(started.store, "asks"))
 	require.NoError(t, err)
@@ -60,18 +68,19 @@ func TestSettledAskLeavesNoFile(t *testing.T) {
 }
 
 func TestLogListsNewestAnswerFirst(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held1 := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Shop import finished. Ship it?"}`)
+	begin(t, turns, assign(t, started, cookie, greeting, named(t, "shop"))).print <- needs(t, "Shop import finished. Ship it?", "Yes")
 	id1 := waitForCard(t, started, cookie, "Shop import finished.")
-	held2 := hold(started, `{"hook_event_name":"Stop","session_id":"s2","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready. Publish it?"}`)
+	begin(t, turns, assign(t, started, cookie, greeting, named(t, "blog"))).print <- needs(t, "Blog draft ready. Publish it?", "Yes")
 	id2 := waitForCard(t, started, cookie, "Blog draft ready.")
 
 	// The older card is answered last, so answer time and arrival time disagree.
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id2}, "reply": {"Publish the draft."}}).status)
-	await(t, held2)
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id1}, "reply": {"Now reindex search."}}).status)
-	await(t, held1)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id2}, "q0other": {"Publish the draft."}}).status)
+	next(t, turns)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id1}, "q0other": {"Now reindex search."}}).status)
+	next(t, turns)
 
 	log := page(started, cookie, "/log")
 	require.Equal(t, http.StatusOK, log.status)
@@ -85,12 +94,13 @@ func TestLogListsNewestAnswerFirst(t *testing.T) {
 }
 
 func TestReplyWithAFenceLineStaysOneEntry(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Notes:\n---\nall migrations applied?"}`)
+	begin(t, turns, assign(t, started, cookie, greeting, repository(t))).print <- needs(t, "Notes:\n---\nall migrations applied?", "Yes")
 	id := waitForCard(t, started, cookie, "all migrations applied")
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"first line\n---\nlast line"}}).status)
-	await(t, held)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0other": {"first line\n---\nlast line"}}).status)
+	next(t, turns)
 
 	log := page(started, cookie, "/log")
 
@@ -112,24 +122,6 @@ func TestReplyWithEdgeWhitespaceIsStoredSoItCanBeReadBack(t *testing.T) {
 	chat := page(started, cookie, "/chat")
 	require.Equal(t, http.StatusOK, chat.status)
 	assert.Contains(t, chat.body, `<p class="reply">Nothing is open.`+"\nAdd a task with the form.</p>")
-}
-
-func TestAnswerIsNotStoredWhenItCouldNotBeReadBack(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	// A session id no real session has: YAML writes it in a form it cannot read again.
-	odd := strings.Replace(bashPrompt, `"s1"`, `"\ts1\nx"`, 1)
-	held := hold(started, odd)
-	id := waitForCard(t, started, cookie, "rm -rf build")
-
-	got := tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}})
-
-	// The card stays open and the log stays readable.
-	assert.Equal(t, http.StatusInternalServerError, got.status)
-	assert.Equal(t, id, card(page(started, cookie, "/").body, "rm -rf build"))
-	assert.Equal(t, http.StatusOK, page(started, cookie, "/log").status)
-	require.Equal(t, http.StatusNoContent, hook(started, strings.Replace(odd, "PermissionRequest", "SessionEnd", 1)).status)
-	assert.Empty(t, await(t, held).body)
 }
 
 func TestLogNamesAnAskFileItCannotRead(t *testing.T) {
