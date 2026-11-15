@@ -22,6 +22,8 @@ pair a device at /pair?code=…
 
 Once a device is paired the second line is `devices paired: 1` instead, and no code is printed again. A count you do not recognise means something added a device to `~/.hq/device`.
 
+`-repo` names a repository on this machine for the Tasks page to offer before any task has used it: `./hq -repo /home/you/project -repo /home/you/other ~/hq-store`. Give it once for each repository. `hq` does not start if one is not the full path of a git repository. The orchestrator's chat still adds tasks only in repositories an earlier task used.
+
 `-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` names the address `hq` listens on, or `127.0.0.1` when it listens on every address.
 
 It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
@@ -112,7 +114,7 @@ Put an HTTPS address in front of the port, then open the printed `/pair?code=…
 
 On an iPhone, add the page to the home screen first and pair inside the installed app: it keeps its own cookies, apart from Safari's, and notifications only work there. An unpaired device is shown a form that takes the code.
 
-Pairing closes when the first device pairs. To add another (a desktop browser, a Chromebox), tap "Pair another device" at the bottom of the Queue page on a paired device, then scan the QR code that page now shows, or open `hq`'s address on the new device and enter the code under it. The code works once and is never printed, so a session that can read `hq`'s terminal cannot pair itself. It stays on the Queue page until it is used or `hq` restarts. Each device answers the same queue and turns on its own notifications.
+Pairing closes when the first device pairs. To add another (a desktop browser, a Chromebox), tap "Pair another device" at the bottom of the Queue page on a paired device, then scan the QR code that page now shows and tap "Pair this device" on the form it opens with the code filled in, or open `hq`'s address on the new device and enter the code under it. The code works once and is never printed, so a session that can read `hq`'s terminal cannot pair itself. It stays on the Queue page until it is used or `hq` restarts. Each device answers the same queue and turns on its own notifications.
 
 Devices are not named, so one cannot be removed alone. To unpair them all, stop `hq`, delete `~/.hq/device` and start it again.
 
@@ -147,7 +149,7 @@ When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier
 
 ## Tasks
 
-On the Tasks page, add a task: what you want, in your words, and the full path of the git repository it is for. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
+On the Tasks page, add a task: what you want, in your words, and the git repository it is for. Pick it from the list, which holds the repositories given with `-repo` and those earlier tasks used, or type the full path of another beside it; with neither, type the path. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
 
 1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`;
 2. runs a Claude worker there, which edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
@@ -183,7 +185,7 @@ What to know:
 ./hq -temporal temporal.example:7233 -runner lime    # on the other machine
 ```
 
-The runner prints `running commands for lime` and serves no pages. It needs `git` and a signed-in `claude` on that machine, and the repository cloned there. Then name the machine on the Tasks page beside the repository's path on it.
+The runner prints `running commands for lime` and serves no pages. It needs `git` and a signed-in `claude` on that machine, and the repository cloned there. Then name the machine on the Tasks page beside the repository's path on it. The machine field shows only with `-temporal`. Once a task has named a machine, pick it from the list, where "This machine" means the one `hq` runs on, or type another name beside it. The repository list holds every path earlier tasks used, whatever machine it was on.
 
 `hq` sends each git command and each worker turn to the runner and reads back what it printed. The worktree is made beside the repository, at `<repository>.hq/<task id>`. The merge and the push run there, with that machine's git login. A runner that loses its connection keeps its command running and reports when it is back, for up to ten minutes.
 
@@ -191,7 +193,7 @@ What is different for such a task:
 
 - It merges only on your tap. The orchestrator's rule reads the principles folder on `hq`'s own disk.
 - Its worker cannot ask for a command. A prompt it raises is denied, since the worker key is not on that machine.
-- It does not show on the Workers page, and the orchestrator's chat cannot add one.
+- On the Workers page its agent always shows as "Thinking", since its transcript is on that machine. The orchestrator's chat cannot add such a task.
 - A budget is per path, so the same path on two machines shares one.
 - If no runner takes a command within 15 seconds, the task gets a failure card. Tap Retry once the runner is up.
 - A worker's turn there is a Temporal workflow of its own, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn while it is still running and reads its result. A turn that had already finished is run again.
@@ -267,7 +269,9 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 ### Who is working
 
-The Workers page says how many agents are working, and for each one its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes every few seconds.
+The Workers page first lists the machines that run workers. The machine `hq` runs on comes first, by its host name. With `-temporal`, the machine `-workers` names follows, then each machine a task has named, each with the runners Temporal says are polling its queue, by their Temporal identity, or "no runner". A machine no task has named is not listed: Temporal can say who polls a queue, not which queues exist. If Temporal does not answer within two seconds, the page says so and lists only this machine. Without `-temporal`, the page says that no other machine is reachable.
+
+Then it says how many agents are working and how many of the two workers are free, and for each agent its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes itself while an agent works, every four seconds, so the blurbs stay current. The Queue's cards and the Tasks page's open and closed tasks refresh too, as soon as a card arrives or goes or a task is added, ordered or closed. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
 
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
 - `hq` reads this from the transcript Claude Code keeps for each session under `~/.claude/projects/`, as the run appends to it. Nothing extra is asked of a model.
@@ -413,7 +417,8 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
-- Only the Workers page's list refreshes itself. The rest of each page shows what was true when it loaded.
+- The Queue's cards, the Workers page's list and the Tasks page's open and closed tasks refresh themselves. `hq` keeps a stream open at `/events` for each page, and sends a line when a card arrives or goes, when a task is added, ordered or closed, and every four seconds while an agent works. A page out of view skips those lines and refreshes as it comes back into view. A stream that drops is opened again by the browser, and the page refreshes then. The chat, the budgets, the Log and the Principles show what was true when the page loaded.
+- A task's slot changing hands, such as a worker that stops before the orchestrator judges its work, shows within four seconds, not at once.
 - What an agent is doing comes from files Claude Code keeps for itself. If a later version moves or reshapes them, or `CLAUDE_CONFIG_DIR` points elsewhere, every agent shows as "Thinking"; the count and the numbers stay right.
 - A blurb can show part of a command line, and so anything a worker put on one.
 - `hq` testing or judging finished work is not shown as an agent working.

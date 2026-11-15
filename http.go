@@ -29,6 +29,7 @@ import (
 	"time"
 	"unicode"
 
+	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 	"uuid"
 
@@ -62,6 +63,8 @@ const (
 	shown = 10
 	// logged is how many entries one page of the Log holds.
 	logged = 25
+	// While a worker works, what it is doing changes with no request to say so, so open pages are told this often.
+	renew = 4 * time.Second
 
 	permission = "permission"
 	question   = "question"
@@ -78,6 +81,8 @@ const (
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
 	principle = "principle"
 
+	// Long enough for a round trip across the tailnet. The Workers page waits this long to hear which runners are up.
+	describeTimeout = 2 * time.Second
 	// A turn with no tools reads one prompt and answers; one slower than this has hung.
 	chatTimeout = 2 * time.Minute
 
@@ -142,9 +147,10 @@ type server struct {
 	asks         string
 	tasks        string
 	chat         string
-	principles   string // principles kept as files of their own; the user may link it to a folder that git carries between machines
-	trees        string // one git worktree per task
-	sessions     string // where Claude Code keeps each session's transcript, in a directory per project
+	principles   string   // principles kept as files of their own; the user may link it to a folder that git carries between machines
+	trees        string   // one git worktree per task
+	repos        []string // the repositories hq was started with, offered on the Tasks page before any task names them
+	sessions     string   // where Claude Code keeps each session's transcript, in a directory per project
 	ctx          context.Context
 	workers      sync.WaitGroup
 	token        string
@@ -164,6 +170,7 @@ type server struct {
 	order   []string                      // open task ids; the first gets the next free worker slot
 	doing   map[string]time.Time          // when each task's worker got the slot it holds, at most workers of them
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
+	changed chan struct{}                 // closed, and replaced, whenever the cards or the tasks may have changed
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
 	turn sync.Mutex
@@ -187,8 +194,51 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /workers", s.workerPage)
 	mux.HandleFunc("GET /chat", s.chatPage)
 	mux.HandleFunc("GET /{$}", s.queue)
+	mux.HandleFunc("GET /events", s.events)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
 	return http.NewCrossOriginProtection().Handler(mux)
+}
+
+// touch tells every open page that something may have changed. The caller holds the lock.
+func (s *server) touch() {
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
+// events holds a page's connection open and sends a line each time something it shows may have changed.
+// The first line goes at once, so a page that reconnects catches up on what it missed.
+func (s *server) events(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	stream := http.NewResponseController(w)
+	ticker := time.NewTicker(renew)
+	defer ticker.Stop()
+	working := false
+	for {
+		s.mu.Lock()
+		changed := s.changed
+		s.mu.Unlock()
+		if _, err := io.WriteString(w, "data: change\n\n"); err != nil || stream.Flush() != nil {
+			return
+		}
+		for quiet := true; quiet; {
+			select {
+			case <-changed:
+				quiet = false
+			case <-ticker.C:
+				// Pages are told while a worker holds a slot, and once more after the last one gives it up.
+				s.mu.Lock()
+				quiet, working = !working && len(s.doing) == 0, len(s.doing) > 0
+				s.mu.Unlock()
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}
 }
 
 // hook takes every event the plugin forwards. Prompts and stops are held open; the rest settle held asks.
@@ -343,6 +393,8 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 // push tells every subscribed device that a card is waiting and what it asks, and returns what failed, if anything did.
 func (s *server) push(ctx context.Context, card entry, asked string) string {
 	s.mu.Lock()
+	// Open pages are told of the card too.
+	s.touch()
 	devices := maps.Clone(s.devices)
 	s.mu.Unlock()
 	// Only the first line of what was asked is sent, cut short: enough to judge it from the lock screen.
@@ -403,6 +455,7 @@ func (s *server) push(ctx context.Context, card entry, asked string) string {
 func (s *server) hold(w http.ResponseWriter, r *http.Request, ask *held) {
 	s.mu.Lock()
 	s.open = append(s.open, ask)
+	s.touch()
 	s.mu.Unlock()
 	select {
 	case reply, answered := <-ask.done:
@@ -425,6 +478,7 @@ func (s *server) release(match func(*held) bool) {
 
 // withdraw is release for a caller that already holds the lock.
 func (s *server) withdraw(match func(*held) bool) {
+	s.touch()
 	s.open = slices.DeleteFunc(s.open, func(h *held) bool {
 		if !match(h) {
 			return false
@@ -479,6 +533,7 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.open = slices.Delete(s.open, at, at+1)
+	s.touch()
 	if ask.blocked && reply != "" {
 		s.allowed = append(s.allowed, ask)
 	}
@@ -574,7 +629,8 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	hash, ok := s.paired(r)
 	if !ok {
 		// An installed home-screen app has no address bar, so the pairing code is typed into this form.
-		render(w, http.StatusUnauthorized, "pair", nil)
+		// A scanned QR code opens it with the code already filled in, for the device's owner to confirm.
+		render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
 		return
 	}
 	s.mu.Lock()
@@ -595,10 +651,10 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	slices.SortStableFunc(cards, func(a, b *held) int {
 		return cmp.Or(place(a)-place(b), slices.Index(order, a.Session)-slices.Index(order, b.Session))
 	})
-	// The QR code holds the whole pairing link, so a camera pairs the device without typing the code.
+	// The QR code opens the pairing form with the code filled in, so a camera spares typing it.
 	var scan template.HTML
 	if code != "" {
-		square, err := qrcode.New("https://"+r.Host+"/pair?code="+code, qrcode.Medium)
+		square, err := qrcode.New("https://"+r.Host+"/?code="+url.QueryEscape(code), qrcode.Medium)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -787,6 +843,13 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		}
 		projects = append(projects, project{dir, spent, limit})
 	}
+	// The repositories hq was started with come first, then those of earlier tasks, each once.
+	offered := slices.Clone(s.repos)
+	for _, dir := range dirs(tasks) {
+		if !slices.Contains(offered, dir) {
+			offered = append(offered, dir)
+		}
+	}
 	render(w, http.StatusOK, "tasks", struct {
 		Fresh    string
 		Open     []entry
@@ -794,12 +857,14 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Waiting  map[string]bool
 		Queued   map[string]bool
 		Dirs     []string
+		Machines []string
+		Remote   bool
 		Projects []project
 		Number   map[string]int
-	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number})
+	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, machines(tasks), s.temporal != nil, projects, number})
 }
 
-// workerPage shows each agent that holds a slot: its task, and the last thing its run is known to have started.
+// workerPage shows the machines that run workers, then each agent that holds a slot: its task, and the last thing its run is known to have started.
 func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -895,7 +960,44 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		working = append(working, agent{number[id], byID[id].Where(), flat(byID[id].Subject), string(shown[:min(len(shown), blurbLength)])})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
-	render(w, http.StatusOK, "workers", working)
+	// The other machines are the one -workers names and those tasks have named. Temporal says which runners poll each one's queue.
+	type machine struct {
+		Name    string
+		Pool    bool
+		Runners []string
+	}
+	var others []machine
+	var unreached error
+	if s.temporal != nil {
+		names := machines(tasks)
+		if s.pool != "" {
+			names = append([]string{s.pool}, slices.DeleteFunc(names, func(name string) bool { return name == s.pool })...)
+		}
+		asking, stop := context.WithTimeout(r.Context(), describeTimeout)
+		defer stop()
+		for _, name := range names {
+			// A runner takes commands only, so it polls for activities alone.
+			queue, err := s.temporal.DescribeTaskQueue(asking, name, enums.TASK_QUEUE_TYPE_ACTIVITY)
+			if err != nil {
+				others, unreached = nil, err
+				break
+			}
+			found := machine{Name: name, Pool: name == s.pool}
+			for _, poller := range queue.GetPollers() {
+				found.Runners = append(found.Runners, poller.GetIdentity())
+			}
+			others = append(others, found)
+		}
+	}
+	host, _ := os.Hostname()
+	render(w, http.StatusOK, "workers", struct {
+		Host        string
+		Slots, Free int
+		Remote      bool
+		Machines    []machine
+		Unreached   error
+		Working     []agent
+	}{cmp.Or(host, "this machine"), workers, workers - len(doing), s.temporal != nil, others, unreached, working})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
@@ -935,7 +1037,10 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 	} else {
-		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), r.PostForm.Get("dir"), r.PostForm.Get("machine"), "", "")
+		// What is typed beside a list wins over what is picked from it.
+		dir := cmp.Or(strings.TrimSpace(r.PostForm.Get("otherdir")), r.PostForm.Get("dir"))
+		machine := cmp.Or(strings.TrimSpace(r.PostForm.Get("othermachine")), r.PostForm.Get("machine"))
+		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "")
 	}
 	if errors.Is(err, errUsed) {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -993,10 +1098,8 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from st
 	if !slices.Contains(models, model) {
 		model = ""
 	}
-	if _, err := s.run(ctx, machine, "", dir, "", "git", "rev-parse", "--git-dir"); machine != "" && (!filepath.IsAbs(dir) || err != nil) {
-		return fmt.Errorf("%q is not the full path of a git repository on %s: %w", dir, machine, cmp.Or(err, errors.New("give the full path")))
-	} else if !filepath.IsAbs(dir) || err != nil {
-		return fmt.Errorf("%q is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project", dir)
+	if err := s.cloned(ctx, machine, dir); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1012,6 +1115,7 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from st
 		return err
 	}
 	s.start(task)
+	s.touch()
 	return nil
 }
 
@@ -1199,6 +1303,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		}
 	}
 	s.order = append(ranked, slices.DeleteFunc(s.order, func(id string) bool { return slices.Contains(ranked, id) })...)
+	s.touch()
 	return turn.Reply, turn.Principle, nil
 }
 
@@ -1225,6 +1330,29 @@ func dirs(tasks []entry) []string {
 	for _, task := range tasks {
 		if !slices.Contains(known, task.Dir) {
 			known = append(known, task.Dir)
+		}
+	}
+	return known
+}
+
+// cloned reports whether dir is the full path of a git repository on machine, or on this one when machine is empty.
+func (s *server) cloned(ctx context.Context, machine, dir string) error {
+	_, err := s.run(ctx, machine, "", dir, "", "git", "rev-parse", "--git-dir")
+	switch {
+	case machine != "" && (!filepath.IsAbs(dir) || err != nil):
+		return fmt.Errorf("%q is not the full path of a git repository on %s: %w", dir, machine, cmp.Or(err, errors.New("give the full path")))
+	case !filepath.IsAbs(dir) || err != nil:
+		return fmt.Errorf("%q is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project", dir)
+	}
+	return nil
+}
+
+// machines lists each other machine a task has named, once, in the order given.
+func machines(tasks []entry) []string {
+	var known []string
+	for _, task := range tasks {
+		if task.Machine != "" && !slices.Contains(known, task.Machine) {
+			known = append(known, task.Machine)
 		}
 	}
 	return known
