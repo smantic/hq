@@ -57,6 +57,7 @@ These are fixed. Do not reopen them.
 - "All of the machines will be on my tailnet, and I would like to use my tailnet as a shim to manage the machines."
 - "I only review pull requests, only if the orchastrator decides that it needs escalating". Commits and merges in this repository no longer wait for his word.
 - "YES one temporal workflow per task." A worker's turn on another machine runs under the task's id, so a second start joins the first.
+- "Lets put the task position in the workflow". With Temporal, a task is one workflow that holds where the task stands, and each step is an activity `hq` carries out. He chose this over keeping the position in the store, which survives the same restarts but gives no timeline of the task in Temporal.
 - Temporal carries the work to each machine: "I agree on the plan to use temporal". He is installing it in a Kubernetes cluster on lime and ripper.
 - "I dont want a fixed allow list of commands. In fact what I want is claude code auto mode, where the auto mode needs approval, I can do it in the HQ app." Workers now run in auto mode, and a call it blocks is his card.
 - "I do not want to be requested for review for a trivial change that I obviously asked for". Work that could not be pushed for review used to come to him unjudged; the orchestrator now tests, judges and merges it like any other. He also said yes to `.html` pages merging without him when the tests and the judge pass.
@@ -79,11 +80,11 @@ These are fixed. Do not reopen them.
 | 2 | Brain | Not started |
 | 3 | Sweep | Not started |
 | 4 | One queue across the home and work copies | Not started |
-| 7 | Work on other machines | First slice built: a runner, a machine on a task, merge on a tap. Not yet run on a real second machine |
+| 7 | Work on other machines | Built: a runner, a machine on a task, merge on a tap, and each task as a workflow that survives a restart of `hq`. Not yet run on a real second machine |
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-165 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+169 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -187,7 +188,9 @@ Open before the runner is built:
 - **The principles check.** The merge rule finds the store's principles folder by comparing folders on disk. With the store in a pod and the repository on another machine, there is nothing to compare. This check still reads the disk directly.
 - **A held prompt.** A worker's permission prompt is one request that waits up to a day. Across the tailnet it can drop, so the hook must send it again and find the same card.
 - **The live view** reads Claude Code's transcripts under `~/.claude` on the machine `hq` runs on. A remote worker's are elsewhere.
-- **Two runs of one turn.** An `hq` that dies no longer doubles a worker: the next one joins the turn left running. A runner cut off for more than ten minutes still can, if Retry is tapped before it is back.
+- **Two runs of one turn.** An `hq` that dies joins a turn still running on another machine; one that had finished unread is run again. A runner cut off for more than ten minutes can still double a worker, if Retry is tapped before it is back.
+- **The loop in the workflow is replayed.** It is "run the next step until done" and holds no rule, so a deploy changes only the steps. A change to that loop itself, or a renamed field of the position, needs care while tasks are open.
+- **A workflow's history grows with each step.** Nothing starts it afresh yet; hundreds of turns fit.
 - **Temporal is down.** Then no worker runs anywhere. Today `hq` needs nothing but its own files.
 - **The dependency.** The Temporal SDK is far larger than everything `hq` imports today.
 
@@ -231,6 +234,6 @@ Claude made these. They are his to overrule.
 | 6 | The live view reads transcript files Claude Code keeps for itself. A later version can move them. | Claude |
 | 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. | Tyler |
 | 8 | Settings his employer delivers to Claude Code from a server could block the plugin on the work workstation. | Tyler |
-| 9 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, and read each prompt and diff in its history. It must be reachable only from those machines on the tailnet. | Tyler |
+| 9 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
 
 The Mandate is the rule at Tyler's work that even a compromised backend must not lose customer funds. All work on `hq` must respect The Mandate: the work copy must never become a way around the reviews that protect it.
