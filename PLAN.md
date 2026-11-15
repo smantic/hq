@@ -76,6 +76,7 @@ These are fixed. Do not reopen them.
 - "Sessions that I am running in claude apart from HQ runners should not appear in the decision queue tab." "I just want hq to ignore sessions that arent its workers." `POST /hook` now takes only what a task's worker sends while it holds a slot. Any other session gets an empty reply and no card or push. The plugin, its idle and question cards, and the pushes on Claude Code's `Notification` hook are removed. Workers never needed the plugin: `hq` gives each its own hooks.
 - On a card that told him to Accept again because GitHub had not started the checks: "This should not happen. If its not ready for review Dont ask me to approve it." An Accept that pushes the work now waits for its checks to start, then for them to pass.
 - On a card whose push failed with "Could not resolve host: github.com": "fix the cannot resolve github issue". A git or `gh` command that cannot reach the host is now run again for about a minute before it makes a card.
+- "I want the judge to summarize decision requests or reviews for me". A `decision` or `review` card now starts with a two-sentence summary, written by a turn with no tools that reads the card and, for a review, the diff. The push carries it too. The judge itself still never reads the worker's report, so the summary is a turn of its own.
 
 ## Status
 
@@ -96,7 +97,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-157 tests pass under the race detector. `golangci-lint` was not run on the change that removed the session link. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+169 tests pass under the race detector. `golangci-lint` was not run on the change that removed the session link. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
