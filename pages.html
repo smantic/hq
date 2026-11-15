@@ -34,6 +34,13 @@
   .review { display: block; margin: 0 0 12px; padding: 10px 0; color: var(--go); font-weight: 600; }
   .empty { color: var(--soft); text-align: center; padding: 32px 0; }
   details summary { color: var(--soft); min-height: 32px; }
+  .entry summary { color: var(--ink); list-style: none; cursor: pointer; }
+  .entry summary::-webkit-details-marker { display: none; }
+  .entry p { margin: 0; }
+  .entry:not([open]) p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .entry[open] .about { display: none; }
+  .entry pre { margin: 8px 0 0; }
+  .about { color: var(--soft); }
   .tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .tools details[open] { flex: 1 0 100%; }
   .tools summary { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 8px; list-style: none; cursor: pointer; }
@@ -80,6 +87,7 @@ document.getElementById('notify').onclick = async () => {
     {{else if eq .Kind "idle"}}
     <textarea name="reply" required aria-label="Reply to this session" placeholder="Reply to this session"></textarea>
     <button>Send</button>
+    <button name="dismiss" value="idle" formnovalidate class="quiet">Dismiss</button>
     {{else}}
     {{$oneTap := .OneTap}}
     {{range $i, $choice := .Choices}}
@@ -120,9 +128,14 @@ document.getElementById('notify').onclick = async () => {
 <main>
 {{range .}}
 <article>
-  <header><b>{{.Where}}</b> <span>{{.Kind}}</span> <span>{{.By}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
-  <p class="answer">{{.Answer}}</p>
-  <details><summary>What was asked</summary><pre>{{.Subject}}</pre></details>
+  <details class="entry">
+    <summary>
+      <header><b>{{.Where}}</b> <span>{{.Kind}}</span> <span>{{.By}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+      <p class="answer">{{.Answer}}</p>
+      <p class="about">{{printf "%.80s" .Subject}}</p>
+    </summary>
+    <pre>{{.Subject}}</pre>
+  </details>
 </article>
 {{else}}
 <p class="empty">No answers yet.</p>
@@ -172,12 +185,13 @@ document.getElementById('notify').onclick = async () => {
     <textarea name="text" required aria-label="New task" placeholder="New task, in your words"></textarea>
     <input name="dir" required list="dirs" aria-label="Repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
     <datalist id="dirs">{{range .Dirs}}<option value="{{.}}">{{end}}</datalist>
+    <input name="machine" aria-label="Machine" placeholder="Machine, if the repository is not on this one" autocapitalize="off" autocomplete="off">
     <button>Add task</button>
   </form>
 </article>
 {{range .Open}}
 <article>
-  <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b> <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time></header>
+  <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time></header>
   <pre>{{.Subject}}</pre>
   <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
 </article>
@@ -204,7 +218,7 @@ document.getElementById('notify').onclick = async () => {
   <summary>Closed tasks</summary>
   {{range .Closed}}
   <article>
-    <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b> <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+    <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
     <pre>{{.Subject}}</pre>
   </article>
   {{end}}

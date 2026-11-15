@@ -16,10 +16,14 @@ const fence = "---\n"
 // entry is what the store keeps, one file each: an answered ask, a task, or a message to the orchestrator.
 // YAML frontmatter comes first, then what was asked.
 type entry struct {
-	ID       string    `yaml:"id"`
-	Kind     string    `yaml:"kind"`
-	Session  string    `yaml:"session"`
-	Dir      string    `yaml:"dir"`
+	ID      string `yaml:"id"`
+	Kind    string `yaml:"kind"`
+	Session string `yaml:"session"`
+	Dir     string `yaml:"dir"`
+	// Machine names the machine a task's repository is on, when it is not hq's own.
+	Machine string `yaml:"machine,omitempty"`
+	// Model is the one the orchestrator chose for a task's worker. Empty means the default.
+	Model    string    `yaml:"model,omitempty"`
 	Created  time.Time `yaml:"created"`
 	Answered time.Time `yaml:"answered"`
 	By       string    `yaml:"by"`
@@ -29,8 +33,13 @@ type entry struct {
 	Subject string  `yaml:"-"`
 }
 
-// Where names the session by the last element of its working directory.
-func (e entry) Where() string { return filepath.Base(e.Dir) }
+// Where names the session by the last element of its working directory, and by its machine when that is not hq's own.
+func (e entry) Where() string {
+	if e.Machine != "" {
+		return filepath.Base(e.Dir) + " on " + e.Machine
+	}
+	return filepath.Base(e.Dir)
+}
 
 // Waiting is how long the ask has been open.
 func (e entry) Waiting() string { return time.Since(e.Created).Truncate(time.Second).String() }

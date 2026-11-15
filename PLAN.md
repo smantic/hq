@@ -56,7 +56,12 @@ These are fixed. Do not reopen them.
 - "I want a single HQ instance to be able to delegate work to multiple different machines. Eventually including my workstation"
 - "All of the machines will be on my tailnet, and I would like to use my tailnet as a shim to manage the machines."
 - "I only review pull requests, only if the orchastrator decides that it needs escalating". Commits and merges in this repository no longer wait for his word.
+- "YES one temporal workflow per task." A worker's turn on another machine runs under the task's id, so a second start joins the first.
 - Temporal carries the work to each machine: "I agree on the plan to use temporal". He is installing it in a Kubernetes cluster on lime and ripper.
+- "I do not want to be requested for review for a trivial change that I obviously asked for". Work that could not be pushed for review used to come to him unjudged; the orchestrator now tests, judges and merges it like any other. He also said yes to `.html` pages merging without him when the tests and the judge pass.
+- "We should have a principle of dont re-invent the wheel, which the orchastrator should use to decide that is ok to go get the package needed to implement the feature I requested." It is in `principles/`.
+- "This session is appear in the tasks view but there is nothing here for me to do". "I dont care about idle sessions. if there's no decisions to be made and a session has completed its goal, it should be closed". A session gets an idle card only when its turn ends on a question, and that card has a Dismiss button.
+- "the judge can decide to change go.mod go.sum, this is way too restrictive." A change to `go.mod` or `go.sum` now merges without him when the tests and the judge pass, and the judge no longer calls every dependency a risk.
 
 ## Status
 
@@ -73,11 +78,11 @@ These are fixed. Do not reopen them.
 | 2 | Brain | Not started |
 | 3 | Sweep | Not started |
 | 4 | One queue across the home and work copies | Not started |
-| 7 | Work on other machines | Started: every command on a task's repository but one check goes through `run` |
+| 7 | Work on other machines | First slice built: a runner, a machine on a task, merge on a tap. Not yet run on a real second machine |
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-154 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+165 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -104,14 +109,15 @@ Not proven anywhere:
 - **No project config.** A task names the full path of a clone. There is no `hq.yaml`, so no per-project test command, allowed commands or protected paths.
 - **Workers run as Tyler.** The plan had them run as a second Unix user. That boundary is not built.
 - **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards are not built.
-- **A rule in code, not protected paths.** Work merges without him only if it changes ordinary `.go` and `README.md` files outside hidden directories and `vendor/`.
+- **Models.** The orchestrator and the judge run on Fable 5.2. A worker runs on Opus 5.5, or on Sonnet 5.5 when the orchestrator names it for an easier task. No other model can be named, and the add form has no model field.
+- **A rule in code, not protected paths.** Work merges without him only if it changes ordinary `.go`, `go.mod`, `go.sum`, `.html` and `README.md` files outside hidden directories and `vendor/`.
 - **Merge, not rebase.** `hq` merges the checked-out branch into the task's branch, tests that commit, and fast-forwards the checkout to it. A conflict is left open for the task's worker to resolve, with no card.
 - **Pushes.** The plan had workers never push. `hq` now pushes each task's branch to `hq/<task id>` for review. It never pushes the repository's own branch.
 - **Tasks need a repository.** Life items with no repository are not built. Tasks have no priority or due date; the orchestrator's order replaces them.
 - **Failures.** Every failed run raises a `failure` card. The three-in-a-row rule and the pause on a usage-limit message are not built.
 - **The store is plain files.** It is not a git repository and `hq` commits nothing in it.
 - **Session cards are not stored.** They live while a hook request is held and are dropped on a restart.
-- **The Log page lists, newest first.** It has no search and no filters.
+- **The Log page lists, newest first.** Each entry is a one-line summary of the decision, and a tap opens the rest. It has no search and no filters.
 
 ## Next phases
 
@@ -168,7 +174,9 @@ One `hq` hands tasks to several machines on his tailnet: lime and ripper first, 
 - **`hq` runs in the cluster.** Since 2026-11-15 it is a pod on ripper, at `hq.tail1133a.ts.net`, with a home volume that holds the store, its repositories and its Claude login. So the pod is itself the first machine, and its own tasks need no runner. A task for lime or the workstation does.
 - **Budgets** are per machine and repository.
 
-Built so far: `hq` reaches a task's repository only by running a command there, through `run` in `hq.go`. That is the one call a runner replaces. The machine field on a task is left out until a runner can act on it.
+Built so far: `hq -temporal <address> -runner <machine>` is the runner, a task names its machine on the form, and `run` in `hq.go` sends each command for such a task through Temporal. The README says how to use it and what such a task cannot do yet. Proven only in tests, against Temporal's development server with the runner on the same machine. A dropped connection has not been tried.
+
+Left out of the first slice, each named in the README: unattended merge, a worker's permission prompts, the Workers page, tasks from the chat, budgets per machine, and waiting for a machine that is off, which gets a failure card instead.
 
 Open before the runner is built:
 
@@ -176,7 +184,7 @@ Open before the runner is built:
 - **The principles check.** The merge rule finds the store's principles folder by comparing folders on disk. With the store in a pod and the repository on another machine, there is nothing to compare. This check still reads the disk directly.
 - **A held prompt.** A worker's permission prompt is one request that waits up to a day. Across the tailnet it can drop, so the hook must send it again and find the same card.
 - **The live view** reads Claude Code's transcripts under `~/.claude` on the machine `hq` runs on. A remote worker's are elsewhere.
-- **Two runs of one turn.** A runner cut off for too long is given the turn again. The worktree needs a lock so two workers never share it.
+- **Two runs of one turn.** An `hq` that dies no longer doubles a worker: the next one joins the turn left running. A runner cut off for more than ten minutes still can, if Retry is tapped before it is back.
 - **Temporal is down.** Then no worker runs anywhere. Today `hq` needs nothing but its own files.
 - **The dependency.** The Temporal SDK is far larger than everything `hq` imports today.
 
@@ -201,10 +209,10 @@ Claude made these. They are his to overrule.
 - The judge does not read his principles, or the answers a worker was given.
 - A notification's summary of what was asked is its first line, cut to 100 characters. No model writes it.
 - Workers commit with the machine's git identity.
-- The orchestrator may allow a worker's command only if it starts with one of eleven build tools and holds none of ten outward words; the lists are in `http.go`.
+- The orchestrator may allow a worker's command only if it starts with one of twelve build tools and holds none of ten outward words; the lists are in `http.go`.
 - A worker's command with shell syntax is sent back to be asked plainly, with no card.
 - A worker waiting on his permission card keeps its slot.
-- 44 of the 52 rules loaded from his rules file are in `principles/` as generic, beside the 3 he stated in chat. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
+- 44 of the 52 rules loaded from his rules file are in `principles/` as generic, beside the 4 he stated in chat. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
 - The shared folder is linked into the store by hand, and `hq` commits and pushes nothing in it.
 - Editing a principle he stated in chat drops the orchestrator's reply to the old words.
 - The commits in this repository carry his work email as author.
@@ -221,5 +229,6 @@ Claude made these. They are his to overrule.
 | 6 | The live view reads transcript files Claude Code keeps for itself. A later version can move them. | Claude |
 | 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. | Tyler |
 | 8 | Settings his employer delivers to Claude Code from a server could block the plugin on the work workstation. | Tyler |
+| 9 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, and read each prompt and diff in its history. It must be reachable only from those machines on the tailnet. | Tyler |
 
 The Mandate is the rule at Tyler's work that even a compromised backend must not lose customer funds. All work on `hq` must respect The Mandate: the work copy must never become a way around the reviews that protect it.

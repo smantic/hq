@@ -28,6 +28,8 @@ It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, w
 
 The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `principles/` (principles kept as files of their own) and `work/` (one git worktree per task).
 
+`-temporal` and `-runner` are for [tasks on another machine](#tasks-on-another-machine). With `-temporal`, `hq` does not start until it reaches that server.
+
 `hq` refuses to start while `ANTHROPIC_API_KEY` is set: workers would bill that API account instead of the Claude account `claude` is signed in to.
 
 ## Install on a home machine
@@ -81,6 +83,14 @@ For a Linux machine that stays on. It needs Go 1.21 or newer (the build fetches 
 
 To update: `cd ~/hq && git pull && go build -o hq ./cmd/hq && systemctl --user restart hq`. Paired devices stay paired and open tasks carry on; session cards are dropped (see Limits).
 
+## Run in a container
+
+The `Dockerfile` builds an image with `hq`, `claude`, `git` and Go. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
+
+A push to `main` runs `go vet` and `go test -race`, then pushes the image to `ghcr.io/smantic/hq`, tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
+
+In the home cluster, Flux watches that registry and rolls out each new image by itself. A deploy restarts `hq` and ends any worker that is running.
+
 ## Pair a device
 
 Put an HTTPS address in front of the port, then open the printed `/pair?code=…` path on it once. The code works once and the device keeps a cookie.
@@ -117,6 +127,12 @@ claude plugin install hq@hq
 
 A session on another machine needs its own `~/.hq/url` holding the HTTPS address and a copy of `~/.hq/token`, both mode 600.
 
+## Models
+
+The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers and checks of a command. A worker runs on `claude-opus-5-5`.
+
+When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier one. The task shows its model. The orchestrator can name no other model, and a name it makes up is dropped. A task you add on the Tasks page always runs on Opus. The names are constants in `hq.go`.
+
 ## Tasks
 
 On the Tasks page, add a task: what you want, in your words, and the full path of the git repository it is for. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
@@ -126,12 +142,36 @@ On the Tasks page, add a task: what you want, in your words, and the full path o
 3. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, so you can review it on GitHub;
 4. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
 
+### Tasks on another machine
+
+`hq` can run a task in a repository on another machine. It needs a [Temporal](https://temporal.io) server that both machines reach, and a runner on the other machine.
+
+```sh
+./hq -temporal temporal.example:7233 ~/hq-store      # hq, where it already runs
+./hq -temporal temporal.example:7233 -runner lime    # on the other machine
+```
+
+The runner prints `running commands for lime` and serves no pages. It needs `git` and a signed-in `claude` on that machine, and the repository cloned there. Then name the machine on the Tasks page beside the repository's path on it.
+
+`hq` sends each git command and each worker turn to the runner and reads back what it printed. The worktree is made beside the repository, at `<repository>.hq/<task id>`. The merge and the push run there, with that machine's git login. A runner that loses its connection keeps its command running and reports when it is back, for up to ten minutes.
+
+What is different for such a task:
+
+- It merges only on your tap. The orchestrator's rule reads the principles folder on `hq`'s own disk.
+- Its worker cannot ask for a command. A prompt it raises is denied, since the worker key is not on that machine.
+- It does not show on the Workers page, and the orchestrator's chat cannot add one.
+- A budget is per path, so the same path on two machines shares one.
+- If no runner takes a command within 15 seconds, the task gets a failure card. Tap Retry once the runner is up.
+- A worker's turn is one Temporal workflow, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn and reads its result; it does not start a second worker beside it.
+- A runner cut off for more than ten minutes fails the turn, yet its worker runs on until the runner is back. A Retry in that time puts two workers in one worktree.
+- Anyone who can reach the Temporal server can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only.
+
 ### What the orchestrator settles without you
 
 | The worker | The orchestrator | You get a card when |
 |---|---|---|
 | asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, or you have stated no principle |
-| says it is finished | merges the work into the repository, if it changes only Go source and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the work could not be pushed for review, the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, or the worker has been sent back three times in a row |
+| says it is finished | merges the work into the repository, if it changes only Go source, `go.mod`, `go.sum`, HTML pages and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, or the worker has been sent back three times in a row |
 | wants to run a command that is not on its list | allows it, if it starts with a build tool, holds no word that reaches outside the project, and the task needs it | the command starts with anything else, holds such a word, is not a shell command, or the orchestrator has any doubt |
 | finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it; the resolved work is then tested and judged like any other | that has happened three times in a row since you last replied, or the merge brought in a commit of yours that `origin` does not have |
 | leaves a test of its own failing, a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card | that has happened three times in a row since you last replied, the judge also calls the work risky, or the fault is not the worker's: a test your own branch brought in, a run that found no test, a file git ignores |
@@ -140,7 +180,7 @@ Every answer, every merge and every send-back it makes is on the Log page marked
 
 The judge is a Claude turn with no tools. It reads what you wrote and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes; a verdict with one missing counts as no. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
 
-The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`) or a `README.md`, and sits outside hidden directories, `vendor/`, `principles/` and the folder your principles are linked to. `go.mod`, CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
+The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`), `go.mod`, `go.sum`, an HTML page (`.html`) or a `README.md`, and sits outside hidden directories, `vendor/`, `principles/` and the folder your principles are linked to. CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -185,10 +225,10 @@ ln -sT ~/hq/principles ~/hq-store/principles
 Each time a worker reports that it is finished, `hq` pushes its commits to the branch `hq/<task id>` on `origin`. For a GitHub repository the review card has a link that compares that branch with the commit the task started from. A worker cannot push; `hq` does, and only to that one branch, with force, since a worker may amend a commit.
 
 - A repository with no `origin` is not pushed, and everything else works as before.
-- Work that could not be pushed is never settled by the orchestrator. It comes to you with git's message.
-- `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. Push them yourself, or `git fetch`, and the next report is pushed.
-- The same holds after a worker has resolved a conflict: the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work comes to you unpushed.
-- `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`. A pushed workflow runs on GitHub at once with the repository's secrets, so that work comes to you unpushed.
+- Work that could not be pushed is tested, judged and merged like any other. The Log entry for the merge says why it was not pushed. If it is not merged, the card says so with git's message.
+- `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. Push them yourself, or `git fetch`, and the next report is pushed. Each merge into your checkout is such a commit until you push it, so tasks added after a merge have no branch on GitHub until then.
+- The same holds after a worker has resolved a conflict: the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work is not pushed.
+- `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`. A pushed workflow runs on GitHub at once with the repository's secrets, so that work is not pushed, and it comes to you because it is not a kind of file that merges without you.
 - Accepting work merges it into your checkout. `hq` does not push that branch: publishing it stays with you.
 
 ### Who is working
@@ -257,11 +297,11 @@ The plugin is one script, `plugin/hooks/post.sh`, run by seven hooks. It posts t
 |---|---|---|
 | A permission prompt or a multiple-choice question opens | `PermissionRequest` | Shows a card and holds the request. Your tap answers it; the terminal prompt stays usable the whole time. |
 | A tool finishes | `PostToolUse`, `PostToolUseFailure` | Removes the card for that tool call, because you answered at the terminal. |
-| A turn ends | `Stop` (`asyncRewake`) | Removes the session's other cards and shows an `idle` card with its last message. A reply wakes the session with your text. |
+| A turn ends | `Stop` (`asyncRewake`) | Removes the session's other cards and shows an `idle` card with its last message, if the last paragraph of that message holds a question mark. A turn that ends on a report gets no card. A reply wakes the session with your text. Dismiss drops the card and leaves the session asleep; nothing is logged. |
 | You type, or the session ends | `UserPromptSubmit`, `SessionEnd` | Removes that session's cards. |
 | A prompt or an idle wait has sat unanswered | `Notification` | Sends one push for that session's oldest card. |
 
-A session's card exists only while its hook request is held, and a worker's card while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first.
+A session's card exists only while its hook request is held, and a worker's card while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first. Each entry shows the answer and the start of what was asked, one line each. Tap an entry to read all of it.
 
 Queue order: a session's `permission` cards, then its `question` cards, then workers' cards, then `idle` sessions. Workers' cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads. Sessions' cards are oldest first within a kind. A session's prompt leads because it blocks that session now.
 
@@ -348,4 +388,4 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 go vet ./... && go test -race ./... && golangci-lint run ./...
 ```
 
-The tests drive `hq.Run` and its HTTP interface the way the plugin and a phone do.
+The tests drive `hq.Run` and its HTTP interface the way the plugin and a phone do. The ones for another machine start Temporal's development server, which the SDK downloads on first use.
