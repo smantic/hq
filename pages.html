@@ -25,8 +25,11 @@
   legend { padding: 0 0 6px; font-weight: 600; }
   fieldset label { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
   small { display: block; color: var(--soft); font-weight: 400; }
-  button, input:not([type=radio]):not([type=checkbox]), textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  button, input:not([type=radio]):not([type=checkbox]), select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
   textarea { min-height: 6rem; }
+  select { background: var(--card); color: var(--ink); }
+  /* The box beside a list is for a value the list lacks, so it shows only once its last choice is picked. */
+  select:not(:has(option[value="(another)"]:checked)) + input { display: none; }
   button { background: var(--go); border-color: var(--go); color: #fff; font-weight: 600; text-align: left; }
   button small { color: #dbe6ff; }
   button.quiet { background: var(--card); color: var(--ink); border-color: var(--line); }
@@ -231,15 +234,15 @@ document.getElementById('notify').onclick = async () => {
     <input type="hidden" name="id" value="{{.Fresh}}">
     <textarea name="text" required aria-label="New task" placeholder="New task, in your words"></textarea>
     {{if .Dirs}}
-    <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.}}">{{.}}</option>{{end}}</select>
-    <input name="otherdir" aria-label="Another repository directory" placeholder="Or the full path of another repository" autocapitalize="off" autocomplete="off">
+    <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.}}">{{.}}</option>{{end}}<option value="(another)">Another repository…</option></select>
+    <input name="otherdir" aria-label="Another repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
     {{else}}
     <input name="dir" required aria-label="Repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
     {{end}}
     {{if .Remote}}
     {{if .Machines}}
-    <select name="machine" aria-label="Machine"><option value="">This machine</option>{{range .Machines}}<option value="{{.}}">{{.}}</option>{{end}}</select>
-    <input name="othermachine" aria-label="Another machine" placeholder="Or the name of another machine" autocapitalize="off" autocomplete="off">
+    <select name="machine" aria-label="Machine"><option value="">This machine</option>{{range .Machines}}<option value="{{.}}">{{.}}</option>{{end}}<option value="(another)">Another machine…</option></select>
+    <input name="othermachine" aria-label="Another machine" placeholder="Name of the machine" autocapitalize="off" autocomplete="off">
     {{else}}
     <input name="machine" aria-label="Machine" placeholder="Machine, if the repository is not on this one" autocapitalize="off" autocomplete="off">
     {{end}}
