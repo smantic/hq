@@ -60,6 +60,7 @@ These are fixed. Do not reopen them.
 - Temporal carries the work to each machine: "I agree on the plan to use temporal". He is installing it in a Kubernetes cluster on lime and ripper.
 - "I do not want to be requested for review for a trivial change that I obviously asked for". Work that could not be pushed for review used to come to him unjudged; the orchestrator now tests, judges and merges it like any other. He also said yes to `.html` pages merging without him when the tests and the judge pass.
 - "We should have a principle of dont re-invent the wheel, which the orchastrator should use to decide that is ok to go get the package needed to implement the feature I requested." It is in `principles/`.
+- "This session is appear in the tasks view but there is nothing here for me to do". "I dont care about idle sessions. if there's no decisions to be made and a session has completed its goal, it should be closed". A session gets an idle card only when its turn ends on a question, and that card has a Dismiss button.
 - "the judge can decide to change go.mod go.sum, this is way too restrictive." A change to `go.mod` or `go.sum` now merges without him when the tests and the judge pass, and the judge no longer calls every dependency a risk.
 
 ## Status
@@ -81,7 +82,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-163 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+165 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 

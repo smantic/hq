@@ -297,7 +297,7 @@ The plugin is one script, `plugin/hooks/post.sh`, run by seven hooks. It posts t
 |---|---|---|
 | A permission prompt or a multiple-choice question opens | `PermissionRequest` | Shows a card and holds the request. Your tap answers it; the terminal prompt stays usable the whole time. |
 | A tool finishes | `PostToolUse`, `PostToolUseFailure` | Removes the card for that tool call, because you answered at the terminal. |
-| A turn ends | `Stop` (`asyncRewake`) | Removes the session's other cards and shows an `idle` card with its last message. A reply wakes the session with your text. |
+| A turn ends | `Stop` (`asyncRewake`) | Removes the session's other cards and shows an `idle` card with its last message, if the last paragraph of that message holds a question mark. A turn that ends on a report gets no card. A reply wakes the session with your text. Dismiss drops the card and leaves the session asleep; nothing is logged. |
 | You type, or the session ends | `UserPromptSubmit`, `SessionEnd` | Removes that session's cards. |
 | A prompt or an idle wait has sat unanswered | `Notification` | Sends one push for that session's oldest card. |
 

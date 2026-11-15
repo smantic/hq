@@ -155,7 +155,7 @@ func TestAnswerIsValidated(t *testing.T) {
 	questionID := waitForCard(t, started, cookie, "Which database?")
 	heldPermission := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"s2","cwd":"/home/me/blog","tool_name":"Bash","tool_input":{"command":"git push"}}`)
 	permissionID := waitForCard(t, started, cookie, "git push")
-	heldIdle := hold(started, `{"hook_event_name":"Stop","session_id":"s3","cwd":"/home/me/docs","last_assistant_message":"Docs rebuilt."}`)
+	heldIdle := hold(started, `{"hook_event_name":"Stop","session_id":"s3","cwd":"/home/me/docs","last_assistant_message":"Docs rebuilt. Publish them?"}`)
 	idleID := waitForCard(t, started, cookie, "Docs rebuilt.")
 
 	for _, test := range []struct {
@@ -168,6 +168,7 @@ func TestAnswerIsValidated(t *testing.T) {
 		{name: "two labels on a single choice", form: url.Values{"id": {questionID}, "q0": {"SQLite", "Postgres"}, "q1": {"Lint"}}, wantErr: `choose an answer for "Which database?"`},
 		{name: "permission answer that is neither", form: url.Values{"id": {permissionID}, "answer": {"maybe"}}, wantErr: "the answer must be allow or deny"},
 		{name: "blank reply to an idle session", form: url.Values{"id": {idleID}, "reply": {"  \n"}}, wantErr: "the reply is empty"},
+		{name: "dismiss of a prompt the session still shows", form: url.Values{"id": {permissionID}, "dismiss": {"idle"}}, wantErr: "the answer must be allow or deny"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			tapped := tap(started, cookie, test.form)
@@ -188,6 +189,46 @@ func TestAnswerIsValidated(t *testing.T) {
 	await(t, heldQuestion)
 	await(t, heldPermission)
 	await(t, heldIdle)
+}
+
+func TestTurnThatEndsWithoutAQuestionGetsNoCard(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	for _, test := range []struct {
+		name    string
+		message string
+	}{
+		{name: "a report", message: "Migration written and applied."},
+		{name: "a question it answered itself further up", message: `Why did the test fail? The fixture was stale.\n\nFixed and committed.`},
+		{name: "no message"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// The hook is answered at once, so the session is done and nothing waits on the user.
+			stopped := hook(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"`+test.message+`"}`)
+			assert.Equal(t, http.StatusNoContent, stopped.status)
+			assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+		})
+	}
+}
+
+func TestDismissDropsAnIdleCardAndLeavesTheSessionAsleep(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	held := hold(started, stopEvent)
+	id := waitForCard(t, started, cookie, "Migration written.")
+	assert.Contains(t, page(started, cookie, "/").body, `<button name="dismiss" value="idle" formnovalidate class="quiet">Dismiss</button>`)
+
+	// A flaky network can send the tap twice. Both find the card gone.
+	for range 2 {
+		require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "dismiss": {"idle"}}).status)
+	}
+
+	// The hook ends with no reply, so the session is not woken, and nothing was answered to log.
+	got := await(t, held)
+	assert.Equal(t, http.StatusNoContent, got.status)
+	assert.Empty(t, got.body)
+	assert.Empty(t, card(page(started, cookie, "/").body, "Migration written."))
+	assert.Contains(t, page(started, cookie, "/log").body, "No answers yet.")
 }
 
 func TestPromptSettledAtTheTerminalLeavesTheQueue(t *testing.T) {
@@ -333,7 +374,7 @@ func TestTypingAtTheTerminalReleasesThatSessionsCards(t *testing.T) {
 			waitForCard(t, started, cookie, "Run it against staging?")
 			heldPrompt := hold(started, bashPrompt)
 			waitForCard(t, started, cookie, "rm -rf build")
-			heldOther := hold(started, `{"hook_event_name":"Stop","session_id":"s2","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready."}`)
+			heldOther := hold(started, `{"hook_event_name":"Stop","session_id":"s2","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready. Publish it?"}`)
 			otherID := waitForCard(t, started, cookie, "Blog draft ready.")
 
 			released := hook(started, test.event)
@@ -417,7 +458,7 @@ func TestAbandonedHookRemovesItsCard(t *testing.T) {
 func TestQueueListsPermissionsThenQuestionsThenIdleOldestFirst(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	heldIdle := hold(started, `{"hook_event_name":"Stop","session_id":"s3","cwd":"/home/me/docs","last_assistant_message":"Docs rebuilt."}`)
+	heldIdle := hold(started, `{"hook_event_name":"Stop","session_id":"s3","cwd":"/home/me/docs","last_assistant_message":"Docs rebuilt. Publish them?"}`)
 	waitForCard(t, started, cookie, "Docs rebuilt.")
 	heldQuestion := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"s2","cwd":"/home/me/blog","tool_name":"AskUserQuestion","tool_input":{"questions":`+questions+`}}`)
 	waitForCard(t, started, cookie, "Which database?")
@@ -630,7 +671,7 @@ func TestQueueRendersWhileCardsAreAnswered(t *testing.T) {
 	var ids []string
 	for i := range cards {
 		session := "s" + string(rune('a'+i))
-		held = append(held, hold(started, `{"hook_event_name":"Stop","session_id":"`+session+`","cwd":"/home/me/shop","last_assistant_message":"Turn `+session+` is done."}`))
+		held = append(held, hold(started, `{"hook_event_name":"Stop","session_id":"`+session+`","cwd":"/home/me/shop","last_assistant_message":"Turn `+session+` is done. Next?"}`))
 		ids = append(ids, waitForCard(t, started, cookie, "Turn "+session+" is done."))
 	}
 	stop, pages := make(chan struct{}), make(chan int)
@@ -692,7 +733,7 @@ func TestHookRejectsBadPayloads(t *testing.T) {
 func TestCardTextIsShownAsText(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/<i>shop</i>","last_assistant_message":"<script>alert(1)</script>"}`)
+	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/<i>shop</i>","last_assistant_message":"<script>alert(1)</script>?"}`)
 	id := waitForCard(t, started, cookie, "alert(1)")
 
 	queue := page(started, cookie, "/").body
@@ -910,7 +951,7 @@ func TestPushNamesTheKindOfCard(t *testing.T) {
 		{name: "a question", event: `{"hook_event_name":"PermissionRequest","session_id":"s7","cwd":"/home/me/blog","tool_name":"AskUserQuestion","tool_input":{"questions":` + questions + `}}`, card: "Which database?", wantTitle: "blog · question", wantBody: "Which database?"},
 		{name: "an idle session", event: `{"hook_event_name":"Stop","session_id":"s7","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready.\nPublish it?"}`, card: "Blog draft ready.", wantTitle: "blog · idle", wantBody: "Blog draft ready."},
 		// A long first line is cut to 100 characters, counted as characters and not bytes.
-		{name: "a long message", event: `{"hook_event_name":"Stop","session_id":"s7","cwd":"/home/me/blog","last_assistant_message":"` + strings.Repeat("é", 150) + `"}`, card: "ééé", wantTitle: "blog · idle", wantBody: strings.Repeat("é", 99) + "…"},
+		{name: "a long message", event: `{"hook_event_name":"Stop","session_id":"s7","cwd":"/home/me/blog","last_assistant_message":"` + strings.Repeat("é", 150) + `?"}`, card: "ééé", wantTitle: "blog · idle", wantBody: strings.Repeat("é", 99) + "…"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			before := len(device.received())

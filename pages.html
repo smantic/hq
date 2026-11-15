@@ -87,6 +87,7 @@ document.getElementById('notify').onclick = async () => {
     {{else if eq .Kind "idle"}}
     <textarea name="reply" required aria-label="Reply to this session" placeholder="Reply to this session"></textarea>
     <button>Send</button>
+    <button name="dismiss" value="idle" formnovalidate class="quiet">Dismiss</button>
     {{else}}
     {{$oneTap := .OneTap}}
     {{range $i, $choice := .Choices}}

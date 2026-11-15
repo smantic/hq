@@ -655,7 +655,7 @@ func TestSubscriptionThatCannotBeStoredLeavesThePairingIntact(t *testing.T) {
 func TestRunStopsWhileAHookIsHeld(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Done with the import."}`)
+	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Done with the import. Start the next?"}`)
 	waitForCard(t, started, cookie, "Done with the import.")
 
 	exit := make(chan int, 1)
