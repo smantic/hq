@@ -1480,6 +1480,7 @@ func TestOrchestratorAllowsACommandTheTaskNeeds(t *testing.T) {
 	asked := prompting(t, worker.flags, wants(id, worker.dir, "Bash", `{"command":"npm test","description":"Run the unit tests"}`))
 	grant := next(t, turns)
 	// The turn that decides has no tools, and reads the worker's words as data between two marker lines.
+	assert.Contains(t, grant.flags, "--model\nclaude-fable-5-2\n")
 	for _, flag := range []string{"--safe-mode\n", "--tools\n\n", "--no-session-persistence\n", "--json-schema\n"} {
 		assert.Contains(t, grant.flags, flag)
 	}
@@ -1738,6 +1739,7 @@ func TestMessageToTheOrchestratorAddsATask(t *testing.T) {
 
 	orchestrator := next(t, turns)
 	// The orchestrator has no tools, loads none of the user's customizations, and keeps no session.
+	assert.Contains(t, orchestrator.flags, "--model\nclaude-fable-5-2\n")
 	for _, flag := range []string{"-p\n", "--safe-mode\n", "--tools\n\n", "--no-session-persistence\n", "--strict-mcp-config\n", "--permission-prompts\nnone\n", "--system-prompt\n"} {
 		assert.Contains(t, orchestrator.flags, flag)
 	}
@@ -2534,4 +2536,36 @@ func TestOneProjectsSpendDoesNotCountAgainstAnothers(t *testing.T) {
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "<b>"+spender+"</b> <span>$9.00 spent, no budget</span>")
 	assert.Contains(t, tasks, "<b>"+saver+"</b> <span>$0.00 spent of $5.00</span>")
+}
+
+func TestWorkerRunsOnTheModelTheOrchestratorNamedForItsTask(t *testing.T) {
+	for _, test := range []struct {
+		name, model, want string
+	}{
+		{"An easier task", "claude-sonnet-5-5", "claude-sonnet-5-5"},
+		{"No model named", "", "claude-opus-5-5"},
+		{"A model the orchestrator may not name", "claude-fable-5-2", "claude-opus-5-5"},
+		{"A model that does not exist", "some-other-model", "claude-opus-5-5"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- typed(doneResult)
+			waitForCard(t, started, cookie, "go test passes")
+			named := ""
+			if test.model != "" {
+				named = `,"model":"` + test.model + `"`
+			}
+
+			sent := say(started, cookie, uuid.New().String(), "Also greet in French")
+			next(t, turns).print <- typed(`{"reply":"Added.","tasks":[{"text":"Greet in French","dir":"` + repo + `"` + named + `}]}`)
+
+			require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+			resumed := next(t, turns)
+			assert.Contains(t, resumed.flags, "--model\n"+test.want+"\n")
+			resumed.print <- ""
+		})
+	}
 }

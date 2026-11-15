@@ -94,11 +94,12 @@ const (
 		"Never add a task the user did not ask for. You cannot cancel a task or change its text: tell the user to use the Tasks page for that, for the first task in a new directory, and to set a project's budget. " +
 		"order decides which open task gets the next free worker: give the numbers of the open tasks, most urgent first, following what the user and their principles say. " +
 		"A task you add in this turn takes the number you are told. Leave order empty to keep the order as it is. " +
+		"A worker runs on " + opus + " unless you name another model for its task: name " + sonnet + " for an easier task, such as a small fix, a rename, a mechanical edit or a change to text. " +
 		"Set principle to true only when the message states a standing rule for how work is to be done or decided, not a single request: " +
 		"the message is then kept word for word and used to answer workers' questions for the user."
 	// orderOnly ends the prompt of a turn that has no message to answer.
 	orderOnly  = "\nA task was added from the Tasks page. Give the order of the open tasks.\n"
-	chatSchema = `{"type":"object","properties":{"reply":{"type":"string"},"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"}},"required":["text","dir"]}},"order":{"type":"array","items":{"type":"integer"}},"principle":{"type":"boolean"}},"required":["reply","tasks","order","principle"]}`
+	chatSchema = `{"type":"object","properties":{"reply":{"type":"string"},"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"},"model":{"type":"string","enum":["` + sonnet + `","` + opus + `"]}},"required":["text","dir"]}},"order":{"type":"array","items":{"type":"integer"}},"principle":{"type":"boolean"}},"required":["reply","tasks","order","principle"]}`
 )
 
 // errUsed answers a form whose id has already stored something else.
@@ -914,7 +915,7 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 	} else {
-		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), r.PostForm.Get("dir"), r.PostForm.Get("machine"), "")
+		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), r.PostForm.Get("dir"), r.PostForm.Get("machine"), "", "")
 	}
 	if errors.Is(err, errUsed) {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -959,7 +960,7 @@ func (s *server) budget(dir string) (float64, float64, error) {
 
 // add stores a task and starts its worker. The id comes from the form, so a resent form adds nothing.
 // from names the message a task was made from when the orchestrator, not the user, worded it.
-func (s *server) add(ctx context.Context, id, text, dir, machine, from string) error {
+func (s *server) add(ctx context.Context, id, text, dir, machine, model, from string) error {
 	// The id is also the worker's Claude session id, which must be a UUID.
 	parsed, err := uuid.Parse(id)
 	if err != nil {
@@ -969,6 +970,9 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, from string) e
 		return errors.New("the task is empty")
 	}
 	machine = strings.TrimSpace(machine)
+	if !slices.Contains(models, model) {
+		model = ""
+	}
 	if _, err := s.run(ctx, machine, dir, "", "git", "rev-parse", "--git-dir"); machine != "" && (!filepath.IsAbs(dir) || err != nil) {
 		return fmt.Errorf("%q is not the full path of a git repository on %s: %w", dir, machine, cmp.Or(err, errors.New("give the full path")))
 	} else if !filepath.IsAbs(dir) || err != nil {
@@ -976,7 +980,7 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, from string) e
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	task := entry{ID: parsed.String(), Kind: "task", Session: from, Dir: filepath.Clean(dir), Machine: machine, Created: time.Now().UTC(), Subject: text}
+	task := entry{ID: parsed.String(), Kind: "task", Session: from, Dir: filepath.Clean(dir), Machine: machine, Model: model, Created: time.Now().UTC(), Subject: text}
 	// A form sent twice adds one task. A form from a stale page, sent with new text, must not vanish silently.
 	if sent, err := load(s.tasks, task.ID); err == nil {
 		if sent.Subject != task.Subject || sent.Dir != task.Dir || sent.Machine != task.Machine {
@@ -1133,8 +1137,9 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	var turn struct {
 		Reply string `json:"reply"`
 		Tasks []struct {
-			Text string `json:"text"`
-			Dir  string `json:"dir"`
+			Text  string `json:"text"`
+			Dir   string `json:"dir"`
+			Model string `json:"model"`
 		} `json:"tasks"`
 		Order     []int `json:"order"`
 		Principle bool  `json:"principle"`
@@ -1153,7 +1158,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		// Only a directory the user typed into the form may be used, so the model cannot send a worker somewhere new.
 		id, err := uuid.New().String(), fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
 		if slices.Contains(known, filepath.Clean(task.Dir)) {
-			err = s.add(limited, id, task.Text, task.Dir, "", from)
+			err = s.add(limited, id, task.Text, task.Dir, "", task.Model, from)
 		}
 		if err != nil {
 			turn.Reply += "\nNot added: " + err.Error()

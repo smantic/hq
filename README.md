@@ -127,6 +127,12 @@ claude plugin install hq@hq
 
 A session on another machine needs its own `~/.hq/url` holding the HTTPS address and a copy of `~/.hq/token`, both mode 600.
 
+## Models
+
+The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers and checks of a command. A worker runs on `claude-opus-5-5`.
+
+When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier one. The task shows its model. The orchestrator can name no other model, and a name it makes up is dropped. A task you add on the Tasks page always runs on Opus. The names are constants in `hq.go`.
+
 ## Tasks
 
 On the Tasks page, add a task: what you want, in your words, and the full path of the git repository it is for. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:

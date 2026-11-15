@@ -2,6 +2,7 @@
 package hq
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
@@ -116,8 +117,21 @@ var workerFlags = []string{
 	"--append-system-prompt", workerRules,
 }
 
+const (
+	sonnet = "claude-sonnet-5-5"
+	opus   = "claude-opus-5-5"
+	fable  = "claude-fable-5-2"
+	// workerModel runs a task whose orchestrator named none.
+	workerModel = opus
+	// orchestratorModel runs every turn that is not a worker's: the chat, the judge, the answers to workers and the checks of a command.
+	orchestratorModel = fable
+)
+
+// models are the ones the orchestrator may name for a task. Anything else it writes is dropped, since the choice spends the user's money.
+var models = []string{sonnet, opus}
+
 // silent starts a turn that can only read its prompt and answer: no tools, no settings, no saved session. Its rules follow.
-var silent = []string{"--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt"}
+var silent = []string{"--model", orchestratorModel, "--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt"}
 
 // command is one program for a runner to run in a directory on its machine, with input on stdin.
 type command struct {
@@ -433,12 +447,12 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 			Options []string `json:"options"`
 		}
 		// A project with a budget gives its worker what is left of it, and Claude Code stops the run there. With none left, nothing runs.
-		flags := workerFlags
+		flags := slices.Concat(workerFlags, []string{"--model", cmp.Or(task.Model, workerModel)})
 		limit, spent, err := s.budget(task.Dir)
 		if err == nil && limit >= 0 && limit-spent < 0.01 {
 			err = fmt.Errorf("the budget for %s is used up: $%.2f spent of $%.2f. Raise it on the Tasks page, then tap Retry", task.Where(), spent, limit)
 		} else if limit >= 0 {
-			flags = slices.Concat(workerFlags, []string{"--max-budget-usd", strconv.FormatFloat(limit-spent, 'f', 2, 64)})
+			flags = slices.Concat(flags, []string{"--max-budget-usd", strconv.FormatFloat(limit-spent, 'f', 2, 64)})
 		}
 		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); err == nil && missing != nil {
 			// Not stopped half way: a tree cut off in the making would pass for a whole one at the next start.
