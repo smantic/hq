@@ -256,7 +256,8 @@ func fakes(t *testing.T, ordering bool) (<-chan turn, <-chan turn) {
 		case ordering:
 			orders <- started
 		default:
-			http.Error(w, "no order given", http.StatusInternalServerError)
+			// A test that is not about the order has the orchestrator hold nothing back, so tasks run side by side.
+			_, _ = io.WriteString(w, typed(`{"reply":"","tasks":[],"order":[],"held":[],"principle":false}`))
 			return
 		}
 		select {
@@ -1269,6 +1270,35 @@ func TestWorkTheJudgeDoesNotPassGoesToTheUser(t *testing.T) {
 			assert.NotContains(t, page(started, cookie, "/log").body, "<article>")
 		})
 	}
+}
+
+func TestRetryOnAReviewHasTheOrchestratorCheckTheWorkAgain(t *testing.T) {
+	turns := agents(t)
+	repo := module(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- ""
+	review := waitForCard(t, started, cookie, "Not merged: the judge did not answer")
+	assert.Contains(t, page(started, cookie, "/").body, `value="Retry"`)
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Retry"}}).status)
+
+	// The judge runs again on the same work, and the worker is not resumed.
+	judge := next(t, turns)
+	assert.Contains(t, judge.stdin, "diff --git a/greet.go b/greet.go\n")
+	judge.print <- typed(passed)
+	require.Eventually(t, func() bool {
+		stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+		return err == nil && strings.Contains(string(stored), "by: orchestrator\nanswer: Accept\n")
+	}, patience, tick)
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(stored), "Changes you asked for:")
+	assert.Empty(t, turns)
 }
 
 func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {

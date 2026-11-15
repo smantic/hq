@@ -375,6 +375,7 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool, his
 		repos:        repos,
 		ctx:          ctx,
 		waiting:      map[string]chan struct{}{},
+		held:         map[string]bool{},
 		doing:        map[string]time.Time{},
 		changed:      make(chan struct{}),
 		sessions:     filepath.Join(home, ".claude", "projects"),
@@ -501,6 +502,8 @@ func (s *server) start(task entry) {
 	s.order = append(s.order, task.ID)
 	// With Temporal the task is a workflow, which outlives this hq and is joined by the next one. One that cannot be started waits for the next start.
 	if s.temporal != nil {
+		// A step of a workflow joined at a restart may already wait for a slot, which only a task in the order is given.
+		s.hand()
 		s.workers.Go(func() {
 			_, _ = s.temporal.ExecuteWorkflow(s.ctx, client.StartWorkflowOptions{ID: tasked + "/" + task.ID, TaskQueue: hub, WorkflowIDConflictPolicy: enums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING}, tasked, task.ID)
 		})
@@ -522,13 +525,36 @@ func (s *server) line(id string) chan struct{} {
 	wake := make(chan struct{})
 	if _, has := s.doing[id]; has {
 		close(wake)
-	} else if len(s.doing) < workers {
-		s.doing[id] = time.Now()
-		close(wake)
-	} else {
-		s.waiting[id] = wake
+		return wake
 	}
+	s.waiting[id] = wake
+	s.hand()
 	return wake
+}
+
+// hand gives each free worker slot to the waiting task that is first in the order, passing over one held behind another. The caller holds the lock.
+func (s *server) hand() {
+	for _, id := range s.order {
+		if wake, waits := s.waiting[id]; waits && len(s.doing) < workers && s.ahead(id) == "" {
+			delete(s.waiting, id)
+			s.doing[id] = time.Now()
+			close(wake)
+		}
+	}
+}
+
+// ahead is the open task that a task the orchestrator held waits for: the first before it in the order in the same repository. The caller holds the lock.
+func (s *server) ahead(id string) string {
+	task, err := load(s.tasks, id)
+	if !s.held[id] || err != nil {
+		return ""
+	}
+	for _, other := range s.order[:max(0, slices.Index(s.order, id))] {
+		if earlier, err := load(s.tasks, other); err == nil && earlier.Dir == task.Dir && earlier.Machine == task.Machine {
+			return other
+		}
+	}
+	return ""
 }
 
 // work takes a task from step to step until it is closed or hq stops.
@@ -793,6 +819,11 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			if !answered {
 				return at, context.Canceled
 			}
+			// Retry on a review has the orchestrator check the same work again, with no turn of the worker's.
+			if at.Kind == review && answer == retry {
+				at.Phase, at.By, at.Reply, at.Streak = settling, orchestrator, "", 0
+				return at, nil
+			}
 			// Changes the user asks for on a review become part of the task, which the judge and a fresh worker read.
 			if at.Kind == review && answer != accept {
 				s.mu.Lock()
@@ -812,6 +843,13 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	}
 	// What is left to the user is put to them on a card, with what the orchestrator found.
 	wait := func() (position, error) {
+		// What stopped the orchestrator, such as a tool of hq's that failed, may be put right outside the work.
+		if kind == review {
+			at.Options = []string{accept}
+			if by == orchestrator {
+				at.Options = append(at.Options, retry)
+			}
+		}
 		at.Phase, at.By, at.Reply, at.Shown, at.Note = waiting, device, "", shown, note
 		return at, nil
 	}
@@ -1145,21 +1183,14 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	return position{Turn: at.Turn, Streak: streak}, nil
 }
 
-// free gives up a task's worker slot and hands it to the waiting task that is first in the order, if one waits.
+// free gives up a task's worker slot and hands it on.
 func (s *server) free(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.doing, id)
 	// An Allow the worker never used is not kept for a later turn.
 	s.allowed = slices.DeleteFunc(s.allowed, func(h *held) bool { return h.Session == id })
-	for _, next := range s.order {
-		if wake, waits := s.waiting[next]; waits {
-			delete(s.waiting, next)
-			s.doing[next] = time.Now()
-			close(wake)
-			return
-		}
-	}
+	s.hand()
 }
 
 // run runs one command in dir to its end, with input on stdin, and returns what it printed.
