@@ -171,7 +171,6 @@ What is different for such a task:
 |---|---|---|
 | asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, or you have stated no principle |
 | says it is finished | merges the work into the repository, if it changes only Go source, `go.mod`, `go.sum`, HTML pages and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, or the worker has been sent back three times in a row |
-| wants to run a command that is not on its list | allows it, if it starts with a build tool, holds no word that reaches outside the project, and the task needs it | the command starts with anything else, holds such a word, is not a shell command, or the orchestrator has any doubt |
 | finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it; the resolved work is then tested and judged like any other | that has happened three times in a row since you last replied, or the merge brought in a commit of yours that `origin` does not have |
 | leaves a test of its own failing, a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card | that has happened three times in a row since you last replied, the judge also calls the work risky, or the fault is not the worker's: a test your own branch brought in, a run that found no test, a file git ignores |
 
@@ -185,13 +184,16 @@ The judge is a model, and a diff can be written to mislead one. So one rule is i
 
 Nothing in code limits how many questions it answers for one task. It is shown every question already answered for that task, yours and its own, and its rules tell it to leave a question to you when the answer would change what gets built, when the options differ in cost or risk your words do not settle, or when the worker asks again or keeps asking without getting further.
 
-### Commands a worker asks for
+### Commands a worker runs
 
-A worker starts with `make`, `go test`, `go vet`, `gofmt`, `git add` and `git commit`. For anything else Claude Code would show a permission prompt, and `hq` gives each worker a hook that sends that prompt to `hq`, the way the plugin sends a prompt from your own sessions. One of three things happens:
+A worker runs in Claude Code's auto mode. Auto mode decides, call by call, whether a command is safe to run for the task, so there is no list of allowed commands. `hq` gives each worker three hooks that report to `hq`, the way the plugin reports from your own sessions.
 
-1. **Sent back.** A command with shell syntax (`;`, `&`, `|`, `<`, `>`, a backtick, `$` or a line break) is refused at once with a note to ask for one plain command. Neither a model nor a glance at a phone can judge several commands in one.
-2. **Allowed by the orchestrator.** That takes a rule in code and a verdict, both. The rule: the command is written with letters, digits, spaces and `_ . / = : @ , + -` only, so nothing in it is quoted, escaped or expanded; it starts with `make`, `go`, `npm`, `npx`, `yarn`, `pnpm`, `node`, `python`, `python3`, `pytest` or `cargo`; and none of its words is `push`, `publish`, `deploy`, `release`, `login`, `rm`, `sudo`, `curl`, `wget` or `ssh`. The verdict is a Claude turn with no tools that reads your principles, the task, the names of the files at the top of the project and the command, and says whether the task plainly needs it. The file names, the command and the worker's reason are handed over between two marker lines as data, and a file name that is more than a plain word is left out. The grant is on the Log page with its reason.
-3. **Your card.** Everything else is a `permission` card with Allow and Deny, with a notification at once. The card says why the orchestrator left it to you. The worker waits until you answer.
+When auto mode blocks a call, you get a `permission` card with Allow and Deny, with a notification at once. The card shows the whole call and auto mode's reason. The worker waits until you answer.
+
+- **Allow.** The worker is told it may try again. When it makes the same call, unchanged, `hq` lets it run once.
+- **Deny.** The call stays blocked, and the worker works around it or reports that it could not.
+
+A call Claude Code asks permission for in place of blocking it, such as a write to a git or settings file, is a `permission` card as well. Allow runs it.
 
 ### Principles
 
@@ -254,7 +256,7 @@ Under Budgets on the Tasks page, set an amount in dollars for any repository tha
 |---|---|---|
 | `decision` | The worker needs a call the orchestrator could not make for you. | One of its options, or your own text. The worker carries on with it. |
 | `review` | The worker says it is finished and the orchestrator did not merge it. The card shows the report, why it was not merged, and the files that would land once `hq` could list them. | Accept merges the work and closes the task. Any other text goes back to the worker as feedback. |
-| `permission` | A worker wants to run a command the orchestrator did not allow. | Allow runs it. Deny tells the worker you refused, and it carries on without it. |
+| `permission` | Auto mode blocked a call a worker made, or Claude Code asks before running it. | Allow lets the worker run that call once. Deny leaves it blocked, and the worker carries on without it. |
 | `failure` | The run did not produce a usable result, or the project's budget is used up. The card shows which. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
 
 ### Merging
@@ -354,11 +356,10 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A worker session that is lost and started again counts from zero, so the task shows the larger of the two totals.
 - The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
-- Every worker starts with the same commands: `make`, `go test`, `go vet`, `gofmt`, `git add` and `git commit`. Anything else is asked for, one plain command at a time.
+- An Allow is for one call, written exactly as the card shows it. A worker that tries again with other words is blocked again, and you get a new card.
 - A worker that waits on a permission card keeps its slot. Two workers waiting on you hold both slots until you answer or cancel.
-- Nothing is remembered between requests. The same command asked again is judged again: by an orchestrator turn, which no budget counts, or by you.
-- A command is sent back for its characters, quoted or not, so `npm test -- --grep 'a|b'` cannot be asked for.
-- The rule reads a command's words, not its effect. `npm run build` runs whatever the project's `package.json` says, as `make` runs its Makefile.
+- An Allow the worker has not used when its turn ends is dropped, and so is one given before `hq` restarts.
+- Auto mode is a model. What it lets a worker run is its call, not a rule in `hq`.
 - Not measured: two requests from one worker at the same moment, and a card left open for hours.
 - A worker is told never to run a target that deploys, publishes, releases, pushes or deletes data. That is an instruction to a model, not a rule in code, so a Makefile with such a target needs its credentials kept away from the machine that runs workers.
 - The first run of a new task begins with a resume that fails after about two seconds; that is how `hq` learns the session does not exist yet.
