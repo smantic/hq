@@ -1069,8 +1069,18 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					// A run that failed is the worker's to put right, with the log of the steps that failed.
 					if !slices.Contains([]string{"success", "skipped", "neutral"}, conclusion) {
 						failed, _ := gh(watching, gitTimeout, "", "run", "view", run, "--log-failed")
+						// A line is job, step and time, then the text. Past the first error come only cleanup steps, which would fill the limit.
+						var log strings.Builder
+						for line := range strings.Lines(failed) {
+							columns := strings.SplitN(line, "\t", 3)
+							_, text, _ := strings.Cut(columns[len(columns)-1], " ")
+							log.WriteString(text)
+							if strings.HasPrefix(text, "##[error]") {
+								break
+							}
+						}
 						back, red = true, true
-						return "Not merged: the checks on the pull request did not pass: run " + run + " ended " + conclusion + ".\n" + strings.ToValidUTF8(failed[max(0, len(failed)-outputLimit):], "")
+						return "Not merged: the checks on the pull request did not pass: run " + run + " ended " + conclusion + ".\n" + strings.ToValidUTF8(log.String()[max(0, log.Len()-outputLimit):], "")
 					}
 				}
 				switch {
