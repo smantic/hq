@@ -81,6 +81,12 @@ For a Linux machine that stays on. It needs Go 1.21 or newer (the build fetches 
 
 To update: `cd ~/hq && git pull && go build -o hq ./cmd/hq && systemctl --user restart hq`. Paired devices stay paired and open tasks carry on; session cards are dropped (see Limits).
 
+## Run in a container
+
+The `Dockerfile` builds an image with `hq`, `claude`, `git` and Go. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
+
+A push to `main` runs `go vet` and `go test -race`, then pushes the image to `ghcr.io/smantic/hq`, tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
+
 ## Pair a device
 
 Put an HTTPS address in front of the port, then open the printed `/pair?code=…` path on it once. The code works once and the device keeps a cookie.
