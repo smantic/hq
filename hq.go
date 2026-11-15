@@ -217,7 +217,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		}
 		defer reached.Close()
 		// Only commands are taken here: the workflow that hands them out runs in hq.
-		runner := worker.New(reached, *machine, worker.Options{DisableWorkflowWorker: true, MaxHeartbeatThrottleInterval: heartbeat})
+		runner := worker.New(reached, *machine, worker.Options{DisableWorkflowWorker: true, MaxHeartbeatThrottleInterval: heartbeat, WorkerStopTimeout: turnLimit})
 		runner.RegisterActivityWithOptions(func(ctx context.Context, order command) (outcome, error) {
 			ctx, stop := context.WithCancel(ctx)
 			defer stop()
@@ -236,7 +236,8 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		}
 		_, _ = fmt.Fprintf(opts.Stdout, "running commands for %s\n", *machine)
 		<-ctx.Done()
-		// Stop waits for the command in hand, which ends with ctx like any other.
+		_, _ = fmt.Fprintf(opts.Stdout, "stopping once the commands in hand are done\n")
+		// Stop takes no new command and waits for those in hand, so a deploy of the runner ends no worker's turn.
 		runner.Stop()
 	}
 	if err != nil {
@@ -1016,24 +1017,35 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				if _, link, err = publish(ctx, before, by == device); err != nil {
 					return "Not merged: " + err.Error()
 				}
-				printed, err := gh(ctx, checksTimeout, "", "pr", "checks", "hq/"+task.ID, "--watch", "--fail-fast")
-				switch {
-				// GitHub reports none for a repository with no CI. Work pushed only now may just not have its checks started.
-				case err != nil && strings.Contains(err.Error(), "no checks reported"):
-					if unpushed != "" {
-						return "Not merged: GitHub has not started the checks on the pull request yet. Accept again in a minute."
+				// A fine-grained token cannot read GitHub's check runs, so hq watches the Actions runs on the worker's commit instead.
+				watching, stop := context.WithTimeout(ctx, checksTimeout)
+				defer stop()
+				runs, err := gh(watching, gitTimeout, "", "run", "list", "--commit", before, "--json", "databaseId", "--jq", ".[].databaseId")
+				// A repository with no workflows has no runs. Work pushed only now may just not have its runs started.
+				if err == nil && runs == "" && unpushed != "" {
+					return "Not merged: GitHub has not started the checks on the pull request yet. Accept again in a minute."
+				}
+				for _, run := range strings.Fields(runs) {
+					if _, err = gh(watching, checksTimeout, "", "run", "watch", run); err != nil {
+						break
 					}
+					var conclusion string
+					if conclusion, err = gh(watching, gitTimeout, "", "run", "view", run, "--json", "conclusion", "--jq", ".conclusion"); err != nil {
+						break
+					}
+					// A run that failed is the worker's to put right, with the log of the steps that failed.
+					if !slices.Contains([]string{"success", "skipped", "neutral"}, conclusion) {
+						failed, _ := gh(watching, gitTimeout, "", "run", "view", run, "--log-failed")
+						back, red = true, true
+						return "Not merged: the checks on the pull request did not pass: run " + run + " ended " + conclusion + ".\n" + strings.ToValidUTF8(failed[max(0, len(failed)-outputLimit):], "")
+					}
+				}
+				switch {
 				case errors.Is(err, context.DeadlineExceeded):
 					return "Not merged: the checks on the pull request did not finish in " + checksTimeout.String() + ". See them at " + link
-				// gh lists the checks when some failed. An error with no list is GitHub refusing to show them, which no worker can mend.
-				case err != nil && ctx.Err() == nil && printed == "":
-					return "Not merged: GitHub would not show the checks on the pull request, so nothing shows they passed. " +
-						"The GitHub token hq uses needs read access to the repository's commit statuses and Actions. Then Accept again.\n" + err.Error()
-				case err != nil && ctx.Err() == nil:
-					back, red = true, true
-					return "Not merged: the checks on the pull request did not pass.\n" + printed + "\n" + err.Error()
+				// What hq could not read is no fault of the worker's, so it is the user's card, and nothing merges unchecked.
 				case err != nil:
-					return "Not merged: " + err.Error()
+					return "Not merged: GitHub would not show the checks on the pull request. hq's token needs read access to the repository's Actions.\n" + err.Error()
 				}
 			} else {
 				// The checks took a while. The work lands only on the branch and commit they were made against.

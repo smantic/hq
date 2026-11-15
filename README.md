@@ -97,6 +97,8 @@ In the home cluster, Flux watches that registry and rolls out each new image by 
 
 To keep workers running through a deploy, run them in a second container: the same image, started as `hq -temporal <address> -runner workers`, with the same home volume at the same path and the same Claude sign-in. Then start `hq` with `-workers workers`, and with `-listen` set to its own address in place of `0.0.0.0`, so `url` names an address the workers' container reaches.
 
+A runner told to stop takes no new command and exits once the turns in hand are done. So the workers' container can be deployed with each new image too: start the new one beside the old, and give the old one as long to stop as a turn may take, which is 24 hours at most. Killed sooner, it ends its workers.
+
 A task that names no machine then has its worker's turns run in that container. Everything else stays with `hq`: the worktree, git, the tests, the judge and the push. The disk is shared, so such a task merges, asks and shows on the Workers page like any other.
 
 - When `hq` stops, a worker's turn goes on. The next `hq` joins it and reads its result. A turn that finished while `hq` was away is run again.
@@ -261,9 +263,8 @@ ln -sT ~/hq/principles ~/hq-store/principles
 
 Each time a worker reports that it is finished, `hq` pushes its commits to the branch `hq/<task id>` on `origin`. For a GitHub repository it also opens a pull request from that branch into the branch your checkout is on, with what you wrote as its text, and the card links to it. A worker cannot push; `hq` does, and only to that one branch, with force, since a worker may amend a commit.
 
-`hq` runs `gh` for the pull request, which needs a GitHub token in `GH_TOKEN` (or a `gh auth login`) with read and write access to the repository's contents and pull requests, and read access to its commit statuses and Actions. Merging work that changes `.github/workflows/` also needs the Workflows permission.
+`hq` runs `gh` for the pull request, which needs a GitHub token in `GH_TOKEN` (or a `gh auth login`) with read and write access to the repository's contents and pull requests, and read access to its Actions. Merging work that changes `.github/workflows/` also needs the Workflows permission. A fine-grained token cannot read GitHub's check runs, so `hq` reads the Actions runs instead.
 
-- If the token cannot read a pull request's checks, GitHub answers `Resource not accessible by personal access token`. `hq` then merges nothing and gives you a card that says so. The work does not go back to the worker. Give the token the access above, then tap Accept.
 - A repository with no `origin` is not pushed. One whose `origin` is not on GitHub is pushed and gets no pull request, and accepted work is pushed to its branch (see Merging).
 - On GitHub, work lands only through its pull request, so work that could not be pushed is not merged. The card says why. Put the cause right and tap Accept: `hq` tries the push again.
 - `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. A GitHub task starts from `origin`, so this applies only to the other repositories.
@@ -306,7 +307,7 @@ A merge, yours or the orchestrator's, has the same steps:
 
 1. For GitHub, `hq` fetches `origin` and merges `origin`'s copy of the checked-out branch into the task's branch, in the worktree. For another `origin`, it fetches the checked-out branch, fast-forwards your checkout to it, and merges the checkout's branch into the task's. With no `origin`, it merges the checkout's branch.
 2. It lists the files that differ. The orchestrator then runs the tests and the judge on exactly that commit.
-3. For GitHub, it waits for the pull request's checks with `gh pr checks --watch`, then merges the pull request with `gh pr merge --merge`, naming the commit the checks ran on. A repository with no checks is merged at once. GitHub's merge of the pull request is what lands, not the commit `hq` tested; CI on the branch then runs on that.
+3. For GitHub, it waits for each GitHub Actions run on the worker's commit with `gh run watch`, then merges the pull request with `gh pr merge --merge`, naming the commit the runs were on. A run that fails goes back to the worker with the log of its failed steps. A run `hq` cannot read is your card. A repository with no workflows is merged at once. Checks from anything but Actions are not waited for; a branch rule that requires them still holds the merge. GitHub's merge of the pull request is what lands, not the commit `hq` tested; CI on the branch then runs on that.
 4. For another `origin`, it pushes the tested commit to the branch on `origin`, as a step on from what `origin` holds and never forced, then fast-forwards your checkout to it.
 
 For a repository not on GitHub, the work lands in your checkout alone, with no push, when there is no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.

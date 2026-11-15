@@ -352,9 +352,12 @@ func runner(t *testing.T, address, machine string) func() int {
 		return <-exit
 	})
 	t.Cleanup(func() { stop() })
-	line, err := bufio.NewReader(reader).ReadString('\n')
+	lines := bufio.NewReader(reader)
+	line, err := lines.ReadString('\n')
 	require.NoError(t, err)
 	require.Equal(t, "running commands for "+machine+"\n", line)
+	// What it prints later is read too, so it never waits on the pipe.
+	go func() { _, _ = io.Copy(io.Discard, lines) }()
 	return stop
 }
 
@@ -433,8 +436,9 @@ func origin(t *testing.T, repo, url string) string {
 const pullRequest = "https://github.com/acme/greet/pull/1"
 
 // github puts a fake gh first on PATH. It writes each call's arguments, one line per call, to <bare>/gh.calls.
-// A test steers it with files in bare: gh.checks is what pr checks prints, with gh.failed making it fail;
-// gh.nochecks makes it report none; gh.unreadable is the error it gives in place of the checks; gh.refused makes pr merge fail. A merge marks the pull request merged.
+// A test steers it with files in bare. The commit has one Actions run, 7, unless gh.runs lists others;
+// gh.conclusion is how it ended (success otherwise) and gh.log what --log-failed prints; gh.unreadable makes
+// run watch fail as a token without Actions access does; gh.refused makes pr merge fail. A merge marks the pull request merged.
 func github(t *testing.T, bare string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -444,7 +448,9 @@ func github(t *testing.T, bare string) {
 		`case "$1 $2" in`+"\n"+
 		`"pr view") cat "$at.state" 2>/dev/null || { echo "no pull requests found" >&2; exit 1; } ;;`+"\n"+
 		`"pr create") cat > "$at.body"; echo "OPEN `+pullRequest+`" > "$at.state"; echo `+pullRequest+` ;;`+"\n"+
-		`"pr checks") if [ -f "$at.nochecks" ]; then echo "no checks reported on the '$3' branch" >&2; exit 1; fi; if [ -f "$at.unreadable" ]; then cat "$at.unreadable" >&2; exit 1; fi; cat "$at.checks" 2>/dev/null; if [ -f "$at.failed" ]; then exit 1; fi ;;`+"\n"+
+		`"run list") cat "$at.runs" 2>/dev/null || echo 7 ;;`+"\n"+
+		`"run watch") if [ -f "$at.unreadable" ]; then echo "HTTP 403: Resource not accessible by personal access token" >&2; exit 1; fi ;;`+"\n"+
+		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *) cat "$at.conclusion" 2>/dev/null || echo success ;; esac ;;`+"\n"+
 		`"pr merge") if [ -f "$at.refused" ]; then cat "$at.refused" >&2; exit 1; fi; echo "MERGED `+pullRequest+`" > "$at.state" ;;`+"\n"+
 		"esac\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -1202,6 +1208,37 @@ func TestWorkerOnTheWorkersRunnerOutlivesHqAndIsJoinedByTheNext(t *testing.T) {
 	waitForCard(t, again, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
 	assert.Contains(t, page(again, cookie, "/").body, "greeting.txt | 1 ")
 	assert.Empty(t, turns)
+}
+
+func TestRunnerToldToStopFinishesTheTurnInHand(t *testing.T) {
+	turns := agents(t)
+	repo, address := repository(t), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address, "-workers", "pool")
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	reader, writer := io.Pipe()
+	exit := make(chan int, 1)
+	go func() {
+		exit <- hq.Run(ctx, []string{"-temporal", address, "-runner", "pool"}, hq.Options{Stdout: writer, Stderr: io.Discard})
+	}()
+	lines := bufio.NewReader(reader)
+	line, err := lines.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "running commands for pool\n", line)
+	cookie := pair(t, started)
+	worker := begin(t, turns, assign(t, started, cookie, greetingTask, repo))
+
+	// A deploy of the runner tells it to stop in the middle of the worker's turn.
+	stop()
+	line, err = lines.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "stopping once the commands in hand are done\n", line)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+
+	// The turn ran to its end and hq read its result. Only then did the runner go.
+	waitForCard(t, started, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
+	assert.Equal(t, 0, <-exit)
 }
 
 func TestWorkerLeftRunningOnAnotherMachineIsJoinedNotDoubled(t *testing.T) {
@@ -2311,7 +2348,8 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
 			}, patience, tick)
 			asked := calls(t, bare)
-			checks := strings.Index(asked, "pr checks hq/"+id+" --watch --fail-fast --repo acme/greet\n")
+			checks := strings.Index(asked, "run watch 7 --repo acme/greet\n")
+			assert.Contains(t, asked, "run list --commit "+strings.TrimSpace(string(made))+" --json databaseId --jq .[].databaseId --repo acme/greet\n")
 			merge := strings.Index(asked, "pr merge hq/"+id+" --merge --match-head-commit "+strings.TrimSpace(string(made))+" --repo acme/greet\n")
 			require.GreaterOrEqual(t, checks, 0)
 			assert.Greater(t, merge, checks)
@@ -2479,19 +2517,20 @@ func TestFailedChecksGoBackToTheWorkerEvenFromTheUsersAccept(t *testing.T) {
 	commit(t, worker.dir, "greeting.txt", "Hello!\n")
 	worker.print <- typed(greetingDone)
 	review := waitForCard(t, started, cookie, "go test passes")
-	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.checks"), []byte("image\tfail\t1m\thttps://github.com/acme/greet/actions/runs/1\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.failed"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.conclusion"), []byte("failure\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.log"), []byte("image\tgo test\t--- FAIL: TestGreet\n"), 0o600))
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
-	// Only passing checks merge: the worker is told which failed, and the user sees no card for it.
+	// Only passing checks merge: the worker is told which run failed, with its failed steps' log, and the user sees no card for it.
 	again := next(t, turns)
-	assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\nNot merged: the checks on the pull request did not pass.\nimage\tfail\t1m\t"))
+	assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
+		"Not merged: the checks on the pull request did not pass: run 7 ended failure.\nimage\tgo test\t--- FAIL: TestGreet"))
 	assert.NotContains(t, calls(t, bare), "pr merge")
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
 
-func TestChecksGitHubWillNotShowComeToTheUser(t *testing.T) {
+func TestChecksHqCannotReadComeToTheUser(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
 	bare := origin(t, repo, "git@github.com:acme/greet.git")
@@ -2502,21 +2541,15 @@ func TestChecksGitHubWillNotShowComeToTheUser(t *testing.T) {
 	commit(t, worker.dir, "greeting.txt", "Hello!\n")
 	worker.print <- typed(greetingDone)
 	review := waitForCard(t, started, cookie, "go test passes")
-	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.unreadable"), []byte("GraphQL: Resource not accessible by personal access token"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.unreadable"), nil, 0o600))
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
-	// The worker cannot give the token access, so the user gets the card, and nothing merges unchecked.
-	again := waitForCard(t, started, cookie, "Not merged: GitHub would not show the checks on the pull request")
+	// A token hq cannot read the checks with is no fault of the worker's: it is the user's card, and nothing merges.
+	waitForCard(t, started, cookie, "Not merged: GitHub would not show the checks on the pull request. hq&#39;s token needs read access to the repository&#39;s Actions.")
 	assert.Contains(t, page(started, cookie, "/").body, "Resource not accessible by personal access token")
 	assert.NotContains(t, calls(t, bare), "pr merge")
-
-	// Once the token can read them, Accept on that card merges the pull request.
-	require.NoError(t, os.Remove(filepath.Join(bare, "gh.unreadable")))
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {again}, "q0": {"Accept"}}).status)
-	require.Eventually(t, func() bool {
-		return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ")
-	}, patience, tick)
+	assert.Empty(t, turns)
 }
 
 func TestAcceptOfWorkAlreadyMergedOnGitHubClosesTheTask(t *testing.T) {
@@ -2538,7 +2571,7 @@ func TestAcceptOfWorkAlreadyMergedOnGitHubClosesTheTask(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
 	}, patience, tick)
-	assert.NotContains(t, calls(t, bare), "pr checks")
+	assert.NotContains(t, calls(t, bare), "run watch")
 	assert.NotContains(t, calls(t, bare), "pr merge")
 }
 
@@ -2564,7 +2597,7 @@ func TestPullRequestWithoutChecksIsMerged(t *testing.T) {
 			worker.print <- typed(greetingDone)
 			review := waitForCard(t, started, cookie, "go test passes")
 			// A repository with no CI reports no checks on a pull request opened when the work was finished.
-			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.nochecks"), nil, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), nil, 0o600))
 			if test.refused != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.refused"), []byte(test.refused), 0o600))
 			}
