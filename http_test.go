@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -2556,6 +2557,74 @@ func TestWorkerRunsOnTheModelTheOrchestratorNamedForItsTask(t *testing.T) {
 			resumed := next(t, turns)
 			assert.Contains(t, resumed.flags, "--model\n"+test.want+"\n")
 			resumed.print <- ""
+		})
+	}
+}
+
+func TestLogShowsOnePageWithLinksToTheNext(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// One entry more than a page holds, answered in order, so entry 25 is the newest.
+	for step := range 26 {
+		held := hold(started, fmt.Sprintf(`{"hook_event_name":"Stop","session_id":"s%d","cwd":"/home/me/shop","last_assistant_message":"Step %02d is done. Go on?"}`, step, step))
+		require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, fmt.Sprintf("Step %02d is done.", step))}, "reply": {fmt.Sprintf("Answer %02d", step)}}).status)
+		await(t, held)
+	}
+
+	for _, test := range []struct {
+		name, path     string
+		entries        int
+		holds, without []string
+	}{
+		{"the first page holds the newest and links to older ones", "/log", 25, []string{"Answer 25", "Answer 01", `href="/log?from=25&amp;q="`}, []string{"Answer 00", "Newer entries"}},
+		{"the second page holds the rest and links back", "/log?from=25", 1, []string{"Answer 00", `href="/log?from=0&amp;q="`}, []string{"Answer 01", "Older entries"}},
+		{"a place that is not a number shows the first page", "/log?from=soon", 25, []string{"Answer 25"}, []string{"Answer 00", "Newer entries"}},
+		{"a place before the start shows the first page", "/log?from=-5", 25, []string{"Answer 25"}, []string{"Answer 00", "Newer entries"}},
+		{"a place past the end shows the oldest entry", "/log?from=999", 1, []string{"Answer 00", "Newer entries"}, []string{"Answer 01", "Older entries"}},
+		{"a search is kept by the links", "/log?q=answer+go", 25, []string{"Answer 25", `href="/log?from=25&amp;q=answer&#43;go"`}, []string{"Answer 00"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			log := page(started, cookie, test.path)
+			require.Equal(t, http.StatusOK, log.status)
+			assert.Equal(t, test.entries, strings.Count(log.body, "<article>"))
+			for _, want := range test.holds {
+				assert.Contains(t, log.body, want)
+			}
+			for _, absent := range test.without {
+				assert.NotContains(t, log.body, absent)
+			}
+		})
+	}
+}
+
+func TestLogSearchKeepsTheEntriesThatHoldEveryWord(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	shop := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Shop import finished. Ship it?"}`)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Shop import finished.")}, "reply": {"Now reindex search."}}).status)
+	await(t, shop)
+	blog := hold(started, `{"hook_event_name":"Stop","session_id":"s2","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready. Publish it?"}`)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Blog draft ready.")}, "reply": {"Publish the draft."}}).status)
+	await(t, blog)
+
+	for _, test := range []struct {
+		name, query    string
+		holds, without []string
+	}{
+		{"words from what was asked and from the answer, in any case", "DRAFT+publish", []string{"Publish the draft.", `value="DRAFT publish"`}, []string{"Now reindex search."}},
+		{"the folder the session ran in", "shop", []string{"Now reindex search."}, []string{"Publish the draft."}},
+		{"a word both hold", "idle", []string{"Now reindex search.", "Publish the draft."}, nil},
+		{"words no one entry holds together", "shop+draft", []string{"No entry matches your search."}, []string{"<article>", "No answers yet."}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			log := page(started, cookie, "/log?q="+test.query)
+			require.Equal(t, http.StatusOK, log.status)
+			for _, want := range test.holds {
+				assert.Contains(t, log.body, want)
+			}
+			for _, absent := range test.without {
+				assert.NotContains(t, log.body, absent)
+			}
 		})
 	}
 }

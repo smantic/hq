@@ -126,7 +126,12 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "log"}}{{template "head" "Log"}}
 <main>
-{{range .}}
+<form method="get" action="/log">
+  <input type="search" name="q" value="{{.Query}}" aria-label="Search the log" placeholder="Search the log">
+  <button>Search</button>
+</form>
+{{if .Newer}}<a class="review" href="{{.Newer}}">Newer entries</a>{{end}}
+{{range .Entries}}
 <article>
   <details class="entry">
     <summary>
@@ -138,8 +143,9 @@ document.getElementById('notify').onclick = async () => {
   </details>
 </article>
 {{else}}
-<p class="empty">No answers yet.</p>
+<p class="empty">{{if .Query}}No entry matches your search.{{else}}No answers yet.{{end}}</p>
 {{end}}
+{{if .Older}}<a class="review" href="{{.Older}}">Older entries</a>{{end}}
 </main>
 </body>
 </html>
