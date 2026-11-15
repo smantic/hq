@@ -250,7 +250,7 @@ document.getElementById('notify').onclick = async () => {
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time></header>
+  <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
   <pre>{{.Subject}}</pre>
   <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
 </article>
@@ -278,7 +278,7 @@ document.getElementById('notify').onclick = async () => {
   <div id="closed" data-live>
   {{range .Closed}}
   <article id="{{.ID}}">
-    <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+    <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <pre>{{.Subject}}</pre>
   </article>
   {{end}}
@@ -308,7 +308,7 @@ document.getElementById('notify').onclick = async () => {
   <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working, {{.Free}} of {{.Slots}} workers free</p>
   {{range .Working}}
   <article>
-    <header><span>#{{.Number}}</span> <b>{{.Where}}</b></header>
+    <header><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <p class="answer">{{.Task}}</p>
     <p class="doing">{{.Doing}}</p>
   </article>

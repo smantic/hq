@@ -496,7 +496,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 	_, closed, err := net.SplitHostPort(freed.Addr().String())
 	require.NoError(t, err)
 	require.NoError(t, freed.Close())
-	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-temporal host:7233 [-workers <machine>]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	for _, test := range []struct {
 		name     string
@@ -515,6 +515,9 @@ func TestRunRejectsBadArguments(t *testing.T) {
 		{name: "workers with no temporal", args: []string{"-workers", "pool", t.TempDir()}, wantCode: 2, wantErr: usage},
 		{name: "workers for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-workers", "pool"}, wantCode: 2, wantErr: usage},
 		{name: "runner with no temporal", args: []string{"-runner", "lime"}, wantCode: 2, wantErr: usage},
+		{name: "temporal ui with no temporal", args: []string{"-temporal-ui", "http://temporal.example:8233", t.TempDir()}, wantCode: 2, wantErr: usage},
+		{name: "temporal ui for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-temporal-ui", "http://temporal.example:8233"}, wantCode: 2, wantErr: usage},
+		{name: "temporal ui not an address", args: []string{"-temporal", "127.0.0.1:" + closed, "-temporal-ui", "javascript:alert(1)", t.TempDir()}, wantCode: 2, wantErr: "not an http or https address"},
 		{name: "runner with a store", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", t.TempDir()}, wantCode: 2, wantErr: usage},
 		{name: "runner with no temporal to reach", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime"}, wantCode: 1, wantErr: "reach temporal at 127.0.0.1:" + closed},
 		{name: "store with no temporal to reach", args: []string{"-port", "0", "-temporal", "127.0.0.1:" + closed, t.TempDir()}, wantCode: 1, wantErr: "reach temporal at 127.0.0.1:" + closed},
