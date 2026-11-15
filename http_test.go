@@ -300,6 +300,24 @@ func TestIdleSessionWakesOnAReplyFromThePhone(t *testing.T) {
 	assert.Contains(t, log, "Migration written. Run it against staging?")
 }
 
+func TestLogEntryLeadsWithTheStartOfWhatWasAsked(t *testing.T) {
+	const start80 = "Migration written for the orders table and every index that hangs off it. Run it"
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"`+start80+` against staging?"}`)
+	id := waitForCard(t, started, cookie, "against staging?")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"Yes, staging only."}}).status)
+	await(t, held)
+
+	// The entry is closed until it is tapped: the answer and the start of what was asked show, the whole of it does not.
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, "<summary>")
+	assert.Contains(t, log, `<p class="answer">Yes, staging only.</p>`)
+	assert.Contains(t, log, `<p class="about">`+start80+`</p>`)
+	assert.Contains(t, log, "<pre>"+start80+" against staging?</pre>")
+}
+
 func TestTypingAtTheTerminalReleasesThatSessionsCards(t *testing.T) {
 	for _, test := range []struct {
 		name  string
