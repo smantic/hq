@@ -71,6 +71,8 @@ const (
 	overBudget = "error_max_budget_usd"
 	// No git step here takes longer on a healthy repository; one that does is waiting on something.
 	gitTimeout = 2 * time.Minute
+	// A repository's CI on a pull request takes minutes. One still running after this is stuck, and the user hears of it.
+	checksTimeout = 30 * time.Minute
 
 	// hub is the Temporal queue hq itself answers on. Each other machine's runner answers on a queue of its own name.
 	hub     = "hq"
@@ -529,6 +531,89 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		printed, err := s.run(limited, task.Machine, "", dir, "", "git", args...)
 		return strings.TrimSpace(printed), err
 	}
+	// A repository on GitHub takes its work from there and lands it through a pull request. The address is read as it is
+	// configured, before any insteadOf rewrite, and only one that is plainly GitHub's counts: a host that contains its name is another site.
+	address, _ := git(ctx, task.Dir, "config", "--get", "remote.origin.url")
+	hosted := ""
+	for _, prefix := range []string{"git@github.com:", "https://github.com/", "ssh://git@github.com/"} {
+		if path, found := strings.CutPrefix(address, prefix); found {
+			hosted = strings.TrimSuffix(path, ".git")
+		}
+	}
+	gh := func(ctx context.Context, limit time.Duration, input string, args ...string) (string, error) {
+		limited, stop := context.WithTimeout(ctx, limit)
+		defer stop()
+		printed, err := s.run(limited, task.Machine, "", task.Dir, input, "gh", slices.Concat(args, []string{"--repo", hosted})...)
+		if err != nil && limited.Err() != nil {
+			err = errors.Join(err, limited.Err())
+		}
+		return strings.TrimSpace(printed), err
+	}
+	// pull is the state of the task's pull request and its address, such as "OPEN https://...". It is empty when there is none.
+	pull := func(ctx context.Context) string {
+		state, _ := gh(ctx, gitTimeout, "", "pr", "view", "hq/"+task.ID, "--json", "state,url", "--jq", `.state+" "+.url`)
+		return state
+	}
+	// publish pushes commit to the task's own branch on origin, and for GitHub opens its pull request if none is open.
+	// It returns what the worker changed and the pull request's address. A hidden file is pushed only once the user has accepted it.
+	publish := func(ctx context.Context, commit string, hidden bool) (string, string, error) {
+		// The oldest entry in the branch's own log is the commit the worktree was made from. All above it is the worker's.
+		made, err := git(ctx, task.Dir, "reflog", "show", "--format=%H", "hq/"+task.ID)
+		fork := made[strings.LastIndex(made, "\n")+1:]
+		if err == nil && fork == "" {
+			err = errors.New("the branch has no record of where it started")
+		}
+		shown := ""
+		if err == nil {
+			// Commits the user has not pushed themselves are theirs to publish: the branch must start from one origin has,
+			// and a merge the worker resolved must bring in none that origin lacks. The worker's own are the first parents.
+			var theirs string
+			theirs, err = git(ctx, tree, "rev-list", "-n", "1", fork, "--not", "--remotes=origin")
+			own, lost := git(ctx, tree, "rev-list", "--first-parent", fork+".."+commit)
+			unpublished, gone := git(ctx, tree, "rev-list", fork+".."+commit, "--not", "--remotes=origin")
+			merge, failed := git(ctx, tree, "rev-list", "-n", "1", "--first-parent", "--merges", "--parents", fork+".."+commit)
+			switch err = errors.Join(err, lost, gone, failed); {
+			case err != nil:
+			case theirs != "":
+				err = errors.New("the commit this task started from is not on origin. Push or fetch in " + task.Dir + " first")
+			case slices.ContainsFunc(strings.Fields(unpublished), func(commit string) bool { return !slices.Contains(strings.Fields(own), commit) }):
+				err = errors.New("the task's branch holds a merge that carries commits of yours that origin does not have. Push or fetch in " + task.Dir + " first")
+			}
+			// What a merge brought in is the user's, so the worker's change is read from the commit that was merged in last.
+			if parents := strings.Fields(merge); len(parents) == 3 {
+				fork = parents[2]
+			}
+			shown, _ = git(ctx, tree, "diff", "--stat", fork, commit)
+		}
+		if err == nil && !hidden {
+			// A pushed workflow can run on the host with the repository's secrets before anyone has read it.
+			var touched string
+			if touched, err = git(ctx, tree, "diff", "--name-only", "--no-renames", "-z", fork, commit); err == nil {
+				for path := range strings.SplitSeq(strings.TrimSuffix(touched, "\x00"), "\x00") {
+					if slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool { return strings.HasPrefix(part, ".") }) {
+						err = errors.New(path + " is a hidden file or in a hidden directory, where CI workflows live, and those are not pushed unread")
+					}
+				}
+			}
+		}
+		if err == nil {
+			// One branch and nothing else: forced, since a worker may amend a pushed commit, and without the tags the user's settings might add.
+			_, err = git(ctx, tree, "push", "--no-follow-tags", "origin", "+"+commit+":refs/heads/hq/"+task.ID)
+		}
+		if err != nil || hosted == "" {
+			return shown, "", err
+		}
+		if state, link, _ := strings.Cut(pull(ctx), " "); state == "OPEN" {
+			return shown, link, nil
+		}
+		branch, err := git(ctx, task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
+		if err != nil {
+			return shown, "", errors.New("the repository is not on a branch, so a pull request has nothing to go into")
+		}
+		// The body goes on stdin: what the user wrote can be longer than one argument may be.
+		link, err := gh(ctx, gitTimeout, task.Subject, "pr", "create", "--head", "hq/"+task.ID, "--base", branch, "--title", title, "--body-file", "-")
+		return shown, link[strings.LastIndex(link, "\n")+1:], err
+	}
 	// A task the orchestrator added is in its wording. What the user wrote is the message it was made from.
 	wrote, brief := task.Subject, "What the user wrote:\n"+task.Subject+"\n"
 	if task.Session != "" {
@@ -569,9 +654,23 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			flags = slices.Concat(flags, []string{"--max-budget-usd", strconv.FormatFloat(limit-spent, 'f', 2, 64)})
 		}
 		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); err == nil && missing != nil {
+			// Work for GitHub starts from its branch as origin has it now, which holds what earlier tasks merged there.
+			from := []string{}
+			if hosted != "" {
+				branch, detached := git(ctx, task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
+				_, unfetched := git(ctx, task.Dir, "fetch", "-q", "origin")
+				if detached != nil {
+					detached = errors.New("the repository is not on a branch")
+				}
+				if err = errors.Join(detached, unfetched); err == nil {
+					from = []string{"--no-track", "origin/" + branch}
+				}
+			}
 			// Not stopped half way: a tree cut off in the making would pass for a whole one at the next start.
-			if _, err = s.run(context.WithoutCancel(ctx), task.Machine, "", task.Dir, "", "git", "worktree", "add", "-b", "hq/"+task.ID, tree); err != nil {
-				err = fmt.Errorf("git worktree: %w", err)
+			if err == nil {
+				if _, err = s.run(context.WithoutCancel(ctx), task.Machine, "", task.Dir, "", "git", slices.Concat([]string{"worktree", "add", "-b", "hq/" + task.ID, tree}, from)...); err != nil {
+					err = fmt.Errorf("git worktree: %w", err)
+				}
 			}
 		}
 		if err == nil {
@@ -610,62 +709,15 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		// unpushed is why the work is not on origin to be read, which the card or the log entry says.
 		shown, link, unpushed := "", "", ""
 		// Finished work goes to the task's own branch on origin, where it can be read and reviewed. A worker cannot push; hq does.
-		if origin, missing := git(ctx, task.Dir, "remote", "get-url", "origin"); kind == review && missing == nil {
+		if _, missing := git(ctx, task.Dir, "remote", "get-url", "origin"); kind == review && missing == nil {
 			// hq merges the user's branch into this one to check the work, and takes that merge off again. One left behind
 			// when hq was stopped would carry the user's own commits to origin, so it is taken off before anything is pushed.
 			if last, _ := git(ctx, task.Dir, "reflog", "-1", "--format=%gs", "hq/"+task.ID); strings.HasPrefix(last, "merge ") {
 				_, _ = git(context.WithoutCancel(ctx), tree, "reset", "--hard", "hq/"+task.ID+"@{1}")
 			}
-			// The oldest entry in the branch's own log is the commit the worktree was made from. All above it is the worker's.
-			made, err := git(ctx, task.Dir, "reflog", "show", "--format=%H", "hq/"+task.ID)
-			fork := made[strings.LastIndex(made, "\n")+1:]
-			if err == nil && fork == "" {
-				err = errors.New("the branch has no record of where it started")
-			}
-			if err == nil {
-				// Commits the user has not pushed themselves are theirs to publish: the branch must start from one origin has,
-				// and a merge the worker resolved must bring in none that origin lacks. The worker's own are the first parents.
-				var theirs string
-				theirs, err = git(ctx, tree, "rev-list", "-n", "1", fork, "--not", "--remotes=origin")
-				own, lost := git(ctx, tree, "rev-list", "--first-parent", fork+"..HEAD")
-				unpublished, gone := git(ctx, tree, "rev-list", fork+"..HEAD", "--not", "--remotes=origin")
-				merge, failed := git(ctx, tree, "rev-list", "-n", "1", "--first-parent", "--merges", "--parents", fork+"..HEAD")
-				switch err = errors.Join(err, lost, gone, failed); {
-				case err != nil:
-				case theirs != "":
-					err = errors.New("the commit this task started from is not on origin. Push or fetch in " + task.Dir + " first")
-				case slices.ContainsFunc(strings.Fields(unpublished), func(commit string) bool { return !slices.Contains(strings.Fields(own), commit) }):
-					err = errors.New("the task's branch holds a merge that carries commits of yours that origin does not have. Push or fetch in " + task.Dir + " first")
-				}
-				// What a merge brought in is the user's, so the worker's change is read from the commit that was merged in last.
-				if parents := strings.Fields(merge); len(parents) == 3 {
-					fork = parents[2]
-				}
-				shown, _ = git(ctx, tree, "diff", "--stat", fork, "HEAD")
-			}
-			if err == nil {
-				// A pushed workflow can run on the host with the repository's secrets before anyone has read it.
-				var touched string
-				if touched, err = git(ctx, tree, "diff", "--name-only", "--no-renames", "-z", fork, "HEAD"); err == nil {
-					for path := range strings.SplitSeq(strings.TrimSuffix(touched, "\x00"), "\x00") {
-						if slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool { return strings.HasPrefix(part, ".") }) {
-							err = errors.New(path + " is a hidden file or in a hidden directory, where CI workflows live, and those are not pushed unread")
-						}
-					}
-				}
-			}
-			if err == nil {
-				// One branch and nothing else: forced, since a worker may amend a pushed commit, and without the tags the user's settings might add.
-				_, err = git(ctx, tree, "push", "--no-follow-tags", "origin", "+HEAD:refs/heads/hq/"+task.ID)
-			}
-			if err != nil {
+			var err error
+			if shown, link, err = publish(ctx, "HEAD", false); err != nil {
 				unpushed = "Not pushed for review: " + err.Error()
-			}
-			// A link only for an address that is plainly GitHub's: a host that merely contains its name is another site.
-			for _, hosted := range []string{"git@github.com:", "https://github.com/", "ssh://git@github.com/"} {
-				if path, found := strings.CutPrefix(origin, hosted); found && err == nil {
-					link = "https://github.com/" + strings.TrimSuffix(path, ".git") + "/compare/" + fork + "...hq/" + task.ID
-				}
 			}
 		}
 		// The orchestrator decides first. What it cannot settle from the user's words, or cannot merge, goes to the user.
@@ -775,9 +827,14 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		reply = answer.Answer
 	}
 	if kind == review && reply == accept {
-		// back is set when the reason the work did not land is one its worker can put right.
-		back := false
+		// back is set when the reason the work did not land is one its worker can put right. red is set when that reason is
+		// the pull request's checks, which go back to the worker even from the user's own tap: only passing checks merge.
+		back, red := false, false
 		note = func() string {
+			// A step given out again after its merge finds the work on GitHub's branch already. Merging it again would find nothing.
+			if hosted != "" && strings.HasPrefix(pull(ctx), "MERGED ") {
+				return ""
+			}
 			// Work left uncommitted would stay behind. An ignored file counts for the orchestrator, whose tests read it.
 			status := []string{"status", "--porcelain"}
 			if by == orchestrator {
@@ -795,6 +852,12 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				detached = errors.New("the repository is not on a branch")
 			}
 			head, lost := git(ctx, task.Dir, "rev-parse", "HEAD")
+			// Work for GitHub lands on origin's branch, so that is what goes into it, as origin has it now.
+			if hosted != "" && detached == nil {
+				_, unfetched := git(ctx, task.Dir, "fetch", "-q", "origin")
+				head, lost = git(ctx, task.Dir, "rev-parse", "refs/remotes/origin/"+strings.TrimPrefix(branch, "refs/heads/"))
+				lost = errors.Join(unfetched, lost)
+			}
 			before, gone := git(ctx, tree, "rev-parse", "HEAD")
 			if err = errors.Join(err, detached, lost, gone); err != nil {
 				return "Not merged: " + err.Error()
@@ -924,10 +987,32 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				}
 				reason = "The judge: " + verdict.Why
 			}
-			// The checks took a while. The work lands only on the branch and commit they were made against.
-			again, _ := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
-			if now, err := git(ctx, task.Dir, "rev-parse", "HEAD"); err != nil || again != branch || now != head {
-				return "Not merged: the repository moved while the work was checked."
+			if hosted != "" {
+				// What the pull request holds is the worker's commit, which its checks run on. The merge of origin's branch was only for hq's own.
+				if _, link, err = publish(ctx, before, by == device); err != nil {
+					return "Not merged: " + err.Error()
+				}
+				printed, err := gh(ctx, checksTimeout, "", "pr", "checks", "hq/"+task.ID, "--watch", "--fail-fast")
+				switch {
+				// GitHub reports none for a repository with no CI. Work pushed only now may just not have its checks started.
+				case err != nil && strings.Contains(err.Error(), "no checks reported"):
+					if unpushed != "" {
+						return "Not merged: GitHub has not started the checks on the pull request yet. Accept again in a minute."
+					}
+				case errors.Is(err, context.DeadlineExceeded):
+					return "Not merged: the checks on the pull request did not finish in " + checksTimeout.String() + ". See them at " + link
+				case err != nil && ctx.Err() == nil:
+					back, red = true, true
+					return "Not merged: the checks on the pull request did not pass.\n" + printed + "\n" + err.Error()
+				case err != nil:
+					return "Not merged: " + err.Error()
+				}
+			} else {
+				// The checks took a while. The work lands only on the branch and commit they were made against.
+				again, _ := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
+				if now, err := git(ctx, task.Dir, "rev-parse", "HEAD"); err != nil || again != branch || now != head {
+					return "Not merged: the repository moved while the work was checked."
+				}
 			}
 			if by == orchestrator {
 				asked.Subject, asked.Answer, asked.Answered, asked.By = subject(shown, link, unpushed, reason), accept, time.Now().UTC(), orchestrator
@@ -935,6 +1020,16 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				if err := write(s.asks, asked); err != nil {
 					return "Not merged: " + err.Error()
 				}
+			}
+			// The merge names the commit the checks passed on, so one the worker pushed since is not merged unchecked. It is never cut off by a cancel.
+			if hosted != "" {
+				if printed, err := gh(context.WithoutCancel(ctx), gitTimeout, "", "pr", "merge", "hq/"+task.ID, "--merge", "--match-head-commit", before); err != nil && !strings.HasPrefix(pull(ctx), "MERGED ") {
+					if by == orchestrator {
+						_ = os.Remove(filepath.Join(s.asks, asked.ID+".md"))
+					}
+					return "Not merged: GitHub refused to merge the pull request.\n" + err.Error() + "\n" + printed
+				}
+				return ""
 			}
 			// This is the user's own checkout: only a fast-forward, never cut off by a cancel, and no file of theirs replaced.
 			if printed, err := git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", tip); err != nil {
@@ -953,7 +1048,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		}
 		asked.Subject, asked.Answer, asked.Answered, asked.By = subject(shown, link), "Sent back to the worker. "+note, time.Now().UTC(), orchestrator
 		// Work the worker can put right goes back to it without a card, a few times and never unlogged. Then the user sees it.
-		if by == device || !back || streak == unattended || ctx.Err() != nil || write(s.asks, asked) != nil {
+		if by == device && !red || !back || streak == unattended || ctx.Err() != nil || write(s.asks, asked) != nil {
 			return wait()
 		}
 		reply, streak, note = sentBack+note, streak+1, ""
