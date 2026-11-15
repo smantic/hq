@@ -352,9 +352,12 @@ func runner(t *testing.T, address, machine string) func() int {
 		return <-exit
 	})
 	t.Cleanup(func() { stop() })
-	line, err := bufio.NewReader(reader).ReadString('\n')
+	lines := bufio.NewReader(reader)
+	line, err := lines.ReadString('\n')
 	require.NoError(t, err)
 	require.Equal(t, "running commands for "+machine+"\n", line)
+	// What it prints later is read too, so it never waits on the pipe.
+	go func() { _, _ = io.Copy(io.Discard, lines) }()
 	return stop
 }
 
@@ -1202,6 +1205,37 @@ func TestWorkerOnTheWorkersRunnerOutlivesHqAndIsJoinedByTheNext(t *testing.T) {
 	waitForCard(t, again, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
 	assert.Contains(t, page(again, cookie, "/").body, "greeting.txt | 1 ")
 	assert.Empty(t, turns)
+}
+
+func TestRunnerToldToStopFinishesTheTurnInHand(t *testing.T) {
+	turns := agents(t)
+	repo, address := repository(t), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address, "-workers", "pool")
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	reader, writer := io.Pipe()
+	exit := make(chan int, 1)
+	go func() {
+		exit <- hq.Run(ctx, []string{"-temporal", address, "-runner", "pool"}, hq.Options{Stdout: writer, Stderr: io.Discard})
+	}()
+	lines := bufio.NewReader(reader)
+	line, err := lines.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "running commands for pool\n", line)
+	cookie := pair(t, started)
+	worker := begin(t, turns, assign(t, started, cookie, greetingTask, repo))
+
+	// A deploy of the runner tells it to stop in the middle of the worker's turn.
+	stop()
+	line, err = lines.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "stopping once the commands in hand are done\n", line)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+
+	// The turn ran to its end and hq read its result. Only then did the runner go.
+	waitForCard(t, started, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
+	assert.Equal(t, 0, <-exit)
 }
 
 func TestWorkerLeftRunningOnAnotherMachineIsJoinedNotDoubled(t *testing.T) {
