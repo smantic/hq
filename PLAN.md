@@ -74,6 +74,8 @@ These are fixed. Do not reopen them.
 2026-11-15:
 
 - "Sessions that I am running in claude apart from HQ runners should not appear in the decision queue tab." "I just want hq to ignore sessions that arent its workers." `POST /hook` now takes only what a task's worker sends while it holds a slot. Any other session gets an empty reply and no card or push. The plugin, its idle and question cards, and the pushes on Claude Code's `Notification` hook are removed. Workers never needed the plugin: `hq` gives each its own hooks.
+- On a card that told him to Accept again because GitHub had not started the checks: "This should not happen. If its not ready for review Dont ask me to approve it." An Accept that pushes the work now waits for its checks to start, then for them to pass.
+- On a card whose push failed with "Could not resolve host: github.com": "fix the cannot resolve github issue". A git or `gh` command that cannot reach the host is now run again for about a minute before it makes a card.
 
 ## Status
 
@@ -218,7 +220,7 @@ Claude made these. They are his to overrule.
 
 - A budget is a standing total and does not renew. A weekly reset was cut because `hq` cannot read when his subscription week starts.
 - A pull request is merged with a merge commit, not squashed.
-- A repository on GitHub with no checks on a pull request opened at the worker's report merges at once. One pushed only at the Accept waits for a later Accept.
+- A repository on GitHub with no checks on a pull request opened at the worker's report merges at once.
 - Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
 - A task the chat adds starts with no confirming tap.
 - Only a Go module can merge without his tap.
