@@ -51,10 +51,8 @@ const (
 	nudge    = "hq restarted. If you were waiting on the user's answer, give the same result again and change nothing. Otherwise finish the task and give your result."
 
 	workerRules = "You are a worker for hq, the user's task list. Do only what the task asks, inside this directory. " +
-		"You may run make to build, run, lint and test. Never run a target that deploys, publishes, releases, pushes or deletes data. " +
-		"Change files with the edit tools, never with a shell command. " +
-		"Any other command you need is put to the orchestrator and then to the user, and the answer can take a while: ask only for what the task needs, " +
-		"one plain command at a time, with no ;, &&, |, redirect, substitution or variable. " +
+		"Run what the task needs to build, run, lint and test. Never deploy, publish, release, push or delete data. " +
+		"A call that is blocked is put to the user, and the answer can take a while. If you are then told you may retry, make the same call again, unchanged. " +
 		"When the task is finished, commit your work on the current branch, then return status " + finished + " with a short report of what you changed and how you checked it. " +
 		"Never push, merge or switch branches. " +
 		"If you need a decision only the user can make, return status " + asking + " with the question in report and two to four options."
@@ -109,15 +107,17 @@ const (
 	answerSchema = `{"type":"object","properties":{"answer":{"type":"string"},"quote":{"type":"string"},"why":{"type":"string"}},"required":["answer","quote","why"]}`
 )
 
-// relay sends a worker's permission prompt to hq, as plugin/hooks/post.sh sends a session's. The token is read when it runs.
+// relay sends hq a worker's permission prompts, the calls auto mode blocks and each call it is about to make, as plugin/hooks/post.sh sends a session's.
 // The Worker header carries the key hq makes at each start for its own workers: a session on another machine holds the token and not this.
-const relay = `{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","timeout":86400,"command":"curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 86400 -H \"Authorization: Bearer $(cat \"$HOME/.hq/token\")\" -H \"Worker: $(cat \"$HOME/.hq/worker\")\" --data-binary @- \"$(cat \"$HOME/.hq/url\")/hook\""}]}]}}`
+const (
+	post  = `[{"hooks":[{"type":"command","timeout":86400,"command":"curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 86400 -H \"Authorization: Bearer $(cat \"$HOME/.hq/token\")\" -H \"Worker: $(cat \"$HOME/.hq/worker\")\" --data-binary @- \"$(cat \"$HOME/.hq/url\")/hook\""}]}]`
+	relay = `{"hooks":{"PermissionRequest":` + post + `,"PermissionDenied":` + post + `,"PreToolUse":` + post + `}}`
+)
 
-// workerFlags keep a worker to its worktree and these commands. What else it asks to run goes to hq through relay.
+// workerFlags keep a worker to its worktree and leave what it may run to auto mode. What auto mode blocks goes to hq through relay.
 // It still runs as the user, so they guard against slips, not attacks.
 var workerFlags = []string{
-	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits", "--settings", relay,
-	"--allowedTools", "Bash(make:*)", "Bash(go test:*)", "Bash(go vet:*)", "Bash(gofmt:*)", "Bash(git add:*)", "Bash(git commit:*)",
+	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "auto", "--settings", relay,
 	"--append-system-prompt", workerRules,
 }
 
@@ -896,6 +896,8 @@ func (s *server) free(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.doing, id)
+	// An Allow the worker never used is not kept for a later turn.
+	s.allowed = slices.DeleteFunc(s.allowed, func(h *held) bool { return h.Session == id })
 	for _, next := range s.order {
 		if wake, waits := s.waiting[next]; waits {
 			delete(s.waiting, next)
