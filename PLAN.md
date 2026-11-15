@@ -57,7 +57,7 @@ These are fixed. Do not reopen them.
 - "All of the machines will be on my tailnet, and I would like to use my tailnet as a shim to manage the machines."
 - "I only review pull requests, only if the orchastrator decides that it needs escalating". Commits and merges in this repository no longer wait for his word.
 - "YES one temporal workflow per task." A worker's turn on another machine runs under the task's id, so a second start joins the first.
-- "hq should be able to push and merge to any of my repos". Accepted work is now pushed to the repository's own branch on `origin`. In the cluster `hq` holds a token for all of his repositories; the workers' pod does not.
+- "hq should be able to push and merge to any of my repos". Accepted work now reaches `origin`: through a pull request for GitHub (see below), and as a push to the branch elsewhere. In the cluster `hq` holds a token for all of his repositories; the workers' pod does not.
 - "move claude runners to run a pod in the cluster by default when no machine is selected". With `-workers`, a task that names no machine has its worker's turns run on a runner that shares `hq`'s disk, and a deploy of `hq` no longer ends them.
 - "Lets put the task position in the workflow". With Temporal, a task is one workflow that holds where the task stands, and each step is an activity `hq` carries out. He chose this over keeping the position in the store, which survives the same restarts but gives no timeline of the task in Temporal.
 - Temporal carries the work to each machine: "I agree on the plan to use temporal". He is installing it in a Kubernetes cluster on lime and ripper.
@@ -65,6 +65,7 @@ These are fixed. Do not reopen them.
 - "I do not want to be requested for review for a trivial change that I obviously asked for". Work that could not be pushed for review used to come to him unjudged; the orchestrator now tests, judges and merges it like any other. He also said yes to `.html` pages merging without him when the tests and the judge pass.
 - "We should have a principle of dont re-invent the wheel, which the orchastrator should use to decide that is ok to go get the package needed to implement the feature I requested." It is in `principles/`.
 - "This session is appear in the tasks view but there is nothing here for me to do". "I dont care about idle sessions. if there's no decisions to be made and a session has completed its goal, it should be closed". A session gets an idle card only when its turn ends on a question, and that card has a Dismiss button.
+- "how this should work is that the agents push code to a remote branch that is not main and create a pull request. the orchastrator / judge does 1 of 3 things. It either requests changes, accepts the changes for a low risk change and merges the PR into main. Otherwise it will escalate to me to review." On when to merge: "Wait for checks. Failed checks do not esclate to me, the checks need to pass". For a GitHub repository `hq` now opens a pull request for each finished task and lands accepted work only by merging it, once its checks pass. Work on GitHub that cannot be pushed is no longer merged without a pull request. He gave `hq` a fine-grained token for all of his repositories: "I want the orchastrator to work for all my repos".
 - "the judge can decide to change go.mod go.sum, this is way too restrictive." A change to `go.mod` or `go.sum` now merges without him when the tests and the judge pass, and the judge no longer calls every dependency a risk.
 
 ## Status
@@ -118,8 +119,8 @@ Not proven anywhere:
 - **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards are not built.
 - **Models.** The orchestrator and the judge run on Fable 5.2. A worker runs on Opus 5.5, or on Sonnet 5.5 when the orchestrator names it for an easier task. No other model can be named, and the add form has no model field.
 - **A rule in code, not protected paths.** Work merges without him only if it changes ordinary `.go`, `go.mod`, `go.sum`, `.html` and `README.md` files outside hidden directories and `vendor/`.
-- **Merge, not rebase.** `hq` merges the checked-out branch into the task's branch, tests that commit, and fast-forwards the checkout to it. A conflict is left open for the task's worker to resolve, with no card.
-- **Pushes.** The plan had workers never push. `hq` now pushes each task's branch to `hq/<task id>` for review, and pushes the repository's own branch as the last step of a merge.
+- **Merge, not rebase.** `hq` merges the checked-out branch into the task's branch and tests that commit. For GitHub it merges `origin`'s copy of the branch, then merges the task's pull request once its checks pass. For another `origin` it pushes the tested commit to the branch, then fast-forwards the checkout. A conflict is left open for the task's worker to resolve, with no card.
+- **Pushes.** The plan had workers never push. `hq` now pushes each task's branch to `hq/<task id>` and, for GitHub, opens a pull request from it. A GitHub repository's own branch changes only through GitHub's merge of that pull request. Another `origin`'s branch is pushed as the last step of a merge.
 - **Tasks need a repository.** Life items with no repository are not built. Tasks have no priority or due date; the orchestrator's order replaces them.
 - **Failures.** Every failed run raises a `failure` card. The three-in-a-row rule and the pause on a usage-limit message are not built.
 - **The store is plain files.** It is not a git repository and `hq` commits nothing in it.
@@ -202,7 +203,6 @@ Open before the runner is built:
 - A pause when his Claude usage limit is hit.
 - The task order kept across a restart.
 - Worktrees and branches removed after a task closes.
-- Pull requests in place of compare links.
 - The orchestrator ranking his own sessions' cards.
 - Filters on the Log page.
 
@@ -211,6 +211,9 @@ Open before the runner is built:
 Claude made these. They are his to overrule.
 
 - A budget is a standing total and does not renew. A weekly reset was cut because `hq` cannot read when his subscription week starts.
+- A pull request is merged with a merge commit, not squashed.
+- A repository on GitHub with no checks on a pull request opened at the worker's report merges at once. One pushed only at the Accept waits for a later Accept.
+- Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
 - A task the chat adds starts with no confirming tap.
 - Only a Go module can merge without his tap.
 - The judge does not read his principles, or the answers a worker was given.
@@ -227,13 +230,13 @@ Claude made these. They are his to overrule.
 
 | # | Risk | Owner |
 |---|---|---|
-| 1 | Workers run as Tyler with no sandbox, and `go test` and `make` run code a worker wrote. A misled worker has his file access and whatever GitHub access git has on that machine, and it can add a line to `~/.hq/device`. Until phase 5, run tasks only in repositories whose content he trusts. | Tyler |
+| 1 | Workers run as Tyler with no sandbox, and `go test` and `make` run code a worker wrote. A misled worker has his file access and whatever GitHub access git has on that machine, and it can add a line to `~/.hq/device`. It can also read `GH_TOKEN` from the environment, and with it push to or merge any of his repositories the token reaches. A ruleset on each default branch that requires a pull request and its checks, with no bypass, is what keeps a worker from landing work around `hq`. Until phase 5, run tasks only in repositories whose content he trusts. | Tyler |
 | 2 | The Claude Code docs say `--bare` "will become the default for `-p` in a future release", and bare mode never reads the subscription login. An upgrade of `claude` could stop every run from signing in. Read the headless docs before upgrading it on the `hq` machine. | Tyler |
 | 3 | Whether an always-on personal daemon is a permitted use of a Pro or Max subscription is unconfirmed. | Tyler |
 | 4 | `hq` pushes a worker's commits before its tests and the judge run, so CI on that repository runs unjudged code. | Tyler |
 | 5 | Nothing in code limits how many questions the orchestrator answers for one task. Only a project's budget stops a loop. | Claude |
 | 6 | The live view reads transcript files Claude Code keeps for itself. A later version can move them. | Claude |
-| 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. | Tyler |
+| 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. `hq` there now merges pull requests itself, so the work copy keeps The Mandate only while the employer's branch protection requires a review it cannot give, and `hq` never merges as an administrator. A refused merge is his card, and he reviews and merges on GitHub. | Tyler |
 | 8 | Settings his employer delivers to Claude Code from a server could block the plugin on the work workstation. | Tyler |
 | 9 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
 

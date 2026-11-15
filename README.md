@@ -151,9 +151,9 @@ When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier
 
 On the Tasks page, add a task: what you want, in your words, and the git repository it is for. Pick it from the list, which holds the repositories given with `-repo` and those earlier tasks used, or type the full path of another beside it; with neither, type the path. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
 
-1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`;
+1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`. For a repository on GitHub it fetches `origin` first and starts the branch from `origin`'s copy of the branch your checkout is on, so the work holds what earlier tasks merged there;
 2. runs a Claude worker there, which edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
-3. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, so you can review it on GitHub;
+3. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, and for a GitHub repository opens a pull request from it into that branch;
 4. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
 
 ### A task as a workflow
@@ -172,7 +172,7 @@ What to know:
 
 - A card that comes back is a new card. A tap on the page as it was before the restart is refused; reload it.
 - Your sessions' own cards are still dropped by a restart. Only a task's card comes back.
-- If `hq` stops in the instant between a merge landing and the task being closed, the task comes back with a card that says the worker committed nothing. Accept, twice, closes it.
+- If `hq` stops in the instant between a merge landing and the task being closed, a GitHub repository's task finds its pull request merged and closes. Any other comes back with a card that says the worker committed nothing. Accept, twice, closes it.
 - A workflow that cannot be started when you add a task is started at the next restart of `hq`.
 - What Temporal holds decides what `hq` does next, a merge on your word included. Whoever can reach Temporal can forge it.
 
@@ -187,7 +187,7 @@ What to know:
 
 The runner prints `running commands for lime` and serves no pages. It needs `git` and a signed-in `claude` on that machine, and the repository cloned there. Then name the machine on the Tasks page beside the repository's path on it. The machine field shows only with `-temporal`. Once a task has named a machine, pick it from the list, where "This machine" means the one `hq` runs on, or type another name beside it. The repository list holds every path earlier tasks used, whatever machine it was on.
 
-`hq` sends each git command and each worker turn to the runner and reads back what it printed. The worktree is made beside the repository, at `<repository>.hq/<task id>`. The merge and the push run there, with that machine's git login. A runner that loses its connection keeps its command running and reports when it is back, for up to ten minutes.
+`hq` sends each git command and each worker turn to the runner and reads back what it printed. The worktree is made beside the repository, at `<repository>.hq/<task id>`. The merge and the push run there, with that machine's git login, and so does `gh` for a GitHub repository's pull request, which needs its own login there. A runner that loses its connection keeps its command running and reports when it is back, for up to ten minutes.
 
 What is different for such a task:
 
@@ -205,7 +205,8 @@ What is different for such a task:
 | The worker | The orchestrator | You get a card when |
 |---|---|---|
 | asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, or you have stated no principle |
-| says it is finished | merges the work into the repository, if it changes only Go source, `go.mod`, `go.sum`, HTML pages and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, or the worker has been sent back three times in a row |
+| says it is finished | merges the work, if it changes only Go source, `go.mod`, `go.sum`, HTML pages and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk. For GitHub it then waits for the pull request's checks to pass and merges the pull request | the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, the work could not be pushed, GitHub refuses the merge, the checks do not finish in 30 minutes, or the worker has been sent back three times in a row |
+| finishes work whose pull request checks fail | sends the failed checks back to the worker, with no card, whether the orchestrator or you accepted it. Work merges only once its checks pass | that has happened three times in a row since you last replied. Accept on that card waits for the checks again |
 | finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it; the resolved work is then tested and judged like any other | that has happened three times in a row since you last replied, or the merge brought in a commit of yours that `origin` does not have |
 | leaves a test of its own failing, a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card | that has happened three times in a row since you last replied, the judge also calls the work risky, or the fault is not the worker's: a test your own branch brought in, a run that found no test, a file git ignores |
 
@@ -258,14 +259,16 @@ ln -sT ~/hq/principles ~/hq-store/principles
 
 ### Review on GitHub
 
-Each time a worker reports that it is finished, `hq` pushes its commits to the branch `hq/<task id>` on `origin`. For a GitHub repository the review card has a link that compares that branch with the commit the task started from. A worker cannot push; `hq` does, and only to that one branch, with force, since a worker may amend a commit.
+Each time a worker reports that it is finished, `hq` pushes its commits to the branch `hq/<task id>` on `origin`. For a GitHub repository it also opens a pull request from that branch into the branch your checkout is on, with what you wrote as its text, and the card links to it. A worker cannot push; `hq` does, and only to that one branch, with force, since a worker may amend a commit.
 
-- A repository with no `origin` is not pushed, and everything else works as before.
-- Work that could not be pushed is tested, judged and merged like any other. The Log entry for the merge says why it was not pushed. If it is not merged, the card says so with git's message.
-- `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. Push them yourself, or `git fetch`, and the next report is pushed. A merge that landed in your checkout alone is such a commit until you push it.
-- The same holds after a worker has resolved a conflict: the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work is not pushed.
-- `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`. A pushed workflow runs on GitHub at once with the repository's secrets, so that work is not pushed, and it comes to you because it is not a kind of file that merges without you.
-- Accepting work merges it into your checkout and pushes it to the same branch on `origin`. See [Merging](#merging) for when it lands in the checkout alone.
+`hq` runs `gh` for the pull request, which needs a GitHub token in `GH_TOKEN` (or a `gh auth login`) with read and write access to the repository's contents and pull requests, and read access to its commit statuses and Actions. Merging work that changes `.github/workflows/` also needs the Workflows permission.
+
+- A repository with no `origin` is not pushed. One whose `origin` is not on GitHub is pushed and gets no pull request, and accepted work is pushed to its branch (see Merging).
+- On GitHub, work lands only through its pull request, so work that could not be pushed is not merged. The card says why. Put the cause right and tap Accept: `hq` tries the push again.
+- `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. A GitHub task starts from `origin`, so this applies only to the other repositories.
+- After a worker has resolved a conflict, the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work is not pushed.
+- `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`, until you tap Accept. A pushed workflow runs on GitHub at once with the repository's secrets, so that work comes to you first, because it is not a kind of file that merges without you.
+- On GitHub, accepted work reaches your checkout only when you pull. `hq` leaves the checkout as it is.
 
 ### Who is working
 
@@ -300,20 +303,19 @@ Under Budgets on the Tasks page, set an amount in dollars for any repository tha
 
 A merge, yours or the orchestrator's, has the same steps:
 
-1. With an `origin`, `hq` fetches the checked-out branch from it and fast-forwards your checkout to it.
-2. `hq` merges the repository's checked-out branch into the task's branch, in the worktree.
-3. It lists the files that differ. The orchestrator then runs the tests and the judge on exactly that commit.
-4. It pushes that commit to the branch on `origin`, as a step on from what `origin` holds and never forced.
-5. It fast-forwards the repository to that commit.
+1. For GitHub, `hq` fetches `origin` and merges `origin`'s copy of the checked-out branch into the task's branch, in the worktree. For another `origin`, it fetches the checked-out branch, fast-forwards your checkout to it, and merges the checkout's branch into the task's. With no `origin`, it merges the checkout's branch.
+2. It lists the files that differ. The orchestrator then runs the tests and the judge on exactly that commit.
+3. For GitHub, it waits for the pull request's checks with `gh pr checks --watch`, then merges the pull request with `gh pr merge --merge`, naming the commit the checks ran on. A repository with no checks is merged at once. GitHub's merge of the pull request is what lands, not the commit `hq` tested; CI on the branch then runs on that.
+4. For another `origin`, it pushes the tested commit to the branch on `origin`, as a step on from what `origin` holds and never forced, then fast-forwards your checkout to it.
 
-The work lands in your checkout alone, with no push, when the repository has no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.
+For a repository not on GitHub, the work lands in your checkout alone, with no push, when there is no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.
 
 What protects your checkout:
 
 - `hq` runs one command there, `git merge --ff-only --no-overwrite-ignore`. Git refuses it when it would overwrite an uncommitted change or an ignored file of yours.
 - Nothing lands if the repository is on no branch, as in the middle of a rebase, or if its branch or commit changed while the work was checked.
 - Your Accept is for the list of files on the card. If the list has changed since, for example because you switched branches, you get a new card with the new list first.
-- It pushes the repository's own branch only as the last step of a merge. Before that the only push is the worker's commits to `hq/<task id>`, for review.
+- For GitHub the repository's branch changes only through the pull request's merge, which GitHub's own branch rules can refuse. For another `origin`, `hq` pushes the branch only as the last step of a merge. Before that the only push is the worker's commits to `hq/<task id>`.
 
 If a step fails, the next card shows git's message, and the task's branch is put back to the worker's own commits.
 

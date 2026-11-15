@@ -13,6 +13,15 @@ RUN HOME=/opt/claude bash -c 'curl -fsSL https://claude.ai/install.sh | bash -s 
  && ln -s /opt/claude/.local/bin/claude /usr/local/bin/claude \
  && chmod -R a+rX /opt/claude \
  && claude --version
+# gh opens and merges each task's pull request. The checksum is GitHub's own for this release.
+ARG GH_VERSION=2.104.0
+ARG GH_SHA256=98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e
+RUN curl -fsSLo /tmp/gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
+ && echo "${GH_SHA256}  /tmp/gh.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/gh.tar.gz -C /tmp \
+ && mv "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh \
+ && rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_VERSION}_linux_amd64" \
+ && gh --version
 COPY --from=build /out/hq /usr/local/bin/hq
 RUN useradd --create-home --uid 1000 --shell /bin/bash smantic
 USER smantic
