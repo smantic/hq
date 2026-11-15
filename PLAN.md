@@ -116,7 +116,7 @@ Not proven anywhere:
 - **Failures.** Every failed run raises a `failure` card. The three-in-a-row rule and the pause on a usage-limit message are not built.
 - **The store is plain files.** It is not a git repository and `hq` commits nothing in it.
 - **Session cards are not stored.** They live while a hook request is held and are dropped on a restart.
-- **The Log page lists, newest first.** It has no search and no filters.
+- **The Log page lists, newest first.** Each entry is a one-line summary of the decision, and a tap opens the rest. It has no search and no filters.
 
 ## Next phases
 
