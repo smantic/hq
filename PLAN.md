@@ -75,7 +75,7 @@ These are fixed. Do not reopen them.
 
 - "Sessions that I am running in claude apart from HQ runners should not appear in the decision queue tab." "I just want hq to ignore sessions that arent its workers." `POST /hook` now takes only what a task's worker sends while it holds a slot. Any other session gets an empty reply and no card or push. The plugin, its idle and question cards, and the pushes on Claude Code's `Notification` hook are removed. Workers never needed the plugin: `hq` gives each its own hooks.
 - A review of the finished tasks found six merges that clashed: tasks in one repository ran side by side from the same commit. Offered one worker slot per repository, he said: "implement orchastrator ordering instead of one slot per repo". The orchestrator now holds back a task whose work would change the same code as one ahead of it in that repository, until that one closes.
-- On a merge stopped by hq's own tools: "Orchastrator should be to create a new task, if it means unblocking something that I asked for". Not built yet.
+- On a merge stopped by hq's own tools: "Orchastrator should be to create a new task, if it means unblocking something that I asked for". When git cannot read the branch, the judge does not answer, or GitHub will not show the checks, the orchestrator may add one task in a repository he has used. The blocked work is checked again once that task merges. A merge GitHub refuses gets no such task: on the work copy that is the employer's review, which The Mandate keeps.
 - From the same review, "do 1 and 2": a review card the orchestrator left to him has Retry, which runs its checks again with no worker turn, and the image has `golangci-lint`, which workers kept being blocked on.
 
 ## Status
@@ -97,7 +97,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-166 of 167 tests pass under the race detector, and `golangci-lint` finds nothing. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` fails on the commit before this change too: git 2.43 makes a worktree even in a repository with no commit. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+170 of 171 tests pass under the race detector, and `golangci-lint` finds nothing. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` fails on the commit before this change too: git 2.43 makes a worktree even in a repository with no commit. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -226,6 +226,8 @@ Claude made these. They are his to overrule.
 - A task the chat adds starts with no confirming tap.
 - A new task in a repository with an open task is held until the orchestrator's turn answers, and stays held if that turn fails. Without it, the new task's worker starts before the orchestrator can hold it.
 - The orchestrator names every held task each turn. One it leaves out runs beside the tasks ahead of it.
+- A task made to unblock a merge starts with no confirming tap, like a task the chat adds. Its merge follows the usual rules, so a `Dockerfile` or deploy fix still comes to him.
+- A failed push is not yet one of the stops that get such a task: `hq`'s error for it can carry file names a worker chose.
 - Retry on a review card is offered only when the orchestrator left the work to him, not after his own Accept failed: Accept again does that.
 - Only a Go module can merge without his tap.
 - The judge does not read his principles, or the answers a worker was given.

@@ -1028,7 +1028,7 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		if machine == another {
 			machine = r.PostForm.Get("othermachine")
 		}
-		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "")
+		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "")
 	}
 	if errors.Is(err, errUsed) {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -1073,7 +1073,7 @@ func (s *server) budget(dir string) (float64, float64, error) {
 
 // add stores a task and starts its worker. The id comes from the form, so a resent form adds nothing.
 // from names the message a task was made from when the orchestrator, not the user, worded it.
-func (s *server) add(ctx context.Context, id, text, dir, machine, model, from string) error {
+func (s *server) add(ctx context.Context, id, text, dir, machine, model, from, unblocks string) error {
 	// The id is also the worker's Claude session id, which must be a UUID.
 	parsed, err := uuid.Parse(id)
 	if err != nil {
@@ -1091,7 +1091,7 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from st
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	task := entry{ID: parsed.String(), Kind: "task", Session: from, Dir: filepath.Clean(dir), Machine: machine, Model: model, Created: time.Now().UTC(), Subject: text}
+	task := entry{ID: parsed.String(), Kind: "task", Session: from, Unblocks: unblocks, Dir: filepath.Clean(dir), Machine: machine, Model: model, Created: time.Now().UTC(), Subject: text}
 	// A form sent twice adds one task. A form from a stale page, sent with new text, must not vanish silently.
 	if sent, err := load(s.tasks, task.ID); err == nil {
 		if sent.Subject != task.Subject || sent.Dir != task.Dir || sent.Machine != task.Machine {
@@ -1105,6 +1105,10 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from st
 	// A new task waits behind the open ones in its repository until the orchestrator says it may run beside them.
 	s.held[task.ID] = true
 	s.start(task)
+	// A task that unblocks another goes first: that one waits on it.
+	if unblocks != "" {
+		s.order = append([]string{task.ID}, slices.DeleteFunc(s.order, func(open string) bool { return open == task.ID })...)
+	}
 	s.touch()
 	return nil
 }
@@ -1238,6 +1242,9 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		if waiting[id] {
 			state = "open, waiting on the user"
 		}
+		if task.Unblocks != "" {
+			state += ", to unblock #" + strconv.Itoa(slices.Index(listed, task.Unblocks)+1)
+		}
 		if ahead[id] != "" {
 			state += ", held until #" + strconv.Itoa(slices.Index(listed, ahead[id])+1) + " closes"
 		}
@@ -1286,7 +1293,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		// Only a directory the user typed into the form may be used, so the model cannot send a worker somewhere new.
 		id, err := uuid.New().String(), fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
 		if slices.Contains(known, filepath.Clean(task.Dir)) {
-			err = s.add(limited, id, task.Text, task.Dir, "", task.Model, from)
+			err = s.add(limited, id, task.Text, task.Dir, "", task.Model, from, "")
 		}
 		if err != nil {
 			turn.Reply += "\nNot added: " + err.Error()
