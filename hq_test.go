@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/workflowservice/v1"
 	carrier "go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/testsuite"
 
@@ -1063,6 +1064,55 @@ func TestTaskOnAnotherMachineRunsThroughItsRunnerAndMergesOnATap(t *testing.T) {
 	assert.Equal(t, "Hello!\n", string(merged))
 	assert.Empty(t, turns)
 	assert.Equal(t, 0, stop())
+}
+
+func TestTaskWaitsForItsMachineToComeBack(t *testing.T) {
+	turns := agents(t)
+	repo, address := repository(t), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address)
+	stop := runner(t, address, "lime")
+	cookie := pair(t, started)
+	id := delegate(t, started, cookie, greetingTask, repo, "lime")
+	begin(t, turns, id).print <- typed(greetingAsk)
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, 0, stop())
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+
+	// A command that no runner took within its time ends as a failed workflow. hq starts the same command again, and again.
+	reached, err := carrier.Dial(carrier.Options{HostPort: address})
+	require.NoError(t, err)
+	defer reached.Close()
+	require.Eventually(t, func() bool {
+		listed, err := reached.ListWorkflow(context.Background(), &workflowservice.ListWorkflowExecutionsRequest{Query: "WorkflowType = 'run' AND ExecutionStatus = 'Failed'"})
+		if err != nil {
+			return false
+		}
+		untaken := map[string]int{}
+		for _, execution := range listed.GetExecutions() {
+			events := reached.GetWorkflowHistory(context.Background(), execution.GetExecution().GetWorkflowId(), execution.GetExecution().GetRunId(), false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+			first, err := events.Next()
+			if err != nil {
+				return false
+			}
+			given := first.GetWorkflowExecutionStartedEventAttributes().GetInput().String()
+			if untaken[given]++; untaken[given] == 3 {
+				return true
+			}
+		}
+		return false
+	}, time.Minute, 100*time.Millisecond)
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+
+	// Once the machine is back, the worker's turn runs there and the task goes on as if it had never been away.
+	runner(t, address, "lime")
+	worker := next(t, turns)
+	require.Contains(t, worker.flags, "--resume\n"+id+"\n")
+	assert.Equal(t, "Period", worker.stdin)
+	commit(t, worker.dir, "greeting.txt", "Hello.\n")
+	worker.print <- typed(greetingDone)
+	waitForCard(t, started, cookie, "Not merged: this work is on lime")
+	assert.Empty(t, turns)
 }
 
 func TestCardOfATaskSurvivesARestartWithTemporal(t *testing.T) {

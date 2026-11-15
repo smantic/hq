@@ -102,7 +102,7 @@ A task that names no machine then has its worker's turns run in that container. 
 - When `hq` stops, a worker's turn goes on. The next `hq` joins it and reads its result. A turn that finished while `hq` was away is run again.
 - While `hq` is away, a worker's permission prompt fails, and the worker carries on without that call. One raised in the moment before `hq` has taken the task up again shows as an ordinary session's card.
 - Restarting the workers' container ends its workers. Their turns fail and each gets a card with Retry.
-- If that container is down, a worker's turn fails after 15 seconds with a card. The chat, the judge and the orchestrator's answers still work.
+- If that container is down, a worker's turn waits for it to come back. The chat, the judge and the orchestrator's answers still work.
 - Do not roll that container out with every new image, or it restarts as often as `hq` does.
 
 ## Pair a device
@@ -195,7 +195,7 @@ What is different for such a task:
 - Its worker cannot ask for a command. A prompt it raises is denied, since the worker key is not on that machine.
 - On the Workers page its agent always shows as "Thinking", since its transcript is on that machine. The orchestrator's chat cannot add such a task.
 - A budget is per path, so the same path on two machines shares one.
-- If no runner takes a command within 15 seconds, the task gets a failure card. Tap Retry once the runner is up.
+- If the machine is off, its task waits. `hq` offers each command to the machine again every 15 seconds, and the task goes on once a runner is up. The task shows no sign that it is waiting. A task you add for a machine with no runner is refused after 15 seconds.
 - A worker's turn there is a Temporal workflow of its own, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn while it is still running and reads its result. A turn that had already finished is run again.
 - A runner cut off for more than ten minutes fails the turn, yet its worker runs on until the runner is back. A Retry in that time puts two workers in one worktree.
 - Anyone who can reach the Temporal server can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only.

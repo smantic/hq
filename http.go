@@ -1343,7 +1343,10 @@ func dirs(tasks []entry) []string {
 
 // cloned reports whether dir is the full path of a git repository on machine, or on this one when machine is empty.
 func (s *server) cloned(ctx context.Context, machine, dir string) error {
-	_, err := s.run(ctx, machine, "", dir, "", "git", "rev-parse", "--git-dir")
+	// A form waits this long for the machine's runner. A task waits for as long as it takes.
+	limited, stop := context.WithTimeout(ctx, unanswered)
+	defer stop()
+	_, err := s.run(limited, machine, "", dir, "", "git", "rev-parse", "--git-dir")
 	switch {
 	case machine != "" && (!filepath.IsAbs(dir) || err != nil):
 		return fmt.Errorf("%q is not the full path of a git repository on %s: %w", dir, machine, cmp.Or(err, errors.New("give the full path")))

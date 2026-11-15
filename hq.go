@@ -142,6 +142,9 @@ const (
 // models are the ones the orchestrator may name for a task. Anything else it writes is dropped, since the choice spends the user's money.
 var models = []string{sonnet, opus}
 
+// errNoRunner is the start of the error for a command that no runner took while its caller waited.
+var errNoRunner = errors.New("no runner")
+
 // silent starts a turn that can only read its prompt and answer: no tools, no settings, no saved session. Its rules follow.
 var silent = []string{"--model", orchestratorModel, "--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt"}
 
@@ -536,12 +539,23 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		tree = filepath.Join(task.Dir+".hq", task.ID)
 	}
 	title, _, _ := strings.Cut(task.Subject, "\n")
+	// limited runs one command that must end within limit once a runner takes it. A machine that is off is waited for meanwhile.
+	limited := func(ctx context.Context, limit time.Duration, dir, input, name string, args ...string) (string, error) {
+		for {
+			bounded, stop := context.WithTimeout(ctx, limit)
+			printed, err := s.run(bounded, task.Machine, "", dir, input, name, args...)
+			if err != nil && bounded.Err() != nil {
+				err = errors.Join(err, bounded.Err())
+			}
+			stop()
+			if !errors.Is(err, errNoRunner) || ctx.Err() != nil {
+				return strings.TrimSpace(printed), err
+			}
+		}
+	}
 	git := func(ctx context.Context, dir string, args ...string) (string, error) {
 		// A git that waits, on a passphrase or a hook, would hold the task with no card to show for it.
-		limited, stop := context.WithTimeout(ctx, gitTimeout)
-		defer stop()
-		printed, err := s.run(limited, task.Machine, "", dir, "", "git", args...)
-		return strings.TrimSpace(printed), err
+		return limited(ctx, gitTimeout, dir, "", "git", args...)
 	}
 	// A repository on GitHub takes its work from there and lands it through a pull request. The address is read as it is
 	// configured, before any insteadOf rewrite, and only one that is plainly GitHub's counts: a host that contains its name is another site.
@@ -553,13 +567,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		}
 	}
 	gh := func(ctx context.Context, limit time.Duration, input string, args ...string) (string, error) {
-		limited, stop := context.WithTimeout(ctx, limit)
-		defer stop()
-		printed, err := s.run(limited, task.Machine, "", task.Dir, input, "gh", slices.Concat(args, []string{"--repo", hosted})...)
-		if err != nil && limited.Err() != nil {
-			err = errors.Join(err, limited.Err())
-		}
-		return strings.TrimSpace(printed), err
+		return limited(ctx, limit, task.Dir, input, "gh", slices.Concat(args, []string{"--repo", hosted})...)
 	}
 	// pull is the state of the task's pull request and its address, such as "OPEN https://...". It is empty when there is none.
 	pull := func(ctx context.Context) string {
@@ -1120,33 +1128,46 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 		if s.temporal == nil {
 			return "", fmt.Errorf("hq was started without -temporal, so it cannot reach %s", machine)
 		}
-		// A second start under one id joins the first and reads its result, so a worker that outlived the hq that
-		// started it is never doubled. The signal does nothing but leave a record of each join in the workflow's history.
-		started, err := s.temporal.SignalWithStartWorkflow(ctx, cmp.Or(id, uuid.New().String()), joined, nil, client.StartWorkflowOptions{TaskQueue: hub},
-			carried, machine, command{Dir: dir, Input: input, Name: name, Args: args})
-		if err != nil {
-			return "", fmt.Errorf("%s on %s: %w", name, machine, err)
+		// A command no runner took never ran, so it is started again while ctx and hq last: a machine that is off is waited for.
+		for untaken := false; ; {
+			// A second start under one id joins the first and reads its result, so a worker that outlived the hq that
+			// started it is never doubled. The signal does nothing but leave a record of each join in the workflow's history.
+			started, err := s.temporal.SignalWithStartWorkflow(ctx, cmp.Or(id, uuid.New().String()), joined, nil, client.StartWorkflowOptions{TaskQueue: hub},
+				carried, machine, command{Dir: dir, Input: input, Name: name, Args: args})
+			var done outcome
+			if err == nil {
+				err = started.Get(ctx, &done)
+				untaken = false
+				// When hq itself stops, a worker's turn is left running on its machine: the next hq joins it under its id.
+				if ctx.Err() != nil && (id == "" || s.ctx.Err() == nil) {
+					// The command is stopped on its machine too, and waited for: its worker must not write on after its task has gone.
+					grace, release := context.WithTimeout(context.WithoutCancel(ctx), unanswered)
+					if described, err := s.temporal.DescribeWorkflow(grace, started.GetID(), started.GetRunID()); err == nil {
+						pending := described.RawResponse.GetPendingActivities()
+						untaken = len(pending) == 1 && pending[0].GetState() == enums.PENDING_ACTIVITY_STATE_SCHEDULED
+					}
+					_ = s.temporal.CancelWorkflow(grace, started.GetID(), "")
+					_ = started.Get(grace, nil)
+					release()
+				}
+			}
+			var late *temporal.TimeoutError
+			if errors.As(err, &late) && late.TimeoutType() == enums.TIMEOUT_TYPE_SCHEDULE_TO_START {
+				untaken = true
+				if ctx.Err() == nil && s.ctx.Err() == nil {
+					continue
+				}
+			}
+			switch {
+			case err != nil && untaken:
+				return "", fmt.Errorf("%w on %s took the command. Start one there with: hq -temporal <address> -runner %s", errNoRunner, machine, machine)
+			case err != nil:
+				return "", fmt.Errorf("%s on %s: %w", name, machine, err)
+			case done.Failure != "":
+				return done.Printed, errors.New(done.Failure)
+			}
+			return done.Printed, nil
 		}
-		var done outcome
-		err = started.Get(ctx, &done)
-		// When hq itself stops, a worker's turn is left running on its machine: the next hq joins it under its id.
-		if ctx.Err() != nil && (id == "" || s.ctx.Err() == nil) {
-			// The command is stopped on its machine too, and waited for: its worker must not write on after its task has gone.
-			grace, release := context.WithTimeout(context.WithoutCancel(ctx), unanswered)
-			defer release()
-			_ = s.temporal.CancelWorkflow(grace, started.GetID(), "")
-			_ = started.Get(grace, nil)
-		}
-		var late *temporal.TimeoutError
-		switch {
-		case errors.As(err, &late) && late.TimeoutType() == enums.TIMEOUT_TYPE_SCHEDULE_TO_START:
-			return "", fmt.Errorf("no runner on %s took the command. Start one there with: hq -temporal <address> -runner %s", machine, machine)
-		case err != nil:
-			return "", fmt.Errorf("%s on %s: %w", name, machine, err)
-		case done.Failure != "":
-			return done.Printed, errors.New(done.Failure)
-		}
-		return done.Printed, nil
 	}
 	command := exec.CommandContext(ctx, name, args...)
 	command.Dir, command.Stdin = dir, strings.NewReader(input)
