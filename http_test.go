@@ -1,6 +1,7 @@
 package hq_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/aes"
@@ -20,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +30,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/testsuite"
 )
 
 const (
@@ -486,6 +489,94 @@ func TestQueueListsPermissionsThenQuestionsThenIdleOldestFirst(t *testing.T) {
 	await(t, heldPermission2)
 }
 
+// watch opens the event stream as a paired page does, and returns each line it sends.
+func watch(t *testing.T, started site, cookie string) <-chan string {
+	t.Helper()
+	ctx, hangup := context.WithCancel(context.Background())
+	t.Cleanup(hangup)
+	call, err := http.NewRequestWithContext(ctx, http.MethodGet, started.url+"/events", nil)
+	require.NoError(t, err)
+	call.Header.Set("Cookie", cookie)
+	response, err := client.Do(call)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = response.Body.Close() })
+	require.Equal(t, "text/event-stream", response.Header.Get("Content-Type"))
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		for scanner := bufio.NewScanner(response.Body); scanner.Scan(); {
+			select {
+			case lines <- scanner.Text():
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return lines
+}
+
+// told fails the test unless the stream says, within patience, that something changed.
+func told(t *testing.T, lines <-chan string) {
+	t.Helper()
+	for {
+		select {
+		case line, open := <-lines:
+			require.True(t, open)
+			// Each event ends with an empty line.
+			if line == "" {
+				continue
+			}
+			assert.Equal(t, "data: change", line)
+			return
+		case <-time.After(patience):
+			require.FailNow(t, "the event stream sent nothing")
+		}
+	}
+}
+
+func TestEventStreamSaysWhenACardOrATaskChanges(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// The page script renews each list marked live, and finds an item that stays by its id.
+	assert.Contains(t, page(started, cookie, "/").body, `<div id="cards" data-live>`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<div id="open" data-live>`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<div id="closed" data-live>`)
+	assert.Contains(t, page(started, cookie, "/workers").body, `<main id="working" data-live>`)
+	lines := watch(t, started, cookie)
+	// The first line comes as the stream opens.
+	told(t, lines)
+
+	held := hold(started, bashPrompt)
+	told(t, lines)
+	require.NoError(t, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "rm -rf build")}, "answer": {"allow"}}).err)
+	told(t, lines)
+	await(t, held)
+
+	id := assign(t, started, cookie, greeting, repository(t))
+	told(t, lines)
+	worker := begin(t, turns, id)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	told(t, lines)
+	stopped(t, worker)
+}
+
+func TestEventStreamKeepsSayingWhileAWorkerWorks(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	worker := begin(t, turns, id)
+	lines := watch(t, started, cookie)
+	told(t, lines)
+
+	// Nothing is asked or answered while the worker runs, and what it is doing can still change.
+	told(t, lines)
+
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	stopped(t, worker)
+}
+
 func TestAccessIsChecked(t *testing.T) {
 	turns := agents(t)
 	repo, fresh := repository(t), uuid.New().String()
@@ -532,6 +623,8 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "message with the session token", method: http.MethodPost, path: "/chat", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&message=Tidy", wantStatus: http.StatusUnauthorized},
 		{name: "chat without a cookie", method: http.MethodGet, path: "/chat", wantStatus: http.StatusUnauthorized},
 		{name: "chat with the session token as the cookie", method: http.MethodGet, path: "/chat", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
+		{name: "events without a cookie", method: http.MethodGet, path: "/events", wantStatus: http.StatusUnauthorized},
+		{name: "events with the session token as the cookie", method: http.MethodGet, path: "/events", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "queue with the paired cookie", method: http.MethodGet, path: "/", header: "Cookie", value: cookie, wantStatus: http.StatusOK},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1177,6 +1270,20 @@ func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
 	assert.Contains(t, shown.body, `name="code"`)
 	assert.NotContains(t, shown.body, "applicationServerKey")
 	// The form submits the code the same way the printed link does.
+	assert.Equal(t, http.StatusOK, page(started, pair(t, started), "/").status)
+}
+
+func TestScannedPairingLinkFillsInTheCode(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+
+	shown := page(started, "", "/?code=ABC234")
+	hostile := page(started, "", "/?code="+url.QueryEscape(`"><script>`))
+
+	assert.Equal(t, http.StatusUnauthorized, shown.status)
+	assert.Contains(t, shown.body, `value="ABC234"`)
+	assert.NotContains(t, hostile.body, `"><script>`)
+	assert.Contains(t, page(started, "", "/").body, `value=""`)
+	// Opening the form pairs nothing: the printed code still pairs the first device.
 	assert.Equal(t, http.StatusOK, page(started, pair(t, started), "/").status)
 }
 
@@ -1968,6 +2075,65 @@ func TestTasksPageOffersTheDirectoriesAlreadyUsed(t *testing.T) {
 	stopped(t, worker)
 }
 
+func TestTasksPageOffersTheRepositoriesHqWasStartedWith(t *testing.T) {
+	turns := agents(t)
+	given := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", given+"/")
+	cookie := pair(t, started)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+given+`">`)
+
+	id := assign(t, started, cookie, greeting, given)
+	worker := next(t, turns)
+
+	// A repository both given and used is offered once.
+	assert.Equal(t, 1, strings.Count(page(started, cookie, "/tasks").body, `<option value="`+given+`">`))
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	stopped(t, worker)
+}
+
+func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
+	turns := agents(t)
+	picked, typed := repository(t), repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// With no task yet there is nothing to pick, so the path is typed. Without -temporal there is no other machine to name.
+	first := page(started, cookie, "/tasks").body
+	assert.Contains(t, first, `<input name="dir" required`)
+	assert.NotContains(t, first, `name="machine"`)
+	begin(t, turns, assign(t, started, cookie, "First task", picked))
+
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option></select>`)
+	assert.Contains(t, tasks, `<input name="otherdir"`)
+	// A path typed beside the list is used in place of the one picked from it.
+	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Second task"}, "dir": {picked}, "otherdir": {typed}}.Encode())
+	require.Equal(t, http.StatusSeeOther, added.status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option><option value="`+typed+`">`+typed+`</option></select>`)
+}
+
+func TestTasksPagePicksAMachineFromAListOrTakesAnother(t *testing.T) {
+	turns := agents(t)
+	repo, address := repository(t), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address)
+	runner(t, address, "lime")
+	cookie := pair(t, started)
+	// No task has named a machine yet, so its name is typed.
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<input name="machine" aria-label="Machine"`)
+	first := delegate(t, started, cookie, "First task", repo, "lime")
+	begin(t, turns, first)
+
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, `<select name="machine" aria-label="Machine"><option value="">This machine</option><option value="lime">lime</option></select>`)
+	assert.Contains(t, tasks, `<input name="othermachine"`)
+	// A name typed beside the list is used in place of the one picked from it.
+	second := uuid.New().String()
+	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {second}, "text": {"Second task"}, "dir": {repo}, "machine": {""}, "othermachine": {"lime"}}.Encode())
+	require.Equal(t, http.StatusSeeOther, added.status)
+	assert.Equal(t, filepath.Join(repo+".hq", second), begin(t, turns, second).dir)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
+}
+
 func TestOrchestratorsOrderDecidesWhichWaitingTaskGetsTheNextWorker(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
@@ -2453,6 +2619,63 @@ func TestBudgetFormIsValidated(t *testing.T) {
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$0.00 spent, no budget</span>")
 		})
 	}
+}
+
+func TestWorkersPageSaysNoOtherMachineIsReachableWithoutTemporal(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	workers := page(started, cookie, "/workers").body
+	assert.Contains(t, workers, "<header><b>"+host+"</b> <span>this machine</span></header>")
+	assert.Contains(t, workers, "hq was started without -temporal, so no other machine is reachable.")
+	assert.Contains(t, workers, "<b>0</b> agents working, 2 of 2 workers free")
+
+	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
+
+	assert.Contains(t, page(started, cookie, "/workers").body, "<b>1</b> agent working, 1 of 2 workers free")
+}
+
+func TestWorkersPageListsTheRunnersOnEachMachinesQueue(t *testing.T) {
+	turns := agents(t)
+	repo, address := repository(t), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address, "-workers", "pool")
+	cookie := pair(t, started)
+	// -workers names a machine before any task does. Nothing polls its queue yet.
+	workers := page(started, cookie, "/workers").body
+	assert.Contains(t, workers, "<header><b>pool</b> <span>runs the workers of tasks that name no machine</span> <span>no runner</span></header>")
+	assert.NotContains(t, workers, "without -temporal")
+	assert.NotContains(t, workers, "<b>lime</b>")
+
+	runner(t, address, "lime")
+	begin(t, turns, delegate(t, started, cookie, "First task", repo, "lime"))
+
+	// A runner's identity in Temporal is its process id and host name.
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	workers = page(started, cookie, "/workers").body
+	assert.Regexp(t, `<header><b>lime</b> <span>1 runner</span></header>\n    <p class="doing">\d+@`+regexp.QuoteMeta(host)+`@</p>`, workers)
+	// Its transcript is on that machine, so what the agent is doing is not known here.
+	assert.Contains(t, workers, "<b>1</b> agent working, 1 of 2 workers free")
+	assert.Contains(t, workers, "First task</p>\n    <p class=\"doing\">Thinking</p>")
+}
+
+func TestWorkersPageSaysWhenTemporalCannotBeAsked(t *testing.T) {
+	t.Setenv("USER", "test")
+	server, err := testsuite.StartDevServer(context.Background(), testsuite.DevServerOptions{LogLevel: "error", Stdout: io.Discard, Stderr: io.Discard})
+	require.NoError(t, err)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", server.FrontendHostPort(), "-workers", "pool")
+	cookie := pair(t, started)
+	require.Contains(t, page(started, cookie, "/workers").body, "<b>pool</b>")
+
+	require.NoError(t, server.Stop())
+
+	workers := page(started, cookie, "/workers")
+	assert.Equal(t, http.StatusOK, workers.status)
+	assert.Contains(t, workers.body, "<span>this machine</span>")
+	assert.Contains(t, workers.body, "Could not ask Temporal about the other machines: ")
+	assert.NotContains(t, workers.body, "<b>pool</b>")
 }
 
 func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {

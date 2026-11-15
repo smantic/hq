@@ -22,6 +22,8 @@ pair a device at /pair?code=…
 
 Once a device is paired the second line is `devices paired: 1` instead, and no code is printed again. A count you do not recognise means something added a device to `~/.hq/device`.
 
+`-repo` names a repository on this machine for the Tasks page to offer before any task has used it: `./hq -repo /home/you/project -repo /home/you/other ~/hq-store`. Give it once for each repository. `hq` does not start if one is not the full path of a git repository. The orchestrator's chat still adds tasks only in repositories an earlier task used.
+
 `-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` names the address `hq` listens on, or `127.0.0.1` when it listens on every address.
 
 It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
@@ -112,7 +114,7 @@ Put an HTTPS address in front of the port, then open the printed `/pair?code=…
 
 On an iPhone, add the page to the home screen first and pair inside the installed app: it keeps its own cookies, apart from Safari's, and notifications only work there. An unpaired device is shown a form that takes the code.
 
-Pairing closes when the first device pairs. To add another (a desktop browser, a Chromebox), tap "Pair another device" at the bottom of the Queue page on a paired device, then scan the QR code that page now shows, or open `hq`'s address on the new device and enter the code under it. The code works once and is never printed, so a session that can read `hq`'s terminal cannot pair itself. It stays on the Queue page until it is used or `hq` restarts. Each device answers the same queue and turns on its own notifications.
+Pairing closes when the first device pairs. To add another (a desktop browser, a Chromebox), tap "Pair another device" at the bottom of the Queue page on a paired device, then scan the QR code that page now shows and tap "Pair this device" on the form it opens with the code filled in, or open `hq`'s address on the new device and enter the code under it. The code works once and is never printed, so a session that can read `hq`'s terminal cannot pair itself. It stays on the Queue page until it is used or `hq` restarts. Each device answers the same queue and turns on its own notifications.
 
 Devices are not named, so one cannot be removed alone. To unpair them all, stop `hq`, delete `~/.hq/device` and start it again.
 
@@ -147,7 +149,7 @@ When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier
 
 ## Tasks
 
-On the Tasks page, add a task: what you want, in your words, and the full path of the git repository it is for. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
+On the Tasks page, add a task: what you want, in your words, and the git repository it is for. Pick it from the list, which holds the repositories given with `-repo` and those earlier tasks used, or type the full path of another beside it; with neither, type the path. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
 
 1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`. For a repository on GitHub it fetches `origin` first and starts the branch from `origin`'s copy of the branch your checkout is on, so the work holds what earlier tasks merged there;
 2. runs a Claude worker there, which edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
@@ -183,7 +185,7 @@ What to know:
 ./hq -temporal temporal.example:7233 -runner lime    # on the other machine
 ```
 
-The runner prints `running commands for lime` and serves no pages. It needs `git` and a signed-in `claude` on that machine, and the repository cloned there. Then name the machine on the Tasks page beside the repository's path on it.
+The runner prints `running commands for lime` and serves no pages. It needs `git` and a signed-in `claude` on that machine, and the repository cloned there. Then name the machine on the Tasks page beside the repository's path on it. The machine field shows only with `-temporal`. Once a task has named a machine, pick it from the list, where "This machine" means the one `hq` runs on, or type another name beside it. The repository list holds every path earlier tasks used, whatever machine it was on.
 
 `hq` sends each git command and each worker turn to the runner and reads back what it printed. The worktree is made beside the repository, at `<repository>.hq/<task id>`. The merge and the push run there, with that machine's git login, and so does `gh` for a GitHub repository's pull request, which needs its own login there. A runner that loses its connection keeps its command running and reports when it is back, for up to ten minutes.
 
@@ -191,7 +193,7 @@ What is different for such a task:
 
 - It merges only on your tap. The orchestrator's rule reads the principles folder on `hq`'s own disk.
 - Its worker cannot ask for a command. A prompt it raises is denied, since the worker key is not on that machine.
-- It does not show on the Workers page, and the orchestrator's chat cannot add one.
+- On the Workers page its agent always shows as "Thinking", since its transcript is on that machine. The orchestrator's chat cannot add such a task.
 - A budget is per path, so the same path on two machines shares one.
 - If no runner takes a command within 15 seconds, the task gets a failure card. Tap Retry once the runner is up.
 - A worker's turn there is a Temporal workflow of its own, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn while it is still running and reads its result. A turn that had already finished is run again.
@@ -261,7 +263,7 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 `hq` runs `gh` for the pull request, which needs a GitHub token in `GH_TOKEN` (or a `gh auth login`) with read and write access to the repository's contents and pull requests, and read access to its commit statuses and Actions. Merging work that changes `.github/workflows/` also needs the Workflows permission.
 
-- A repository with no `origin` is not pushed. One whose `origin` is not on GitHub is pushed and gets no pull request. Both merge into your checkout as before (see Merging).
+- A repository with no `origin` is not pushed. One whose `origin` is not on GitHub is pushed and gets no pull request, and accepted work is pushed to its branch (see Merging).
 - On GitHub, work lands only through its pull request, so work that could not be pushed is not merged. The card says why. Put the cause right and tap Accept: `hq` tries the push again.
 - `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. A GitHub task starts from `origin`, so this applies only to the other repositories.
 - After a worker has resolved a conflict, the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work is not pushed.
@@ -270,7 +272,9 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 ### Who is working
 
-The Workers page says how many agents are working, and for each one its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes every few seconds.
+The Workers page first lists the machines that run workers. The machine `hq` runs on comes first, by its host name. With `-temporal`, the machine `-workers` names follows, then each machine a task has named, each with the runners Temporal says are polling its queue, by their Temporal identity, or "no runner". A machine no task has named is not listed: Temporal can say who polls a queue, not which queues exist. If Temporal does not answer within two seconds, the page says so and lists only this machine. Without `-temporal`, the page says that no other machine is reachable.
+
+Then it says how many agents are working and how many of the two workers are free, and for each agent its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes itself while an agent works, every four seconds, so the blurbs stay current. The Queue's cards and the Tasks page's open and closed tasks refresh too, as soon as a card arrives or goes or a task is added, ordered or closed. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
 
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
 - `hq` reads this from the transcript Claude Code keeps for each session under `~/.claude/projects/`, as the run appends to it. Nothing extra is asked of a model.
@@ -299,17 +303,19 @@ Under Budgets on the Tasks page, set an amount in dollars for any repository tha
 
 A merge, yours or the orchestrator's, has the same steps:
 
-1. `hq` merges the repository's checked-out branch into the task's branch, in the worktree. For GitHub it first fetches `origin` and merges `origin`'s copy of that branch instead.
+1. For GitHub, `hq` fetches `origin` and merges `origin`'s copy of the checked-out branch into the task's branch, in the worktree. For another `origin`, it fetches the checked-out branch, fast-forwards your checkout to it, and merges the checkout's branch into the task's. With no `origin`, it merges the checkout's branch.
 2. It lists the files that differ. The orchestrator then runs the tests and the judge on exactly that commit.
 3. For GitHub, it waits for the pull request's checks with `gh pr checks --watch`, then merges the pull request with `gh pr merge --merge`, naming the commit the checks ran on. A repository with no checks is merged at once. GitHub's merge of the pull request is what lands, not the commit `hq` tested; CI on the branch then runs on that.
-4. For any other repository, it fast-forwards the repository to that commit.
+4. For another `origin`, it pushes the tested commit to the branch on `origin`, as a step on from what `origin` holds and never forced, then fast-forwards your checkout to it.
+
+For a repository not on GitHub, the work lands in your checkout alone, with no push, when there is no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.
 
 What protects your checkout:
 
 - `hq` runs one command there, `git merge --ff-only --no-overwrite-ignore`. Git refuses it when it would overwrite an uncommitted change or an ignored file of yours.
 - Nothing lands if the repository is on no branch, as in the middle of a rebase, or if its branch or commit changed while the work was checked.
 - Your Accept is for the list of files on the card. If the list has changed since, for example because you switched branches, you get a new card with the new list first.
-- It never pushes the repository's own branch itself. The only push is the worker's commits to `hq/<task id>`, and for GitHub the branch changes only through the pull request's merge, which GitHub's own branch rules can refuse.
+- For GitHub the repository's branch changes only through the pull request's merge, which GitHub's own branch rules can refuse. For another `origin`, `hq` pushes the branch only as the last step of a merge. Before that the only push is the worker's commits to `hq/<task id>`.
 
 If a step fails, the next card shows git's message, and the task's branch is put back to the worker's own commits.
 
@@ -369,7 +375,9 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - The orchestrator does not rank your own sessions' cards, and it orders tasks, not single cards: a task's card takes the task's place.
 - `hq` pushes a worker's commits before the tests and the judge, since the push is how you get to read them. On a public repository the branch is public at once, and whatever CI the repository already runs on a push runs the worker's code. Only a change to a hidden file or directory holds the push back.
 - `hq/<task id>` branches on GitHub are never deleted, and no pull request is opened for you. A pull request you merge on GitHub is not seen by `hq`: the task stays open until you accept or cancel it.
-- Every repository with an `origin` gets these pushes, a shared one included.
+- Every repository with an `origin` gets these pushes, a shared one included, and its branch gets each merge.
+- A repository whose branch takes changes only through a pull request refuses the push. `hq` opens no pull request, so work there waits on a card until you merge the `hq/<task id>` branch yourself.
+- If `hq` stops in the instant between the push and the task being closed, the task comes back with a card that says the worker committed nothing. Accept, twice, closes it.
 - The link on a card is made from `origin`'s fetch address, and only for an address that is plainly GitHub's. If the remote has a separate push address, the link may not be where the branch went.
 - After a push that failed, only the worker's next report pushes again: send it any reply. Accept still merges into your checkout.
 - Orchestrator turns over the task list run one at a time, so a message sent while tasks are being put in order waits for that turn.
@@ -411,7 +419,8 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
-- Only the Workers page's list refreshes itself. The rest of each page shows what was true when it loaded.
+- The Queue's cards, the Workers page's list and the Tasks page's open and closed tasks refresh themselves. `hq` keeps a stream open at `/events` for each page, and sends a line when a card arrives or goes, when a task is added, ordered or closed, and every four seconds while an agent works. A page out of view skips those lines and refreshes as it comes back into view. A stream that drops is opened again by the browser, and the page refreshes then. The chat, the budgets, the Log and the Principles show what was true when the page loaded.
+- A task's slot changing hands, such as a worker that stops before the orchestrator judges its work, shows within four seconds, not at once.
 - What an agent is doing comes from files Claude Code keeps for itself. If a later version moves or reshapes them, or `CLAUDE_CONFIG_DIR` points elsewhere, every agent shows as "Thinking"; the count and the numbers stay right.
 - A blurb can show part of a command line, and so anything a worker put on one.
 - `hq` testing or judging finished work is not shown as an agent working.

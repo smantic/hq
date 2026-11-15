@@ -496,7 +496,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 	_, closed, err := net.SplitHostPort(freed.Addr().String())
 	require.NoError(t, err)
 	require.NoError(t, freed.Close())
-	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-temporal host:7233 [-workers <machine>]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-temporal host:7233 [-workers <machine>]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	for _, test := range []struct {
 		name     string
@@ -508,6 +508,9 @@ func TestRunRejectsBadArguments(t *testing.T) {
 		{name: "two stores", args: []string{"one", "two"}, wantCode: 2, wantErr: usage},
 		{name: "unknown flag", args: []string{"-nope", "store"}, wantCode: 2, wantErr: "flag provided but not defined"},
 		{name: "store under a file", args: []string{file}, wantCode: 1, wantErr: "create store"},
+		{name: "repository not cloned", args: []string{"-repo", t.TempDir(), t.TempDir()}, wantCode: 1, wantErr: "is not the full path of a git repository on this machine"},
+		{name: "repository not a full path", args: []string{"-repo", "project", t.TempDir()}, wantCode: 1, wantErr: "is not the full path of a git repository on this machine"},
+		{name: "repository for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-repo", t.TempDir()}, wantCode: 2, wantErr: usage},
 		{name: "port in use", args: []string{"-port", port, t.TempDir()}, wantCode: 1, wantErr: "listen"},
 		{name: "workers with no temporal", args: []string{"-workers", "pool", t.TempDir()}, wantCode: 2, wantErr: usage},
 		{name: "workers for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-workers", "pool"}, wantCode: 2, wantErr: usage},
@@ -2316,6 +2319,67 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 			// The user's checkout is left as it was: the work reaches it through a pull from origin.
 			_, err = os.Stat(filepath.Join(repo, "greeting.txt"))
 			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	}
+}
+
+// A repository whose origin is not GitHub's has no pull request: accepted work is pushed to its branch.
+func TestAcceptedWorkLandsOnOriginOnlyAsAStepOnFromWhatOriginHolds(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// during changes the checkout or origin while the worker is at work.
+		during     func(t *testing.T, repo, bare string)
+		wantCard   string
+		wantOrigin string
+		wantLocal  string
+	}{
+		// Someone else's commit reached origin meanwhile. The checkout is brought up to it, and both land together.
+		{"OriginMovedOn", func(t *testing.T, _, bare string) {
+			other := t.TempDir()
+			require.NoError(t, exec.Command("git", "clone", "-q", "-b", "main", bare, other).Run())
+			commit(t, other, "notes.txt", "from elsewhere\n")
+			require.NoError(t, exec.Command("git", "-C", other, "push", "-q", "origin", "HEAD:main").Run())
+		}, "", "greeting.txt notes.txt", "greeting.txt notes.txt"},
+		// A commit the user has not pushed is theirs to publish, so the work lands in the checkout and origin is left as it was.
+		{"CheckoutHoldsACommitOriginLacks", func(t *testing.T, repo, _ string) {
+			commit(t, repo, "notes.txt", "not pushed yet\n")
+		}, "", "", "greeting.txt notes.txt"},
+		// What origin will not take does not land in the checkout either, so the two never part.
+		{"OriginRefusesTheBranch", func(t *testing.T, _, bare string) {
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "hooks", "pre-receive"), []byte("#!/bin/sh\n"+
+				`while read old new ref; do test "$ref" != refs/heads/main || { echo "main takes pull requests only" >&2; exit 1; }; done`+"\n"), 0o700))
+		}, "Not merged: origin refused the push", "", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns := agents(t)
+			repo := repository(t)
+			bare := origin(t, repo, "git@example.com:acme/greet.git")
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			test.during(t, repo, bare)
+			worker.print <- typed(greetingDone)
+			review := waitForCard(t, started, cookie, "go test passes")
+
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+			if test.wantCard != "" {
+				waitForCard(t, started, cookie, test.wantCard)
+			} else {
+				require.Eventually(t, func() bool {
+					return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				}, patience, tick)
+			}
+			for where, want := range map[string]string{bare: test.wantOrigin, repo: test.wantLocal} {
+				// The files at the top of the branch, apart from the ones every case starts with.
+				listed, err := exec.Command("git", "-C", where, "ls-tree", "--name-only", "main").Output()
+				require.NoError(t, err)
+				assert.Equal(t, want, strings.Join(strings.Fields(string(listed)), " "))
+			}
+			assert.Empty(t, turns)
 		})
 	}
 }
