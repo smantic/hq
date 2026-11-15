@@ -625,7 +625,8 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	hash, ok := s.paired(r)
 	if !ok {
 		// An installed home-screen app has no address bar, so the pairing code is typed into this form.
-		render(w, http.StatusUnauthorized, "pair", nil)
+		// A scanned QR code opens it with the code already filled in, for the device's owner to confirm.
+		render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
 		return
 	}
 	s.mu.Lock()
@@ -646,10 +647,10 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	slices.SortStableFunc(cards, func(a, b *held) int {
 		return cmp.Or(place(a)-place(b), slices.Index(order, a.Session)-slices.Index(order, b.Session))
 	})
-	// The QR code holds the whole pairing link, so a camera pairs the device without typing the code.
+	// The QR code opens the pairing form with the code filled in, so a camera spares typing it.
 	var scan template.HTML
 	if code != "" {
-		square, err := qrcode.New("https://"+r.Host+"/pair?code="+code, qrcode.Medium)
+		square, err := qrcode.New("https://"+r.Host+"/?code="+url.QueryEscape(code), qrcode.Medium)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

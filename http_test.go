@@ -1271,6 +1271,20 @@ func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
 	assert.Equal(t, http.StatusOK, page(started, pair(t, started), "/").status)
 }
 
+func TestScannedPairingLinkFillsInTheCode(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+
+	shown := page(started, "", "/?code=ABC234")
+	hostile := page(started, "", "/?code="+url.QueryEscape(`"><script>`))
+
+	assert.Equal(t, http.StatusUnauthorized, shown.status)
+	assert.Contains(t, shown.body, `value="ABC234"`)
+	assert.NotContains(t, hostile.body, `"><script>`)
+	assert.Contains(t, page(started, "", "/").body, `value=""`)
+	// Opening the form pairs nothing: the printed code still pairs the first device.
+	assert.Equal(t, http.StatusOK, page(started, pair(t, started), "/").status)
+}
+
 const (
 	greeting   = "End the greeting with punctuation"
 	cloneFirst = "is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project"

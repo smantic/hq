@@ -153,7 +153,7 @@ document.getElementById('notify').onclick = async () => {
 </div>
 {{if .Code}}
 <article>
-  <p>On the device to pair, scan this QR code, or open this page's address and enter the code below. Either works once.</p>
+  <p>On the device to pair, scan this QR code to open the pairing form with the code filled in, or open this page's address and enter the code below. It works once.</p>
   {{.QR}}
   <pre id="pairing">{{.Code}}</pre>
 </article>
@@ -320,7 +320,7 @@ document.getElementById('notify').onclick = async () => {
 <article>
   <form method="get" action="/pair">
     <label for="code">Pairing code, from hq's first start or from a paired device's Queue page</label>
-    <input id="code" name="code" autocomplete="off" autocapitalize="characters" required>
+    <input id="code" name="code" value="{{.}}" autocomplete="off" autocapitalize="characters" required>
     <button>Pair this device</button>
   </form>
 </article>
