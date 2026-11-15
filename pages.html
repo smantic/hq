@@ -112,7 +112,8 @@ document.getElementById('notify').onclick = async () => {
 {{end}}
 {{if .Code}}
 <article>
-  <p>On the device to pair, open this page's address and enter this code. It works once.</p>
+  <p>On the device to pair, scan this QR code, or open this page's address and enter the code below. Either works once.</p>
+  {{.QR}}
   <pre id="pairing">{{.Code}}</pre>
 </article>
 {{else}}

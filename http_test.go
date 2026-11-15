@@ -574,6 +574,8 @@ func TestPairedDeviceOpensPairingForOneMoreDevice(t *testing.T) {
 	require.Len(t, code, 26)
 	assert.NotContains(t, started.notice, code)
 	assert.NotContains(t, opened, `action="/pair"`)
+	assert.Contains(t, opened, `<svg id="qr"`)
+	assert.NotContains(t, closed, `<svg id="qr"`)
 	// The code pairs one device, then pairing is closed again.
 	assert.Equal(t, http.StatusSeeOther, page(started, "", "/pair?code="+code).status)
 	assert.Equal(t, http.StatusForbidden, page(started, "", "/pair?code="+code).status)
