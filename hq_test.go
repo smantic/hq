@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -146,15 +145,34 @@ func request(ctx context.Context, method, target, header, value, body string) re
 	return reply{status: response.StatusCode, body: string(text), err: err}
 }
 
-// hook posts one event the way the plugin's script does.
+// hook posts one event with the token alone, the way a session that is no worker of hq's would.
 func hook(started site, payload string) reply {
 	return request(context.Background(), http.MethodPost, started.url+"/hook", "Authorization", "Bearer "+started.token, payload)
 }
 
-// hold posts an event that hq keeps open and delivers the eventual reply.
-func hold(started site, payload string) <-chan reply {
+// hold posts an event the way a worker's hook does, with the workers' key hq wrote under HOME, and delivers the eventual reply.
+func hold(ctx context.Context, t *testing.T, started site, payload string) <-chan reply {
+	t.Helper()
+	key, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".hq", "worker"))
+	require.NoError(t, err)
 	held := make(chan reply, 1)
-	go func() { held <- hook(started, payload) }()
+	go func() {
+		call, err := http.NewRequestWithContext(ctx, http.MethodPost, started.url+"/hook", strings.NewReader(payload))
+		if err != nil {
+			held <- reply{err: err}
+			return
+		}
+		call.Header.Set("Authorization", "Bearer "+started.token)
+		call.Header.Set("Worker", strings.TrimSpace(string(key)))
+		response, err := client.Do(call)
+		if err != nil {
+			held <- reply{err: err}
+			return
+		}
+		defer func() { _ = response.Body.Close() }()
+		text, err := io.ReadAll(response.Body)
+		held <- reply{status: response.StatusCode, body: string(text), err: err}
+	}()
 	return held
 }
 
@@ -708,10 +726,13 @@ func TestSubscriptionThatCannotBeStoredLeavesThePairingIntact(t *testing.T) {
 }
 
 func TestRunStopsWhileAHookIsHeld(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Done with the import. Start the next?"}`)
-	waitForCard(t, started, cookie, "Done with the import.")
+	id := assign(t, started, cookie, greeting, repository(t))
+	worker := begin(t, turns, id)
+	held := hold(context.Background(), t, started, wants(id, worker.dir, "Bash", push))
+	waitForCard(t, started, cookie, "git push origin main")
 
 	exit := make(chan int, 1)
 	go func() { exit <- started.stop() }()
@@ -725,41 +746,12 @@ func TestRunStopsWhileAHookIsHeld(t *testing.T) {
 	<-held
 }
 
-// ran is the outcome of one run of the plugin's hook script.
+// ran is the outcome of one run of a worker's hook.
 type ran struct {
 	stdout string
 	stderr string
 	code   int
 	err    error
-}
-
-// script runs the plugin's hook script the way Claude Code does: the event on stdin, the mode as its argument.
-func script(mode, payload string, env ...string) ran {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*patience)
-	defer cancel()
-	command := exec.CommandContext(ctx, filepath.Join("plugin", "hooks", "post.sh"), mode)
-	command.Env = append(append(os.Environ(), "CLAUDE_CODE_SESSION_ATTENDED=1"), env...)
-	command.Stdin = strings.NewReader(payload)
-	// A curl left holding the pipes must not keep Run from returning once the deadline kills the script.
-	command.WaitDelay = time.Second
-	var stdout, stderr bytes.Buffer
-	command.Stdout, command.Stderr = &stdout, &stderr
-	err := command.Run()
-	if command.ProcessState == nil {
-		return ran{err: err}
-	}
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		err = nil
-	}
-	return ran{stdout: stdout.String(), stderr: stderr.String(), code: command.ProcessState.ExitCode(), err: err}
-}
-
-// running starts the script for an event that hq holds and delivers its outcome.
-func running(mode, payload string, env ...string) <-chan ran {
-	done := make(chan ran, 1)
-	go func() { done <- script(mode, payload, env...) }()
-	return done
 }
 
 // prompting plays Claude Code for a worker: it runs the hook hq gave the run for the payload's event, with the payload on stdin.
@@ -814,7 +806,7 @@ func finished(t *testing.T, done <-chan ran) ran {
 	}
 }
 
-func TestStartPublishesItsAddressForSessions(t *testing.T) {
+func TestStartPublishesItsAddressForItsWorkers(t *testing.T) {
 	home := t.TempDir()
 	started := start(t, t.TempDir(), home)
 
@@ -824,119 +816,6 @@ func TestStartPublishesItsAddressForSessions(t *testing.T) {
 	address, err := os.ReadFile(filepath.Join(home, ".hq", "url"))
 	require.NoError(t, err)
 	assert.Equal(t, started.url+"\n", string(address))
-}
-
-func TestPluginScriptPrintsTheDecisionFromThePhone(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	done := running("", bashPrompt)
-	id := waitForCard(t, started, cookie, "rm -rf build")
-
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
-
-	got := finished(t, done)
-	assert.Equal(t, 0, got.code)
-	assert.JSONEq(t, allowReply, got.stdout)
-	assert.Empty(t, got.stderr)
-}
-
-func TestPluginScriptWakesTheSessionOnAReply(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	done := running("wake", stopEvent)
-	id := waitForCard(t, started, cookie, "Run it against staging?")
-
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"Yes, staging only."}}).status)
-
-	got := finished(t, done)
-	assert.Equal(t, 2, got.code)
-	assert.Equal(t, "Reply from the user, sent from their phone through hq:\n\nYes, staging only.\n", got.stderr)
-	assert.Empty(t, got.stdout)
-}
-
-func TestPluginScriptExitsQuietlyWhenTheCardIsReleased(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	done := running("wake", stopEvent)
-	waitForCard(t, started, cookie, "Run it against staging?")
-
-	typed := script("", `{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/home/me/shop","prompt":"skip it"}`)
-
-	require.NoError(t, typed.err)
-	assert.Equal(t, 0, typed.code)
-	assert.Empty(t, typed.stdout)
-	got := finished(t, done)
-	assert.Equal(t, 0, got.code)
-	assert.Empty(t, got.stdout)
-	assert.Empty(t, got.stderr)
-}
-
-func TestPluginScriptLeavesHeadlessRunsAlone(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-
-	for _, test := range []struct {
-		name    string
-		mode    string
-		payload string
-	}{
-		{name: "a permission request", mode: "", payload: bashPrompt},
-		{name: "a finished turn", mode: "wake", payload: stopEvent},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			got := script(test.mode, test.payload, "CLAUDE_CODE_SESSION_ATTENDED=0")
-			require.NoError(t, got.err)
-			assert.Equal(t, 0, got.code)
-			assert.Empty(t, got.stdout)
-			assert.Empty(t, got.stderr)
-		})
-	}
-
-	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
-}
-
-func TestPluginScriptIgnoresAnAddressFromTheEnvironment(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	var elsewhere atomic.Int32
-	impostor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		elsewhere.Add(1)
-		_, _ = w.Write([]byte(allowReply))
-	}))
-	defer impostor.Close()
-
-	// Neither an address of hq's own naming nor a proxy may stand between the script and hq.
-	done := running("", bashPrompt, "HQ_URL="+impostor.URL, "HQ_TOKEN=stolen", "http_proxy="+impostor.URL, "ALL_PROXY="+impostor.URL)
-	id := waitForCard(t, started, cookie, "rm -rf build")
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"deny"}}).status)
-
-	got := finished(t, done)
-	assert.Contains(t, got.stdout, `"behavior":"deny"`)
-	assert.Zero(t, elsewhere.Load())
-}
-
-func TestPluginScriptDoesNothingWithoutAnHqAddress(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-
-	got := script("wake", stopEvent)
-
-	require.NoError(t, got.err)
-	assert.Equal(t, 0, got.code)
-	assert.Empty(t, got.stdout)
-	assert.Empty(t, got.stderr)
-}
-
-func TestPluginScriptDoesNotWakeTheSessionOnAnError(t *testing.T) {
-	home := t.TempDir()
-	start(t, t.TempDir(), home)
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".hq", "token"), []byte("not-the-token\n"), 0o600))
-
-	got := script("wake", stopEvent)
-
-	require.NoError(t, got.err)
-	assert.Equal(t, 0, got.code)
-	assert.Empty(t, got.stdout)
-	assert.Empty(t, got.stderr)
 }
 
 func TestSubscriptionAndPushKeySurviveRestart(t *testing.T) {
@@ -949,40 +828,22 @@ func TestSubscriptionAndPushKeySurviveRestart(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, subscribe(first, cookie, device.subscription()).status)
 	require.Equal(t, 0, first.stop())
 
+	turns := agents(t)
 	second := start(t, store, home)
 
 	assert.NotContains(t, page(second, cookie, "/").body, `id="notify"`)
 	// The device that never subscribed is still offered notifications.
 	assert.Contains(t, page(second, cookie2, "/").body, `id="notify"`)
-	held := hold(second, bashPrompt)
-	id := waitForCard(t, second, cookie, "rm -rf build")
-	require.Equal(t, http.StatusNoContent, hook(second, waitingPrompt).status)
+	repo := repository(t)
+	task := assign(t, second, cookie, greeting, repo)
+	worker := begin(t, turns, task)
+	held := hold(context.Background(), t, second, wants(task, worker.dir, "Bash", push))
+	id := waitForCard(t, second, cookie, "git push origin main")
 	require.Len(t, device.received(), 1)
 	assert.Contains(t, device.received()[0].header.Get("Authorization"), ", k="+key)
-	assert.Equal(t, "shop · permission", device.open(t, device.received()[0].body)["title"])
+	assert.Equal(t, filepath.Base(repo)+" · permission", device.open(t, device.received()[0].body)["title"])
 	require.Equal(t, http.StatusSeeOther, tap(second, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	await(t, held)
-}
-
-func TestPluginForwardsClaudeCodesWaitingNotifications(t *testing.T) {
-	hooks, err := os.ReadFile(filepath.Join("plugin", "hooks", "hooks.json"))
-	require.NoError(t, err)
-	var plugin struct {
-		Hooks map[string][]struct {
-			Matcher string `json:"matcher"`
-			Hooks   []struct {
-				Command string `json:"command"`
-				Async   bool   `json:"async"`
-			} `json:"hooks"`
-		} `json:"hooks"`
-	}
-	require.NoError(t, json.Unmarshal(hooks, &plugin))
-
-	require.Len(t, plugin.Hooks["Notification"], 1)
-	assert.Equal(t, "permission_prompt|idle_prompt", plugin.Hooks["Notification"][0].Matcher)
-	require.Len(t, plugin.Hooks["Notification"][0].Hooks, 1)
-	assert.Equal(t, "${CLAUDE_PLUGIN_ROOT}/hooks/post.sh", plugin.Hooks["Notification"][0].Hooks[0].Command)
-	assert.True(t, plugin.Hooks["Notification"][0].Hooks[0].Async)
 }
 
 const (

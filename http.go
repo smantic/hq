@@ -50,8 +50,7 @@ var static embed.FS
 const (
 	cookieName = "hq"
 	asked      = "AskUserQuestion"
-	wakePrefix = "Reply from the user, sent from their phone through hq:\n\n"
-	// PostToolUse carries whole tool responses.
+	// A tool input can carry a whole file.
 	hookLimit = 64 << 20
 	formLimit = 1 << 20
 	// A push the phone cannot take within the hour describes a card that has probably gone.
@@ -67,11 +66,9 @@ const (
 	renew = 4 * time.Second
 
 	permission = "permission"
-	question   = "question"
 	decision   = "decision"
 	review     = "review"
 	failure    = "failure"
-	idle       = "idle"
 	// A transcript line can be tens of kilobytes; this much of the file's end holds the last few tool calls.
 	transcriptTail = 1 << 20
 	// A blurb is one short line on a phone.
@@ -104,22 +101,17 @@ const (
 // errUsed answers a form whose id has already stored something else.
 var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
 
-// kinds is the queue order. A session's cards lead: its prompt blocks it now, while a worker's card blocks one task.
-var kinds = []string{permission, question, decision, review, failure, idle}
-
-// choice is one question of an AskUserQuestion call.
+// choice is the question on a worker's card and the options it offers, each its own submit button.
 type choice struct {
-	Question    string   `json:"question"`
-	Options     []option `json:"options"`
-	MultiSelect bool     `json:"multiSelect"`
+	Question string
+	Options  []option
 }
 
 type option struct {
-	Label       string `json:"label"`
-	Description string `json:"description"`
+	Label string
 }
 
-// held is an open ask: a hook request waiting for the phone or the session to settle it.
+// held is an open ask: a worker's hook request or result waiting for the phone or the orchestrator to settle it.
 type held struct {
 	entry
 	// Link is where a worker's finished work can be read on GitHub. Other cards have none.
@@ -130,9 +122,7 @@ type held struct {
 	input any
 	// blocked marks a call auto mode refused. Its hook cannot allow it, so an Allow is kept for the worker's next try.
 	blocked bool
-	// questions goes back to the session unchanged, next to the answers.
-	questions json.RawMessage
-	// done receives the reply when the phone answers and is closed when the session settles the ask itself.
+	// done receives the reply when the phone answers and is closed when the ask is withdrawn.
 	done chan string
 }
 
@@ -141,9 +131,6 @@ type subscriber struct {
 	webpush.Subscription
 	Origin string `json:"origin"`
 }
-
-// OneTap reports whether each option can be its own submit button.
-func (h *held) OneTap() bool { return len(h.Choices) == 1 && !h.Choices[0].MultiSelect }
 
 type server struct {
 	asks         string
@@ -243,7 +230,8 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// hook takes every event the plugin forwards. Prompts and stops are held open; the rest settle held asks.
+// hook takes the events hq's own workers send: prompts are held open, and a call the user allowed is let through once.
+// Every other session is ignored, so a session the user runs never raises a card.
 func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) != 1 {
 		http.Error(w, "bad token", http.StatusUnauthorized)
@@ -252,10 +240,8 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	var event struct {
 		Name    string          `json:"hook_event_name"`
 		Session string          `json:"session_id"`
-		Dir     string          `json:"cwd"`
 		Tool    string          `json:"tool_name"`
 		Input   json.RawMessage `json:"tool_input"`
-		Message string          `json:"last_assistant_message"`
 		Reason  string          `json:"reason"`
 	}
 	// The body is read to its end: the server only notices a caller hanging up once nothing is left unread.
@@ -264,81 +250,26 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad hook payload", http.StatusBadRequest)
 		return
 	}
-	// A task's worker is hq's own child. Only what its permission hooks send with the workers' key, while it holds a slot, is taken in its name.
 	s.mu.Lock()
 	_, worker := s.cancels[event.Session]
 	_, working := s.doing[event.Session]
 	s.mu.Unlock()
-	if worker && (!slices.Contains([]string{"PermissionRequest", "PermissionDenied", "PreToolUse"}, event.Name) || event.Tool == "" || event.Tool == asked || !working || subtle.ConstantTimeCompare([]byte(r.Header.Get("Worker")), []byte(s.key)) != 1) {
+	if !worker {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	// A task's worker is hq's own child. Only what its permission hooks send with the workers' key, while it holds a slot, is taken in its name.
+	if !slices.Contains([]string{"PermissionRequest", "PermissionDenied", "PreToolUse"}, event.Name) || event.Tool == "" || event.Tool == asked || !working || subtle.ConstantTimeCompare([]byte(r.Header.Get("Worker")), []byte(s.key)) != 1 {
 		http.Error(w, "this session is a task's worker", http.StatusBadRequest)
 		return
 	}
-	// Only hq's workers run in auto mode with these two hooks. The plugin sends neither.
-	if !worker && (event.Name == "PermissionDenied" || event.Name == "PreToolUse") {
-		http.Error(w, "unknown hook event", http.StatusBadRequest)
-		return
-	}
-	card := func(kind, subject string) *held {
-		now := time.Now().UTC()
-		return &held{
-			entry: entry{
-				ID:      now.Format("20060102-150405-") + strings.ToLower(rand.Text()[:8]),
-				Kind:    kind,
-				Session: event.Session,
-				Dir:     event.Dir,
-				Created: now,
-				Subject: subject,
-			},
-			tool:  event.Tool,
-			input: stable(event.Tool, event.Input),
-			done:  make(chan string, 1),
-		}
-	}
-	fromSession := func(h *held) bool { return h.Session == event.Session }
-	switch event.Name {
-	case "PermissionRequest", "PermissionDenied":
-		// A card that names no tool would offer Allow for nothing the reader can judge.
-		if event.Tool == "" {
-			http.Error(w, "bad hook payload", http.StatusBadRequest)
-			return
-		}
-		if event.Tool != asked {
-			ask := card(permission, describe(event.Tool, event.Input))
-			if worker {
-				s.mu.Lock()
-				task, err := load(s.tasks, event.Session)
-				s.mu.Unlock()
-				if err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
-					return
-				}
-				title, _, _ := strings.Cut(task.Subject, "\n")
-				ask.Dir, ask.Subject = task.Dir, "Task: "+title+"\n\n"+ask.Subject
-				if ask.blocked = event.Name == "PermissionDenied"; ask.blocked {
-					ask.Subject += "\n\nAuto mode blocked this: " + flat(event.Reason)
-				}
-				// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
-				_ = s.push(r.Context(), ask.entry, describe(event.Tool, event.Input))
-			}
-			s.hold(w, r, ask)
-			return
-		}
-		var input struct {
-			Questions json.RawMessage `json:"questions"`
-		}
-		var choices []choice
-		if err := json.Unmarshal(event.Input, &input); err != nil || json.Unmarshal(input.Questions, &choices) != nil || len(choices) == 0 {
-			http.Error(w, "bad questions", http.StatusBadRequest)
-			return
-		}
-		ask := card(question, outline(choices))
-		ask.Choices, ask.questions = choices, input.Questions
-		s.hold(w, r, ask)
-	case "PreToolUse":
+	input := stable(event.Input)
+	if event.Name == "PreToolUse" {
 		// A call the user allowed after auto mode blocked it runs once. Every other call is left to auto mode.
-		input := stable(event.Tool, event.Input)
 		s.mu.Lock()
-		at := slices.IndexFunc(s.allowed, func(h *held) bool { return fromSession(h) && h.tool == event.Tool && reflect.DeepEqual(h.input, input) })
+		at := slices.IndexFunc(s.allowed, func(h *held) bool {
+			return h.Session == event.Session && h.tool == event.Tool && reflect.DeepEqual(h.input, input)
+		})
 		if at >= 0 {
 			s.allowed = slices.Delete(s.allowed, at, at+1)
 		}
@@ -348,52 +279,41 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write([]byte(`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"Allowed by the user from the hq command center."}}`))
-	case "Stop":
-		// A finished turn has no prompt left on screen, so its cards are stale.
-		s.release(fromSession)
-		// A turn that ends on a report is done and gets no card. Only one whose last paragraph asks something waits on the user.
-		if last := strings.TrimSpace(event.Message); !strings.Contains(last[strings.LastIndex(last, "\n\n")+1:], "?") {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		s.hold(w, r, card(idle, event.Message))
-	case "PostToolUse", "PostToolUseFailure":
-		// Claude Code leaves the held hook running when a prompt is answered at the terminal; this is the signal.
-		input, settled := stable(event.Tool, event.Input), false
-		s.release(func(h *held) bool {
-			if settled || !fromSession(h) || h.tool != event.Tool || !reflect.DeepEqual(h.input, input) {
-				return false
-			}
-			settled = true
-			return true
-		})
-		w.WriteHeader(http.StatusNoContent)
-	case "UserPromptSubmit", "SessionEnd":
-		s.release(fromSession)
-		w.WriteHeader(http.StatusNoContent)
-	case "Notification":
-		// Claude Code raises this once a prompt or an idle wait has sat unanswered, which is when a push is worth sending.
-		s.mu.Lock()
-		at := slices.IndexFunc(s.open, fromSession)
-		if at < 0 {
-			s.mu.Unlock()
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		card := s.open[at].entry
-		s.mu.Unlock()
-		if failed := s.push(r.Context(), card, card.Subject); failed != "" {
-			http.Error(w, failed, http.StatusBadGateway)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	default:
-		http.Error(w, "unknown hook event", http.StatusBadRequest)
+		return
 	}
+	s.mu.Lock()
+	task, err := load(s.tasks, event.Session)
+	s.mu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	title, _, _ := strings.Cut(task.Subject, "\n")
+	now := time.Now().UTC()
+	ask := &held{
+		entry: entry{
+			ID:      now.Format("20060102-150405-") + strings.ToLower(rand.Text()[:8]),
+			Kind:    permission,
+			Session: event.Session,
+			Dir:     task.Dir,
+			Created: now,
+			Subject: "Task: " + title + "\n\n" + describe(event.Tool, event.Input),
+		},
+		tool:    event.Tool,
+		input:   input,
+		blocked: event.Name == "PermissionDenied",
+		done:    make(chan string, 1),
+	}
+	if ask.blocked {
+		ask.Subject += "\n\nAuto mode blocked this: " + flat(event.Reason)
+	}
+	// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
+	s.push(r.Context(), ask.entry, describe(event.Tool, event.Input))
+	s.hold(w, r, ask)
 }
 
-// push tells every subscribed device that a card is waiting and what it asks, and returns what failed, if anything did.
-func (s *server) push(ctx context.Context, card entry, asked string) string {
+// push tells every subscribed device that a card is waiting and what it asks. A device that cannot be reached is skipped.
+func (s *server) push(ctx context.Context, card entry, asked string) {
 	s.mu.Lock()
 	// Open pages are told of the card too.
 	s.touch()
@@ -404,23 +324,16 @@ func (s *server) push(ctx context.Context, card entry, asked string) string {
 	if brief := []rune(line); len(brief) > pushBrief {
 		line = strings.TrimSpace(string(brief[:pushBrief-1])) + "…"
 	}
-	message, err := json.Marshal(map[string]string{
+	// A map of strings always encodes.
+	message, _ := json.Marshal(map[string]string{
 		"title": card.Where() + " · " + card.Kind,
 		"body":  line,
 		"url":   "/?" + card.ID + "#" + card.ID,
 	})
-	if err != nil {
-		return err.Error()
-	}
 	// Every subscribed device is tried: one that fails does not keep the push from the rest.
-	var failed string
 	for hash, stored := range devices {
-		if stored == "" {
-			continue
-		}
 		var device subscriber
-		if err := json.Unmarshal([]byte(stored), &device); err != nil {
-			failed = "stored subscription: " + err.Error()
+		if stored == "" || json.Unmarshal([]byte(stored), &device) != nil {
 			continue
 		}
 		limited, cancel := context.WithTimeout(ctx, pushTimeout)
@@ -433,7 +346,6 @@ func (s *server) push(ctx context.Context, card entry, asked string) string {
 		})
 		cancel()
 		if err != nil {
-			failed = "push: " + err.Error()
 			continue
 		}
 		_ = response.Body.Close()
@@ -446,11 +358,7 @@ func (s *server) push(ctx context.Context, card entry, asked string) string {
 			}
 			s.mu.Unlock()
 		}
-		if response.StatusCode >= http.StatusMultipleChoices {
-			failed = "push service: " + response.Status
-		}
 	}
-	return failed
 }
 
 // hold keeps the hook request open until the ask is answered, released, or the caller gives up.
@@ -505,12 +413,6 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at := slices.IndexFunc(s.open, func(h *held) bool { return h.ID == id })
-	// An idle session may have nothing to ask. Dismiss drops its card and leaves the session asleep, and a second tap finds it gone.
-	if r.PostForm.Has("dismiss") && (at < 0 || s.open[at].Kind == idle) {
-		s.withdraw(func(h *held) bool { return h.ID == id })
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
 	if at < 0 {
 		// A repeated tap gets the same result; a different answer learns the card is closed.
 		if prior, err := load(s.asks, id); err == nil && prior.Answer == summary(r.PostForm) {
@@ -642,16 +544,9 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		key = ""
 	}
 	s.mu.Unlock()
-	// Sessions' cards keep their places by kind. The cards of open tasks sit together where a worker's first kind does,
-	// the first-ranked task's card leading whatever its kind.
-	place := func(card *held) int {
-		if slices.Contains(order, card.Session) {
-			return slices.Index(kinds, decision)
-		}
-		return slices.Index(kinds, card.Kind)
-	}
+	// Cards follow the order of their tasks, the first-ranked task's card leading whatever its kind.
 	slices.SortStableFunc(cards, func(a, b *held) int {
-		return cmp.Or(place(a)-place(b), slices.Index(order, a.Session)-slices.Index(order, b.Session))
+		return slices.Index(order, a.Session) - slices.Index(order, b.Session)
 	})
 	// The QR code opens the pairing form with the code filled in, so a camera spares typing it.
 	var scan template.HTML
@@ -1138,7 +1033,7 @@ func (s *server) settle(id, answer, by string) error {
 		// A task between two steps has nothing to stop, and is closed all the same.
 		if cancel := s.cancels[id]; cancel != nil {
 			cancel()
-			// Once closed, the id is an ordinary session again: the user may resume it by hand.
+			// Once closed, the id is no worker of hq's: a session resumed by hand under it is ignored.
 			delete(s.cancels, id)
 		}
 		s.order = slices.DeleteFunc(s.order, func(open string) bool { return open == id })
@@ -1379,13 +1274,7 @@ func (s *server) paired(r *http.Request) (string, bool) {
 
 // reply validates the phone's form for this ask and builds what the waiting hook receives.
 func (h *held) reply(form url.Values) (string, error) {
-	switch h.Kind {
-	case idle:
-		if summary(form) == "" {
-			return "", errors.New("the reply is empty")
-		}
-		return wakePrefix + summary(form), nil
-	case permission:
+	if h.Kind == permission {
 		switch form.Get("answer") {
 		case "allow":
 			if h.blocked {
@@ -1400,11 +1289,10 @@ func (h *held) reply(form url.Values) (string, error) {
 		}
 		return "", errors.New("the answer must be allow or deny")
 	}
-	answers := map[string]string{}
 	for i, c := range h.Choices {
 		if strings.TrimSpace(form.Get(field(i)+"other")) == "" {
 			labels := form[field(i)]
-			if len(labels) == 0 || len(labels) > 1 && !c.MultiSelect {
+			if len(labels) != 1 {
 				return "", fmt.Errorf("choose an answer for %q", c.Question)
 			}
 			for _, label := range labels {
@@ -1413,16 +1301,9 @@ func (h *held) reply(form url.Values) (string, error) {
 				}
 			}
 		}
-		answers[c.Question] = picked(form, i)
 	}
 	// A worker's card has one question, and the worker takes the answer as plain text.
-	if h.Kind != question {
-		return picked(form, 0), nil
-	}
-	return envelope(map[string]any{
-		"behavior":     "allow",
-		"updatedInput": map[string]any{"questions": h.questions, "answers": answers},
-	})
+	return picked(form, 0), nil
 }
 
 // envelope wraps a permission decision the way a PermissionRequest hook must print it.
@@ -1438,21 +1319,18 @@ func envelope(body map[string]any) (string, error) {
 
 func field(i int) string { return fmt.Sprintf("q%d", i) }
 
-// picked is the answer to question i: the typed text, or the chosen labels joined the way Claude Code expects.
+// picked is the answer to question i: the typed text, or the chosen label.
 func picked(form url.Values, i int) string {
 	if other := strings.TrimSpace(form.Get(field(i) + "other")); other != "" {
 		return other
 	}
-	return strings.Join(form[field(i)], ", ")
+	return form.Get(field(i))
 }
 
 // summary is the phone's answer as one line, built from the form alone so a repeated tap compares equal.
 func summary(form url.Values) string {
 	if form.Has("answer") {
 		return form.Get("answer")
-	}
-	if form.Has("reply") {
-		return strings.TrimSpace(form.Get("reply"))
 	}
 	var answers []string
 	for i := 0; form.Has(field(i)) || form.Has(field(i)+"other"); i++ {
@@ -1491,25 +1369,10 @@ func describe(tool string, input json.RawMessage) string {
 	return text + "\n" + strings.TrimSpace(rest.String())
 }
 
-// outline renders questions and their options as text for the log.
-func outline(choices []choice) string {
-	var text strings.Builder
-	for _, c := range choices {
-		text.WriteString(c.Question + "\n")
-		for _, option := range c.Options {
-			text.WriteString("- " + option.Label + "\n")
-		}
-	}
-	return strings.TrimSpace(text.String())
-}
-
-// stable reduces a tool input to what PostToolUse repeats unchanged: a settled question gains an answers field.
-func stable(tool string, raw json.RawMessage) any {
+// stable is a tool input as a value, so the same call with its keys in another order compares equal.
+func stable(raw json.RawMessage) any {
 	var input any
 	_ = json.Unmarshal(raw, &input)
-	if fields, isObject := input.(map[string]any); isObject && tool == asked {
-		return fields["questions"]
-	}
 	return input
 }
 

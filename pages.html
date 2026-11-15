@@ -23,15 +23,12 @@
   form { display: grid; gap: 8px; }
   fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
   legend { padding: 0 0 6px; font-weight: 600; }
-  fieldset label { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
-  small { display: block; color: var(--soft); font-weight: 400; }
-  button, input:not([type=radio]):not([type=checkbox]), select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  button, input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
   textarea { min-height: 6rem; }
   select { background: var(--card); color: var(--ink); }
   /* The box beside a list is for a value the list lacks, so it shows only once its last choice is picked. */
   select:not(:has(option[value="(another)"]:checked)) + input { display: none; }
   button { background: var(--go); border-color: var(--go); color: #fff; font-weight: 600; text-align: left; }
-  button small { color: #dbe6ff; }
   button.quiet { background: var(--card); color: var(--ink); border-color: var(--line); }
   .answer { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
   .reply { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -120,33 +117,24 @@ document.getElementById('notify').onclick = async () => {
 {{range .Cards}}
 <article id="{{.ID}}">
   <header><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
-  {{if ne .Kind "question"}}<pre>{{.Subject}}</pre>{{end}}
+  <pre>{{.Subject}}</pre>
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
   <form method="post" action="/answer">
     <input type="hidden" name="id" value="{{.ID}}">
     {{if eq .Kind "permission"}}
     <button name="answer" value="allow">Allow</button>
     <button name="answer" value="deny" class="quiet">Deny</button>
-    {{else if eq .Kind "idle"}}
-    <textarea name="reply" required aria-label="Reply to this session" placeholder="Reply to this session"></textarea>
-    <button>Send</button>
-    <button name="dismiss" value="idle" formnovalidate class="quiet">Dismiss</button>
     {{else}}
-    {{$oneTap := .OneTap}}
     {{range $i, $choice := .Choices}}
     <fieldset>
       <legend>{{$choice.Question}}</legend>
       {{range $choice.Options}}
-      {{if $oneTap}}
-      <button name="q{{$i}}" value="{{.Label}}">{{.Label}}<small>{{.Description}}</small></button>
-      {{else}}
-      <label><input type="{{if $choice.MultiSelect}}checkbox{{else}}radio{{end}}" name="q{{$i}}" value="{{.Label}}"><span>{{.Label}}<small>{{.Description}}</small></span></label>
-      {{end}}
+      <button name="q{{$i}}" value="{{.Label}}">{{.Label}}</button>
       {{end}}
       <input name="q{{$i}}other" aria-label="Another answer to: {{$choice.Question}}" placeholder="Something else">
     </fieldset>
     {{end}}
-    <button class="{{if $oneTap}}quiet{{end}}">Send</button>
+    <button class="quiet">Send</button>
     {{end}}
   </form>
 </article>

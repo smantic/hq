@@ -33,146 +33,83 @@ import (
 	"go.temporal.io/sdk/testsuite"
 )
 
-const (
-	bashPrompt = `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`
-	questions  = `[{"question":"Which database?","header":"Database","options":[{"label":"Postgres","description":"Relational"},{"label":"SQLite","description":"Single file"}],"multiSelect":false},{"question":"Which checks?","header":"Checks","options":[{"label":"Lint","description":"Static checks"},{"label":"Tests","description":"Unit tests"}],"multiSelect":true}]`
-	askPrompt  = `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_name":"AskUserQuestion","tool_input":{"questions":` + questions + `}}`
-	stopEvent  = `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Migration written. Run it against staging?","stop_hook_active":false}`
-	allowReply = `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`
-)
+const bashPrompt = `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`
 
-func TestPermissionAllowedFromThePhone(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held := hold(started, bashPrompt)
-	id := waitForCard(t, started, cookie, "Bash: rm -rf build")
-
-	tapped := tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}})
-
-	require.NoError(t, tapped.err)
-	assert.Equal(t, http.StatusSeeOther, tapped.status)
-	answered := await(t, held)
-	assert.Equal(t, http.StatusOK, answered.status)
-	assert.JSONEq(t, allowReply, answered.body)
-	assert.Empty(t, card(page(started, cookie, "/").body, "rm -rf build"))
-	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "Bash: rm -rf build")
-	assert.Contains(t, log, `<p class="answer">allow</p>`)
+// asking starts a task's worker and has it ask to push. It returns the worker's turn, its held prompt and the prompt's card.
+func asking(t *testing.T, turns <-chan turn, started site, cookie, repo string) (turn, <-chan reply, string) {
+	t.Helper()
+	id := assign(t, started, cookie, greeting, repo)
+	worker := begin(t, turns, id)
+	held := hold(context.Background(), t, started, wants(id, worker.dir, "Bash", push))
+	return worker, held, waitForCard(t, started, cookie, "git push origin main")
 }
 
-func TestPermissionDeniedFromThePhone(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held := hold(started, bashPrompt)
-	id := waitForCard(t, started, cookie, "rm -rf build")
-
-	tapped := tap(started, cookie, url.Values{"id": {id}, "answer": {"deny"}})
-
-	assert.Equal(t, http.StatusSeeOther, tapped.status)
-	answered := await(t, held)
-	assert.Equal(t, http.StatusOK, answered.status)
-	assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied by the user from the hq command center."}}}`, answered.body)
-	assert.Contains(t, page(started, cookie, "/log").body, `<p class="answer">deny</p>`)
+// needs is a worker's result that leaves report to the user, with options to choose from.
+func needs(t *testing.T, report string, options ...string) string {
+	t.Helper()
+	result, err := json.Marshal(map[string]any{"status": "needs_decision", "report": report, "options": options})
+	require.NoError(t, err)
+	return typed(string(result))
 }
 
-func TestPermissionForAnotherToolShowsItsInput(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_name":"Write","tool_input":{"file_path":"/etc/hosts","content":"127.0.0.1 shop.test"}}`)
-
-	waitForCard(t, started, cookie, "/etc/hosts")
-
-	queue := page(started, cookie, "/").body
-	assert.Contains(t, queue, "Write")
-	assert.Contains(t, queue, "127.0.0.1 shop.test")
-	assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s1","cwd":"/home/me/shop"}`).status)
-	await(t, held)
+// named makes a repository in a folder of that name.
+func named(t *testing.T, name string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.Rename(repository(t), dir))
+	return dir
 }
 
-func TestQuestionAnsweredFromThePhone(t *testing.T) {
+func TestSessionThatIsNoWorkerIsIgnored(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, askPrompt)
-	id := waitForCard(t, started, cookie, "Which database?")
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 
-	tapped := tap(started, cookie, url.Values{"id": {id}, "q0": {"SQLite"}, "q0other": {""}, "q1": {"Lint", "Tests"}, "q1other": {""}})
-
-	assert.Equal(t, http.StatusSeeOther, tapped.status)
-	answered := await(t, held)
-	assert.Equal(t, http.StatusOK, answered.status)
-	assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"questions":`+questions+`,"answers":{"Which database?":"SQLite","Which checks?":"Lint, Tests"}}}}}`, answered.body)
-	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, `<p class="answer">SQLite; Lint, Tests</p>`)
-	assert.Contains(t, log, "Which database?\n- Postgres\n- SQLite\nWhich checks?\n- Lint\n- Tests")
-}
-
-func TestQuestionAnsweredWithTypedText(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held := hold(started, askPrompt)
-	id := waitForCard(t, started, cookie, "Which database?")
-
-	tapped := tap(started, cookie, url.Values{"id": {id}, "q0other": {" MySQL, we already run it "}, "q1": {"Tests"}, "q1other": {""}})
-
-	assert.Equal(t, http.StatusSeeOther, tapped.status)
-	answered := await(t, held)
-	assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"questions":`+questions+`,"answers":{"Which database?":"MySQL, we already run it","Which checks?":"Tests"}}}}}`, answered.body)
-}
-
-func TestQuestionCardOffersEveryOption(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held := hold(started, askPrompt)
-	waitForCard(t, started, cookie, "Which database?")
-
-	queue := page(started, cookie, "/").body
-
-	assert.Contains(t, queue, `<input type="radio" name="q0" value="Postgres">`)
-	assert.Contains(t, queue, `<input type="radio" name="q0" value="SQLite">`)
-	assert.Contains(t, queue, `<input type="checkbox" name="q1" value="Lint">`)
-	assert.Contains(t, queue, `<input type="checkbox" name="q1" value="Tests">`)
-	assert.Contains(t, queue, `name="q0other"`)
-	assert.Contains(t, queue, `name="q1other"`)
-	assert.Contains(t, queue, "Single file")
-	assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s1","cwd":"/home/me/shop"}`).status)
-	await(t, held)
-}
-
-func TestSingleQuestionIsAnsweredInOneTap(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	const single = `[{"question":"Which colour?","header":"Colour","options":[{"label":"Red","description":"Warm"},{"label":"Blue","description":"Cool"}],"multiSelect":false}]`
-	held := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_name":"AskUserQuestion","tool_input":{"questions":`+single+`}}`)
-	id := waitForCard(t, started, cookie, "Which colour?")
-	assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Blue">`)
-
-	tapped := tap(started, cookie, url.Values{"id": {id}, "q0": {"Blue"}, "q0other": {""}})
-
-	assert.Equal(t, http.StatusSeeOther, tapped.status)
-	assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"questions":`+single+`,"answers":{"Which colour?":"Blue"}}}}}`, await(t, held).body)
+	for _, test := range []struct {
+		name    string
+		payload string
+	}{
+		{name: "a permission prompt", payload: bashPrompt},
+		{name: "a question", payload: `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which database?","header":"Database","options":[{"label":"Postgres"},{"label":"SQLite"}]}]}}`},
+		{name: "a turn that ends on a question", payload: `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Migration written. Run it against staging?"}`},
+		{name: "a prompt that has sat unanswered", payload: `{"hook_event_name":"Notification","session_id":"s1","cwd":"/home/me/shop","notification_type":"permission_prompt"}`},
+		{name: "a blocked call", payload: event("PermissionDenied", "s1", "/home/me/shop", `{"command":"git push"}`)},
+		{name: "a call about to run", payload: event("PreToolUse", "s1", "/home/me/shop", `{"command":"git push"}`)},
+		{name: "an event hq has no use for", payload: `{"hook_event_name":"PreCompact","session_id":"s1"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// A payload wrongly taken as a prompt would be held open, so the call is given a deadline.
+			ctx, stop := context.WithTimeout(context.Background(), patience)
+			defer stop()
+			got := request(ctx, http.MethodPost, started.url+"/hook", "Authorization", "Bearer "+started.token, test.payload)
+			require.NoError(t, got.err)
+			// No reply leaves the session to its own terminal.
+			assert.Equal(t, http.StatusNoContent, got.status)
+			assert.Empty(t, got.body)
+			assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+		})
+	}
+	assert.Empty(t, device.received())
 }
 
 func TestAnswerIsValidated(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	heldQuestion := hold(started, askPrompt)
-	questionID := waitForCard(t, started, cookie, "Which database?")
-	heldPermission := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"s2","cwd":"/home/me/blog","tool_name":"Bash","tool_input":{"command":"git push"}}`)
-	permissionID := waitForCard(t, started, cookie, "git push")
-	heldIdle := hold(started, `{"hook_event_name":"Stop","session_id":"s3","cwd":"/home/me/docs","last_assistant_message":"Docs rebuilt. Publish them?"}`)
-	idleID := waitForCard(t, started, cookie, "Docs rebuilt.")
+	begin(t, turns, assign(t, started, cookie, greeting, repository(t))).print <- typed(askResult)
+	questionID := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	_, held, permissionID := asking(t, turns, started, cookie, repository(t))
 
 	for _, test := range []struct {
 		name    string
 		form    url.Values
 		wantErr string
 	}{
-		{name: "label that was not offered", form: url.Values{"id": {questionID}, "q0": {"Oracle"}, "q1": {"Lint"}}, wantErr: `"Oracle" is not an option for "Which database?"`},
-		{name: "question left unanswered", form: url.Values{"id": {questionID}, "q0": {"SQLite"}, "q1other": {""}}, wantErr: `choose an answer for "Which checks?"`},
-		{name: "two labels on a single choice", form: url.Values{"id": {questionID}, "q0": {"SQLite", "Postgres"}, "q1": {"Lint"}}, wantErr: `choose an answer for "Which database?"`},
+		{name: "label that was not offered", form: url.Values{"id": {questionID}, "q0": {"Semicolon"}}, wantErr: `"Semicolon" is not an option for "Reply to the worker"`},
+		{name: "question left unanswered", form: url.Values{"id": {questionID}, "q0other": {"  "}}, wantErr: `choose an answer for "Reply to the worker"`},
+		{name: "two labels", form: url.Values{"id": {questionID}, "q0": {"Period", "Exclamation mark"}}, wantErr: `choose an answer for "Reply to the worker"`},
 		{name: "permission answer that is neither", form: url.Values{"id": {permissionID}, "answer": {"maybe"}}, wantErr: "the answer must be allow or deny"},
-		{name: "blank reply to an idle session", form: url.Values{"id": {idleID}, "reply": {"  \n"}}, wantErr: "the reply is empty"},
-		{name: "dismiss of a prompt the session still shows", form: url.Values{"id": {permissionID}, "dismiss": {"idle"}}, wantErr: "the answer must be allow or deny"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			tapped := tap(started, cookie, test.form)
@@ -183,241 +120,38 @@ func TestAnswerIsValidated(t *testing.T) {
 
 	// Rejected answers leave every card open and nothing in the log.
 	queue := page(started, cookie, "/").body
-	assert.Equal(t, questionID, card(queue, "Which database?"))
-	assert.Equal(t, permissionID, card(queue, "git push"))
-	assert.Equal(t, idleID, card(queue, "Docs rebuilt."))
+	assert.Equal(t, questionID, card(queue, "Which mark should the greeting end with?"))
+	assert.Equal(t, permissionID, card(queue, "git push origin main"))
 	assert.Contains(t, page(started, cookie, "/log").body, "No answers yet.")
-	for _, session := range []string{"s1", "s2", "s3"} {
-		assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"`+session+`"}`).status)
-	}
-	await(t, heldQuestion)
-	await(t, heldPermission)
-	await(t, heldIdle)
-}
-
-func TestTurnThatEndsWithoutAQuestionGetsNoCard(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	for _, test := range []struct {
-		name    string
-		message string
-	}{
-		{name: "a report", message: "Migration written and applied."},
-		{name: "a question it answered itself further up", message: `Why did the test fail? The fixture was stale.\n\nFixed and committed.`},
-		{name: "no message"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			// The hook is answered at once, so the session is done and nothing waits on the user.
-			stopped := hook(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"`+test.message+`"}`)
-			assert.Equal(t, http.StatusNoContent, stopped.status)
-			assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
-		})
-	}
-}
-
-func TestDismissDropsAnIdleCardAndLeavesTheSessionAsleep(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held := hold(started, stopEvent)
-	id := waitForCard(t, started, cookie, "Migration written.")
-	assert.Contains(t, page(started, cookie, "/").body, `<button name="dismiss" value="idle" formnovalidate class="quiet">Dismiss</button>`)
-
-	// A flaky network can send the tap twice. Both find the card gone.
-	for range 2 {
-		require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "dismiss": {"idle"}}).status)
-	}
-
-	// The hook ends with no reply, so the session is not woken, and nothing was answered to log.
-	got := await(t, held)
-	assert.Equal(t, http.StatusNoContent, got.status)
-	assert.Empty(t, got.body)
-	assert.Empty(t, card(page(started, cookie, "/").body, "Migration written."))
-	assert.Contains(t, page(started, cookie, "/log").body, "No answers yet.")
-}
-
-func TestPromptSettledAtTheTerminalLeavesTheQueue(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		event string
-	}{
-		{name: "the tool ran", event: "PostToolUse"},
-		{name: "the tool ran and failed", event: "PostToolUseFailure"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			started := start(t, t.TempDir(), t.TempDir())
-			cookie := pair(t, started)
-			held := hold(started, bashPrompt)
-			waitForCard(t, started, cookie, "rm -rf build")
-
-			// The session repeats the input with its keys in another order.
-			settled := hook(started, `{"hook_event_name":"`+test.event+`","session_id":"s1","cwd":"/home/me/shop","tool_name":"Bash","tool_input":{"description":"Clear the build directory","command":"rm -rf build"},"tool_response":{"stdout":""}}`)
-
-			require.NoError(t, settled.err)
-			assert.Equal(t, http.StatusNoContent, settled.status)
-			assert.Empty(t, settled.body)
-			released := await(t, held)
-			assert.Equal(t, http.StatusNoContent, released.status)
-			assert.Empty(t, released.body)
-			assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
-			assert.Contains(t, page(started, cookie, "/log").body, "No answers yet.")
-		})
-	}
-}
-
-func TestQuestionSettledAtTheTerminalLeavesTheQueue(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held := hold(started, askPrompt)
-	waitForCard(t, started, cookie, "Which database?")
-
-	settled := hook(started, `{"hook_event_name":"PostToolUse","session_id":"s1","cwd":"/home/me/shop","tool_name":"AskUserQuestion","tool_input":{"questions":`+questions+`,"answers":{"Which database?":"Postgres","Which checks?":"Lint"}}}`)
-
-	assert.Equal(t, http.StatusNoContent, settled.status)
-	assert.Equal(t, http.StatusNoContent, await(t, held).status)
-	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
-}
-
-func TestOtherToolCallsLeaveThePromptOpen(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held := hold(started, bashPrompt)
-	id := waitForCard(t, started, cookie, "rm -rf build")
-
-	for _, test := range []struct {
-		name  string
-		event string
-	}{
-		{name: "another command in the same session", event: `{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"ls","description":"List files"}}`},
-		{name: "another tool in the same session", event: `{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Read","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`},
-		{name: "the same command in another session", event: `{"hook_event_name":"PostToolUse","session_id":"s2","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`},
-		{name: "another session typing", event: `{"hook_event_name":"UserPromptSubmit","session_id":"s2","prompt":"hello"}`},
-		{name: "another session stopping", event: `{"hook_event_name":"SessionEnd","session_id":"s2"}`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			assert.Equal(t, http.StatusNoContent, hook(started, test.event).status)
-			assert.Equal(t, id, card(page(started, cookie, "/").body, "rm -rf build"))
-		})
-	}
-
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
-	assert.JSONEq(t, allowReply, await(t, held).body)
-}
-
-func TestSettlingClosesOnlyTheOldestOfTwoIdenticalPrompts(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held1 := hold(started, bashPrompt)
-	id1 := waitForCard(t, started, cookie, "rm -rf build")
-	held2 := hold(started, bashPrompt)
-	require.Eventually(t, func() bool {
-		return strings.Count(page(started, cookie, "/").body, "<article ") == 2
-	}, patience, tick)
-
-	settled := hook(started, `{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`)
-
-	assert.Equal(t, http.StatusNoContent, settled.status)
-	assert.Equal(t, http.StatusNoContent, await(t, held1).status)
-	queue := page(started, cookie, "/").body
-	assert.Equal(t, 1, strings.Count(queue, "<article "))
-	id2 := card(queue, "rm -rf build")
-	assert.NotEqual(t, id1, id2)
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id2}, "answer": {"allow"}}).status)
-	assert.JSONEq(t, allowReply, await(t, held2).body)
-}
-
-func TestIdleSessionWakesOnAReplyFromThePhone(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held := hold(started, stopEvent)
-	id := waitForCard(t, started, cookie, "Run it against staging?")
-	queue := page(started, cookie, "/").body
-	assert.Contains(t, queue, "<b>shop</b>")
-	assert.Contains(t, queue, `<textarea name="reply"`)
-
-	tapped := tap(started, cookie, url.Values{"id": {id}, "reply": {" Yes, staging only. "}})
-
-	assert.Equal(t, http.StatusSeeOther, tapped.status)
-	woken := await(t, held)
-	assert.Equal(t, http.StatusOK, woken.status)
-	assert.Equal(t, "Reply from the user, sent from their phone through hq:\n\nYes, staging only.", woken.body)
-	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, `<p class="answer">Yes, staging only.</p>`)
-	assert.Contains(t, log, "Migration written. Run it against staging?")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {permissionID}, "answer": {"deny"}}).status)
+	await(t, held)
 }
 
 func TestLogEntryLeadsWithTheStartOfWhatWasAsked(t *testing.T) {
-	const start80 = "Migration written for the orders table and every index that hangs off it. Run it"
+	const report = "Migration written for the orders table and every index that hangs off it. Run it against staging?"
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"`+start80+` against staging?"}`)
+	begin(t, turns, assign(t, started, cookie, greeting, repository(t))).print <- needs(t, report, "Yes", "No")
 	id := waitForCard(t, started, cookie, "against staging?")
 
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"Yes, staging only."}}).status)
-	await(t, held)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0other": {"Yes, staging only."}}).status)
 
 	// The entry is closed until it is tapped: the answer and the start of what was asked show, the whole of it does not.
+	asked := "Task: " + greeting + "\n\n" + report
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<summary>")
 	assert.Contains(t, log, `<p class="answer">Yes, staging only.</p>`)
-	assert.Contains(t, log, `<p class="about">`+start80+`</p>`)
-	assert.Contains(t, log, "<pre>"+start80+" against staging?</pre>")
-}
-
-func TestTypingAtTheTerminalReleasesThatSessionsCards(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		event string
-	}{
-		{name: "a prompt is typed", event: `{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/home/me/shop","prompt":"skip the migration"}`},
-		{name: "the session ends", event: `{"hook_event_name":"SessionEnd","session_id":"s1","cwd":"/home/me/shop"}`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			started := start(t, t.TempDir(), t.TempDir())
-			cookie := pair(t, started)
-			heldIdle := hold(started, stopEvent)
-			waitForCard(t, started, cookie, "Run it against staging?")
-			heldPrompt := hold(started, bashPrompt)
-			waitForCard(t, started, cookie, "rm -rf build")
-			heldOther := hold(started, `{"hook_event_name":"Stop","session_id":"s2","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready. Publish it?"}`)
-			otherID := waitForCard(t, started, cookie, "Blog draft ready.")
-
-			released := hook(started, test.event)
-
-			assert.Equal(t, http.StatusNoContent, released.status)
-			assert.Empty(t, released.body)
-			assert.Equal(t, http.StatusNoContent, await(t, heldIdle).status)
-			assert.Equal(t, http.StatusNoContent, await(t, heldPrompt).status)
-			queue := page(started, cookie, "/").body
-			assert.Equal(t, 1, strings.Count(queue, "<article "))
-			assert.Equal(t, otherID, card(queue, "Blog draft ready."))
-			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {otherID}, "reply": {"Publish it."}}).status)
-			assert.Equal(t, http.StatusOK, await(t, heldOther).status)
-		})
-	}
-}
-
-func TestStopReplacesTheSessionsOpenPrompts(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	heldPrompt := hold(started, bashPrompt)
-	waitForCard(t, started, cookie, "rm -rf build")
-
-	heldIdle := hold(started, stopEvent)
-	id := waitForCard(t, started, cookie, "Run it against staging?")
-
-	assert.Equal(t, http.StatusNoContent, await(t, heldPrompt).status)
-	queue := page(started, cookie, "/").body
-	assert.Equal(t, 1, strings.Count(queue, "<article "))
-	assert.Empty(t, card(queue, "rm -rf build"))
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"Go ahead."}}).status)
-	assert.Equal(t, http.StatusOK, await(t, heldIdle).status)
+	assert.Contains(t, log, `<p class="about">`+asked[:80]+`</p>`)
+	assert.Contains(t, log, "<pre>"+asked+"</pre>")
+	next(t, turns)
 }
 
 func TestRepeatedTapGetsTheSameResult(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, bashPrompt)
-	id := waitForCard(t, started, cookie, "rm -rf build")
+	_, held, id := asking(t, turns, started, cookie, repository(t))
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	await(t, held)
 
@@ -442,14 +176,14 @@ func TestRepeatedTapGetsTheSameResult(t *testing.T) {
 }
 
 func TestAbandonedHookRemovesItsCard(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	worker := begin(t, turns, id)
 	ctx, abandon := context.WithCancel(context.Background())
-	held := make(chan reply, 1)
-	go func() {
-		held <- request(ctx, http.MethodPost, started.url+"/hook", "Authorization", "Bearer "+started.token, bashPrompt)
-	}()
-	waitForCard(t, started, cookie, "rm -rf build")
+	held := hold(ctx, t, started, wants(id, worker.dir, "Bash", push))
+	waitForCard(t, started, cookie, "git push origin main")
 
 	abandon()
 
@@ -457,36 +191,6 @@ func TestAbandonedHookRemovesItsCard(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/").body, "Nothing is waiting on you.")
 	}, patience, tick)
-}
-
-func TestQueueListsPermissionsThenQuestionsThenIdleOldestFirst(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	heldIdle := hold(started, `{"hook_event_name":"Stop","session_id":"s3","cwd":"/home/me/docs","last_assistant_message":"Docs rebuilt. Publish them?"}`)
-	waitForCard(t, started, cookie, "Docs rebuilt.")
-	heldQuestion := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"s2","cwd":"/home/me/blog","tool_name":"AskUserQuestion","tool_input":{"questions":`+questions+`}}`)
-	waitForCard(t, started, cookie, "Which database?")
-	heldPermission1 := hold(started, bashPrompt)
-	waitForCard(t, started, cookie, "rm -rf build")
-	heldPermission2 := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"s4","cwd":"/home/me/api","tool_name":"Bash","tool_input":{"command":"git push"}}`)
-	waitForCard(t, started, cookie, "git push")
-
-	queue := page(started, cookie, "/").body
-
-	permission1 := strings.Index(queue, "rm -rf build")
-	permission2 := strings.Index(queue, "git push")
-	question := strings.Index(queue, "Which database?")
-	idle := strings.Index(queue, "Docs rebuilt.")
-	assert.Less(t, permission1, permission2)
-	assert.Less(t, permission2, question)
-	assert.Less(t, question, idle)
-	for _, session := range []string{"s1", "s2", "s3", "s4"} {
-		assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"`+session+`"}`).status)
-	}
-	await(t, heldIdle)
-	await(t, heldQuestion)
-	await(t, heldPermission1)
-	await(t, heldPermission2)
 }
 
 // watch opens the event stream as a paired page does, and returns each line it sends.
@@ -547,15 +251,15 @@ func TestEventStreamSaysWhenACardOrATaskChanges(t *testing.T) {
 	// The first line comes as the stream opens.
 	told(t, lines)
 
-	held := hold(started, bashPrompt)
-	told(t, lines)
-	require.NoError(t, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "rm -rf build")}, "answer": {"allow"}}).err)
-	told(t, lines)
-	await(t, held)
-
 	id := assign(t, started, cookie, greeting, repository(t))
 	told(t, lines)
 	worker := begin(t, turns, id)
+	held := hold(context.Background(), t, started, wants(id, worker.dir, "Bash", push))
+	told(t, lines)
+	require.NoError(t, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "git push origin main")}, "answer": {"allow"}}).err)
+	told(t, lines)
+	await(t, held)
+
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
 	told(t, lines)
 	stopped(t, worker)
@@ -677,17 +381,17 @@ func TestPairedDeviceOpensPairingForOneMoreDevice(t *testing.T) {
 }
 
 func TestSecondDeviceAnswersBesideTheFirst(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie1 := pair(t, started)
 
 	cookie2 := pairAnother(t, started, cookie1, "")
 
-	held := hold(started, bashPrompt)
-	id := waitForCard(t, started, cookie1, "rm -rf build")
-	assert.Equal(t, id, card(page(started, cookie2, "/").body, "rm -rf build"))
+	_, held, id := asking(t, turns, started, cookie1, repository(t))
+	assert.Equal(t, id, card(page(started, cookie2, "/").body, "git push origin main"))
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie2, url.Values{"id": {id}, "answer": {"allow"}}).status)
-	assert.JSONEq(t, allowReply, await(t, held).body)
-	assert.Empty(t, card(page(started, cookie1, "/").body, "rm -rf build"))
+	assert.JSONEq(t, allowed, await(t, held).body)
+	assert.Empty(t, card(page(started, cookie1, "/").body, "git push origin main"))
 	assert.Contains(t, page(started, cookie1, "/log").body, `<p class="answer">allow</p>`)
 }
 
@@ -702,10 +406,10 @@ func TestPairingAgainReplacesTheBrowsersOldCookie(t *testing.T) {
 }
 
 func TestAnswerFromAnotherPageIsRefused(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, bashPrompt)
-	id := waitForCard(t, started, cookie, "rm -rf build")
+	_, held, id := asking(t, turns, started, cookie, repository(t))
 	// post sends the paired cookie with one header a browser adds to say where the posting page lives.
 	post := func(header, value string) int {
 		sent, err := http.NewRequest(http.MethodPost, started.url+"/answer", strings.NewReader(url.Values{"id": {id}, "answer": {"allow"}}.Encode()))
@@ -730,13 +434,13 @@ func TestAnswerFromAnotherPageIsRefused(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			assert.Equal(t, http.StatusForbidden, post(test.header, test.value))
-			assert.Equal(t, id, card(page(started, cookie, "/").body, "rm -rf build"))
+			assert.Equal(t, id, card(page(started, cookie, "/").body, "git push origin main"))
 		})
 	}
 
 	// The same post from hq's own page is taken.
 	assert.Equal(t, http.StatusSeeOther, post("Sec-Fetch-Site", "same-origin"))
-	assert.JSONEq(t, allowReply, await(t, held).body)
+	assert.JSONEq(t, allowed, await(t, held).body)
 }
 
 func TestPagesRefuseToBeFramed(t *testing.T) {
@@ -760,15 +464,18 @@ func TestPagesRefuseToBeFramed(t *testing.T) {
 }
 
 func TestQueueRendersWhileCardsAreAnswered(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	worker := begin(t, turns, id)
 	const cards = 12
 	var held []<-chan reply
 	var ids []string
-	for i := range cards {
-		session := "s" + string(rune('a'+i))
-		held = append(held, hold(started, `{"hook_event_name":"Stop","session_id":"`+session+`","cwd":"/home/me/shop","last_assistant_message":"Turn `+session+` is done. Next?"}`))
-		ids = append(ids, waitForCard(t, started, cookie, "Turn "+session+" is done."))
+	for step := range cards {
+		command := fmt.Sprintf("make step%02d", step)
+		held = append(held, hold(context.Background(), t, started, wants(id, worker.dir, "Bash", `{"command":"`+command+`"}`)))
+		ids = append(ids, waitForCard(t, started, cookie, command))
 	}
 	stop, pages := make(chan struct{}), make(chan int)
 	go func() {
@@ -785,13 +492,13 @@ func TestQueueRendersWhileCardsAreAnswered(t *testing.T) {
 	}()
 
 	for _, id := range ids {
-		require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"Carry on."}}).status)
+		require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	}
 
 	close(stop)
 	assert.Equal(t, http.StatusOK, <-pages)
 	for _, waiting := range held {
-		assert.Contains(t, await(t, waiting).body, "Carry on.")
+		assert.JSONEq(t, allowed, await(t, waiting).body)
 	}
 	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 }
@@ -806,13 +513,8 @@ func TestHookRejectsBadPayloads(t *testing.T) {
 		wantErr string
 	}{
 		{name: "not JSON", payload: `{"hook_event_name":`, wantErr: "bad hook payload"},
-		{name: "no session id", payload: `{"hook_event_name":"Stop","last_assistant_message":"Done."}`, wantErr: "bad hook payload"},
-		{name: "an event hq does not handle", payload: `{"hook_event_name":"PreCompact","session_id":"s1"}`, wantErr: "unknown hook event"},
-		{name: "a blocked call from a session that is no worker", payload: event("PermissionDenied", "s1", "/home/me/shop", `{"command":"git push"}`), wantErr: "unknown hook event"},
-		{name: "a call about to run in a session that is no worker", payload: event("PreToolUse", "s1", "/home/me/shop", `{"command":"git push"}`), wantErr: "unknown hook event"},
-		{name: "text after the JSON", payload: `{"hook_event_name":"Stop","session_id":"s1","last_assistant_message":"Done."} and more`, wantErr: "bad hook payload"},
-		{name: "a permission request that names no tool", payload: `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_input":{"command":"rm -rf build"}}`, wantErr: "bad hook payload"},
-		{name: "a question call without questions", payload: `{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"AskUserQuestion","tool_input":{"questions":[]}}`, wantErr: "bad questions"},
+		{name: "no session id", payload: `{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"}}`, wantErr: "bad hook payload"},
+		{name: "text after the JSON", payload: bashPrompt + ` and more`, wantErr: "bad hook payload"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// A payload wrongly taken as a prompt would be held open, so the call is given a deadline.
@@ -829,90 +531,85 @@ func TestHookRejectsBadPayloads(t *testing.T) {
 }
 
 func TestCardTextIsShownAsText(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/<i>shop</i>","last_assistant_message":"<script>alert(1)</script>?"}`)
+	begin(t, turns, assign(t, started, cookie, greeting, repository(t))).print <- needs(t, "<script>alert(1)</script>", "<i>Yes</i>")
 	id := waitForCard(t, started, cookie, "alert(1)")
 
 	queue := page(started, cookie, "/").body
 
 	assert.Contains(t, queue, "&lt;script&gt;alert(1)&lt;/script&gt;")
 	assert.NotContains(t, queue, "<script>alert(1)")
-	assert.NotContains(t, queue, "<i>shop")
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"<b>fine</b>"}}).status)
-	await(t, held)
+	assert.NotContains(t, queue, "<i>Yes")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0other": {"<b>fine</b>"}}).status)
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "&lt;b&gt;fine&lt;/b&gt;")
 	assert.NotContains(t, log, "<b>fine</b>")
 	assert.NotContains(t, log, "<script>alert(1)")
+	next(t, turns)
 }
 
 func TestPermissionCardShowsEveryInputField(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	worker := begin(t, turns, id)
 
 	for _, test := range []struct {
-		name    string
-		session string
-		tool    string
-		input   string
-		want    []string
+		name  string
+		tool  string
+		input string
+		want  []string
 	}{
 		{
-			name:    "a shell command with flags",
-			session: "s1",
-			tool:    "Bash",
-			input:   `{"command":"rm -rf build","description":"Clear the build directory","dangerouslyDisableSandbox":true,"run_in_background":true}`,
-			want:    []string{"Bash: rm -rf build\nClear the build directory\n{", `"dangerouslyDisableSandbox": true`, `"run_in_background": true`},
+			name:  "a shell command with flags",
+			tool:  "Bash",
+			input: `{"command":"rm -rf build","description":"Clear the build directory","dangerouslyDisableSandbox":true,"run_in_background":true}`,
+			want:  []string{"Bash: rm -rf build\nClear the build directory\n{", `"dangerouslyDisableSandbox": true`, `"run_in_background": true`},
 		},
 		{
-			name:    "another tool that has a command field",
-			session: "s2",
-			tool:    "Deploy",
-			input:   `{"command":"ship","target":"production"}`,
-			want:    []string{"Deploy: ship\n{", `"target": "production"`},
+			name:  "another tool that has a command field",
+			tool:  "Deploy",
+			input: `{"command":"ship","target":"production"}`,
+			want:  []string{"Deploy: ship\n{", `"target": "production"`},
 		},
 		{
-			name:    "a description that is not text",
-			session: "s3",
-			tool:    "Bash",
-			input:   `{"command":"ls","description":{"hidden":"sudo"}}`,
-			want:    []string{"Bash: ls\n{", `"hidden": "sudo"`},
+			name:  "a description that is not text",
+			tool:  "Bash",
+			input: `{"command":"ls","description":{"hidden":"sudo"}}`,
+			want:  []string{"Bash: ls\n{", `"hidden": "sudo"`},
 		},
 		{
-			name:    "a tool without a command",
-			session: "s4",
-			tool:    "Write",
-			input:   `{"file_path":"/srv/index.html","content":"<h1>Hi & bye</h1>"}`,
-			want:    []string{"Write\n{", `"file_path": "/srv/index.html"`, `"content": "<h1>Hi & bye</h1>"`},
+			name:  "a tool without a command",
+			tool:  "Write",
+			input: `{"file_path":"/srv/index.html","content":"<h1>Hi & bye</h1>"}`,
+			want:  []string{"Write\n{", `"file_path": "/srv/index.html"`, `"content": "<h1>Hi & bye</h1>"`},
 		},
 		{
-			name:    "an input that is not an object",
-			session: "s5",
-			tool:    "Odd",
-			input:   `["first","second"]`,
-			want:    []string{`Odd` + "\n" + `["first","second"]`},
+			name:  "an input that is not an object",
+			tool:  "Odd",
+			input: `["first","second"]`,
+			want:  []string{`Odd` + "\n" + `["first","second"]`},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			held := hold(started, `{"hook_event_name":"PermissionRequest","session_id":"`+test.session+`","cwd":"/home/me/shop","tool_name":"`+test.tool+`","tool_input":`+test.input+`}`)
-			waitForCard(t, started, cookie, test.tool)
+			held := hold(context.Background(), t, started, wants(id, worker.dir, test.tool, test.input))
+			prompt := waitForCard(t, started, cookie, "\n\n"+test.tool)
 
 			shown := html.UnescapeString(page(started, cookie, "/").body)
 
 			for _, want := range test.want {
 				assert.Contains(t, shown, want)
 			}
-			assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"`+test.session+`"}`).status)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {"deny"}}).status)
 			await(t, held)
 		})
 	}
 }
 
-const (
-	waitingPrompt = `{"hook_event_name":"Notification","session_id":"s1","cwd":"/home/me/shop","notification_type":"permission_prompt","message":"Claude needs your permission"}`
-	phoneOrigin   = "https://hq.example"
-)
+const phoneOrigin = "https://hq.example"
 
 // phone is a browser's half of a push subscription, plus the push service the subscription points at.
 type phone struct {
@@ -996,20 +693,17 @@ func pushKey(queue string) string {
 	return key
 }
 
-func TestPushIsSentWhenAPromptHasSatUnanswered(t *testing.T) {
+func TestPushIsSignedForThePushServiceAndSealedForTheDevice(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	key := pushKey(page(started, cookie, "/").body)
 	device := newPhone(t, http.StatusCreated)
 	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
-	held := hold(started, bashPrompt)
-	id := waitForCard(t, started, cookie, "rm -rf build")
 
-	notified := hook(started, waitingPrompt)
+	_, held, id := asking(t, turns, started, cookie, repo)
 
-	require.NoError(t, notified.err)
-	assert.Equal(t, http.StatusNoContent, notified.status)
-	assert.Empty(t, notified.body)
 	require.Len(t, device.received(), 1)
 	sent := device.received()[0]
 	assert.Equal(t, "3600", sent.header.Get("TTL"))
@@ -1026,119 +720,63 @@ func TestPushIsSentWhenAPromptHasSatUnanswered(t *testing.T) {
 	require.NoError(t, json.Unmarshal(claims, &signed))
 	assert.Equal(t, phoneOrigin, signed["sub"])
 	assert.Equal(t, device.service.URL, signed["aud"])
-	// The notification names the session and the kind, and carries the first line of what was asked.
-	assert.Equal(t, map[string]string{"title": "shop · permission", "body": "Bash: rm -rf build", "url": "/?" + id + "#" + id}, device.open(t, sent.body))
-	assert.Contains(t, page(started, cookie, "/").body, `<article id="`+id+`">`)
+	assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · permission", "body": "Bash: git push origin main", "url": "/?" + id + "#" + id}, device.open(t, sent.body))
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	await(t, held)
 }
 
-func TestPushNamesTheKindOfCard(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	device := newPhone(t, http.StatusCreated)
-	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
-
+func TestPushCarriesTheFirstLineOfWhatWasAsked(t *testing.T) {
 	for _, test := range []struct {
-		name      string
-		event     string
-		card      string
-		wantTitle string
-		wantBody  string
+		name     string
+		report   string
+		wantBody string
 	}{
-		{name: "a question", event: `{"hook_event_name":"PermissionRequest","session_id":"s7","cwd":"/home/me/blog","tool_name":"AskUserQuestion","tool_input":{"questions":` + questions + `}}`, card: "Which database?", wantTitle: "blog · question", wantBody: "Which database?"},
-		{name: "an idle session", event: `{"hook_event_name":"Stop","session_id":"s7","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready.\nPublish it?"}`, card: "Blog draft ready.", wantTitle: "blog · idle", wantBody: "Blog draft ready."},
+		{name: "a report of two lines", report: "Blog draft ready.\nPublish it?", wantBody: "Blog draft ready."},
 		// A long first line is cut to 100 characters, counted as characters and not bytes.
-		{name: "a long message", event: `{"hook_event_name":"Stop","session_id":"s7","cwd":"/home/me/blog","last_assistant_message":"` + strings.Repeat("é", 150) + `?"}`, card: "ééé", wantTitle: "blog · idle", wantBody: strings.Repeat("é", 99) + "…"},
+		{name: "a long line", report: strings.Repeat("é", 150) + "?", wantBody: strings.Repeat("é", 99) + "…"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			before := len(device.received())
-			held := hold(started, test.event)
-			waitForCard(t, started, cookie, test.card)
+			turns := agents(t)
+			repo := repository(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			device := newPhone(t, http.StatusCreated)
+			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 
-			notified := hook(started, `{"hook_event_name":"Notification","session_id":"s7","notification_type":"idle_prompt","message":"Claude is waiting for your input"}`)
+			begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- needs(t, test.report, "Yes")
 
-			assert.Equal(t, http.StatusNoContent, notified.status)
-			require.Len(t, device.received(), before+1)
-			assert.Equal(t, test.wantTitle, device.open(t, device.received()[before].body)["title"])
-			assert.Equal(t, test.wantBody, device.open(t, device.received()[before].body)["body"])
-			assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s7"}`).status)
-			await(t, held)
+			waitForCard(t, started, cookie, test.report[:10])
+			require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+			assert.Equal(t, filepath.Base(repo)+" · decision", device.open(t, device.received()[0].body)["title"])
+			assert.Equal(t, test.wantBody, device.open(t, device.received()[0].body)["body"])
 		})
 	}
-}
-
-func TestNoPushWithoutAWaitingCard(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	device := newPhone(t, http.StatusCreated)
-	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
-	held := hold(started, bashPrompt)
-	waitForCard(t, started, cookie, "rm -rf build")
-
-	for _, test := range []struct {
-		name   string
-		before string
-		event  string
-	}{
-		{name: "another session", event: `{"hook_event_name":"Notification","session_id":"s2","notification_type":"permission_prompt"}`},
-		{name: "a prompt already answered at the terminal", before: `{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`, event: waitingPrompt},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if test.before != "" {
-				require.Equal(t, http.StatusNoContent, hook(started, test.before).status)
-			}
-			notified := hook(started, test.event)
-			assert.Equal(t, http.StatusNoContent, notified.status)
-			assert.Empty(t, device.received())
-		})
-	}
-
-	await(t, held)
-}
-
-func TestNotificationBeforeTheDeviceSubscribesSendsNothing(t *testing.T) {
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	held := hold(started, bashPrompt)
-	id := waitForCard(t, started, cookie, "rm -rf build")
-
-	notified := hook(started, waitingPrompt)
-
-	require.NoError(t, notified.err)
-	assert.Equal(t, http.StatusNoContent, notified.status)
-	assert.Equal(t, id, card(page(started, cookie, "/").body, "rm -rf build"))
-	assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s1"}`).status)
-	await(t, held)
 }
 
 func TestSubscriptionThePushServiceDroppedBringsTheButtonBack(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		status     int
-		wantErr    string
 		wantButton bool
 	}{
-		{name: "gone", status: http.StatusGone, wantErr: "push service: 410 Gone", wantButton: true},
-		{name: "not found", status: http.StatusNotFound, wantErr: "push service: 404 Not Found", wantButton: true},
-		{name: "a failure that may pass", status: http.StatusInternalServerError, wantErr: "push service: 500 Internal Server Error", wantButton: false},
+		{name: "gone", status: http.StatusGone, wantButton: true},
+		{name: "not found", status: http.StatusNotFound, wantButton: true},
+		{name: "a failure that may pass", status: http.StatusInternalServerError, wantButton: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
 			started := start(t, t.TempDir(), t.TempDir())
 			cookie := pair(t, started)
 			device := newPhone(t, test.status)
 			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 			require.NotContains(t, page(started, cookie, "/").body, `id="notify"`)
-			held := hold(started, bashPrompt)
-			waitForCard(t, started, cookie, "rm -rf build")
 
-			notified := hook(started, waitingPrompt)
+			_, held, id := asking(t, turns, started, cookie, repository(t))
 
-			assert.Equal(t, http.StatusBadGateway, notified.status)
-			assert.Contains(t, notified.body, test.wantErr)
+			// The card is on the queue whatever the push service said.
 			require.Len(t, device.received(), 1)
 			assert.Equal(t, test.wantButton, strings.Contains(page(started, cookie, "/").body, `id="notify"`))
-			assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s1"}`).status)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"deny"}}).status)
 			await(t, held)
 		})
 	}
@@ -1155,17 +793,14 @@ func TestPushGoesToEveryDeviceThatSubscribed(t *testing.T) {
 	assert.NotContains(t, page(started, cookie1, "/").body, `id="notify"`)
 	assert.Contains(t, page(started, cookie2, "/").body, `id="notify"`)
 	require.Equal(t, http.StatusNoContent, subscribe(started, cookie2, device2.subscription()).status)
-	held := hold(started, bashPrompt)
-	id := waitForCard(t, started, cookie1, "rm -rf build")
+	repo := repository(t)
 
-	notified := hook(started, waitingPrompt)
+	_, held, id := asking(t, agents(t), started, cookie1, repo)
 
-	require.NoError(t, notified.err)
-	assert.Equal(t, http.StatusNoContent, notified.status)
 	require.Len(t, device1.received(), 1)
 	require.Len(t, device2.received(), 1)
-	assert.Equal(t, "shop · permission", device1.open(t, device1.received()[0].body)["title"])
-	assert.Equal(t, "shop · permission", device2.open(t, device2.received()[0].body)["title"])
+	assert.Equal(t, filepath.Base(repo)+" · permission", device1.open(t, device1.received()[0].body)["title"])
+	assert.Equal(t, filepath.Base(repo)+" · permission", device2.open(t, device2.received()[0].body)["title"])
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie2, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	await(t, held)
 }
@@ -1178,18 +813,14 @@ func TestSubscriptionOneDeviceLostLeavesTheOthersPush(t *testing.T) {
 	kept := newPhone(t, http.StatusCreated)
 	require.Equal(t, http.StatusNoContent, subscribe(started, cookie1, gone.subscription()).status)
 	require.Equal(t, http.StatusNoContent, subscribe(started, cookie2, kept.subscription()).status)
-	held := hold(started, bashPrompt)
-	waitForCard(t, started, cookie1, "rm -rf build")
 
-	notified := hook(started, waitingPrompt)
+	_, held, id := asking(t, agents(t), started, cookie1, repository(t))
 
-	assert.Equal(t, http.StatusBadGateway, notified.status)
-	assert.Contains(t, notified.body, "push service: 410 Gone")
 	require.Len(t, gone.received(), 1)
 	require.Len(t, kept.received(), 1)
 	assert.Contains(t, page(started, cookie1, "/").body, `id="notify"`)
 	assert.NotContains(t, page(started, cookie2, "/").body, `id="notify"`)
-	assert.Equal(t, http.StatusNoContent, hook(started, `{"hook_event_name":"SessionEnd","session_id":"s1"}`).status)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie2, url.Values{"id": {id}, "answer": {"deny"}}).status)
 	await(t, held)
 }
 
@@ -1548,11 +1179,10 @@ func TestCancelWithdrawsTheWorkersCard(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "answer: cancel\n")
 	assert.Empty(t, turns)
-	// Once the task is closed its session is an ordinary one: resumed by hand, its prompts reach the queue.
-	resumed := hold(started, strings.Replace(bashPrompt, `"s1"`, `"`+id+`"`, 1))
-	prompt := waitForCard(t, started, cookie, "rm -rf build")
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {"deny"}}).status)
-	await(t, resumed)
+	// Once the task is closed its session is no worker of hq's: resumed by hand, it raises no card, even with the workers' key.
+	resumed := await(t, hold(context.Background(), t, started, wants(id, "/home/me/shop", "Bash", push)))
+	assert.Equal(t, http.StatusNoContent, resumed.status)
+	assert.Empty(t, card(page(started, cookie, "/").body, "git push origin main"))
 }
 
 func TestOnlyTwoWorkersRunAtOnce(t *testing.T) {
@@ -1799,28 +1429,6 @@ func TestWorkersCardIsPushedAtOnce(t *testing.T) {
 	// The push names the repository and the kind, and carries the worker's report.
 	assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · review", "body": "The greeting ends with an exclamation mark. go test passes.", "url": "/?" + review + "#" + review},
 		device.open(t, device.received()[0].body))
-}
-
-func TestWorkersCardsQueueAfterASessionsPromptsAndBeforeIdleSessions(t *testing.T) {
-	turns := agents(t)
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	stop := hold(started, stopEvent)
-	waitForCard(t, started, cookie, "Migration written")
-	id := assign(t, started, cookie, greeting, repository(t))
-	begin(t, turns, id).print <- typed(doneResult)
-	waitForCard(t, started, cookie, "go test passes")
-	prompt := hold(started, strings.Replace(bashPrompt, `"s1"`, `"s2"`, 1))
-	waitForCard(t, started, cookie, "rm -rf build")
-
-	queue := page(started, cookie, "/").body
-
-	assert.Less(t, strings.Index(queue, "<span>permission</span>"), strings.Index(queue, "<span>review</span>"))
-	assert.Less(t, strings.Index(queue, "<span>review</span>"), strings.Index(queue, "<span>idle</span>"))
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {card(queue, "rm -rf build")}, "answer": {"deny"}}).status)
-	await(t, prompt)
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {card(queue, "Migration written")}, "reply": {"Yes"}}).status)
-	await(t, stop)
 }
 
 func TestMessageToTheOrchestratorAddsATask(t *testing.T) {
@@ -2787,13 +2395,15 @@ func TestWorkerRunsOnTheModelTheOrchestratorNamedForItsTask(t *testing.T) {
 }
 
 func TestLogShowsOnePageWithLinksToTheNext(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
+	worker := begin(t, turns, assign(t, started, cookie, greeting, repository(t)))
 	// One entry more than a page holds, answered in order, so entry 25 is the newest.
 	for step := range 26 {
-		held := hold(started, fmt.Sprintf(`{"hook_event_name":"Stop","session_id":"s%d","cwd":"/home/me/shop","last_assistant_message":"Step %02d is done. Go on?"}`, step, step))
-		require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, fmt.Sprintf("Step %02d is done.", step))}, "reply": {fmt.Sprintf("Answer %02d", step)}}).status)
-		await(t, held)
+		worker.print <- needs(t, fmt.Sprintf("Step %02d is done. Go on?", step), "Go on")
+		require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, fmt.Sprintf("Step %02d is done.", step))}, "q0other": {fmt.Sprintf("Answer %02d", step)}}).status)
+		worker = next(t, turns)
 	}
 
 	for _, test := range []struct {
@@ -2823,22 +2433,23 @@ func TestLogShowsOnePageWithLinksToTheNext(t *testing.T) {
 }
 
 func TestLogSearchKeepsTheEntriesThatHoldEveryWord(t *testing.T) {
+	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	shop := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Shop import finished. Ship it?"}`)
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Shop import finished.")}, "reply": {"Now reindex search."}}).status)
-	await(t, shop)
-	blog := hold(started, `{"hook_event_name":"Stop","session_id":"s2","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready. Publish it?"}`)
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Blog draft ready.")}, "reply": {"Publish the draft."}}).status)
-	await(t, blog)
+	begin(t, turns, assign(t, started, cookie, greeting, named(t, "shop"))).print <- needs(t, "Shop import finished. Ship it?", "Yes")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Shop import finished.")}, "q0other": {"Now reindex search."}}).status)
+	next(t, turns)
+	begin(t, turns, assign(t, started, cookie, greeting, named(t, "blog"))).print <- needs(t, "Blog draft ready. Publish it?", "Yes")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Blog draft ready.")}, "q0other": {"Publish the draft."}}).status)
+	next(t, turns)
 
 	for _, test := range []struct {
 		name, query    string
 		holds, without []string
 	}{
 		{"words from what was asked and from the answer, in any case", "DRAFT+publish", []string{"Publish the draft.", `value="DRAFT publish"`}, []string{"Now reindex search."}},
-		{"the folder the session ran in", "shop", []string{"Now reindex search."}, []string{"Publish the draft."}},
-		{"a word both hold", "idle", []string{"Now reindex search.", "Publish the draft."}, nil},
+		{"the folder the task ran in", "shop", []string{"Now reindex search."}, []string{"Publish the draft."}},
+		{"a word both hold", "decision", []string{"Now reindex search.", "Publish the draft."}, nil},
 		{"words no one entry holds together", "shop+draft", []string{"No entry matches your search."}, []string{"<article>", "No answers yet."}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

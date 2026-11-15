@@ -115,7 +115,7 @@ const (
 	answerSchema = `{"type":"object","properties":{"answer":{"type":"string"},"quote":{"type":"string"},"why":{"type":"string"}},"required":["answer","quote","why"]}`
 )
 
-// relay sends hq a worker's permission prompts, the calls auto mode blocks and each call it is about to make, as plugin/hooks/post.sh sends a session's.
+// relay sends hq a worker's permission prompts, the calls auto mode blocks and each call it is about to make.
 // The Worker header carries the key hq makes at each start for its own workers: a session on another machine holds the token and not this.
 const (
 	post  = `[{"hooks":[{"type":"command","timeout":86400,"command":"curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 86400 -H \"Authorization: Bearer $(cat \"$HOME/.hq/token\")\" -H \"Worker: $(cat \"$HOME/.hq/worker\")\" --data-binary @- \"$(cat \"$HOME/.hq/url\")/hook\""}]}]`
@@ -768,7 +768,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		s.open = append(s.open, card)
 		s.mu.Unlock()
 		// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
-		_ = s.push(ctx, card.entry, report)
+		s.push(ctx, card.entry, report)
 		select {
 		case answer, answered := <-card.done:
 			// A card that was withdrawn unanswered went with its task.

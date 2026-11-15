@@ -12,7 +12,7 @@ Tyler runs dozens of Claude sessions at once, plus delegated agents. They stall 
 2. A command center, reachable from his phone, showing one priority queue of decisions that need him.
 3. Answered decisions kept as a decision log.
 4. A second brain in the same command center, with a second agent that files intake into it.
-5. The Claude sessions he runs himself linked to that same queue.
+5. The Claude sessions he runs himself linked to that same queue. Dropped on 2026-11-15, by his word.
 
 ## Decided by Tyler
 
@@ -27,7 +27,7 @@ These are fixed. Do not reopen them.
 - Agents run on his personal Claude subscription through the Claude Code CLI.
 - Life items arrive two ways: he captures them, and agents watch personal Gmail and Google Calendar.
 - Autonomy: "Agents can only implement functionality that I have asked for. A orchastrator can determine whether it needs to escalate to me, but low risk changes that have a high confidence of meeting the expected functional ask can be merged automonlously."
-- "I want to be integrated into claude harnesses as well." The sessions he runs himself, in a terminal, the desktop app and IDE extensions, send their permission prompts, questions and idle waits to the queue, and can use the brain and the log. They must not hand tasks to the orchestrator.
+- "I want to be integrated into claude harnesses as well." Overruled on 2026-11-15, below. The sessions he runs himself, in a terminal, the desktop app and IDE extensions, send their permission prompts, questions and idle waits to the queue, and can use the brain and the log. They must not hand tasks to the orchestrator.
 - The work workstation gets its own copy of `hq`, so work questions stay on his employer's systems.
 - "I want to be able to view the HQ from my chrome box as well." Any number of devices pair.
 - "can we build a chat box on the page to talk to the orchastrator, and i want to maintain a list of tasks that the orchastrator will delegate to ai agents"
@@ -65,17 +65,21 @@ These are fixed. Do not reopen them.
 - "I dont want a fixed allow list of commands. In fact what I want is claude code auto mode, where the auto mode needs approval, I can do it in the HQ app." Workers now run in auto mode, and a call it blocks is his card.
 - "I do not want to be requested for review for a trivial change that I obviously asked for". Work that could not be pushed for review used to come to him unjudged; the orchestrator now tests, judges and merges it like any other. He also said yes to `.html` pages merging without him when the tests and the judge pass.
 - "We should have a principle of dont re-invent the wheel, which the orchastrator should use to decide that is ok to go get the package needed to implement the feature I requested." It is in `principles/`.
-- "This session is appear in the tasks view but there is nothing here for me to do". "I dont care about idle sessions. if there's no decisions to be made and a session has completed its goal, it should be closed". A session gets an idle card only when its turn ends on a question, and that card has a Dismiss button.
+- "This session is appear in the tasks view but there is nothing here for me to do". "I dont care about idle sessions. if there's no decisions to be made and a session has completed its goal, it should be closed". A session gets an idle card only when its turn ends on a question, and that card has a Dismiss button. Since 2026-11-15 a session gets no card at all.
 - "how this should work is that the agents push code to a remote branch that is not main and create a pull request. the orchastrator / judge does 1 of 3 things. It either requests changes, accepts the changes for a low risk change and merges the PR into main. Otherwise it will escalate to me to review." On when to merge: "Wait for checks. Failed checks do not esclate to me, the checks need to pass". For a GitHub repository `hq` now opens a pull request for each finished task and lands accepted work only by merging it, once its checks pass. Work on GitHub that cannot be pushed is no longer merged without a pull request. He gave `hq` a fine-grained token for all of his repositories: "I want the orchastrator to work for all my repos".
 - "the judge can decide to change go.mod go.sum, this is way too restrictive." A change to `go.mod` or `go.sum` now merges without him when the tests and the judge pass, and the judge no longer calls every dependency a risk.
 - "When I request changes on a task, I would like the task description to be updated to include the requested change". A reply other than Accept on a review card is added to the task's text.
+
+2026-11-15:
+
+- "Sessions that I am running in claude apart from HQ runners should not appear in the decision queue tab." "I just want hq to ignore sessions that arent its workers." `POST /hook` now takes only what a task's worker sends while it holds a slot. Any other session gets an empty reply and no card or push. The plugin, its idle and question cards, and the pushes on Claude Code's `Notification` hook are removed. Workers never needed the plugin: `hq` gives each its own hooks.
 
 ## Status
 
 | Phase | What | State |
 |---|---|---|
 | 0 | Spike of the hook and headless behaviour the design rests on | Done |
-| 1a | Session link: store, asks, Queue and Log pages, pairing, hooks, plugin | Built |
+| 1a | Session link: store, asks, Queue and Log pages, pairing, hooks, plugin | Built. The session link and the plugin were removed on 2026-11-15 |
 | 1b | Web push and home-screen install | Built |
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
@@ -89,7 +93,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-172 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+157 tests pass under the race detector. `golangci-lint` was not run on the change that removed the session link. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -126,7 +130,7 @@ Not proven anywhere:
 - **Tasks need a repository.** Life items with no repository are not built. Tasks have no priority or due date; the orchestrator's order replaces them.
 - **Failures.** Every failed run raises a `failure` card. The three-in-a-row rule and the pause on a usage-limit message are not built.
 - **The store is plain files.** It is not a git repository and `hq` commits nothing in it.
-- **Session cards are not stored.** They live while a hook request is held and are dropped on a restart.
+- **No session link.** Only `hq`'s own workers raise cards. The sessions he runs himself are ignored.
 - **The Log page lists, newest first.** Each entry is a one-line summary of the decision, and a tap opens the rest. It shows 25 entries to a page and has a search box. It has no filters.
 
 ## Next phases
@@ -205,7 +209,6 @@ Open before the runner is built:
 - A pause when his Claude usage limit is hit.
 - The task order kept across a restart.
 - Worktrees and branches removed after a task closes.
-- The orchestrator ranking his own sessions' cards.
 - Filters on the Log page.
 
 ## Calls Tyler has not confirmed
@@ -239,7 +242,6 @@ Claude made these. They are his to overrule.
 | 5 | Nothing in code limits how many questions the orchestrator answers for one task. Only a project's budget stops a loop. | Claude |
 | 6 | The live view reads transcript files Claude Code keeps for itself. A later version can move them. | Claude |
 | 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. `hq` there now merges pull requests itself, so the work copy keeps The Mandate only while the employer's branch protection requires a review it cannot give, and `hq` never merges as an administrator. A refused merge is his card, and he reviews and merges on GitHub. | Tyler |
-| 8 | Settings his employer delivers to Claude Code from a server could block the plugin on the work workstation. | Tyler |
-| 9 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
+| 8 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
 
 The Mandate is the rule at Tyler's work that even a compromised backend must not lose customer funds. All work on `hq` must respect The Mandate: the work copy must never become a way around the reviews that protect it.
