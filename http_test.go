@@ -2073,6 +2073,49 @@ func TestTasksPageOffersTheDirectoriesAlreadyUsed(t *testing.T) {
 	stopped(t, worker)
 }
 
+func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
+	turns := agents(t)
+	picked, typed := repository(t), repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// With no task yet there is nothing to pick, so the path is typed. Without -temporal there is no other machine to name.
+	first := page(started, cookie, "/tasks").body
+	assert.Contains(t, first, `<input name="dir" required`)
+	assert.NotContains(t, first, `name="machine"`)
+	begin(t, turns, assign(t, started, cookie, "First task", picked))
+
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option></select>`)
+	assert.Contains(t, tasks, `<input name="otherdir"`)
+	// A path typed beside the list is used in place of the one picked from it.
+	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Second task"}, "dir": {picked}, "otherdir": {typed}}.Encode())
+	require.Equal(t, http.StatusSeeOther, added.status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option><option value="`+typed+`">`+typed+`</option></select>`)
+}
+
+func TestTasksPagePicksAMachineFromAListOrTakesAnother(t *testing.T) {
+	turns := agents(t)
+	repo, address := repository(t), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address)
+	runner(t, address, "lime")
+	cookie := pair(t, started)
+	// No task has named a machine yet, so its name is typed.
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<input name="machine" aria-label="Machine"`)
+	first := delegate(t, started, cookie, "First task", repo, "lime")
+	begin(t, turns, first)
+
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, `<select name="machine" aria-label="Machine"><option value="">This machine</option><option value="lime">lime</option></select>`)
+	assert.Contains(t, tasks, `<input name="othermachine"`)
+	// A name typed beside the list is used in place of the one picked from it.
+	second := uuid.New().String()
+	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {second}, "text": {"Second task"}, "dir": {repo}, "machine": {""}, "othermachine": {"lime"}}.Encode())
+	require.Equal(t, http.StatusSeeOther, added.status)
+	assert.Equal(t, filepath.Join(repo+".hq", second), begin(t, turns, second).dir)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
+}
+
 func TestOrchestratorsOrderDecidesWhichWaitingTaskGetsTheNextWorker(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)

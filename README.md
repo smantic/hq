@@ -147,7 +147,7 @@ When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier
 
 ## Tasks
 
-On the Tasks page, add a task: what you want, in your words, and the full path of the git repository it is for. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
+On the Tasks page, add a task: what you want, in your words, and the git repository it is for. Pick it from the list of repositories earlier tasks used, or type the full path of another beside it; with no task yet, type the path. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
 
 1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`;
 2. runs a Claude worker there, which edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
@@ -183,7 +183,7 @@ What to know:
 ./hq -temporal temporal.example:7233 -runner lime    # on the other machine
 ```
 
-The runner prints `running commands for lime` and serves no pages. It needs `git` and a signed-in `claude` on that machine, and the repository cloned there. Then name the machine on the Tasks page beside the repository's path on it.
+The runner prints `running commands for lime` and serves no pages. It needs `git` and a signed-in `claude` on that machine, and the repository cloned there. Then name the machine on the Tasks page beside the repository's path on it. The machine field shows only with `-temporal`. Once a task has named a machine, pick it from the list, where "This machine" means the one `hq` runs on, or type another name beside it. The repository list holds every path earlier tasks used, whatever machine it was on.
 
 `hq` sends each git command and each worker turn to the runner and reads back what it printed. The worktree is made beside the repository, at `<repository>.hq/<task id>`. The merge and the push run there, with that machine's git login. A runner that loses its connection keeps its command running and reports when it is back, for up to ten minutes.
 

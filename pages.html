@@ -230,9 +230,20 @@ document.getElementById('notify').onclick = async () => {
   <form method="post" action="/tasks">
     <input type="hidden" name="id" value="{{.Fresh}}">
     <textarea name="text" required aria-label="New task" placeholder="New task, in your words"></textarea>
-    <input name="dir" required list="dirs" aria-label="Repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
-    <datalist id="dirs">{{range .Dirs}}<option value="{{.}}">{{end}}</datalist>
+    {{if .Dirs}}
+    <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+    <input name="otherdir" aria-label="Another repository directory" placeholder="Or the full path of another repository" autocapitalize="off" autocomplete="off">
+    {{else}}
+    <input name="dir" required aria-label="Repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
+    {{end}}
+    {{if .Remote}}
+    {{if .Machines}}
+    <select name="machine" aria-label="Machine"><option value="">This machine</option>{{range .Machines}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+    <input name="othermachine" aria-label="Another machine" placeholder="Or the name of another machine" autocapitalize="off" autocomplete="off">
+    {{else}}
     <input name="machine" aria-label="Machine" placeholder="Machine, if the repository is not on this one" autocapitalize="off" autocomplete="off">
+    {{end}}
+    {{end}}
     <button>Add task</button>
   </form>
 </article>

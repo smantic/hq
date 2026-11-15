@@ -846,9 +846,11 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Waiting  map[string]bool
 		Queued   map[string]bool
 		Dirs     []string
+		Machines []string
+		Remote   bool
 		Projects []project
 		Number   map[string]int
-	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), projects, number})
+	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), machines(tasks), s.temporal != nil, projects, number})
 }
 
 // workerPage shows each agent that holds a slot: its task, and the last thing its run is known to have started.
@@ -987,7 +989,10 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 	} else {
-		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), r.PostForm.Get("dir"), r.PostForm.Get("machine"), "", "")
+		// What is typed beside a list wins over what is picked from it.
+		dir := cmp.Or(strings.TrimSpace(r.PostForm.Get("otherdir")), r.PostForm.Get("dir"))
+		machine := cmp.Or(strings.TrimSpace(r.PostForm.Get("othermachine")), r.PostForm.Get("machine"))
+		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "")
 	}
 	if errors.Is(err, errUsed) {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -1279,6 +1284,17 @@ func dirs(tasks []entry) []string {
 	for _, task := range tasks {
 		if !slices.Contains(known, task.Dir) {
 			known = append(known, task.Dir)
+		}
+	}
+	return known
+}
+
+// machines lists each other machine a task has named, once, in the order given.
+func machines(tasks []entry) []string {
+	var known []string
+	for _, task := range tasks {
+		if task.Machine != "" && !slices.Contains(known, task.Machine) {
+			known = append(known, task.Machine)
 		}
 	}
 	return known
