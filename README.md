@@ -162,6 +162,7 @@ What is different for such a task:
 - It does not show on the Workers page, and the orchestrator's chat cannot add one.
 - A budget is per path, so the same path on two machines shares one.
 - If no runner takes a command within 15 seconds, the task gets a failure card. Tap Retry once the runner is up.
+- A worker's turn is one Temporal workflow, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn and reads its result; it does not start a second worker beside it.
 - A runner cut off for more than ten minutes fails the turn, yet its worker runs on until the runner is back. A Retry in that time puts two workers in one worktree.
 - Anyone who can reach the Temporal server can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only.
 
@@ -298,11 +299,11 @@ The plugin is one script, `plugin/hooks/post.sh`, run by seven hooks. It posts t
 |---|---|---|
 | A permission prompt or a multiple-choice question opens | `PermissionRequest` | Shows a card and holds the request. Your tap answers it; the terminal prompt stays usable the whole time. |
 | A tool finishes | `PostToolUse`, `PostToolUseFailure` | Removes the card for that tool call, because you answered at the terminal. |
-| A turn ends | `Stop` (`asyncRewake`) | Removes the session's other cards and shows an `idle` card with its last message. A reply wakes the session with your text. |
+| A turn ends | `Stop` (`asyncRewake`) | Removes the session's other cards and shows an `idle` card with its last message, if the last paragraph of that message holds a question mark. A turn that ends on a report gets no card. A reply wakes the session with your text. Dismiss drops the card and leaves the session asleep; nothing is logged. |
 | You type, or the session ends | `UserPromptSubmit`, `SessionEnd` | Removes that session's cards. |
 | A prompt or an idle wait has sat unanswered | `Notification` | Sends one push for that session's oldest card. |
 
-A session's card exists only while its hook request is held, and a worker's card while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first.
+A session's card exists only while its hook request is held, and a worker's card while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first. Each entry shows the answer and the start of what was asked, one line each. Tap an entry to read all of it.
 
 Queue order: a session's `permission` cards, then its `question` cards, then workers' cards, then `idle` sessions. Workers' cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads. Sessions' cards are oldest first within a kind. A session's prompt leads because it blocks that session now.
 

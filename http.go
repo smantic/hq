@@ -295,6 +295,11 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	case "Stop":
 		// A finished turn has no prompt left on screen, so its cards are stale.
 		s.release(fromSession)
+		// A turn that ends on a report is done and gets no card. Only one whose last paragraph asks something waits on the user.
+		if last := strings.TrimSpace(event.Message); !strings.Contains(last[strings.LastIndex(last, "\n\n")+1:], "?") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		s.hold(w, r, card(idle, event.Message))
 	case "PostToolUse", "PostToolUseFailure":
 		// Claude Code leaves the held hook running when a prompt is answered at the terminal; this is the signal.
@@ -440,6 +445,12 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at := slices.IndexFunc(s.open, func(h *held) bool { return h.ID == id })
+	// An idle session may have nothing to ask. Dismiss drops its card and leaves the session asleep, and a second tap finds it gone.
+	if r.PostForm.Has("dismiss") && (at < 0 || s.open[at].Kind == idle) {
+		s.withdraw(func(h *held) bool { return h.ID == id })
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
 	if at < 0 {
 		// A repeated tap gets the same result; a different answer learns the card is closed.
 		if prior, err := load(s.asks, id); err == nil && prior.Answer == summary(r.PostForm) {
@@ -937,7 +948,7 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from st
 	if !slices.Contains(models, model) {
 		model = ""
 	}
-	if _, err := s.run(ctx, machine, dir, "", "git", "rev-parse", "--git-dir"); machine != "" && (!filepath.IsAbs(dir) || err != nil) {
+	if _, err := s.run(ctx, machine, "", dir, "", "git", "rev-parse", "--git-dir"); machine != "" && (!filepath.IsAbs(dir) || err != nil) {
 		return fmt.Errorf("%q is not the full path of a git repository on %s: %w", dir, machine, cmp.Or(err, errors.New("give the full path")))
 	} else if !filepath.IsAbs(dir) || err != nil {
 		return fmt.Errorf("%q is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project", dir)
@@ -1110,7 +1121,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	}
 	limited, stop := context.WithTimeout(ctx, chatTimeout)
 	defer stop()
-	if _, err := s.claude(limited, "", filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
+	if _, err := s.claude(limited, "", "", filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
 		// A result that could not be read in full adds nothing, orders nothing and keeps no principle.
 		turn.Reply, turn.Tasks, turn.Order, turn.Principle = "The orchestrator did not answer: "+err.Error(), nil, nil, false
 	}

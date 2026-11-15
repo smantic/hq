@@ -56,10 +56,12 @@ These are fixed. Do not reopen them.
 - "I want a single HQ instance to be able to delegate work to multiple different machines. Eventually including my workstation"
 - "All of the machines will be on my tailnet, and I would like to use my tailnet as a shim to manage the machines."
 - "I only review pull requests, only if the orchastrator decides that it needs escalating". Commits and merges in this repository no longer wait for his word.
+- "YES one temporal workflow per task." A worker's turn on another machine runs under the task's id, so a second start joins the first.
 - Temporal carries the work to each machine: "I agree on the plan to use temporal". He is installing it in a Kubernetes cluster on lime and ripper.
 - "I dont want a fixed allow list of commands. In fact what I want is claude code auto mode, where the auto mode needs approval, I can do it in the HQ app." Workers now run in auto mode, and a call it blocks is his card.
 - "I do not want to be requested for review for a trivial change that I obviously asked for". Work that could not be pushed for review used to come to him unjudged; the orchestrator now tests, judges and merges it like any other. He also said yes to `.html` pages merging without him when the tests and the judge pass.
 - "We should have a principle of dont re-invent the wheel, which the orchastrator should use to decide that is ok to go get the package needed to implement the feature I requested." It is in `principles/`.
+- "This session is appear in the tasks view but there is nothing here for me to do". "I dont care about idle sessions. if there's no decisions to be made and a session has completed its goal, it should be closed". A session gets an idle card only when its turn ends on a question, and that card has a Dismiss button.
 - "the judge can decide to change go.mod go.sum, this is way too restrictive." A change to `go.mod` or `go.sum` now merges without him when the tests and the judge pass, and the judge no longer calls every dependency a risk.
 
 ## Status
@@ -81,7 +83,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-159 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+163 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -119,7 +121,7 @@ Not proven anywhere:
 - **Failures.** Every failed run raises a `failure` card. The three-in-a-row rule and the pause on a usage-limit message are not built.
 - **The store is plain files.** It is not a git repository and `hq` commits nothing in it.
 - **Session cards are not stored.** They live while a hook request is held and are dropped on a restart.
-- **The Log page lists, newest first.** It has no search and no filters.
+- **The Log page lists, newest first.** Each entry is a one-line summary of the decision, and a tap opens the rest. It has no search and no filters.
 
 ## Next phases
 
@@ -185,7 +187,7 @@ Open before the runner is built:
 - **The principles check.** The merge rule finds the store's principles folder by comparing folders on disk. With the store in a pod and the repository on another machine, there is nothing to compare. This check still reads the disk directly.
 - **A held prompt.** A worker's permission prompt is one request that waits up to a day. Across the tailnet it can drop, so the hook must send it again and find the same card.
 - **The live view** reads Claude Code's transcripts under `~/.claude` on the machine `hq` runs on. A remote worker's are elsewhere.
-- **Two runs of one turn.** A runner cut off for too long is given the turn again. The worktree needs a lock so two workers never share it.
+- **Two runs of one turn.** An `hq` that dies no longer doubles a worker: the next one joins the turn left running. A runner cut off for more than ten minutes still can, if Retry is tapped before it is back.
 - **Temporal is down.** Then no worker runs anywhere. Today `hq` needs nothing but its own files.
 - **The dependency.** The Temporal SDK is far larger than everything `hq` imports today.
 

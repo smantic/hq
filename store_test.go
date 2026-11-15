@@ -62,9 +62,9 @@ func TestSettledAskLeavesNoFile(t *testing.T) {
 func TestLogListsNewestAnswerFirst(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held1 := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Shop import finished."}`)
+	held1 := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Shop import finished. Ship it?"}`)
 	id1 := waitForCard(t, started, cookie, "Shop import finished.")
-	held2 := hold(started, `{"hook_event_name":"Stop","session_id":"s2","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready."}`)
+	held2 := hold(started, `{"hook_event_name":"Stop","session_id":"s2","cwd":"/home/me/blog","last_assistant_message":"Blog draft ready. Publish it?"}`)
 	id2 := waitForCard(t, started, cookie, "Blog draft ready.")
 
 	// The older card is answered last, so answer time and arrival time disagree.
@@ -87,7 +87,7 @@ func TestLogListsNewestAnswerFirst(t *testing.T) {
 func TestReplyWithAFenceLineStaysOneEntry(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Notes:\n---\nall migrations applied"}`)
+	held := hold(started, `{"hook_event_name":"Stop","session_id":"s1","cwd":"/home/me/shop","last_assistant_message":"Notes:\n---\nall migrations applied?"}`)
 	id := waitForCard(t, started, cookie, "all migrations applied")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "reply": {"first line\n---\nlast line"}}).status)
 	await(t, held)
