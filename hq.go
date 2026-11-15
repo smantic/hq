@@ -794,6 +794,18 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			if detached != nil {
 				detached = errors.New("the repository is not on a branch")
 			}
+			// Work for a repository with an origin lands there too, so the checkout is first brought level with origin's branch.
+			// One that holds more lands the work in the checkout alone: commits the user has not pushed are theirs to publish.
+			target, publish := "", false
+			if err == nil && detached == nil {
+				target, _ = git(ctx, task.Dir, "remote", "get-url", "--push", "origin")
+				if _, unread := git(ctx, task.Dir, "fetch", target, branch); target != "" && unread == nil {
+					theirs, _ := git(ctx, task.Dir, "rev-parse", "FETCH_HEAD")
+					_, _ = git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", theirs)
+					level, _ := git(ctx, task.Dir, "rev-parse", "HEAD")
+					publish = level == theirs
+				}
+			}
 			head, lost := git(ctx, task.Dir, "rev-parse", "HEAD")
 			before, gone := git(ctx, tree, "rev-parse", "HEAD")
 			if err = errors.Join(err, detached, lost, gone); err != nil {
@@ -936,12 +948,21 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					return "Not merged: " + err.Error()
 				}
 			}
+			// Origin takes the commit that was checked, and only as a step on from the one the checks were made against.
 			// This is the user's own checkout: only a fast-forward, never cut off by a cancel, and no file of theirs replaced.
-			if printed, err := git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", tip); err != nil {
+			refused, printed, err := "origin refused the push", "", error(nil)
+			if publish {
+				_, err = git(context.WithoutCancel(ctx), task.Dir, "push", "--no-follow-tags", target, tip+":"+branch)
+			}
+			if err == nil {
+				refused = "the repository refused the merge"
+				printed, err = git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", tip)
+			}
+			if err != nil {
 				if by == orchestrator {
 					_ = os.Remove(filepath.Join(s.asks, asked.ID+".md"))
 				}
-				return "Not merged: the repository refused the merge.\n" + err.Error() + "\n" + printed
+				return "Not merged: " + refused + ".\n" + err.Error() + "\n" + printed
 			}
 			keep = true
 			return ""
