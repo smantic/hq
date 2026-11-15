@@ -84,7 +84,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-167 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+169 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -122,7 +122,7 @@ Not proven anywhere:
 - **Failures.** Every failed run raises a `failure` card. The three-in-a-row rule and the pause on a usage-limit message are not built.
 - **The store is plain files.** It is not a git repository and `hq` commits nothing in it.
 - **Session cards are not stored.** They live while a hook request is held and are dropped on a restart.
-- **The Log page lists, newest first.** Each entry is a one-line summary of the decision, and a tap opens the rest. It has no search and no filters.
+- **The Log page lists, newest first.** Each entry is a one-line summary of the decision, and a tap opens the rest. It shows 25 entries to a page and has a search box. It has no filters.
 
 ## Next phases
 
@@ -202,7 +202,7 @@ Open before the runner is built:
 - Worktrees and branches removed after a task closes.
 - Pull requests in place of compare links.
 - The orchestrator ranking his own sessions' cards.
-- Search and filters on the Log page.
+- Filters on the Log page.
 
 ## Calls Tyler has not confirmed
 
