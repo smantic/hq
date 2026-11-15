@@ -707,29 +707,31 @@ func running(mode, payload string, env ...string) <-chan ran {
 	return done
 }
 
-// prompting plays Claude Code for a worker: it runs the permission hook hq gave the run, with the prompt on stdin.
+// prompting plays Claude Code for a worker: it runs the hook hq gave the run for the payload's event, with the payload on stdin.
 func prompting(t *testing.T, flags, payload string) <-chan ran {
 	t.Helper()
 	_, settings, found := strings.Cut(flags, "--settings\n")
 	require.True(t, found)
 	settings, _, _ = strings.Cut(settings, "\n")
 	var given struct {
-		Hooks struct {
-			PermissionRequest []struct {
-				Hooks []struct {
-					Command string `json:"command"`
-				} `json:"hooks"`
-			} `json:"PermissionRequest"`
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
 		} `json:"hooks"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(settings), &given))
-	require.Len(t, given.Hooks.PermissionRequest, 1)
-	require.Len(t, given.Hooks.PermissionRequest[0].Hooks, 1)
+	var sent struct {
+		Name string `json:"hook_event_name"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(payload), &sent))
+	require.Len(t, given.Hooks[sent.Name], 1)
+	require.Len(t, given.Hooks[sent.Name][0].Hooks, 1)
 	done := make(chan ran, 1)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*patience)
 		defer cancel()
-		command := exec.CommandContext(ctx, "sh", "-c", given.Hooks.PermissionRequest[0].Hooks[0].Command)
+		command := exec.CommandContext(ctx, "sh", "-c", given.Hooks[sent.Name][0].Hooks[0].Command)
 		command.Stdin = strings.NewReader(payload)
 		// A curl left holding the pipes must not keep Run from returning once the deadline kills the shell.
 		command.WaitDelay = time.Second

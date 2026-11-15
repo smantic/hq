@@ -42,7 +42,7 @@ These are fixed. Do not reopen them.
 - "the orchastrator can re-order tasks or decisions in the decision queue depending on priority"
 - "I want to be able to allocate my claude limit to the different projects that are for the delegated tasks. The orchastrator should also be able to stop any agents if it is using an inapropriate amount of context beyond what I had budgeted for the project."
 - "I would like to see the number of agents working, what task number they are working on and a very short blurb of what they are currently doing."
-- "I want to decide on changes to all of my other projects." Not built yet: see phase 5.
+- "I want to decide on changes to all of my other projects." He means he wants to use `hq` for all of his projects. It was first read as a wish to approve each change, which was wrong.
 - "the agents need to be able to run and test code"
 - "The orchastrator should be intelligent enough to allowlist commands depending on the project, and it should know what permissions should be granted to the agent in order to execute my instructions."
 - "claude -p runs without an approval surface, but the whole point of this project to provide a unified approval surface for all of my claude projects."
@@ -59,6 +59,7 @@ These are fixed. Do not reopen them.
 - "YES one temporal workflow per task." A worker's turn on another machine runs under the task's id, so a second start joins the first.
 - "Lets put the task position in the workflow". With Temporal, a task is one workflow that holds where the task stands, and each step is an activity `hq` carries out. He chose this over keeping the position in the store, which survives the same restarts but gives no timeline of the task in Temporal.
 - Temporal carries the work to each machine: "I agree on the plan to use temporal". He is installing it in a Kubernetes cluster on lime and ripper.
+- "I dont want a fixed allow list of commands. In fact what I want is claude code auto mode, where the auto mode needs approval, I can do it in the HQ app." Workers now run in auto mode, and a call it blocks is his card.
 - "I do not want to be requested for review for a trivial change that I obviously asked for". Work that could not be pushed for review used to come to him unjudged; the orchestrator now tests, judges and merges it like any other. He also said yes to `.html` pages merging without him when the tests and the judge pass.
 - "We should have a principle of dont re-invent the wheel, which the orchastrator should use to decide that is ok to go get the package needed to implement the feature I requested." It is in `principles/`.
 - "This session is appear in the tasks view but there is nothing here for me to do". "I dont care about idle sessions. if there's no decisions to be made and a session has completed its goal, it should be closed". A session gets an idle card only when its turn ends on a question, and that card has a Dismiss button.
@@ -73,8 +74,8 @@ These are fixed. Do not reopen them.
 | 1b | Web push and home-screen install | Built |
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
-| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete, a shared `principles/` folder, workers' permission prompts on the Queue with the orchestrator allowing plain build commands | Built |
-| 5 | Ready for real projects | Not started, next |
+| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
+| 5 | Ready for real projects | Started: workers run in auto mode. Next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
 | 3 | Sweep | Not started |
@@ -83,7 +84,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-169 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+167 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -94,11 +95,14 @@ Proven with the real `claude`, on toy Go repositories on the work workstation:
 - an unattended merge, for a task from the form and for one the chat added;
 - a merge on his tap;
 - a budget stopping a worker;
-- a worker's permission prompt answered by a tap, and one allowed by the orchestrator with its reason logged;
+- a worker's permission prompt answered by a tap;
+- auto mode in a headless run, outside `hq`: a blocked call reaches a `PermissionDenied` hook, and a `PreToolUse` hook that allows the call lets it run;
 - the live view following a worker through a task.
 
 Not proven anywhere:
 
+- a real worker's blocked call allowed from the Queue and then run, end to end;
+- a blocked call's hook held open for hours;
 - a real phone, the desktop app, the VS Code extension;
 - a push to real GitHub (tests push to a local bare repository);
 - the home machine, Tailscale and the systemd unit;
@@ -126,8 +130,7 @@ In order.
 
 ### 5. Ready for real projects
 
-- **Ask by default.** Unattended merging is off until Tyler turns it on for a repository. He said he wants to decide on changes to his other projects, and today any Go module merges alone.
-- **Per-project tests.** Each project names the test command `hq` runs before an unattended merge. Today that is `go test ./...` only, so nothing but a Go module merges without Tyler. Workers themselves can now ask to run any command: the orchestrator allows plain build and test commands, and the rest are his cards.
+- **Per-project tests.** Each project names the test command `hq` runs before an unattended merge. Today that is `go test ./...` only, so nothing but a Go module merges without Tyler.
 - **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine.
 
 Projects stay one repository each. Tyler asked whether to use a monorepo; the advice was no, because `hq` treats the repository as the project: a worker's worktree is the whole repository, the budget is per repository, the tests run from its root, and every merge moves its one branch under the other open tasks.
@@ -212,8 +215,7 @@ Claude made these. They are his to overrule.
 - The judge does not read his principles, or the answers a worker was given.
 - A notification's summary of what was asked is its first line, cut to 100 characters. No model writes it.
 - Workers commit with the machine's git identity.
-- The orchestrator may allow a worker's command only if it starts with one of twelve build tools and holds none of ten outward words; the lists are in `http.go`.
-- A worker's command with shell syntax is sent back to be asked plainly, with no card.
+- An Allow for a call auto mode blocked lets that exact call run once, and is dropped when the worker's turn ends.
 - A worker waiting on his permission card keeps its slot.
 - 44 of the 52 rules loaded from his rules file are in `principles/` as generic, beside the 4 he stated in chat. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
 - The shared folder is linked into the store by hand, and `hq` commits and pushes nothing in it.
