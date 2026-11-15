@@ -1254,7 +1254,9 @@ func TestWorkTheJudgeDoesNotPassGoesToTheUser(t *testing.T) {
 			worker.print <- typed(greetingDone)
 			judge := next(t, turns)
 			if test.verdict == "" {
+				// A judge that does not answer is hq's own failure, so the orchestrator is asked for a task to put it right.
 				judge.print <- ""
+				next(t, turns).print <- typed(`{"text":"","dir":""}`)
 			} else {
 				judge.print <- typed(test.verdict)
 			}
@@ -1282,6 +1284,7 @@ func TestRetryOnAReviewHasTheOrchestratorCheckTheWorkAgain(t *testing.T) {
 	commit(t, worker.dir, "greet.go", greetingCode)
 	worker.print <- typed(greetingDone)
 	next(t, turns).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
 	review := waitForCard(t, started, cookie, "Not merged: the judge did not answer")
 	assert.Contains(t, page(started, cookie, "/").body, `value="Retry"`)
 
@@ -1298,6 +1301,144 @@ func TestRetryOnAReviewHasTheOrchestratorCheckTheWorkAgain(t *testing.T) {
 	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
 	require.NoError(t, err)
 	assert.NotContains(t, string(stored), "Changes you asked for:")
+	assert.Empty(t, turns)
+}
+
+// unblocking finishes a greeting task whose judge does not answer, and returns the orchestrator's turn that is asked for a task to put that right.
+func unblocking(t *testing.T) (<-chan turn, site, string, string, turn) {
+	t.Helper()
+	// The work is checked again after the fix has moved the repository on, which takes a merge commit.
+	identity(t)
+	turns := agents(t)
+	repo := module(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- ""
+	return turns, started, cookie, id, next(t, turns)
+}
+
+// fixFor is the id of the task the orchestrator made to unblock the task id.
+func fixFor(t *testing.T, started site, id string) string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(started.store, "tasks", "*.md"))
+	require.NoError(t, err)
+	for _, file := range files {
+		if stored, err := os.ReadFile(file); err == nil && strings.Contains(string(stored), "unblocks: "+id+"\n") {
+			return strings.TrimSuffix(filepath.Base(file), ".md")
+		}
+	}
+	return ""
+}
+
+func TestWorkHqCouldNotMergeIsUnblockedByATaskTheOrchestratorAdds(t *testing.T) {
+	turns, started, cookie, id, asked := unblocking(t)
+	// The turn has no tools. It reads the user's words and what hq's tool said, marked as data.
+	for _, flag := range []string{"--safe-mode\n", "--tools\n\n", "--no-session-persistence\n"} {
+		assert.Contains(t, asked.flags, flag)
+	}
+	assert.True(t, strings.HasPrefix(asked.stdin, "What the user wrote:\n"+greetingTask+"\n\nDirectories you may add the task in:\n- "))
+	assert.Contains(t, asked.stdin, "\nthe judge did not answer: claude: exit status 22")
+	assert.NotContains(t, asked.stdin, "go test passes")
+	repo := strings.TrimPrefix(strings.Split(asked.stdin, "\n")[4], "- ")
+	asked.print <- typed(`{"text":"Make the judge answer","dir":"` + repo + `"}`)
+
+	waitForCard(t, started, cookie, "hq added a task to unblock this: Make the judge answer\nOnce it merges, hq checks this work again.")
+	fix := fixFor(t, started, id)
+	require.NotEmpty(t, fix)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>to unblock #1</span>")
+	worker := begin(t, turns, fix)
+	commit(t, worker.dir, "judge.go", "package greet\n")
+	worker.print <- typed(greetingDone)
+
+	// The fix is judged by what the user wrote for the work it unblocks.
+	judge := next(t, turns)
+	assert.True(t, strings.HasPrefix(judge.stdin, "What the user wrote:\n"+greetingTask+"\n\nThe task the orchestrator made to unblock that work, which hq could not merge:\nMake the judge answer\n"))
+	judge.print <- typed(passed)
+
+	// Its merge has the orchestrator check the blocked work again, with no turn of its worker's.
+	again := next(t, turns)
+	assert.Contains(t, again.stdin, "diff --git a/greet.go b/greet.go\n")
+	assert.NotContains(t, again.stdin, "judge.go")
+	again.print <- typed(passed)
+	require.Eventually(t, func() bool {
+		stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+		return err == nil && strings.Contains(string(stored), "by: orchestrator\nanswer: Accept\n")
+	}, patience, tick)
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+	assert.Empty(t, turns)
+}
+
+func TestWorkHqCouldNotMergeGetsOneTaskToUnblockIt(t *testing.T) {
+	turns, started, cookie, id, asked := unblocking(t)
+	repo := strings.TrimPrefix(strings.Split(asked.stdin, "\n")[4], "- ")
+	asked.print <- typed(`{"text":"Make the judge answer","dir":"` + repo + `"}`)
+	review := waitForCard(t, started, cookie, "hq added a task to unblock this")
+	fix := fixFor(t, started, id)
+	worker := begin(t, turns, fix)
+	commit(t, worker.dir, "judge.go", "package greet\n")
+	worker.print <- typed(greetingDone)
+
+	// The fix stops on hq's tools too. It gets no task of its own, and the work it unblocks waits on.
+	next(t, turns).print <- ""
+	waitForCard(t, started, cookie, "Task: Make the judge answer")
+	assert.Empty(t, turns)
+
+	// A Retry that stops the same way again adds no second task.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Retry"}}).status)
+	next(t, turns).print <- ""
+	waitForCard(t, started, cookie, "Task: "+greetingTask)
+	tasks, err := os.ReadDir(filepath.Join(started.store, "tasks"))
+	require.NoError(t, err)
+	assert.Len(t, tasks, 2)
+	assert.Empty(t, turns)
+}
+
+func TestWorkHqCouldNotMergeIsLeftToTheUserWhenNoTaskWouldUnblockIt(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		answer string
+	}{
+		{"TurnFailed", ""},
+		{"NoTask", `{"text":"","dir":""}`},
+		{"DirectoryNoTaskHasUsed", `{"text":"Install gh","dir":"/nowhere"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns, started, cookie, id, asked := unblocking(t)
+			if test.answer == "" {
+				asked.print <- ""
+			} else {
+				asked.print <- typed(test.answer)
+			}
+
+			waitForCard(t, started, cookie, "Not merged: the judge did not answer")
+			assert.NotContains(t, page(started, cookie, "/").body, "hq added a task")
+			assert.Empty(t, fixFor(t, started, id))
+			assert.Empty(t, turns)
+		})
+	}
+}
+
+func TestMergeGitHubRefusesGetsNoTaskToUnblockIt(t *testing.T) {
+	turns := agents(t)
+	repo := module(t)
+	bare := origin(t, repo, "git@github.com:acme/greet.git")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.refused"), []byte("Pull request is not mergeable"), 0o600))
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(passed)
+
+	// A refused merge is a review the change must pass, so it is the user's alone.
+	waitForCard(t, started, cookie, "Not merged: GitHub refused to merge the pull request.")
+	assert.Empty(t, fixFor(t, started, id))
 	assert.Empty(t, turns)
 }
 

@@ -22,6 +22,8 @@ type entry struct {
 	Dir     string `yaml:"dir"`
 	// Machine names the machine a task's repository is on, when it is not hq's own.
 	Machine string `yaml:"machine,omitempty"`
+	// Unblocks names the task whose work hq could not merge, for a task the orchestrator made to put that right.
+	Unblocks string `yaml:"unblocks,omitempty"`
 	// Model is the one the orchestrator chose for a task's worker. Empty means the default.
 	Model    string    `yaml:"model,omitempty"`
 	Created  time.Time `yaml:"created"`
