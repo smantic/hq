@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/testsuite"
 )
 
 const (
@@ -2601,6 +2603,63 @@ func TestBudgetFormIsValidated(t *testing.T) {
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$0.00 spent, no budget</span>")
 		})
 	}
+}
+
+func TestWorkersPageSaysNoOtherMachineIsReachableWithoutTemporal(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	workers := page(started, cookie, "/workers").body
+	assert.Contains(t, workers, "<header><b>"+host+"</b> <span>this machine</span></header>")
+	assert.Contains(t, workers, "hq was started without -temporal, so no other machine is reachable.")
+	assert.Contains(t, workers, "<b>0</b> agents working, 2 of 2 workers free")
+
+	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
+
+	assert.Contains(t, page(started, cookie, "/workers").body, "<b>1</b> agent working, 1 of 2 workers free")
+}
+
+func TestWorkersPageListsTheRunnersOnEachMachinesQueue(t *testing.T) {
+	turns := agents(t)
+	repo, address := repository(t), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address, "-workers", "pool")
+	cookie := pair(t, started)
+	// -workers names a machine before any task does. Nothing polls its queue yet.
+	workers := page(started, cookie, "/workers").body
+	assert.Contains(t, workers, "<header><b>pool</b> <span>runs the workers of tasks that name no machine</span> <span>no runner</span></header>")
+	assert.NotContains(t, workers, "without -temporal")
+	assert.NotContains(t, workers, "<b>lime</b>")
+
+	runner(t, address, "lime")
+	begin(t, turns, delegate(t, started, cookie, "First task", repo, "lime"))
+
+	// A runner's identity in Temporal is its process id and host name.
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	workers = page(started, cookie, "/workers").body
+	assert.Regexp(t, `<header><b>lime</b> <span>1 runner</span></header>\n    <p class="doing">\d+@`+regexp.QuoteMeta(host)+`@</p>`, workers)
+	// Its transcript is on that machine, so what the agent is doing is not known here.
+	assert.Contains(t, workers, "<b>1</b> agent working, 1 of 2 workers free")
+	assert.Contains(t, workers, "First task</p>\n    <p class=\"doing\">Thinking</p>")
+}
+
+func TestWorkersPageSaysWhenTemporalCannotBeAsked(t *testing.T) {
+	t.Setenv("USER", "test")
+	server, err := testsuite.StartDevServer(context.Background(), testsuite.DevServerOptions{LogLevel: "error", Stdout: io.Discard, Stderr: io.Discard})
+	require.NoError(t, err)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", server.FrontendHostPort(), "-workers", "pool")
+	cookie := pair(t, started)
+	require.Contains(t, page(started, cookie, "/workers").body, "<b>pool</b>")
+
+	require.NoError(t, server.Stop())
+
+	workers := page(started, cookie, "/workers")
+	assert.Equal(t, http.StatusOK, workers.status)
+	assert.Contains(t, workers.body, "<span>this machine</span>")
+	assert.Contains(t, workers.body, "Could not ask Temporal about the other machines: ")
+	assert.NotContains(t, workers.body, "<b>pool</b>")
 }
 
 func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {

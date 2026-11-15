@@ -291,8 +291,22 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "workers"}}{{template "head" "Workers"}}
 <main id="working" data-live>
-  <p class="doing"><b>{{len .}}</b> {{if eq (len .) 1}}agent{{else}}agents{{end}} working</p>
-  {{range .}}
+  <article>
+    <header><b>{{.Host}}</b> <span>this machine</span></header>
+  </article>
+  {{range .Machines}}
+  <article>
+    <header><b>{{.Name}}</b>{{if .Pool}} <span>runs the workers of tasks that name no machine</span>{{end}} <span>{{if .Runners}}{{len .Runners}} {{if eq (len .Runners) 1}}runner{{else}}runners{{end}}{{else}}no runner{{end}}</span></header>
+    {{range .Runners}}<p class="doing">{{.}}</p>
+    {{end}}
+  </article>
+  {{end}}
+  {{if not .Remote}}<p class="empty">hq was started without -temporal, so no other machine is reachable.</p>
+  {{else if .Unreached}}<p class="empty">Could not ask Temporal about the other machines: {{.Unreached}}</p>
+  {{else if not .Machines}}<p class="empty">No task has named another machine yet.</p>
+  {{end}}
+  <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working, {{.Free}} of {{.Slots}} workers free</p>
+  {{range .Working}}
   <article>
     <header><span>#{{.Number}}</span> <b>{{.Where}}</b></header>
     <p class="answer">{{.Task}}</p>

@@ -29,6 +29,7 @@ import (
 	"time"
 	"unicode"
 
+	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 	"uuid"
 
@@ -80,6 +81,8 @@ const (
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
 	principle = "principle"
 
+	// Long enough for a round trip across the tailnet. The Workers page waits this long to hear which runners are up.
+	describeTimeout = 2 * time.Second
 	// A turn with no tools reads one prompt and answers; one slower than this has hung.
 	chatTimeout = 2 * time.Minute
 
@@ -853,7 +856,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, dirs(tasks), machines(tasks), s.temporal != nil, projects, number})
 }
 
-// workerPage shows each agent that holds a slot: its task, and the last thing its run is known to have started.
+// workerPage shows the machines that run workers, then each agent that holds a slot: its task, and the last thing its run is known to have started.
 func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -949,7 +952,44 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		working = append(working, agent{number[id], byID[id].Where(), flat(byID[id].Subject), string(shown[:min(len(shown), blurbLength)])})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
-	render(w, http.StatusOK, "workers", working)
+	// The other machines are the one -workers names and those tasks have named. Temporal says which runners poll each one's queue.
+	type machine struct {
+		Name    string
+		Pool    bool
+		Runners []string
+	}
+	var others []machine
+	var unreached error
+	if s.temporal != nil {
+		names := machines(tasks)
+		if s.pool != "" {
+			names = append([]string{s.pool}, slices.DeleteFunc(names, func(name string) bool { return name == s.pool })...)
+		}
+		asking, stop := context.WithTimeout(r.Context(), describeTimeout)
+		defer stop()
+		for _, name := range names {
+			// A runner takes commands only, so it polls for activities alone.
+			queue, err := s.temporal.DescribeTaskQueue(asking, name, enums.TASK_QUEUE_TYPE_ACTIVITY)
+			if err != nil {
+				others, unreached = nil, err
+				break
+			}
+			found := machine{Name: name, Pool: name == s.pool}
+			for _, poller := range queue.GetPollers() {
+				found.Runners = append(found.Runners, poller.GetIdentity())
+			}
+			others = append(others, found)
+		}
+	}
+	host, _ := os.Hostname()
+	render(w, http.StatusOK, "workers", struct {
+		Host        string
+		Slots, Free int
+		Remote      bool
+		Machines    []machine
+		Unreached   error
+		Working     []agent
+	}{cmp.Or(host, "this machine"), workers, workers - len(doing), s.temporal != nil, others, unreached, working})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
