@@ -3,6 +3,6 @@
   "short_name": "hq",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f5f6f8",
+  "background_color": "#f4f5f7",
   "theme_color": "#ffffff"
 }

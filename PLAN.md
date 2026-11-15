@@ -192,7 +192,7 @@ One `hq` hands tasks to several machines on his tailnet: lime and ripper first, 
 
 Built so far: `hq -temporal <address> -runner <machine>` is the runner, a task names its machine on the form, and `run` in `hq.go` sends each command for such a task through Temporal. The Workers page lists the machine `-workers` names and those tasks have named, and asks Temporal which runners poll each one's queue, so `hq` keeps no list of machines of its own. The README says how to use it and what such a task cannot do yet. Proven only in tests, against Temporal's development server with the runner on the same machine. A dropped connection has not been tried.
 
-Left out of the first slice, each named in the README: unattended merge, a worker's permission prompts, what a remote agent is doing on the Workers page, tasks from the chat, budgets per machine, and waiting for a machine that is off, which gets a failure card instead.
+Left out of the first slice, each named in the README: unattended merge, a worker's permission prompts, what a remote agent is doing on the Workers page, tasks from the chat, and budgets per machine. A task whose machine is off waits for its runner, but shows no sign of it.
 
 Open before the runner is built:
 

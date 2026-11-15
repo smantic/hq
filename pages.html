@@ -6,60 +6,121 @@
 <title>hq · {{.}}</title>
 <link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
 <style>
-  :root { color-scheme: light; --ink: #16181d; --soft: #5b6270; --line: #d9dce3; --paper: #f5f6f8; --card: #fff; --go: #1456d6; --stop: #b3261e; }
+  :root {
+    color-scheme: light;
+    --ink: #14161b; --soft: #5a6172; --line: #e3e5ea; --paper: #f4f5f7; --card: #fff; --field: #f9fafb; --go: #2b54d9; --stop: #b42318;
+    --amber: #9a3d00; --amber-back: #fff1e0; --blue: #2343b5; --blue-back: #e8eefd; --green: #146c43; --green-back: #e6f4ec;
+    --red: #a11d12; --red-back: #fdecea; --grey: #4a5060; --grey-back: #eef0f3;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --bar: calc(61px + env(safe-area-inset-bottom));
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; }
-  nav { position: sticky; top: 0; display: flex; gap: 4px; padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
-  nav a { padding: 10px 14px; border-radius: 8px; color: var(--ink); text-decoration: none; font-weight: 600; }
-  nav a[aria-current] { background: var(--paper); }
-  main { max-width: 42rem; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
+  body { margin: 0; padding-bottom: calc(var(--bar) + 24px); background: var(--paper); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+  :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+  nav { position: fixed; z-index: 1; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+  nav a { display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 48px; padding-top: 6px; color: var(--soft); text-decoration: none; font-size: 11px; font-weight: 500; }
+  nav a[aria-current] { color: var(--go); font-weight: 600; }
+  nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  nav a[aria-current] svg { stroke-width: 2.2; }
+  body > h1 { max-width: 42rem; margin: 0 auto; padding: 28px 20px 0; font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
+  main { max-width: 42rem; margin: 0 auto; padding: 14px 12px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .status { margin: -8px 8px 2px; color: var(--soft); font-size: 14px; }
   div[data-live] { display: grid; gap: 12px; }
+  div[data-live]:empty { display: none; }
+  form[action="/log"] { grid-template-columns: minmax(0, 1fr) auto; }
+  form[action="/log"] button { width: auto; }
   .closed:not(:has(article)) { display: none; }
-  article { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
-  article header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px; }
-  article header span { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--soft); }
+  article { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; box-shadow: 0 1px 2px rgb(20 22 27 / 4%); }
+  article header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  article header span { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 9px; border-radius: 999px; background: var(--grey-back); color: var(--grey); font-size: 12px; font-weight: 600; }
   article header time { margin-left: auto; font-size: 13px; color: var(--soft); }
-  pre { margin: 0 0 12px; padding: 10px; max-height: 40vh; overflow: auto; background: var(--paper); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.4 ui-monospace, monospace; }
+  /* A card's kind and a task's state are its first and last chip; the colour says which at a glance. */
+  [data-kind] > span:first-of-type { order: -1; }
+  [data-kind] > span:first-of-type::before, [data-state] > span:last-of-type::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  [data-kind] > span + span { padding: 0; background: none; color: var(--soft); font-weight: 500; }
+  [data-state] > span:first-child { padding: 0; background: none; color: var(--soft); font: 500 13px var(--mono); }
+  [data-kind=permission] > span:first-of-type, [data-state=waiting] > span:last-of-type { background: var(--amber-back); color: var(--amber); }
+  [data-kind=question] > span:first-of-type, [data-kind=decision] > span:first-of-type { background: var(--blue-back); color: var(--blue); }
+  [data-kind=review] > span:first-of-type, [data-state=open] > span:last-of-type { background: var(--green-back); color: var(--green); }
+  [data-kind=failure] > span:first-of-type { background: var(--red-back); color: var(--red); }
+  pre { margin: 0 0 14px; padding: 12px; max-height: 40vh; overflow: auto; background: var(--paper); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
+  [data-page=Tasks] article pre, [data-page=Principles] article pre { padding: 0; background: none; font: 15px/1.5 system-ui, sans-serif; }
   form { display: grid; gap: 8px; }
   fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
-  legend { padding: 0 0 6px; font-weight: 600; }
-  button, input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
-  textarea { min-height: 6rem; }
-  select { background: var(--card); color: var(--ink); }
+  legend { padding: 0 0 6px; font-size: 16px; font-weight: 600; line-height: 1.35; }
+  small { display: block; color: var(--soft); font-size: 13px; font-weight: 400; }
+  button, input, select, textarea { width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--ink); font: inherit; }
+  textarea { min-height: 5.5rem; resize: vertical; }
+  select { background: var(--card); }
   /* The box beside a list is for a value the list lacks, so it shows only once its last choice is picked. */
   select:not(:has(option[value="(another)"]:checked)) + input { display: none; }
-  button { background: var(--go); border-color: var(--go); color: #fff; font-weight: 600; text-align: left; }
-  button.quiet { background: var(--card); color: var(--ink); border-color: var(--line); }
+  button { background: var(--go); border-color: var(--go); color: #fff; font-weight: 600; text-align: center; cursor: pointer; }
+  button.quiet, fieldset button, button:has(small) { background: var(--card); color: var(--ink); border-color: var(--line); }
+  fieldset button, button:has(small) { text-align: left; }
+  button:active { filter: brightness(0.94); }
+  /* A pair of choices sits side by side, the main one on the right where the thumb lands. */
+  form:has(> button[value=allow]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  button[value=deny] { order: -1; }
+  button[name=cancel] { justify-self: end; width: auto; min-height: 44px; padding: 0 12px; border: 0; background: none; color: var(--soft); }
+  article header a { font-size: 13px; font-weight: 600; text-decoration: none; }
   .answer { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
   .reply { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .doing { margin: 0; overflow-wrap: anywhere; }
-  .review { display: block; margin: 0 0 12px; padding: 10px 0; color: var(--go); font-weight: 600; }
-  .empty { color: var(--soft); text-align: center; padding: 32px 0; }
+  article .doing { margin-top: 8px; padding: 10px 12px; background: var(--paper); border-radius: 10px; color: var(--grey); font: 12.5px/1.5 var(--mono); }
+  main > .doing { margin: 8px 8px 0; color: var(--soft); }
+  .review { display: inline-flex; align-items: center; min-height: 44px; margin: 0 0 8px; color: var(--go); font-weight: 600; text-decoration: none; }
+  main > .review { justify-self: center; margin: 0; }
+  .empty { color: var(--soft); text-align: center; padding: 40px 0; }
   details summary { color: var(--soft); min-height: 32px; }
+  main > details > summary { display: flex; align-items: center; min-height: 52px; padding: 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); font-weight: 600; list-style: none; cursor: pointer; }
+  main > details > summary::-webkit-details-marker { display: none; }
+  main > details > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+  main > details[open] > summary { margin-bottom: 12px; }
+  main > details[open] > summary::after { transform: rotate(45deg); }
+  main > details > article + article { margin-top: 12px; }
   .entry summary { color: var(--ink); list-style: none; cursor: pointer; }
   .entry summary::-webkit-details-marker { display: none; }
+  .entry header { margin-bottom: 6px; }
   .entry p { margin: 0; }
   .entry:not([open]) p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .entry[open] .about { display: none; }
-  .entry pre { margin: 8px 0 0; }
-  .about { color: var(--soft); }
-  .tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .entry pre { margin: 10px 0 0; }
+  .about { color: var(--soft); font-size: 14px; }
+  .tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
   .tools details[open] { flex: 1 0 100%; }
-  .tools summary { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 8px; list-style: none; cursor: pointer; }
+  .tools summary { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 10px; color: var(--soft); list-style: none; cursor: pointer; }
   .tools summary::-webkit-details-marker { display: none; }
   .tools details[open] summary { margin-bottom: 8px; background: var(--paper); color: var(--ink); }
   .tools button[name=delete] { background: var(--stop); border-color: var(--stop); }
+  #qr { display: block; margin: 12px auto; }
+  /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
+  [data-page=Chat] main > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
+  [data-page=Chat] article .answer { justify-self: end; max-width: 82%; margin: 0; padding: 10px 14px; border-radius: 18px 18px 6px 18px; background: var(--go); color: #fff; font-weight: 500; }
+  [data-page=Chat] article .reply, [data-page=Chat] article .empty { justify-self: start; max-width: 88%; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 18px 18px 18px 6px; background: var(--card); text-align: left; }
+  [data-page=Chat] main > form { position: sticky; bottom: var(--bar); grid-template-columns: minmax(0, 1fr) auto; align-items: end; padding: 10px 0; background: var(--paper); }
+  [data-page=Chat] main > form textarea { min-height: 48px; max-height: 40vh; field-sizing: content; border-radius: 24px; background: var(--card); resize: none; }
+  [data-page=Chat] main > form button { width: auto; padding: 0 20px; border-radius: 24px; }
+  /* A wide screen has room for the tabs along the top. */
+  @media (min-width: 48rem) {
+    :root { --bar: 0px; }
+    body { padding-bottom: 32px; }
+    nav { position: sticky; top: 0; bottom: auto; display: flex; justify-content: center; gap: 4px; padding: 8px 16px; border-top: 0; border-bottom: 1px solid var(--line); }
+    nav a { flex-direction: row; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 10px; font-size: 15px; }
+    nav a[aria-current] { background: var(--paper); }
+    nav svg { width: 20px; height: 20px; }
+  }
 </style>
 </head>
-<body>
-<nav>
-  <a href="/"{{if eq . "Queue"}} aria-current="page"{{end}}>Queue</a>
-  <a href="/tasks"{{if eq . "Tasks"}} aria-current="page"{{end}}>Tasks</a>
-  <a href="/workers"{{if eq . "Workers"}} aria-current="page"{{end}}>Workers</a>
-  <a href="/chat"{{if eq . "Chat"}} aria-current="page"{{end}}>Chat</a>
-  <a href="/log"{{if eq . "Log"}} aria-current="page"{{end}}>Log</a>
-  <a href="/principles"{{if eq . "Principles"}} aria-current="page"{{end}}>Principles</a>
+<body data-page="{{.}}">
+<nav aria-label="Pages">
+  <a href="/"{{if eq . "Queue"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h4l2 3h4l2-3h4"/><path d="M6 5h12l2 8v6H4v-6z"/></svg>Queue</a>
+  <a href="/tasks"{{if eq . "Tasks"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17"/></svg>Tasks</a>
+  <a href="/workers"{{if eq . "Workers"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Workers</a>
+  <a href="/chat"{{if eq . "Chat"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-6 4z"/></svg>Chat</a>
+  <a href="/log"{{if eq . "Log"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>Log</a>
+  <a href="/principles"{{if eq . "Principles"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg>Principles</a>
 </nav>
+<h1>{{.}}</h1>
 <script>
 // Each data-live list is brought up to date from a fresh copy of the page. An item that stays keeps what is typed into it; only its header is renewed.
 // The server says on /events when something changed. A page out of view skips that and catches up as it comes back.
@@ -101,6 +162,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 {{define "queue"}}{{template "head" "Queue"}}
 <main>
+<div id="summary" data-live>{{with .Cards}}<p class="status">{{len .}} waiting on you</p>{{end}}</div>
 {{if .Key}}
 <button id="notify" class="quiet">Turn on notifications</button>
 <script>
@@ -116,7 +178,7 @@ document.getElementById('notify').onclick = async () => {
 <div id="cards" data-live>
 {{range .Cards}}
 <article id="{{.ID}}">
-  <header><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
+  <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
   <pre>{{.Subject}}</pre>
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
   <form method="post" action="/answer">
@@ -167,7 +229,7 @@ document.getElementById('notify').onclick = async () => {
 <article>
   <details class="entry">
     <summary>
-      <header><b>{{.Where}}</b> <span>{{.Kind}}</span> <span>{{.By}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span> <span>{{.By}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
       <p class="answer">{{.Answer}}</p>
       <p class="about">{{printf "%.80s" .Subject}}</p>
     </summary>
@@ -229,6 +291,7 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "tasks"}}{{template "head" "Tasks"}}
 <main>
+<div id="summary" data-live>{{with .Open}}<p class="status">{{len .}} open</p>{{end}}</div>
 <article>
   <form method="post" action="/tasks">
     <input type="hidden" name="id" value="{{.Fresh}}">
@@ -253,7 +316,7 @@ document.getElementById('notify').onclick = async () => {
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
   <pre>{{.Subject}}</pre>
   <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
 </article>
@@ -281,7 +344,7 @@ document.getElementById('notify').onclick = async () => {
   <div id="closed" data-live>
   {{range .Closed}}
   <article id="{{.ID}}">
-    <header><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <pre>{{.Subject}}</pre>
   </article>
   {{end}}
