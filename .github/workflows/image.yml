@@ -19,10 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - run: go vet ./... && go test -race ./...
+      # Tests run in the image's own base, as a user without root, because the runner's git is newer than the image's and answers some commands differently.
+      - run: >
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/home -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/gopath -e GOTOOLCHAIN=local
+          -v "$PWD:/src" -w /src golang:1.27.3-bookworm
+          sh -c "mkdir -p /tmp/home && go vet ./... && go test -race ./..."
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         if: github.event_name == 'push'
