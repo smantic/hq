@@ -87,6 +87,8 @@ The `Dockerfile` builds an image with `hq`, `claude`, `git` and Go. Run it as `h
 
 A push to `main` runs `go vet` and `go test -race`, then pushes the image to `ghcr.io/smantic/hq`, tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
 
+In the home cluster, Flux watches that registry and rolls out each new image by itself. A deploy restarts `hq` and ends any worker that is running.
+
 ## Pair a device
 
 Put an HTTPS address in front of the port, then open the printed `/pair?code=…` path on it once. The code works once and the device keeps a cookie.
