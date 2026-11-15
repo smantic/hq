@@ -31,6 +31,7 @@ import (
 	"uuid"
 
 	"github.com/SherClockHolmes/webpush-go"
+	"github.com/skip2/go-qrcode"
 )
 
 //go:embed pages.html
@@ -612,11 +613,31 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	slices.SortStableFunc(cards, func(a, b *held) int {
 		return cmp.Or(place(a)-place(b), slices.Index(order, a.Session)-slices.Index(order, b.Session))
 	})
+	// The QR code holds the whole pairing link, so a camera pairs the device without typing the code.
+	var scan template.HTML
+	if code != "" {
+		square, err := qrcode.New("https://"+r.Host+"/pair?code="+code, qrcode.Medium)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		bitmap := square.Bitmap()
+		var path strings.Builder
+		for y, row := range bitmap {
+			for x, dark := range row {
+				if dark {
+					fmt.Fprintf(&path, "M%d %dh1v1h-1z", x, y)
+				}
+			}
+		}
+		scan = template.HTML(fmt.Sprintf(`<svg id="qr" role="img" aria-label="Pairing QR code" viewBox="0 0 %d %d" width="240" height="240" shape-rendering="crispEdges"><rect width="100%%" height="100%%" fill="#fff"/><path d="%s" fill="#000"/></svg>`, len(bitmap), len(bitmap), path.String())) //nolint:gosec // built here from the bitmap alone
+	}
 	render(w, http.StatusOK, "queue", struct {
 		Cards []*held
 		Key   string
 		Code  string
-	}{cards, key, code})
+		QR    template.HTML
+	}{cards, key, code, scan})
 }
 
 func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
