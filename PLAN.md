@@ -75,6 +75,7 @@ These are fixed. Do not reopen them.
 
 - "Sessions that I am running in claude apart from HQ runners should not appear in the decision queue tab." "I just want hq to ignore sessions that arent its workers." `POST /hook` now takes only what a task's worker sends while it holds a slot. Any other session gets an empty reply and no card or push. The plugin, its idle and question cards, and the pushes on Claude Code's `Notification` hook are removed. Workers never needed the plugin: `hq` gives each its own hooks.
 - On a card that told him to Accept again because GitHub had not started the checks: "This should not happen. If its not ready for review Dont ask me to approve it." An Accept that pushes the work now waits for its checks to start, then for them to pass.
+- On a card whose push failed with "Could not resolve host: github.com": "fix the cannot resolve github issue". A git or `gh` command that cannot reach the host is now run again for about a minute before it makes a card.
 
 ## Status
 

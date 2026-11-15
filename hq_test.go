@@ -2311,6 +2311,39 @@ func TestAcceptedWorkLandsOnOriginOnlyAsAStepOnFromWhatOriginHolds(t *testing.T)
 	}
 }
 
+func TestPushThatCannotReachGitHubIsTriedAgain(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	bare := origin(t, repo, "git@github.com:acme/greet.git")
+	// The first push finds no network, as when the name github.com does not resolve for a moment. The real git runs otherwise.
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin, dropped := t.TempDir(), filepath.Join(t.TempDir(), "dropped")
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+
+		`case " $* " in *" push "*) if [ ! -f "`+dropped+`" ]; then touch "`+dropped+`"; echo "fatal: unable to access 'https://github.com/acme/greet.git/': Could not resolve host: github.com" >&2; exit 128; fi ;; esac`+"\n"+
+		`exec "`+real+`" "$@"`+"\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	made, err := exec.Command("git", "-C", worker.dir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+
+	worker.print <- typed(greetingDone)
+
+	waitForCard(t, started, cookie, "go test passes")
+	_, err = os.Stat(dropped)
+	require.NoError(t, err)
+	pushed, err := exec.Command("git", "-C", bare, "rev-parse", "refs/heads/hq/"+id).Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(made), string(pushed))
+	queue := page(started, cookie, "/").body
+	assert.NotContains(t, queue, "Not pushed for review")
+	assert.Contains(t, queue, `<a class="review" href="`+pullRequest+`">Review on GitHub</a>`)
+}
+
 func TestWorkThatCannotBePushedForReviewIsNotMergedOnGitHub(t *testing.T) {
 	for _, test := range []struct {
 		name string
