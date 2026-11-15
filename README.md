@@ -300,7 +300,7 @@ The plugin is one script, `plugin/hooks/post.sh`, run by seven hooks. It posts t
 | You type, or the session ends | `UserPromptSubmit`, `SessionEnd` | Removes that session's cards. |
 | A prompt or an idle wait has sat unanswered | `Notification` | Sends one push for that session's oldest card. |
 
-A session's card exists only while its hook request is held, and a worker's card while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first.
+A session's card exists only while its hook request is held, and a worker's card while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first. Each entry shows the answer and the start of what was asked, one line each. Tap an entry to read all of it.
 
 Queue order: a session's `permission` cards, then its `question` cards, then workers' cards, then `idle` sessions. Workers' cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads. Sessions' cards are oldest first within a kind. A session's prompt leads because it blocks that session now.
 
