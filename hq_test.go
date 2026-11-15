@@ -1482,6 +1482,31 @@ func TestAcceptOnAReviewMergesTheWorkIntoTheRepository(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>device</span>")
 }
 
+func TestChangesAskedForOnAReviewAreAddedToTheTask(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	review := waitForCard(t, started, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0other": {"Greet the reader by name"}}).status)
+
+	resumed := next(t, turns)
+	assert.Equal(t, "Greet the reader by name", strings.TrimSpace(resumed.stdin))
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), greetingTask+"\n\nChanges you asked for:\nGreet the reader by name\n")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "Changes you asked for:\nGreet the reader by name")
+	// A worker whose session is gone starts again from the task, so it is given the changes too.
+	resumed.print <- ""
+	fresh := next(t, turns)
+	assert.Equal(t, greetingTask+"\n\nChanges you asked for:\nGreet the reader by name", strings.TrimSpace(fresh.stdin))
+}
+
 func TestWorkIsMergedAfterTheRepositoryMovedOn(t *testing.T) {
 	identity(t)
 	turns := agents(t)

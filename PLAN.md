@@ -68,6 +68,7 @@ These are fixed. Do not reopen them.
 - "This session is appear in the tasks view but there is nothing here for me to do". "I dont care about idle sessions. if there's no decisions to be made and a session has completed its goal, it should be closed". A session gets an idle card only when its turn ends on a question, and that card has a Dismiss button.
 - "how this should work is that the agents push code to a remote branch that is not main and create a pull request. the orchastrator / judge does 1 of 3 things. It either requests changes, accepts the changes for a low risk change and merges the PR into main. Otherwise it will escalate to me to review." On when to merge: "Wait for checks. Failed checks do not esclate to me, the checks need to pass". For a GitHub repository `hq` now opens a pull request for each finished task and lands accepted work only by merging it, once its checks pass. Work on GitHub that cannot be pushed is no longer merged without a pull request. He gave `hq` a fine-grained token for all of his repositories: "I want the orchastrator to work for all my repos".
 - "the judge can decide to change go.mod go.sum, this is way too restrictive." A change to `go.mod` or `go.sum` now merges without him when the tests and the judge pass, and the judge no longer calls every dependency a risk.
+- "When I request changes on a task, I would like the task description to be updated to include the requested change". A reply other than Accept on a review card is added to the task's text.
 
 ## Status
 
