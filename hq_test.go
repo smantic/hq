@@ -358,6 +358,17 @@ func runner(t *testing.T, address, machine string) func() int {
 	return stop
 }
 
+// joins counts how often hq has started or joined the turn now running under a task's id: each leaves a signal in its history.
+func joins(reached carrier.Client, id string) int {
+	count, events := 0, reached.GetWorkflowHistory(context.Background(), id, "", false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for events.HasNext() {
+		if event, err := events.Next(); err == nil && event.GetEventType() == enums.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED {
+			count++
+		}
+	}
+	return count
+}
+
 // delegate adds a task for a repository on another machine and returns its id.
 func delegate(t *testing.T, started site, cookie, text, dir, machine string) string {
 	t.Helper()
@@ -452,7 +463,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 	_, closed, err := net.SplitHostPort(freed.Addr().String())
 	require.NoError(t, err)
 	require.NoError(t, freed.Close())
-	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-temporal host:7233] <store>\n       hq -temporal host:7233 -runner <machine>"
+	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-temporal host:7233 [-workers <machine>]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	for _, test := range []struct {
 		name     string
@@ -465,6 +476,8 @@ func TestRunRejectsBadArguments(t *testing.T) {
 		{name: "unknown flag", args: []string{"-nope", "store"}, wantCode: 2, wantErr: "flag provided but not defined"},
 		{name: "store under a file", args: []string{file}, wantCode: 1, wantErr: "create store"},
 		{name: "port in use", args: []string{"-port", port, t.TempDir()}, wantCode: 1, wantErr: "listen"},
+		{name: "workers with no temporal", args: []string{"-workers", "pool", t.TempDir()}, wantCode: 2, wantErr: usage},
+		{name: "workers for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-workers", "pool"}, wantCode: 2, wantErr: usage},
 		{name: "runner with no temporal", args: []string{"-runner", "lime"}, wantCode: 2, wantErr: usage},
 		{name: "runner with a store", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", t.TempDir()}, wantCode: 2, wantErr: usage},
 		{name: "runner with no temporal to reach", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime"}, wantCode: 1, wantErr: "reach temporal at 127.0.0.1:" + closed},
@@ -1122,6 +1135,39 @@ func TestMergeLeftInTheWorktreeIsTakenOffBeforeTheWorkIsSettled(t *testing.T) {
 	assert.Equal(t, string(made), string(branch))
 }
 
+func TestWorkerOnTheWorkersRunnerOutlivesHqAndIsJoinedByTheNext(t *testing.T) {
+	turns := agents(t)
+	repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
+	started := start(t, store, home, "-temporal", address, "-workers", "pool")
+	runner(t, address, "pool")
+	cookie := pair(t, started)
+	// The task names no machine, so its worker runs on the runner hq was given, in the worktree hq made in its own store.
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	assert.Equal(t, filepath.Join(store, "work", id), worker.dir)
+	reached, err := carrier.Dial(carrier.Options{HostPort: address})
+	require.NoError(t, err)
+	defer reached.Close()
+	require.Equal(t, 1, joins(reached, id))
+
+	require.Equal(t, 0, started.stop())
+	// The worker is not hq's child, so it goes on while hq is away.
+	select {
+	case <-worker.gone:
+		require.FailNow(t, "the worker stopped with hq")
+	default:
+	}
+	again := start(t, store, home, "-temporal", address, "-workers", "pool")
+	require.Eventually(t, func() bool { return joins(reached, id) == 2 }, patience, tick)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+
+	// The next hq reads the result of the turn it found running, and started no second worker.
+	waitForCard(t, again, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
+	assert.Contains(t, page(again, cookie, "/").body, "greeting.txt | 1 ")
+	assert.Empty(t, turns)
+}
+
 func TestWorkerLeftRunningOnAnotherMachineIsJoinedNotDoubled(t *testing.T) {
 	turns := agents(t)
 	repo, address, id := repository(t), temporal(t), uuid.New().String()
@@ -1142,15 +1188,7 @@ func TestWorkerLeftRunningOnAnotherMachineIsJoinedNotDoubled(t *testing.T) {
 	require.NoError(t, added.err)
 	require.Equal(t, http.StatusSeeOther, added.status)
 	// hq joins that turn where it would have started one, which the turn's history records.
-	require.Eventually(t, func() bool {
-		events := reached.GetWorkflowHistory(context.Background(), id, "", false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
-		for events.HasNext() {
-			if event, err := events.Next(); err == nil && event.GetEventType() == enums.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED {
-				return true
-			}
-		}
-		return false
-	}, patience, tick)
+	require.Eventually(t, func() bool { return joins(reached, id) == 1 }, patience, tick)
 	// What the turn prints is the task's result, and no second worker was started beside it.
 	left.print <- typed(greetingDone)
 
@@ -2566,6 +2604,33 @@ func TestQuestionIsLeftToTheUserWhenWhatWasAnsweredBeforeCannotBeRead(t *testing
 	assert.Empty(t, turns)
 }
 
+func TestSessionsAreGivenTheAddressHqListensOn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ctx, cancel := context.WithCancel(context.Background())
+	reader, writer := io.Pipe()
+	exit := make(chan int, 1)
+	go func() {
+		exit <- hq.Run(ctx, []string{"-listen", "127.0.0.2", "-port", "0", t.TempDir()}, hq.Options{Stdout: writer, Stderr: io.Discard})
+		_ = writer.Close()
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-exit
+	})
+	lines := bufio.NewReader(reader)
+	for range 2 {
+		// Both lines are read: hq blocks on printing the second until someone does.
+		_, err := lines.ReadString('\n')
+		require.NoError(t, err)
+	}
+
+	// A worker in another container has a loopback of its own, so the file names the one address hq is on.
+	address, err := os.ReadFile(filepath.Join(home, ".hq", "url"))
+	require.NoError(t, err)
+	assert.Regexp(t, `^http://127\.0\.0\.2:\d+\n$`, string(address))
+}
+
 func TestListenFlagWidensTheAddressButSessionsKeepLoopback(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -2590,7 +2655,7 @@ func TestListenFlagWidensTheAddressButSessionsKeepLoopback(t *testing.T) {
 	_, err = lines.ReadString('\n')
 	require.NoError(t, err)
 
-	// Sessions and workers run beside hq and read this file, so it names loopback whatever hq listens on.
+	// A listener on every address is on loopback too, which is where sessions and workers beside hq reach it.
 	address, err := os.ReadFile(filepath.Join(home, ".hq", "url"))
 	require.NoError(t, err)
 	assert.Regexp(t, `^http://127\.0\.0\.1:\d+\n$`, string(address))

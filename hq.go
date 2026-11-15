@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-temporal host:7233] <store>\n       hq -temporal host:7233 -runner <machine>"
+	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-temporal host:7233 [-workers <machine>]] <store>\n       hq -temporal host:7233 -runner <machine>"
 	// More workers at once would spend the Claude account's limits faster than one person can review their work.
 	workers = 2
 
@@ -187,11 +187,12 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	listen := flags.String("listen", "127.0.0.1", "address to listen on")
 	carrier := flags.String("temporal", "", "address of the Temporal server that carries commands to other machines")
 	machine := flags.String("runner", "", "run commands for hq on the machine of this name, and serve nothing")
+	pool := flags.String("workers", "", "run the workers of tasks that name no machine on the runner of this name, which shares hq's disk")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	// A runner has no store, and nothing to do without the server its commands arrive through.
-	if *machine == "" && flags.NArg() != 1 || *machine != "" && (flags.NArg() != 0 || *carrier == "") {
+	if *machine == "" && flags.NArg() != 1 || *machine != "" && (flags.NArg() != 0 || *carrier == "") || *pool != "" && (*carrier == "" || *machine != "") {
 		flags.Usage()
 		return 2
 	}
@@ -201,7 +202,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	case os.Getenv("ANTHROPIC_API_KEY") != "":
 		err = errors.New("ANTHROPIC_API_KEY is set: unset it, so workers use the signed-in Claude account")
 	case *machine == "":
-		err = serve(ctx, flags.Arg(0), *listen, *port, *carrier, opts.Stdout)
+		err = serve(ctx, flags.Arg(0), *listen, *port, *carrier, *pool, opts.Stdout)
 	default:
 		var reached client.Client
 		if reached, err = dial(*carrier); err != nil {
@@ -261,7 +262,7 @@ func dial(address string) (client.Client, error) {
 	return reached, nil
 }
 
-func serve(ctx context.Context, store, host string, port int, carrier string, out io.Writer) error {
+func serve(ctx context.Context, store, host string, port int, carrier, pool string, out io.Writer) error {
 	// Every way out of serve ends this context, which is what stops the workers and the held requests.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -322,7 +323,12 @@ func serve(ctx context.Context, store, host string, port int, carrier string, ou
 	if err := replace(filepath.Join(config, "worker"), []byte(key+"\n")); err != nil {
 		return fmt.Errorf("write worker key: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(config, "url"), []byte("http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))+"\n"), 0o600); err != nil {
+	// A worker in another container reaches hq at the address it listens on. One that listens on every address is reached on loopback.
+	reach := *listener.Addr().(*net.TCPAddr)
+	if reach.IP.IsUnspecified() {
+		reach.IP = net.IPv4(127, 0, 0, 1)
+	}
+	if err := os.WriteFile(filepath.Join(config, "url"), []byte("http://"+reach.String()+"\n"), 0o600); err != nil {
 		return fmt.Errorf("publish address: %w", err)
 	}
 	var reached client.Client
@@ -334,6 +340,7 @@ func serve(ctx context.Context, store, host string, port int, carrier string, ou
 	}
 	site := &server{
 		temporal:     reached,
+		pool:         pool,
 		asks:         asks,
 		tasks:        tasks,
 		chat:         chat,
@@ -571,9 +578,9 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			var cost float64
 			// A session that does not exist cannot be resumed; the same id then starts one, with the task itself.
 			// A resume that cost something found its session, so its failure is the turn's.
-			if cost, err = s.claude(ctx, task.Machine, task.ID, tree, at.Turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err != nil && cost == 0 {
+			if cost, err = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, at.Turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err != nil && cost == 0 {
 				var started error
-				if cost, started = s.claude(ctx, task.Machine, task.ID, tree, task.Subject, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
+				if cost, started = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, task.Subject, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
 					err = nil
 				} else {
 					err = errors.Join(err, started)
@@ -994,7 +1001,8 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 		}
 		var done outcome
 		err = started.Get(ctx, &done)
-		if ctx.Err() != nil {
+		// When hq itself stops, a worker's turn is left running on its machine: the next hq joins it under its id.
+		if ctx.Err() != nil && (id == "" || s.ctx.Err() == nil) {
 			// The command is stopped on its machine too, and waited for: its worker must not write on after its task has gone.
 			grace, release := context.WithTimeout(context.WithoutCancel(ctx), unanswered)
 			defer release()
