@@ -28,6 +28,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"go.temporal.io/sdk/client"
 	"uuid"
 
 	"github.com/SherClockHolmes/webpush-go"
@@ -151,7 +153,8 @@ type server struct {
 	ctx          context.Context
 	workers      sync.WaitGroup
 	token        string
-	key          string // made at each start and given to hq's own workers, which send it with a permission prompt
+	temporal     client.Client // carries commands to the runners on other machines; nil when hq was started without one
+	key          string        // made at each start and given to hq's own workers, which send it with a permission prompt
 	device       string
 	vapidPublic  string
 	vapidPrivate string
@@ -273,7 +276,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 				if event.Tool == "Bash" && len(words) > 0 && slices.Contains(builders, words[0]) && !strings.ContainsFunc(wanted.Command, func(r rune) bool { return !strings.ContainsRune(plain, r) }) &&
 					!slices.ContainsFunc(words, func(word string) bool { return slices.Contains(outward, strings.ToLower(word)) }) {
 					// Sorted here: ls orders names by the locale of whoever runs it.
-					printed, _ := run(r.Context(), task.Dir, "", "ls", "-A")
+					printed, _ := s.run(r.Context(), task.Machine, task.Dir, "", "ls", "-A")
 					files := slices.Sorted(strings.Lines(printed))
 					names := make([]string, 0, listed)
 					for _, file := range files[:min(len(files), listed)] {
@@ -288,7 +291,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 					}
 					fence := rand.Text()
 					limited, stop := context.WithTimeout(r.Context(), chatTimeout)
-					_, err := claude(limited, filepath.Dir(s.chat), "Principles the user has stated:\n"+principles(exchanges)+"\nThe task:\n"+task.Subject+
+					_, err := s.claude(limited, "", filepath.Dir(s.chat), "Principles the user has stated:\n"+principles(exchanges)+"\nThe task:\n"+task.Subject+
 						"\n\nWhat the worker and the project supply, between two lines that read "+fence+":\n"+fence+"\nFiles at the top of the project: "+strings.Join(names, " ")+
 						"\nCommand: "+wanted.Command+"\nReason: "+wanted.Reason+"\n"+fence+"\n", grantSchema, &verdict, slices.Concat(silent, []string{grantRules})...)
 					stop()
@@ -911,7 +914,7 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 	} else {
-		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), r.PostForm.Get("dir"), "")
+		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), r.PostForm.Get("dir"), r.PostForm.Get("machine"), "")
 	}
 	if errors.Is(err, errUsed) {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -956,7 +959,7 @@ func (s *server) budget(dir string) (float64, float64, error) {
 
 // add stores a task and starts its worker. The id comes from the form, so a resent form adds nothing.
 // from names the message a task was made from when the orchestrator, not the user, worded it.
-func (s *server) add(ctx context.Context, id, text, dir, from string) error {
+func (s *server) add(ctx context.Context, id, text, dir, machine, from string) error {
 	// The id is also the worker's Claude session id, which must be a UUID.
 	parsed, err := uuid.Parse(id)
 	if err != nil {
@@ -965,15 +968,18 @@ func (s *server) add(ctx context.Context, id, text, dir, from string) error {
 	if text, dir = strings.TrimSpace(text), strings.TrimSpace(dir); text == "" {
 		return errors.New("the task is empty")
 	}
-	if _, err := run(ctx, dir, "", "git", "rev-parse", "--git-dir"); !filepath.IsAbs(dir) || err != nil {
+	machine = strings.TrimSpace(machine)
+	if _, err := s.run(ctx, machine, dir, "", "git", "rev-parse", "--git-dir"); machine != "" && (!filepath.IsAbs(dir) || err != nil) {
+		return fmt.Errorf("%q is not the full path of a git repository on %s: %w", dir, machine, cmp.Or(err, errors.New("give the full path")))
+	} else if !filepath.IsAbs(dir) || err != nil {
 		return fmt.Errorf("%q is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project", dir)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	task := entry{ID: parsed.String(), Kind: "task", Session: from, Dir: filepath.Clean(dir), Created: time.Now().UTC(), Subject: text}
+	task := entry{ID: parsed.String(), Kind: "task", Session: from, Dir: filepath.Clean(dir), Machine: machine, Created: time.Now().UTC(), Subject: text}
 	// A form sent twice adds one task. A form from a stale page, sent with new text, must not vanish silently.
 	if sent, err := load(s.tasks, task.ID); err == nil {
-		if sent.Subject != task.Subject || sent.Dir != task.Dir {
+		if sent.Subject != task.Subject || sent.Dir != task.Dir || sent.Machine != task.Machine {
 			return errUsed
 		}
 		return nil
@@ -1135,7 +1141,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	}
 	limited, stop := context.WithTimeout(ctx, chatTimeout)
 	defer stop()
-	if _, err := claude(limited, filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
+	if _, err := s.claude(limited, "", filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
 		// A result that could not be read in full adds nothing, orders nothing and keeps no principle.
 		turn.Reply, turn.Tasks, turn.Order, turn.Principle = "The orchestrator did not answer: "+err.Error(), nil, nil, false
 	}
@@ -1147,7 +1153,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		// Only a directory the user typed into the form may be used, so the model cannot send a worker somewhere new.
 		id, err := uuid.New().String(), fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
 		if slices.Contains(known, filepath.Clean(task.Dir)) {
-			err = s.add(limited, id, task.Text, task.Dir, from)
+			err = s.add(limited, id, task.Text, task.Dir, "", from)
 		}
 		if err != nil {
 			turn.Reply += "\nNot added: " + err.Error()

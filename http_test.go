@@ -1889,6 +1889,33 @@ func TestResentFormsActOnce(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound(t *testing.T) {
+	turns := agents(t)
+	repo, plain, fresh, address := repository(t), t.TempDir(), uuid.New().String(), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address)
+	runner(t, address, "lime")
+	cookie := pair(t, started)
+
+	for _, test := range []struct {
+		name    string
+		form    url.Values
+		wantErr string
+	}{
+		{name: "a machine with no runner", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {repo}, "machine": {"ripper"}}, wantErr: "no runner on ripper took the command. Start one there with: hq -temporal <address> -runner ripper"},
+		{name: "a directory that is not a repository there", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {plain}, "machine": {"lime"}}, wantErr: " is not the full path of a git repository on lime: git: exit status 128"},
+		{name: "a directory given by a relative path", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"."}, "machine": {"lime"}}, wantErr: " is not the full path of a git repository on lime"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, test.form.Encode())
+			require.NoError(t, got.err)
+			assert.Equal(t, http.StatusBadRequest, got.status)
+			assert.Contains(t, got.body, test.wantErr)
+		})
+	}
+	assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
+	assert.Empty(t, turns)
+}
+
 func TestTaskAndMessageFormsAreValidated(t *testing.T) {
 	turns := agents(t)
 	repo, plain, fresh := repository(t), t.TempDir(), uuid.New().String()
@@ -1906,6 +1933,7 @@ func TestTaskAndMessageFormsAreValidated(t *testing.T) {
 		{name: "a task in a directory given by a relative path", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"."}}, wantErr: cloneFirst},
 		{name: "a task in a repository given by its address", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"git@github.com:me/shop.git"}}, wantErr: cloneFirst},
 		{name: "a task in a directory under a tilde", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"~/shop"}}, wantErr: cloneFirst},
+		{name: "a task on another machine with no temporal to reach it", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {repo}, "machine": {"lime"}}, wantErr: "hq was started without -temporal, so it cannot reach lime"},
 		{name: "a task with no directory", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}}, wantErr: cloneFirst},
 		{name: "a task whose id is not a UUID", path: "/tasks", form: url.Values{"id": {"../asks/x"}, "text": {greeting}, "dir": {repo}}, wantErr: "bad task id"},
 		{name: "a cancel for a task that does not exist", path: "/tasks", form: url.Values{"cancel": {fresh}}, wantErr: fresh},

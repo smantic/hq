@@ -171,6 +171,7 @@ document.getElementById('notify').onclick = async () => {
     <textarea name="text" required aria-label="New task" placeholder="New task, in your words"></textarea>
     <input name="dir" required list="dirs" aria-label="Repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
     <datalist id="dirs">{{range .Dirs}}<option value="{{.}}">{{end}}</datalist>
+    <input name="machine" aria-label="Machine" placeholder="Machine, if the repository is not on this one" autocapitalize="off" autocomplete="off">
     <button>Add task</button>
   </form>
 </article>

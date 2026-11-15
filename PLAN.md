@@ -73,11 +73,11 @@ These are fixed. Do not reopen them.
 | 2 | Brain | Not started |
 | 3 | Sweep | Not started |
 | 4 | One queue across the home and work copies | Not started |
-| 7 | Work on other machines | Started: every command on a task's repository but one check goes through `run` |
+| 7 | Work on other machines | First slice built: a runner, a machine on a task, merge on a tap. Not yet run on a real second machine |
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-154 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+158 tests pass under the race detector and `golangci-lint` is clean. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -168,7 +168,9 @@ One `hq` hands tasks to several machines on his tailnet: lime and ripper first, 
 - **`hq` runs in the cluster.** Since 2026-11-15 it is a pod on ripper, at `hq.tail1133a.ts.net`, with a home volume that holds the store, its repositories and its Claude login. So the pod is itself the first machine, and its own tasks need no runner. A task for lime or the workstation does.
 - **Budgets** are per machine and repository.
 
-Built so far: `hq` reaches a task's repository only by running a command there, through `run` in `hq.go`. That is the one call a runner replaces. The machine field on a task is left out until a runner can act on it.
+Built so far: `hq -temporal <address> -runner <machine>` is the runner, a task names its machine on the form, and `run` in `hq.go` sends each command for such a task through Temporal. The README says how to use it and what such a task cannot do yet. Proven only in tests, against Temporal's development server with the runner on the same machine. A dropped connection has not been tried.
+
+Left out of the first slice, each named in the README: unattended merge, a worker's permission prompts, the Workers page, tasks from the chat, budgets per machine, and waiting for a machine that is off, which gets a failure card instead.
 
 Open before the runner is built:
 
@@ -221,5 +223,6 @@ Claude made these. They are his to overrule.
 | 6 | The live view reads transcript files Claude Code keeps for itself. A later version can move them. | Claude |
 | 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. | Tyler |
 | 8 | Settings his employer delivers to Claude Code from a server could block the plugin on the work workstation. | Tyler |
+| 9 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, and read each prompt and diff in its history. It must be reachable only from those machines on the tailnet. | Tyler |
 
 The Mandate is the rule at Tyler's work that even a compromised backend must not lose customer funds. All work on `hq` must respect The Mandate: the work copy must never become a way around the reviews that protect it.

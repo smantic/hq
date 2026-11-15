@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -24,10 +25,18 @@ import (
 	"syscall"
 	"time"
 	"uuid"
+
+	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/log"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 )
 
 const (
-	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] <store>"
+	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-temporal host:7233] <store>\n       hq -temporal host:7233 -runner <machine>"
 	// More workers at once would spend the Claude account's limits faster than one person can review their work.
 	workers = 2
 
@@ -64,6 +73,19 @@ const (
 	// No git step here takes longer on a healthy repository; one that does is waiting on something.
 	gitTimeout = 2 * time.Minute
 
+	// hub is the Temporal queue hq itself answers on. Each other machine's runner answers on a queue of its own name.
+	hub     = "hq"
+	carried = "run"
+	// A runner that is up takes a command at once. Past this, the machine is off and the task's card says so.
+	unanswered = 15 * time.Second
+	// A runner cut off from Temporal for less than this keeps its command, so a dropped connection costs nothing.
+	cutOff = 10 * time.Minute
+	// A stop from hq reaches a runner in the reply to its heartbeat, so this is how long a canceled worker can outlive its task.
+	heartbeat = 2 * time.Second
+	turnLimit = 24 * time.Hour
+	// Temporal carries about two megabytes in one result. Less than the whole of what a command printed would be read as all of it.
+	carriedLimit = 1 << 20
+
 	judgeRules = "You judge one finished change for hq, the user's task list. You are given what the user wrote and the diff a worker agent made for it. " +
 		"When the orchestrator worded the task you are given that wording too: judge the diff against it, and answer nothing_extra false if it asks for anything the user's own words do not. " +
 		"meets: the diff does everything that was asked. nothing_extra: the diff adds and changes nothing that was not asked for. " +
@@ -97,6 +119,15 @@ var workerFlags = []string{
 // silent starts a turn that can only read its prompt and answer: no tools, no settings, no saved session. Its rules follow.
 var silent = []string{"--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt"}
 
+// command is one program for a runner to run in a directory on its machine, with input on stdin.
+type command struct {
+	Dir, Input, Name string
+	Args             []string
+}
+
+// outcome is what a command printed and, when it failed, why. A failed command's output is still read.
+type outcome struct{ Printed, Failure string }
+
 // Options carries the process streams, so a caller can drive Run without a terminal.
 type Options struct {
 	Stdout io.Writer
@@ -111,28 +142,83 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	port := flags.Int("port", 8700, "port to listen on")
 	// Loopback unless told otherwise: a container has no "this machine" for a proxy in another container to reach.
 	listen := flags.String("listen", "127.0.0.1", "address to listen on")
+	carrier := flags.String("temporal", "", "address of the Temporal server that carries commands to other machines")
+	machine := flags.String("runner", "", "run commands for hq on the machine of this name, and serve nothing")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if flags.NArg() != 1 {
+	// A runner has no store, and nothing to do without the server its commands arrive through.
+	if *machine == "" && flags.NArg() != 1 || *machine != "" && (flags.NArg() != 0 || *carrier == "") {
 		flags.Usage()
 		return 2
 	}
-	if err := serve(ctx, flags.Arg(0), *listen, *port, opts.Stdout); err != nil {
+	var err error
+	switch {
+	// With a key set, every worker would bill the API account instead of the signed-in Claude account.
+	case os.Getenv("ANTHROPIC_API_KEY") != "":
+		err = errors.New("ANTHROPIC_API_KEY is set: unset it, so workers use the signed-in Claude account")
+	case *machine == "":
+		err = serve(ctx, flags.Arg(0), *listen, *port, *carrier, opts.Stdout)
+	default:
+		var reached client.Client
+		if reached, err = dial(*carrier); err != nil {
+			break
+		}
+		defer reached.Close()
+		// Only commands are taken here: the workflow that hands them out runs in hq.
+		runner := worker.New(reached, *machine, worker.Options{DisableWorkflowWorker: true, MaxHeartbeatThrottleInterval: heartbeat})
+		runner.RegisterActivityWithOptions(func(ctx context.Context, order command) (outcome, error) {
+			ctx, stop := context.WithCancel(ctx)
+			defer stop()
+			go func() {
+				beat := time.NewTicker(heartbeat)
+				defer beat.Stop()
+				for {
+					select {
+					case <-beat.C:
+						activity.RecordHeartbeat(ctx)
+					case <-ctx.Done():
+						return
+					}
+				}
+			}()
+			printed, err := new(server).run(ctx, "", order.Dir, order.Input, order.Name, order.Args...)
+			switch {
+			case len(printed) > carriedLimit:
+				return outcome{Failure: fmt.Sprintf("%s printed more than hq can carry from another machine, %d bytes", order.Name, len(printed))}, nil
+			case err != nil:
+				return outcome{Printed: printed, Failure: err.Error()}, nil
+			}
+			return outcome{Printed: printed}, nil
+		}, activity.RegisterOptions{Name: carried})
+		if err = runner.Start(); err != nil {
+			break
+		}
+		_, _ = fmt.Fprintf(opts.Stdout, "running commands for %s\n", *machine)
+		<-ctx.Done()
+		// Stop waits for the command in hand, which ends with ctx like any other.
+		runner.Stop()
+	}
+	if err != nil {
 		_, _ = fmt.Fprintln(opts.Stderr, "hq:", err)
 		return 1
 	}
 	return 0
 }
 
-func serve(ctx context.Context, store, host string, port int, out io.Writer) error {
+// dial connects to the Temporal server at address. The SDK's own log lines are dropped: what fails comes back as an error.
+func dial(address string) (client.Client, error) {
+	reached, err := client.Dial(client.Options{HostPort: address, Logger: log.NewStructuredLogger(slog.New(slog.DiscardHandler))})
+	if err != nil {
+		return nil, fmt.Errorf("reach temporal at %s: %w", address, err)
+	}
+	return reached, nil
+}
+
+func serve(ctx context.Context, store, host string, port int, carrier string, out io.Writer) error {
 	// Every way out of serve ends this context, which is what stops the workers and the held requests.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	// With a key set, every worker would bill the API account instead of the signed-in Claude account.
-	if os.Getenv("ANTHROPIC_API_KEY") != "" {
-		return errors.New("ANTHROPIC_API_KEY is set: unset it, so workers use the signed-in Claude account")
-	}
 	// Worktrees are handed to git by path, which reads a relative one against the task's repository.
 	store, err := filepath.Abs(store)
 	if err != nil {
@@ -193,7 +279,30 @@ func serve(ctx context.Context, store, host string, port int, out io.Writer) err
 	if err := os.WriteFile(filepath.Join(config, "url"), []byte("http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))+"\n"), 0o600); err != nil {
 		return fmt.Errorf("publish address: %w", err)
 	}
+	var reached client.Client
+	if carrier != "" {
+		if reached, err = dial(carrier); err != nil {
+			return err
+		}
+		defer reached.Close()
+		// hq answers only for the workflow, which passes one command to the runner on the machine it names.
+		passer := worker.New(reached, hub, worker.Options{LocalActivityWorkerOnly: true})
+		passer.RegisterWorkflowWithOptions(func(ctx workflow.Context, machine string, order command) (outcome, error) {
+			var done outcome
+			// One attempt: a command such as a merge is not safe to run twice, and a failure becomes a card with Retry.
+			err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+				TaskQueue: machine, ScheduleToStartTimeout: unanswered, StartToCloseTimeout: turnLimit, HeartbeatTimeout: cutOff,
+				WaitForCancellation: true, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1},
+			}), carried, order).Get(ctx, &done)
+			return done, err
+		}, workflow.RegisterOptions{Name: carried})
+		if err := passer.Start(); err != nil {
+			return fmt.Errorf("start temporal worker: %w", err)
+		}
+		defer passer.Stop()
+	}
 	site := &server{
+		temporal:     reached,
 		asks:         asks,
 		tasks:        tasks,
 		chat:         chat,
@@ -284,12 +393,16 @@ func (s *server) line(id string) chan struct{} {
 // work runs a task's worker one turn at a time. The orchestrator settles each result if it can; the rest become cards.
 func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 	tree, turn, streak := filepath.Join(s.trees, task.ID), nudge, 0
+	// hq's store is not on another machine. There the worktree goes beside the repository, in a folder named after it.
+	if task.Machine != "" {
+		tree = filepath.Join(task.Dir+".hq", task.ID)
+	}
 	title, _, _ := strings.Cut(task.Subject, "\n")
 	git := func(ctx context.Context, dir string, args ...string) (string, error) {
 		// A git that waits, on a passphrase or a hook, would hold the task with no card to show for it.
 		limited, stop := context.WithTimeout(ctx, gitTimeout)
 		defer stop()
-		printed, err := run(limited, dir, "", "git", args...)
+		printed, err := s.run(limited, task.Machine, dir, "", "git", args...)
 		return strings.TrimSpace(printed), err
 	}
 	// A task the orchestrator added is in its wording. What the user wrote is the message it was made from.
@@ -329,7 +442,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 		}
 		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); err == nil && missing != nil {
 			// Not stopped half way: a tree cut off in the making would pass for a whole one at the next start.
-			if _, err = run(context.WithoutCancel(ctx), task.Dir, "", "git", "worktree", "add", "-b", "hq/"+task.ID, tree); err != nil {
+			if _, err = s.run(context.WithoutCancel(ctx), task.Machine, task.Dir, "", "git", "worktree", "add", "-b", "hq/"+task.ID, tree); err != nil {
 				err = fmt.Errorf("git worktree: %w", err)
 			}
 		}
@@ -337,9 +450,9 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 			var cost float64
 			// A session that does not exist cannot be resumed; the same id then starts one, with the task itself.
 			// A resume that cost something found its session, so its failure is the turn's.
-			if cost, err = claude(ctx, tree, turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err != nil && cost == 0 {
+			if cost, err = s.claude(ctx, task.Machine, tree, turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err != nil && cost == 0 {
 				var started error
-				if cost, started = claude(ctx, tree, task.Subject, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
+				if cost, started = s.claude(ctx, task.Machine, tree, task.Subject, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
 					err = nil
 				} else {
 					err = errors.Join(err, started)
@@ -435,7 +548,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 		}
 		// The orchestrator decides first. What it cannot settle from the user's words, or cannot merge, goes to the user.
 		for by := orchestrator; ; by = device {
-			asked, reply := entry{ID: uuid.New().String(), Kind: kind, Session: task.ID, Dir: task.Dir, Created: time.Now().UTC(), Subject: subject(shown, link, unpushed, note)}, ""
+			asked, reply := entry{ID: uuid.New().String(), Kind: kind, Session: task.ID, Dir: task.Dir, Machine: task.Machine, Created: time.Now().UTC(), Subject: subject(shown, link, unpushed, note)}, ""
 			switch {
 			case by == device:
 				card := &held{entry: asked, Link: link, Choices: []choice{{Question: "Reply to the worker", Options: options}}, done: make(chan string, 1)}
@@ -493,7 +606,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 					Why    string `json:"why"`
 				}
 				limited, stop := context.WithTimeout(ctx, chatTimeout)
-				_, err := claude(limited, filepath.Dir(s.chat), "Principles the user has stated:\n"+stated+"\n"+brief+"\nQuestions already answered for this task, oldest first:\n"+earlier+
+				_, err := s.claude(limited, "", filepath.Dir(s.chat), "Principles the user has stated:\n"+stated+"\n"+brief+"\nQuestions already answered for this task, oldest first:\n"+earlier+
 					"\nThe worker's question:\n"+report+"\n\nOptions:\n- "+strings.Join(result.Options, "\n- ")+"\n", answerSchema, &answer, slices.Concat(silent, []string{answerRules})...)
 				stop()
 				asked.Subject += "\n\nEvidence, in your words: " + flat(answer.Quote) + "\n" + answer.Why
@@ -570,6 +683,10 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 					shown = stat
 					reason := ""
 					if by == orchestrator {
+						// The rule below reads the principles folder on hq's own disk, which says nothing of a repository elsewhere.
+						if task.Machine != "" {
+							return "Not merged: this work is on " + task.Machine + ", where hq cannot yet check a change against your principles folder, so it merges only with you."
+						}
 						if wrote == "" {
 							return "Not merged: the message this task was made from is gone, so nothing shows what you asked for."
 						}
@@ -615,7 +732,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 								return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is not an ordinary Go source file or a README, and only those merge without you."
 							}
 						}
-						tested, err := run(ctx, tree, "", "go", "test", "./...")
+						tested, err := s.run(ctx, task.Machine, tree, "", "go", "test", "./...")
 						if err != nil {
 							// A build that fails prints its errors on the other stream, which the error carries.
 							tested += err.Error()
@@ -649,7 +766,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						}
 						limited, stop := context.WithTimeout(ctx, chatTimeout)
 						// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
-						_, err = claude(limited, filepath.Dir(s.chat), brief+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n", judgeSchema, &verdict, slices.Concat(silent, []string{judgeRules})...)
+						_, err = s.claude(limited, "", filepath.Dir(s.chat), brief+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n", judgeSchema, &verdict, slices.Concat(silent, []string{judgeRules})...)
 						stop()
 						if err != nil {
 							return "Not merged: the judge did not answer: " + err.Error()
@@ -726,7 +843,36 @@ func (s *server) free(id string) {
 }
 
 // run runs one command in dir to its end, with input on stdin, and returns what it printed.
-func run(ctx context.Context, dir, input, name string, args ...string) (string, error) {
+// A machine other than hq's own is reached through its runner.
+func (s *server) run(ctx context.Context, machine, dir, input, name string, args ...string) (string, error) {
+	if machine != "" {
+		if s.temporal == nil {
+			return "", fmt.Errorf("hq was started without -temporal, so it cannot reach %s", machine)
+		}
+		started, err := s.temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: hub}, carried, machine, command{Dir: dir, Input: input, Name: name, Args: args})
+		if err != nil {
+			return "", fmt.Errorf("%s on %s: %w", name, machine, err)
+		}
+		var done outcome
+		err = started.Get(ctx, &done)
+		if ctx.Err() != nil {
+			// The command is stopped on its machine too, and waited for: its worker must not write on after its task has gone.
+			grace, release := context.WithTimeout(context.WithoutCancel(ctx), unanswered)
+			defer release()
+			_ = s.temporal.CancelWorkflow(grace, started.GetID(), "")
+			_ = started.Get(grace, nil)
+		}
+		var late *temporal.TimeoutError
+		switch {
+		case errors.As(err, &late) && late.TimeoutType() == enums.TIMEOUT_TYPE_SCHEDULE_TO_START:
+			return "", fmt.Errorf("no runner on %s took the command. Start one there with: hq -temporal <address> -runner %s", machine, machine)
+		case err != nil:
+			return "", fmt.Errorf("%s on %s: %w", name, machine, err)
+		case done.Failure != "":
+			return done.Printed, errors.New(done.Failure)
+		}
+		return done.Printed, nil
+	}
 	command := exec.CommandContext(ctx, name, args...)
 	command.Dir, command.Stdin = dir, strings.NewReader(input)
 	// The whole process group is stopped: a tool the command started would outlive it and hold the output pipe open.
@@ -750,9 +896,9 @@ func run(ctx context.Context, dir, input, name string, args ...string) (string, 
 
 // claude runs one headless Claude Code turn in dir, with the prompt on stdin, and decodes its typed result.
 // It also returns what Claude Code says the session has cost so far, which a failed run reports too.
-func claude(ctx context.Context, dir, prompt, schema string, result any, flags ...string) (float64, error) {
+func (s *server) claude(ctx context.Context, machine, dir, prompt, schema string, result any, flags ...string) (float64, error) {
 	// Without --strict-mcp-config every turn would load the account's MCP tool schemas, hundreds of thousands of tokens.
-	printed, failed := run(ctx, dir, prompt, "claude", slices.Concat([]string{
+	printed, failed := s.run(ctx, machine, dir, prompt, "claude", slices.Concat([]string{
 		"-p", "--strict-mcp-config", "--permission-prompts", "none", "--output-format", "json", "--json-schema", schema,
 	}, flags)...)
 	var turn struct {

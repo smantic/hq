@@ -28,6 +28,8 @@ It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, w
 
 The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `principles/` (principles kept as files of their own) and `work/` (one git worktree per task).
 
+`-temporal` and `-runner` are for [tasks on another machine](#tasks-on-another-machine). With `-temporal`, `hq` does not start until it reaches that server.
+
 `hq` refuses to start while `ANTHROPIC_API_KEY` is set: workers would bill that API account instead of the Claude account `claude` is signed in to.
 
 ## Install on a home machine
@@ -131,6 +133,29 @@ On the Tasks page, add a task: what you want, in your words, and the full path o
 2. runs a Claude worker there, which edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
 3. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, so you can review it on GitHub;
 4. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
+
+### Tasks on another machine
+
+`hq` can run a task in a repository on another machine. It needs a [Temporal](https://temporal.io) server that both machines reach, and a runner on the other machine.
+
+```sh
+./hq -temporal temporal.example:7233 ~/hq-store      # hq, where it already runs
+./hq -temporal temporal.example:7233 -runner lime    # on the other machine
+```
+
+The runner prints `running commands for lime` and serves no pages. It needs `git` and a signed-in `claude` on that machine, and the repository cloned there. Then name the machine on the Tasks page beside the repository's path on it.
+
+`hq` sends each git command and each worker turn to the runner and reads back what it printed. The worktree is made beside the repository, at `<repository>.hq/<task id>`. The merge and the push run there, with that machine's git login. A runner that loses its connection keeps its command running and reports when it is back, for up to ten minutes.
+
+What is different for such a task:
+
+- It merges only on your tap. The orchestrator's rule reads the principles folder on `hq`'s own disk.
+- Its worker cannot ask for a command. A prompt it raises is denied, since the worker key is not on that machine.
+- It does not show on the Workers page, and the orchestrator's chat cannot add one.
+- A budget is per path, so the same path on two machines shares one.
+- If no runner takes a command within 15 seconds, the task gets a failure card. Tap Retry once the runner is up.
+- A runner cut off for more than ten minutes fails the turn, yet its worker runs on until the runner is back. A Retry in that time puts two workers in one worktree.
+- Anyone who can reach the Temporal server can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only.
 
 ### What the orchestrator settles without you
 
@@ -354,4 +379,4 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 go vet ./... && go test -race ./... && golangci-lint run ./...
 ```
 
-The tests drive `hq.Run` and its HTTP interface the way the plugin and a phone do.
+The tests drive `hq.Run` and its HTTP interface the way the plugin and a phone do. The ones for another machine start Temporal's development server, which the SDK downloads on first use.
