@@ -493,8 +493,12 @@ func module(t *testing.T) string {
 	dir := repository(t)
 	commit(t, dir, "go.mod", "module greet\n\ngo 1.21\n")
 	commit(t, dir, "greet_test.go", "package greet\n\nimport \"testing\"\n\nfunc TestGreet(t *testing.T) {}\n")
+	// A cold cache can make hq's own go test outlast patience, so the first module is tested once here.
+	warm.Do(func() { require.NoError(t, exec.Command("go", "-C", dir, "test", "./...").Run()) })
 	return dir
 }
+
+var warm sync.Once
 
 // stopped fails the test unless hq has stopped the run.
 func stopped(t *testing.T, run turn) {
