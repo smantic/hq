@@ -78,6 +78,12 @@ const (
 	hub     = "hq"
 	carried = "run"
 	joined  = "joined"
+	tasked  = "task"
+	stepped = "step"
+	// hq itself is next to Temporal, so a step it has not heard of for this long is one whose hq has gone.
+	lost = 30 * time.Second
+	// A card may wait this long for its answer before Temporal gives the step out again, which shows the card anew.
+	longest = 30 * 24 * time.Hour
 
 	settling = "settle"
 	waiting  = "wait"
@@ -161,6 +167,8 @@ type position struct {
 	Shown, Note, Link, Unpushed string
 	// By is who settles the result, and Reply is the user's answer once they have given one.
 	By, Reply string
+	// Asked is the id of the log entry the settling may write, fixed beforehand so that settling twice writes it once.
+	Asked string
 }
 
 // Options carries the process streams, so a caller can drive Run without a terminal.
@@ -205,18 +213,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		runner.RegisterActivityWithOptions(func(ctx context.Context, order command) (outcome, error) {
 			ctx, stop := context.WithCancel(ctx)
 			defer stop()
-			go func() {
-				beat := time.NewTicker(heartbeat)
-				defer beat.Stop()
-				for {
-					select {
-					case <-beat.C:
-						activity.RecordHeartbeat(ctx)
-					case <-ctx.Done():
-						return
-					}
-				}
-			}()
+			go beat(ctx)
 			printed, err := new(server).run(ctx, "", "", order.Dir, order.Input, order.Name, order.Args...)
 			switch {
 			case len(printed) > carriedLimit:
@@ -239,6 +236,20 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		return 1
 	}
 	return 0
+}
+
+// beat tells Temporal that the activity of ctx is still at work, until ctx ends. The replies carry a stop from hq.
+func beat(ctx context.Context) {
+	tick := time.NewTicker(heartbeat)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C:
+			activity.RecordHeartbeat(ctx)
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // dial connects to the Temporal server at address. The SDK's own log lines are dropped: what fails comes back as an error.
@@ -320,21 +331,6 @@ func serve(ctx context.Context, store, host string, port int, carrier string, ou
 			return err
 		}
 		defer reached.Close()
-		// hq answers only for the workflow, which passes one command to the runner on the machine it names.
-		passer := worker.New(reached, hub, worker.Options{LocalActivityWorkerOnly: true})
-		passer.RegisterWorkflowWithOptions(func(ctx workflow.Context, machine string, order command) (outcome, error) {
-			var done outcome
-			// One attempt: a command such as a merge is not safe to run twice, and a failure becomes a card with Retry.
-			err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-				TaskQueue: machine, ScheduleToStartTimeout: unanswered, StartToCloseTimeout: turnLimit, HeartbeatTimeout: cutOff,
-				WaitForCancellation: true, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1},
-			}), carried, order).Get(ctx, &done)
-			return done, err
-		}, workflow.RegisterOptions{Name: carried})
-		if err := passer.Start(); err != nil {
-			return fmt.Errorf("start temporal worker: %w", err)
-		}
-		defer passer.Stop()
 	}
 	site := &server{
 		temporal:     reached,
@@ -354,6 +350,66 @@ func serve(ctx context.Context, store, host string, port int, carrier string, ou
 		devices:      devices,
 		vapidPublic:  base64.RawURLEncoding.EncodeToString(signer.PublicKey().Bytes()),
 		vapidPrivate: base64.RawURLEncoding.EncodeToString(scalar[:]),
+	}
+	if reached != nil {
+		// Stop waits this long for the steps in hand, which end with ctx like any other work.
+		passer := worker.New(reached, hub, worker.Options{BackgroundActivityContext: ctx, MaxHeartbeatThrottleInterval: heartbeat, WorkerStopTimeout: unanswered})
+		// One workflow passes one command to the runner on the machine it names.
+		passer.RegisterWorkflowWithOptions(func(ctx workflow.Context, machine string, order command) (outcome, error) {
+			var done outcome
+			// One attempt: a command such as a merge is not safe to run twice, and a failure becomes a card with Retry.
+			err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+				TaskQueue: machine, ScheduleToStartTimeout: unanswered, StartToCloseTimeout: turnLimit, HeartbeatTimeout: cutOff,
+				WaitForCancellation: true, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1},
+			}), carried, order).Get(ctx, &done)
+			return done, err
+		}, workflow.RegisterOptions{Name: carried})
+		// The other is a task. Every rule is in the step, which may change at any deploy. This loop is replayed, so it stays as it is.
+		passer.RegisterWorkflowWithOptions(func(ctx workflow.Context, id string) error {
+			ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: longest, HeartbeatTimeout: lost, RetryPolicy: &temporal.RetryPolicy{MaximumInterval: heartbeat}})
+			for at := (position{Turn: nudge}); !at.Done; {
+				if err := workflow.ExecuteActivity(ctx, stepped, id, at).Get(ctx, &at); err != nil {
+					return err
+				}
+			}
+			return nil
+		}, workflow.RegisterOptions{Name: tasked})
+		passer.RegisterActivityWithOptions(func(ctx context.Context, id string, at position) (position, error) {
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			site.mu.Lock()
+			task, err := load(site.tasks, id)
+			running := site.cancels[id]
+			if err == nil && task.Answered.IsZero() && running == nil {
+				site.cancels[id] = cancel
+			}
+			site.mu.Unlock()
+			switch {
+			// A task that was closed, or whose file was removed by hand, has no next step.
+			case err != nil || !task.Answered.IsZero():
+				return position{Done: true}, nil
+			// Temporal gives a step out again when it has not heard of it for a while. The one still at work here is stopped first.
+			case running != nil:
+				running()
+				return at, errors.New("this step is already at work in hq")
+			}
+			defer func() {
+				site.mu.Lock()
+				delete(site.cancels, id)
+				site.mu.Unlock()
+			}()
+			go beat(ctx)
+			next, err := site.step(ctx, task, at)
+			// A step that was cut off is not where the task stands: Temporal gives it out again. Closing the task ends ctx too.
+			if err = cmp.Or(err, ctx.Err()); err != nil && !next.Done {
+				return at, err
+			}
+			return next, nil
+		}, activity.RegisterOptions{Name: stepped})
+		if err := passer.Start(); err != nil {
+			return fmt.Errorf("start temporal worker: %w", err)
+		}
+		defer passer.Stop()
 	}
 	_, _ = fmt.Fprintf(out, "listening on http://%s\n", listener.Addr())
 	// A code is printed only while nothing is paired: after that, a paired device asks for the next one.
@@ -407,8 +463,16 @@ func serve(ctx context.Context, store, host string, port int, carrier string, ou
 
 // start runs a worker for an open task. The caller holds the lock. The task is registered before the worker runs, so a cancel never misses it.
 func (s *server) start(task entry) {
+	s.order = append(s.order, task.ID)
+	// With Temporal the task is a workflow, which outlives this hq and is joined by the next one. One that cannot be started waits for the next start.
+	if s.temporal != nil {
+		s.workers.Go(func() {
+			_, _ = s.temporal.ExecuteWorkflow(s.ctx, client.StartWorkflowOptions{ID: tasked + "/" + task.ID, TaskQueue: hub, WorkflowIDConflictPolicy: enums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING}, tasked, task.ID)
+		})
+		return
+	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	s.cancels[task.ID], s.order = cancel, append(s.order, task.ID)
+	s.cancels[task.ID] = cancel
 	// Its place in line is taken here, under the lock, so tasks started together get their slots in that order.
 	s.line(task.ID)
 	s.workers.Go(func() { s.work(ctx, task) })
@@ -598,18 +662,24 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			}
 		}
 		// The orchestrator decides first. What it cannot settle from the user's words, or cannot merge, goes to the user.
-		return position{Phase: settling, By: orchestrator, Turn: at.Turn, Streak: at.Streak, Kind: kind, Report: report, Options: options, Shown: shown, Link: link, Unpushed: unpushed}, nil
+		return position{Phase: settling, By: orchestrator, Turn: at.Turn, Streak: at.Streak, Kind: kind, Report: report, Options: options, Shown: shown, Link: link, Unpushed: unpushed, Asked: uuid.New().String()}, nil
 	}
 	kind, report, shown, note, link, unpushed, by, streak := at.Kind, at.Report, at.Shown, at.Note, at.Link, at.Unpushed, at.By, at.Streak
+	// A settling that was cut off may have left that merge behind too, where it would pass for the worker's own commit.
+	if last, _ := git(ctx, task.Dir, "reflog", "-1", "--format=%gs", "hq/"+task.ID); at.Phase == settling && strings.HasPrefix(last, "merge ") {
+		_, _ = git(context.WithoutCancel(ctx), tree, "reset", "--hard", "hq/"+task.ID+"@{1}")
+	}
 	subject := func(parts ...string) string {
 		return strings.Join(slices.DeleteFunc(slices.Concat([]string{"Task: " + title, report}, parts), func(part string) bool { return part == "" }), "\n\n")
 	}
-	asked, reply := entry{ID: uuid.New().String(), Kind: kind, Session: task.ID, Dir: task.Dir, Machine: task.Machine, Created: time.Now().UTC(), Subject: subject(shown, link, unpushed, note)}, at.Reply
+	asked, reply := entry{ID: at.Asked, Kind: kind, Session: task.ID, Dir: task.Dir, Machine: task.Machine, Created: time.Now().UTC(), Subject: subject(shown, link, unpushed, note)}, at.Reply
 	if at.Phase == waiting {
 		options := make([]option, 0, len(at.Options))
 		for _, label := range at.Options {
 			options = append(options, option{Label: label})
 		}
+		// Each showing of the card is a card of its own, so a tap on one from before hq restarted is refused.
+		asked.ID = uuid.New().String()
 		card := &held{entry: asked, Link: link, Choices: []choice{{Question: "Reply to the worker", Options: options}}, done: make(chan string, 1)}
 		s.mu.Lock()
 		// Checked under the lock that settle holds, so a canceled task never gains a card.

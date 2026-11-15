@@ -1036,10 +1036,13 @@ func (s *server) settle(id, answer, by string) error {
 		task.Answer, task.Answered, task.By = answer, time.Now().UTC(), by
 		err = write(s.tasks, task)
 	}
-	if cancel := s.cancels[id]; err == nil && cancel != nil {
-		cancel()
-		// Once closed, the id is an ordinary session again: the user may resume it by hand.
-		delete(s.cancels, id)
+	if err == nil {
+		// A task between two steps has nothing to stop, and is closed all the same.
+		if cancel := s.cancels[id]; cancel != nil {
+			cancel()
+			// Once closed, the id is an ordinary session again: the user may resume it by hand.
+			delete(s.cancels, id)
+		}
 		s.order = slices.DeleteFunc(s.order, func(open string) bool { return open == id })
 		// The card goes under the same lock, so no tap lands on a task that has just closed.
 		s.withdraw(func(h *held) bool { return h.Session == id })

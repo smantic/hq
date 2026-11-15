@@ -1014,6 +1014,112 @@ func TestTaskOnAnotherMachineRunsThroughItsRunnerAndMergesOnATap(t *testing.T) {
 	assert.Equal(t, 0, stop())
 }
 
+func TestCardOfATaskSurvivesARestartWithTemporal(t *testing.T) {
+	turns := agents(t)
+	repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
+	started := start(t, store, home, "-temporal", address)
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	waitForCard(t, started, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
+	require.Equal(t, 0, started.stop())
+
+	// The task's workflow holds its place, so the next hq shows the card again and asks the worker nothing.
+	again := start(t, store, home, "-temporal", address)
+	review := waitForCard(t, again, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
+	assert.Contains(t, page(again, cookie, "/").body, "greeting.txt | 1 ")
+	assert.Empty(t, turns)
+
+	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+	require.Eventually(t, func() bool {
+		stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
+		return err == nil && strings.Contains(string(stored), "by: device\nanswer: Accept\n")
+	}, patience, tick)
+	merged, err := os.ReadFile(filepath.Join(repo, "greeting.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "Hello!\n", string(merged))
+	assert.Empty(t, turns)
+}
+
+func TestOpenTaskIsTakenUpByItsWorkflowAfterEachRestart(t *testing.T) {
+	turns := agents(t)
+	repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
+	// The task is added by an hq that has no Temporal, as every task open at the switch was.
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	require.Equal(t, 0, started.stop())
+	stopped(t, worker)
+
+	for range 2 {
+		// Each hq with Temporal joins the task's workflow, or starts it, and the worker that went with the last hq is asked again.
+		started = start(t, store, home, "-temporal", address)
+		worker = next(t, turns)
+		require.Contains(t, worker.flags, "--resume\n"+id+"\n")
+		require.Equal(t, 0, started.stop())
+		stopped(t, worker)
+	}
+
+	started = start(t, store, home, "-temporal", address)
+	worker = next(t, turns)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	waitForCard(t, started, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
+	assert.Empty(t, turns)
+}
+
+func TestCancelEndsATasksWorkflow(t *testing.T) {
+	turns := agents(t)
+	repo, address := repository(t), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address)
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+
+	stopped(t, worker)
+	reached, err := carrier.Dial(carrier.Options{HostPort: address})
+	require.NoError(t, err)
+	defer reached.Close()
+	// The workflow finds its task closed at the next step and ends, with no worker started for it.
+	require.Eventually(t, func() bool {
+		described, err := reached.DescribeWorkflow(context.Background(), "task/"+id, "")
+		return err == nil && described.Status == enums.WORKFLOW_EXECUTION_STATUS_COMPLETED
+	}, patience, tick)
+	assert.Empty(t, turns)
+}
+
+func TestMergeLeftInTheWorktreeIsTakenOffBeforeTheWorkIsSettled(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	made, err := exec.Command("git", "-C", worker.dir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	// hq merges the user's branch into the task's to check the work. A check that was cut off leaves that merge behind.
+	commit(t, repo, "notes.txt", "the user's own\n")
+	head, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "merge", "-q", "--no-edit", strings.TrimSpace(string(head))).Run())
+
+	worker.print <- typed(greetingDone)
+
+	waitForCard(t, started, cookie, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
+	// The task's branch holds the worker's commit and no merge, so nothing of the user's passes for the worker's.
+	branch, err := exec.Command("git", "-C", repo, "rev-parse", "hq/"+id).Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(made), string(branch))
+}
+
 func TestWorkerLeftRunningOnAnotherMachineIsJoinedNotDoubled(t *testing.T) {
 	turns := agents(t)
 	repo, address, id := repository(t), temporal(t), uuid.New().String()

@@ -142,6 +142,26 @@ On the Tasks page, add a task: what you want, in your words, and the full path o
 3. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, so you can review it on GitHub;
 4. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
 
+### A task as a workflow
+
+With `-temporal`, every task is a Temporal workflow named `task/<task id>`, whether it runs beside `hq` or on another machine. The workflow holds where the task stands: at a worker's turn, at the settling of its result, or waiting on your card. Each of those is one step, which `hq` carries out.
+
+When `hq` restarts, each workflow gives its step out again and the task goes on from there:
+
+- A task waiting on you shows the same card again, and its worker is asked nothing.
+- A task whose result was being tested or judged is tested and judged again.
+- A task in the middle of a worker's turn has that turn run again, since a worker beside `hq` stops with it. On another machine the turn is joined instead.
+
+The Temporal UI shows each task as one workflow, with a line for every step. Tasks that were open before `-temporal` was set get their workflow at the next start.
+
+What to know:
+
+- A card that comes back is a new card. A tap on the page as it was before the restart is refused; reload it.
+- Your sessions' own cards are still dropped by a restart. Only a task's card comes back.
+- If `hq` stops in the instant between a merge landing and the task being closed, the task comes back with a card that says the worker committed nothing. Accept, twice, closes it.
+- A workflow that cannot be started when you add a task is started at the next restart of `hq`.
+- What Temporal holds decides what `hq` does next, a merge on your word included. Whoever can reach Temporal can forge it.
+
 ### Tasks on another machine
 
 `hq` can run a task in a repository on another machine. It needs a [Temporal](https://temporal.io) server that both machines reach, and a runner on the other machine.
@@ -162,7 +182,7 @@ What is different for such a task:
 - It does not show on the Workers page, and the orchestrator's chat cannot add one.
 - A budget is per path, so the same path on two machines shares one.
 - If no runner takes a command within 15 seconds, the task gets a failure card. Tap Retry once the runner is up.
-- A worker's turn is one Temporal workflow, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn and reads its result; it does not start a second worker beside it.
+- A worker's turn there is a Temporal workflow of its own, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn while it is still running and reads its result. A turn that had already finished is run again.
 - A runner cut off for more than ten minutes fails the turn, yet its worker runs on until the runner is back. A Retry in that time puts two workers in one worktree.
 - Anyone who can reach the Temporal server can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only.
 
@@ -326,7 +346,7 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A prompt answered at the terminal leaves no log entry.
 - After you deny a prompt at the terminal, its card stays until the session's next event.
 - Two identical tool calls waiting at once cannot be told apart; settling one removes the older card.
-- Cards do not survive an `hq` restart. An idle session reappears at its next stop. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you. The count of send-backs starts again too, so a task that fails its tests can take three more turns before you see it.
+- Without `-temporal`, cards do not survive an `hq` restart. An idle session reappears at its next stop. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you. The count of send-backs starts again too, so a task that fails its tests can take three more turns before you see it.
 - The orchestrator's order is not stored. After a restart the oldest task leads until your next message.
 - The orchestrator does not rank your own sessions' cards, and it orders tasks, not single cards: a task's card takes the task's place.
 - `hq` pushes a worker's commits before the tests and the judge, since the push is how you get to read them. On a public repository the branch is public at once, and whatever CI the repository already runs on a push runs the worker's code. Only a change to a hidden file or directory holds the push back.
