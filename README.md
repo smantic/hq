@@ -170,7 +170,7 @@ What is different for such a task:
 | The worker | The orchestrator | You get a card when |
 |---|---|---|
 | asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, or you have stated no principle |
-| says it is finished | merges the work into the repository, if it changes only Go source and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the work could not be pushed for review, the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, or the worker has been sent back three times in a row |
+| says it is finished | merges the work into the repository, if it changes only Go source, `go.mod`, `go.sum`, HTML pages and README files, `hq`'s own `go test ./...` passes, and a judge finds the diff does what you asked, adds nothing else and is low risk | the repository is not a Go module, another kind of file changed, the judge calls it risky or does not answer, or the worker has been sent back three times in a row |
 | wants to run a command that is not on its list | allows it, if it starts with a build tool, holds no word that reaches outside the project, and the task needs it | the command starts with anything else, holds such a word, is not a shell command, or the orchestrator has any doubt |
 | finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it; the resolved work is then tested and judged like any other | that has happened three times in a row since you last replied, or the merge brought in a commit of yours that `origin` does not have |
 | leaves a test of its own failing, a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card | that has happened three times in a row since you last replied, the judge also calls the work risky, or the fault is not the worker's: a test your own branch brought in, a run that found no test, a file git ignores |
@@ -179,7 +179,7 @@ Every answer, every merge and every send-back it makes is on the Log page marked
 
 The judge is a Claude turn with no tools. It reads what you wrote and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes; a verdict with one missing counts as no. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
 
-The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`) or a `README.md`, and sits outside hidden directories, `vendor/`, `principles/` and the folder your principles are linked to. `go.mod`, CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
+The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`), `go.mod`, `go.sum`, an HTML page (`.html`) or a `README.md`, and sits outside hidden directories, `vendor/`, `principles/` and the folder your principles are linked to. CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -224,10 +224,10 @@ ln -sT ~/hq/principles ~/hq-store/principles
 Each time a worker reports that it is finished, `hq` pushes its commits to the branch `hq/<task id>` on `origin`. For a GitHub repository the review card has a link that compares that branch with the commit the task started from. A worker cannot push; `hq` does, and only to that one branch, with force, since a worker may amend a commit.
 
 - A repository with no `origin` is not pushed, and everything else works as before.
-- Work that could not be pushed is never settled by the orchestrator. It comes to you with git's message.
-- `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. Push them yourself, or `git fetch`, and the next report is pushed.
-- The same holds after a worker has resolved a conflict: the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work comes to you unpushed.
-- `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`. A pushed workflow runs on GitHub at once with the repository's secrets, so that work comes to you unpushed.
+- Work that could not be pushed is tested, judged and merged like any other. The Log entry for the merge says why it was not pushed. If it is not merged, the card says so with git's message.
+- `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. Push them yourself, or `git fetch`, and the next report is pushed. Each merge into your checkout is such a commit until you push it, so tasks added after a merge have no branch on GitHub until then.
+- The same holds after a worker has resolved a conflict: the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work is not pushed.
+- `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`. A pushed workflow runs on GitHub at once with the repository's secrets, so that work is not pushed, and it comes to you because it is not a kind of file that merges without you.
 - Accepting work merges it into your checkout. `hq` does not push that branch: publishing it stays with you.
 
 ### Who is working

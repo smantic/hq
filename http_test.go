@@ -1526,6 +1526,7 @@ func TestWorkersCommandTheOrchestratorMayNotAllowGoesToTheUser(t *testing.T) {
 		{name: "AnotherShell", tool: "PowerShell", input: `{"command":"npm test"}`, wantCard: "PowerShell: npm test", wantNote: notPlain},
 		{name: "AnotherTool", tool: "WebFetch", input: `{"url":"https://example.com/npm"}`, wantCard: "https://example.com/npm", wantNote: notPlain},
 		{name: "OrchestratorSaysNo", tool: "Bash", input: `{"command":"npm install left-pad"}`, verdict: `{"allow":false,"why":"The task does not ask for a new dependency."}`, wantCard: "Bash: npm install left-pad", wantNote: leftToUser + "The task does not ask for a new dependency."},
+		{name: "OrchestratorSaysNoToALinter", tool: "Bash", input: `{"command":"golangci-lint run ./..."}`, verdict: `{"allow":false,"why":"The task changes no Go code."}`, wantCard: "Bash: golangci-lint run ./...", wantNote: leftToUser + "The task changes no Go code."},
 		{name: "OrchestratorGivesNoReason", tool: "Bash", input: `{"command":"go run ."}`, verdict: `{"allow":true,"why":""}`, wantCard: "Bash: go run .", wantNote: leftToUser + "it gave no reason"},
 		{name: "OrchestratorLeavesAnAnswerOut", tool: "Bash", input: `{"command":"cargo test"}`, verdict: `{"why":"Tests are part of the task."}`, wantCard: "Bash: cargo test", wantNote: leftToUser + "Tests are part of the task."},
 		{name: "OrchestratorFails", tool: "Bash", input: `{"command":"pytest"}`, verdict: "fails", wantCard: "Bash: pytest", wantNote: leftToUser + "claude: "},

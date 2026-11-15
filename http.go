@@ -1194,7 +1194,7 @@ func principles(exchanges []entry) string {
 }
 
 // builders are the tools the orchestrator may let a worker run. A command that starts with any other word is the user's to allow.
-var builders = []string{"make", "go", "npm", "npx", "yarn", "pnpm", "node", "python", "python3", "pytest", "cargo"}
+var builders = []string{"make", "go", "npm", "npx", "yarn", "pnpm", "node", "python", "python3", "pytest", "cargo", "golangci-lint"}
 
 // outward are words that send a command to the user whatever the orchestrator thinks of it.
 var outward = []string{"push", "publish", "deploy", "release", "login", "rm", "sudo", "curl", "wget", "ssh"}
