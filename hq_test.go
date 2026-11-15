@@ -2617,6 +2617,52 @@ func TestPullRequestWithoutChecksIsMerged(t *testing.T) {
 	}
 }
 
+func TestAcceptThatPushesTheWorkWaitsForItsChecksToStart(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// workflows is whether the repository has any, so that a push to GitHub starts runs.
+		workflows bool
+	}{
+		{"Workflows", true},
+		{"NoWorkflows", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			if test.workflows {
+				require.NoError(t, os.MkdirAll(filepath.Join(repo, ".github", "workflows"), 0o700))
+				commit(t, repo, ".github/workflows/ci.yml", "on: pull_request\n")
+			}
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			require.NoError(t, exec.Command("git", "-C", repo, "config", "remote.origin.pushurl", filepath.Join(t.TempDir(), "gone")).Run())
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			worker.print <- typed(greetingDone)
+			review := waitForCard(t, started, cookie, "Not pushed for review: git: exit status 128")
+			require.NoError(t, exec.Command("git", "-C", repo, "config", "--unset", "remote.origin.pushurl").Run())
+			// GitHub has started no runs on the commit when hq first asks.
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), nil, 0o600))
+
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+			if test.workflows {
+				require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "run list") }, patience, tick)
+				require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), []byte("7\n"), 0o600))
+			}
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+			}, patience, tick)
+			assert.Equal(t, test.workflows, strings.Contains(calls(t, bare), "run watch 7"))
+			assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			assert.Empty(t, turns)
+		})
+	}
+}
+
 func TestWorkersQuestionPushesNothing(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)

@@ -73,6 +73,8 @@ const (
 	gitTimeout = 2 * time.Minute
 	// A repository's CI on a pull request takes minutes. One still running after this is stuck, and the user hears of it.
 	checksTimeout = 30 * time.Minute
+	// GitHub starts a pull request's runs within seconds of the push, so hq asks again this often until they appear.
+	startPoll = 3 * time.Second
 
 	// hub is the Temporal queue hq itself answers on. Each other machine's runner answers on a queue of its own name.
 	hub     = "hq"
@@ -1020,10 +1022,18 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				// A fine-grained token cannot read GitHub's check runs, so hq watches the Actions runs on the worker's commit instead.
 				watching, stop := context.WithTimeout(ctx, checksTimeout)
 				defer stop()
-				runs, err := gh(watching, gitTimeout, "", "run", "list", "--commit", before, "--json", "databaseId", "--jq", ".[].databaseId")
-				// A repository with no workflows has no runs. Work pushed only now may just not have its runs started.
+				list := []string{"run", "list", "--commit", before, "--json", "databaseId", "--jq", ".[].databaseId"}
+				runs, err := gh(watching, gitTimeout, "", list...)
+				// Work pushed only now may not have its runs started yet, so hq waits for them unless the repository has no workflows.
 				if err == nil && runs == "" && unpushed != "" {
-					return "Not merged: GitHub has not started the checks on the pull request yet. Accept again in a minute."
+					for workflows, unread := git(ctx, tree, "ls-tree", "--name-only", before, ".github/workflows/"); (workflows != "" || unread != nil) && err == nil && runs == ""; {
+						select {
+						case <-watching.Done():
+							err = watching.Err()
+						case <-time.After(startPoll):
+							runs, err = gh(watching, gitTimeout, "", list...)
+						}
+					}
 				}
 				for _, run := range strings.Fields(runs) {
 					if _, err = gh(watching, checksTimeout, "", "run", "watch", run); err != nil {
