@@ -525,6 +525,12 @@ func (s *server) work(ctx context.Context, task entry) {
 		if at, err = s.step(ctx, task, at); err != nil {
 			return
 		}
+		// A step may have changed the task's text, which the next step reads.
+		s.mu.Lock()
+		if stored, failed := load(s.tasks, task.ID); failed == nil {
+			task = stored
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -768,6 +774,15 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			// A card that was withdrawn unanswered went with its task.
 			if !answered {
 				return at, context.Canceled
+			}
+			// Changes the user asks for on a review become part of the task, which the judge and a fresh worker read.
+			if at.Kind == review && answer != accept {
+				s.mu.Lock()
+				if stored, err := load(s.tasks, task.ID); err == nil {
+					stored.Subject += "\n\nChanges you asked for:\n" + answer
+					_ = write(s.tasks, stored)
+				}
+				s.mu.Unlock()
 			}
 			at.Phase, at.By, at.Reply, at.Streak = settling, device, answer, 0
 			return at, nil
