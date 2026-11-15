@@ -162,6 +162,7 @@ What is different for such a task:
 - It does not show on the Workers page, and the orchestrator's chat cannot add one.
 - A budget is per path, so the same path on two machines shares one.
 - If no runner takes a command within 15 seconds, the task gets a failure card. Tap Retry once the runner is up.
+- A worker's turn is one Temporal workflow, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn and reads its result; it does not start a second worker beside it.
 - A runner cut off for more than ten minutes fails the turn, yet its worker runs on until the runner is back. A Retry in that time puts two workers in one worktree.
 - Anyone who can reach the Temporal server can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only.
 

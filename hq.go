@@ -77,6 +77,7 @@ const (
 	// hub is the Temporal queue hq itself answers on. Each other machine's runner answers on a queue of its own name.
 	hub     = "hq"
 	carried = "run"
+	joined  = "joined"
 	// A runner that is up takes a command at once. Past this, the machine is off and the task's card says so.
 	unanswered = 15 * time.Second
 	// A runner cut off from Temporal for less than this keeps its command, so a dropped connection costs nothing.
@@ -196,7 +197,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 					}
 				}
 			}()
-			printed, err := new(server).run(ctx, "", order.Dir, order.Input, order.Name, order.Args...)
+			printed, err := new(server).run(ctx, "", "", order.Dir, order.Input, order.Name, order.Args...)
 			switch {
 			case len(printed) > carriedLimit:
 				return outcome{Failure: fmt.Sprintf("%s printed more than hq can carry from another machine, %d bytes", order.Name, len(printed))}, nil
@@ -416,7 +417,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 		// A git that waits, on a passphrase or a hook, would hold the task with no card to show for it.
 		limited, stop := context.WithTimeout(ctx, gitTimeout)
 		defer stop()
-		printed, err := s.run(limited, task.Machine, dir, "", "git", args...)
+		printed, err := s.run(limited, task.Machine, "", dir, "", "git", args...)
 		return strings.TrimSpace(printed), err
 	}
 	// A task the orchestrator added is in its wording. What the user wrote is the message it was made from.
@@ -456,7 +457,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 		}
 		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); err == nil && missing != nil {
 			// Not stopped half way: a tree cut off in the making would pass for a whole one at the next start.
-			if _, err = s.run(context.WithoutCancel(ctx), task.Machine, task.Dir, "", "git", "worktree", "add", "-b", "hq/"+task.ID, tree); err != nil {
+			if _, err = s.run(context.WithoutCancel(ctx), task.Machine, "", task.Dir, "", "git", "worktree", "add", "-b", "hq/"+task.ID, tree); err != nil {
 				err = fmt.Errorf("git worktree: %w", err)
 			}
 		}
@@ -464,9 +465,9 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 			var cost float64
 			// A session that does not exist cannot be resumed; the same id then starts one, with the task itself.
 			// A resume that cost something found its session, so its failure is the turn's.
-			if cost, err = s.claude(ctx, task.Machine, tree, turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err != nil && cost == 0 {
+			if cost, err = s.claude(ctx, task.Machine, task.ID, tree, turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err != nil && cost == 0 {
 				var started error
-				if cost, started = s.claude(ctx, task.Machine, tree, task.Subject, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
+				if cost, started = s.claude(ctx, task.Machine, task.ID, tree, task.Subject, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
 					err = nil
 				} else {
 					err = errors.Join(err, started)
@@ -620,7 +621,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 					Why    string `json:"why"`
 				}
 				limited, stop := context.WithTimeout(ctx, chatTimeout)
-				_, err := s.claude(limited, "", filepath.Dir(s.chat), "Principles the user has stated:\n"+stated+"\n"+brief+"\nQuestions already answered for this task, oldest first:\n"+earlier+
+				_, err := s.claude(limited, "", "", filepath.Dir(s.chat), "Principles the user has stated:\n"+stated+"\n"+brief+"\nQuestions already answered for this task, oldest first:\n"+earlier+
 					"\nThe worker's question:\n"+report+"\n\nOptions:\n- "+strings.Join(result.Options, "\n- ")+"\n", answerSchema, &answer, slices.Concat(silent, []string{answerRules})...)
 				stop()
 				asked.Subject += "\n\nEvidence, in your words: " + flat(answer.Quote) + "\n" + answer.Why
@@ -746,7 +747,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 								return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is not an ordinary Go source or module file, HTML page or README, and only those merge without you."
 							}
 						}
-						tested, err := s.run(ctx, task.Machine, tree, "", "go", "test", "./...")
+						tested, err := s.run(ctx, task.Machine, "", tree, "", "go", "test", "./...")
 						if err != nil {
 							// A build that fails prints its errors on the other stream, which the error carries.
 							tested += err.Error()
@@ -780,7 +781,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 						}
 						limited, stop := context.WithTimeout(ctx, chatTimeout)
 						// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
-						_, err = s.claude(limited, "", filepath.Dir(s.chat), brief+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n", judgeSchema, &verdict, slices.Concat(silent, []string{judgeRules})...)
+						_, err = s.claude(limited, "", "", filepath.Dir(s.chat), brief+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n", judgeSchema, &verdict, slices.Concat(silent, []string{judgeRules})...)
 						stop()
 						if err != nil {
 							return "Not merged: the judge did not answer: " + err.Error()
@@ -857,13 +858,16 @@ func (s *server) free(id string) {
 }
 
 // run runs one command in dir to its end, with input on stdin, and returns what it printed.
-// A machine other than hq's own is reached through its runner.
-func (s *server) run(ctx context.Context, machine, dir, input, name string, args ...string) (string, error) {
+// A machine other than hq's own is reached through its runner. A command with an id runs there once at a time.
+func (s *server) run(ctx context.Context, machine, id, dir, input, name string, args ...string) (string, error) {
 	if machine != "" {
 		if s.temporal == nil {
 			return "", fmt.Errorf("hq was started without -temporal, so it cannot reach %s", machine)
 		}
-		started, err := s.temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: hub}, carried, machine, command{Dir: dir, Input: input, Name: name, Args: args})
+		// A second start under one id joins the first and reads its result, so a worker that outlived the hq that
+		// started it is never doubled. The signal does nothing but leave a record of each join in the workflow's history.
+		started, err := s.temporal.SignalWithStartWorkflow(ctx, cmp.Or(id, uuid.New().String()), joined, nil, client.StartWorkflowOptions{TaskQueue: hub},
+			carried, machine, command{Dir: dir, Input: input, Name: name, Args: args})
 		if err != nil {
 			return "", fmt.Errorf("%s on %s: %w", name, machine, err)
 		}
@@ -910,9 +914,9 @@ func (s *server) run(ctx context.Context, machine, dir, input, name string, args
 
 // claude runs one headless Claude Code turn in dir, with the prompt on stdin, and decodes its typed result.
 // It also returns what Claude Code says the session has cost so far, which a failed run reports too.
-func (s *server) claude(ctx context.Context, machine, dir, prompt, schema string, result any, flags ...string) (float64, error) {
+func (s *server) claude(ctx context.Context, machine, id, dir, prompt, schema string, result any, flags ...string) (float64, error) {
 	// Without --strict-mcp-config every turn would load the account's MCP tool schemas, hundreds of thousands of tokens.
-	printed, failed := s.run(ctx, machine, dir, prompt, "claude", slices.Concat([]string{
+	printed, failed := s.run(ctx, machine, id, dir, prompt, "claude", slices.Concat([]string{
 		"-p", "--strict-mcp-config", "--permission-prompts", "none", "--output-format", "json", "--json-schema", schema,
 	}, flags)...)
 	var turn struct {

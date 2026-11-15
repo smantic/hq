@@ -277,7 +277,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 				if event.Tool == "Bash" && len(words) > 0 && slices.Contains(builders, words[0]) && !strings.ContainsFunc(wanted.Command, func(r rune) bool { return !strings.ContainsRune(plain, r) }) &&
 					!slices.ContainsFunc(words, func(word string) bool { return slices.Contains(outward, strings.ToLower(word)) }) {
 					// Sorted here: ls orders names by the locale of whoever runs it.
-					printed, _ := s.run(r.Context(), task.Machine, task.Dir, "", "ls", "-A")
+					printed, _ := s.run(r.Context(), task.Machine, "", task.Dir, "", "ls", "-A")
 					files := slices.Sorted(strings.Lines(printed))
 					names := make([]string, 0, listed)
 					for _, file := range files[:min(len(files), listed)] {
@@ -292,7 +292,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 					}
 					fence := rand.Text()
 					limited, stop := context.WithTimeout(r.Context(), chatTimeout)
-					_, err := s.claude(limited, "", filepath.Dir(s.chat), "Principles the user has stated:\n"+principles(exchanges)+"\nThe task:\n"+task.Subject+
+					_, err := s.claude(limited, "", "", filepath.Dir(s.chat), "Principles the user has stated:\n"+principles(exchanges)+"\nThe task:\n"+task.Subject+
 						"\n\nWhat the worker and the project supply, between two lines that read "+fence+":\n"+fence+"\nFiles at the top of the project: "+strings.Join(names, " ")+
 						"\nCommand: "+wanted.Command+"\nReason: "+wanted.Reason+"\n"+fence+"\n", grantSchema, &verdict, slices.Concat(silent, []string{grantRules})...)
 					stop()
@@ -973,7 +973,7 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from st
 	if !slices.Contains(models, model) {
 		model = ""
 	}
-	if _, err := s.run(ctx, machine, dir, "", "git", "rev-parse", "--git-dir"); machine != "" && (!filepath.IsAbs(dir) || err != nil) {
+	if _, err := s.run(ctx, machine, "", dir, "", "git", "rev-parse", "--git-dir"); machine != "" && (!filepath.IsAbs(dir) || err != nil) {
 		return fmt.Errorf("%q is not the full path of a git repository on %s: %w", dir, machine, cmp.Or(err, errors.New("give the full path")))
 	} else if !filepath.IsAbs(dir) || err != nil {
 		return fmt.Errorf("%q is not the full path of a git repository on this machine. Clone it here first, then give that folder, such as /home/you/project", dir)
@@ -1146,7 +1146,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	}
 	limited, stop := context.WithTimeout(ctx, chatTimeout)
 	defer stop()
-	if _, err := s.claude(limited, "", filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
+	if _, err := s.claude(limited, "", "", filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
 		// A result that could not be read in full adds nothing, orders nothing and keeps no principle.
 		turn.Reply, turn.Tasks, turn.Order, turn.Principle = "The orchestrator did not answer: "+err.Error(), nil, nil, false
 	}

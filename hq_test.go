@@ -25,6 +25,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/api/enums/v1"
+	carrier "go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/testsuite"
 
 	"hq"
@@ -1010,6 +1012,42 @@ func TestTaskOnAnotherMachineRunsThroughItsRunnerAndMergesOnATap(t *testing.T) {
 	assert.Equal(t, "Hello!\n", string(merged))
 	assert.Empty(t, turns)
 	assert.Equal(t, 0, stop())
+}
+
+func TestWorkerLeftRunningOnAnotherMachineIsJoinedNotDoubled(t *testing.T) {
+	turns := agents(t)
+	repo, address, id := repository(t), temporal(t), uuid.New().String()
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address)
+	runner(t, address, "lime")
+	cookie := pair(t, started)
+	// An hq that died without a word leaves its worker's turn running on the other machine, under the task's id.
+	reached, err := carrier.Dial(carrier.Options{HostPort: address})
+	require.NoError(t, err)
+	defer reached.Close()
+	_, err = reached.ExecuteWorkflow(context.Background(), carrier.StartWorkflowOptions{ID: id, TaskQueue: "hq"}, "run", "lime",
+		map[string]any{"Dir": repo, "Input": "the turn that was left running", "Name": "claude", "Args": []string{"--resume", id}})
+	require.NoError(t, err)
+	left := next(t, turns)
+	require.Equal(t, "the turn that was left running", left.stdin)
+
+	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {id}, "text": {greetingTask}, "dir": {repo}, "machine": {"lime"}}.Encode())
+	require.NoError(t, added.err)
+	require.Equal(t, http.StatusSeeOther, added.status)
+	// hq joins that turn where it would have started one, which the turn's history records.
+	require.Eventually(t, func() bool {
+		events := reached.GetWorkflowHistory(context.Background(), id, "", false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+		for events.HasNext() {
+			if event, err := events.Next(); err == nil && event.GetEventType() == enums.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED {
+				return true
+			}
+		}
+		return false
+	}, patience, tick)
+	// What the turn prints is the task's result, and no second worker was started beside it.
+	left.print <- typed(greetingDone)
+
+	waitForCard(t, started, cookie, "Not merged: this work is on lime")
+	assert.Empty(t, turns)
 }
 
 func TestCancelStopsAWorkerOnAnotherMachine(t *testing.T) {
