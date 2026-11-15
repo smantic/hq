@@ -2271,6 +2271,34 @@ func TestWorkersPageListsTheRunnersOnEachMachinesQueue(t *testing.T) {
 	assert.Contains(t, workers, "First task</p>\n    <p class=\"doing\">Thinking</p>")
 }
 
+func TestTasksAndWorkersPagesLinkEachTaskToItsWorkflow(t *testing.T) {
+	turns := agents(t)
+	repo, address := repository(t), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address, "-temporal-ui", "http://temporal.example:8233/")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, "First task", repo)
+	worker := begin(t, turns, id)
+	link := `<a href="http://temporal.example:8233/namespaces/default/workflows/task%2F` + id + `">Workflow</a></header>`
+
+	assert.Contains(t, page(started, cookie, "/workers").body, "<span>#1</span> <b>"+filepath.Base(repo)+"</b> "+link)
+	assert.Regexp(t, `<span>open</span> <time>[^<]+</time> `+regexp.QuoteMeta(link), page(started, cookie, "/tasks").body)
+
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	stopped(t, worker)
+	// A closed task keeps its link, though Temporal may have let the workflow go.
+	assert.Regexp(t, `<span>cancel</span> <time>[^<]+</time> `+regexp.QuoteMeta(link), page(started, cookie, "/tasks").body)
+}
+
+func TestPagesLinkNoWorkflowWithoutTheTemporalUI(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", temporal(t))
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
+
+	assert.NotContains(t, page(started, cookie, "/workers").body, "Workflow</a>")
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "Workflow</a>")
+}
+
 func TestWorkersPageSaysWhenTemporalCannotBeAsked(t *testing.T) {
 	t.Setenv("USER", "test")
 	server, err := testsuite.StartDevServer(context.Background(), testsuite.DevServerOptions{LogLevel: "error", Stdout: io.Discard, Stderr: io.Discard})

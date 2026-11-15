@@ -145,6 +145,7 @@ type server struct {
 	token        string
 	temporal     client.Client // carries commands to the runners on other machines; nil when hq was started without one
 	pool         string        // the machine whose runner runs the workers of tasks that name none; it shares hq's disk
+	history      string        // the Temporal UI's address of a task's workflow, less the task id; empty without -temporal-ui
 	key          string        // made at each start and given to hq's own workers, which send it with a permission prompt
 	device       string
 	vapidPublic  string
@@ -758,7 +759,8 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Remote   bool
 		Projects []project
 		Number   map[string]int
-	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, machines(tasks), s.temporal != nil, projects, number})
+		Workflow string
+	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, machines(tasks), s.temporal != nil, projects, number, s.history})
 }
 
 // workerPage shows the machines that run workers, then each agent that holds a slot: its task, and the last thing its run is known to have started.
@@ -783,6 +785,7 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		byID[task.ID] = task
 	}
 	type agent struct {
+		ID     string
 		Number int
 		Where  string
 		Task   string
@@ -854,7 +857,7 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 			}
 			return -1
 		}, blurb))
-		working = append(working, agent{number[id], byID[id].Where(), flat(byID[id].Subject), string(shown[:min(len(shown), blurbLength)])})
+		working = append(working, agent{id, number[id], byID[id].Where(), flat(byID[id].Subject), string(shown[:min(len(shown), blurbLength)])})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
 	// The other machines are the one -workers names and those tasks have named. Temporal says which runners poll each one's queue.
@@ -894,7 +897,8 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Machines    []machine
 		Unreached   error
 		Working     []agent
-	}{cmp.Or(host, "this machine"), workers, workers - len(doing), s.temporal != nil, others, unreached, working})
+		Workflow    string
+	}{cmp.Or(host, "this machine"), workers, workers - len(doing), s.temporal != nil, others, unreached, working, s.history})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.

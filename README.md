@@ -153,6 +153,8 @@ When `hq` restarts, each workflow gives its step out again and the task goes on 
 
 The Temporal UI shows each task as one workflow, with a line for every step. Tasks that were open before `-temporal` was set get their workflow at the next start.
 
+Give `hq` the Temporal UI's address with `-temporal-ui`, as in `-temporal-ui http://temporal.example:8233`, and each task on the Tasks page, open or closed, and each working agent on the Workers page links to its workflow there, in the `default` namespace. Temporal keeps a finished workflow only for a while, so the link of an older closed task may find nothing.
+
 What to know:
 
 - A card that comes back is a new card. A tap on the page as it was before the restart is refused; reload it.
