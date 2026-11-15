@@ -78,6 +78,9 @@ const (
 	hub     = "hq"
 	carried = "run"
 	joined  = "joined"
+
+	settling = "settle"
+	waiting  = "wait"
 	// A runner that is up takes a command at once. Past this, the machine is off and the task's card says so.
 	unanswered = 15 * time.Second
 	// A runner cut off from Temporal for less than this keeps its command, so a dropped connection costs nothing.
@@ -142,6 +145,23 @@ type command struct {
 
 // outcome is what a command printed and, when it failed, why. A failed command's output is still read.
 type outcome struct{ Printed, Failure string }
+
+// position is where a task stands between two steps: what comes next, and what the last step left for it.
+type position struct {
+	// Phase is what comes next: settling, waiting, or else a worker's turn. Done ends the task.
+	Phase string
+	Done  bool
+	// Turn is what the worker is told at its next turn, and Streak how often in a row its work was sent back unseen.
+	Turn   string
+	Streak int
+	// The worker's last result, with the answers it may be given.
+	Kind, Report string
+	Options      []string
+	// What the card or log entry for that result says: the files changed, why it did not land, where to read it, why it is not pushed.
+	Shown, Note, Link, Unpushed string
+	// By is who settles the result, and Reply is the user's answer once they have given one.
+	By, Reply string
+}
 
 // Options carries the process streams, so a caller can drive Run without a terminal.
 type Options struct {
@@ -389,14 +409,21 @@ func serve(ctx context.Context, store, host string, port int, carrier string, ou
 func (s *server) start(task entry) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.cancels[task.ID], s.order = cancel, append(s.order, task.ID)
-	wake := s.line(task.ID)
-	s.workers.Go(func() { s.work(ctx, task, wake) })
+	// Its place in line is taken here, under the lock, so tasks started together get their slots in that order.
+	s.line(task.ID)
+	s.workers.Go(func() { s.work(ctx, task) })
 }
 
 // line puts a task in line for a worker slot and returns a channel that is closed once it has one. The caller holds the lock.
+// A task already in line keeps its place, and one that has a slot keeps it.
 func (s *server) line(id string) chan struct{} {
+	if wake, waits := s.waiting[id]; waits {
+		return wake
+	}
 	wake := make(chan struct{})
-	if len(s.doing) < workers {
+	if _, has := s.doing[id]; has {
+		close(wake)
+	} else if len(s.doing) < workers {
 		s.doing[id] = time.Now()
 		close(wake)
 	} else {
@@ -405,9 +432,20 @@ func (s *server) line(id string) chan struct{} {
 	return wake
 }
 
-// work runs a task's worker one turn at a time. The orchestrator settles each result if it can; the rest become cards.
-func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
-	tree, turn, streak := filepath.Join(s.trees, task.ID), nudge, 0
+// work takes a task from step to step until it is closed or hq stops.
+func (s *server) work(ctx context.Context, task entry) {
+	for at := (position{Turn: nudge}); !at.Done; {
+		var err error
+		if at, err = s.step(ctx, task, at); err != nil {
+			return
+		}
+	}
+}
+
+// step moves a task on by one step from where it is: a worker's turn, the settling of its result, or the wait for the user's answer.
+// The orchestrator settles each result if it can; the rest become cards. An error means the step was cut off, and at is where the task still is.
+func (s *server) step(ctx context.Context, task entry, at position) (position, error) {
+	tree := filepath.Join(s.trees, task.ID)
 	// hq's store is not on another machine. There the worktree goes beside the repository, in a folder named after it.
 	if task.Machine != "" {
 		tree = filepath.Join(task.Dir+".hq", task.ID)
@@ -426,7 +464,11 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 		message, _ := load(s.chat, task.Session)
 		wrote, brief = message.Subject, "What the user wrote:\n"+message.Subject+"\n\nThe task the orchestrator made from it:\n"+task.Subject+"\n"
 	}
-	for {
+	// A place this hq does not know, such as one a later version named, is taken up again from the worker's turn.
+	if at.Phase != settling && at.Phase != waiting {
+		s.mu.Lock()
+		wake := s.line(task.ID)
+		s.mu.Unlock()
 		select {
 		case <-wake:
 		case <-ctx.Done():
@@ -440,7 +482,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 			if !queued {
 				s.free(task.ID)
 			}
-			return
+			return at, ctx.Err()
 		}
 		var result struct {
 			Status  string   `json:"status"`
@@ -465,7 +507,7 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 			var cost float64
 			// A session that does not exist cannot be resumed; the same id then starts one, with the task itself.
 			// A resume that cost something found its session, so its failure is the turn's.
-			if cost, err = s.claude(ctx, task.Machine, task.ID, tree, turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err != nil && cost == 0 {
+			if cost, err = s.claude(ctx, task.Machine, task.ID, tree, at.Turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err != nil && cost == 0 {
 				var started error
 				if cost, started = s.claude(ctx, task.Machine, task.ID, tree, task.Subject, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
 					err = nil
@@ -483,22 +525,19 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 			s.mu.Unlock()
 		}
 		s.free(task.ID)
-		kind, report, options := review, result.Report, []option{{Label: accept}}
+		kind, report, options := review, result.Report, []string{accept}
 		switch {
 		case err != nil:
-			kind, report, options = failure, err.Error(), []option{{Label: retry}}
+			kind, report, options = failure, err.Error(), []string{retry}
 		case result.Status == asking:
-			kind, options = decision, nil
-			for _, label := range result.Options {
-				options = append(options, option{Label: label})
-			}
+			kind, options = decision, result.Options
 		// Accept is offered only for work the worker itself calls finished.
 		case result.Status != finished:
-			kind, report, options = failure, fmt.Sprintf("the worker returned status %q: %s", result.Status, result.Report), []option{{Label: retry}}
+			kind, report, options = failure, fmt.Sprintf("the worker returned status %q: %s", result.Status, result.Report), []string{retry}
 		}
 		// shown is the list of files the last card gave; note is why the orchestrator or the merge stopped short;
 		// unpushed is why the work is not on origin to be read, which the card or the log entry says.
-		shown, note, link, unpushed := "", "", "", ""
+		shown, link, unpushed := "", "", ""
 		// Finished work goes to the task's own branch on origin, where it can be read and reviewed. A worker cannot push; hq does.
 		if origin, missing := git(ctx, task.Dir, "remote", "get-url", "origin"); kind == review && missing == nil {
 			// hq merges the user's branch into this one to check the work, and takes that merge off again. One left behind
@@ -558,288 +597,298 @@ func (s *server) work(ctx context.Context, task entry, wake chan struct{}) {
 				}
 			}
 		}
-		subject := func(parts ...string) string {
-			return strings.Join(slices.DeleteFunc(slices.Concat([]string{"Task: " + title, report}, parts), func(part string) bool { return part == "" }), "\n\n")
-		}
 		// The orchestrator decides first. What it cannot settle from the user's words, or cannot merge, goes to the user.
-		for by := orchestrator; ; by = device {
-			asked, reply := entry{ID: uuid.New().String(), Kind: kind, Session: task.ID, Dir: task.Dir, Machine: task.Machine, Created: time.Now().UTC(), Subject: subject(shown, link, unpushed, note)}, ""
-			switch {
-			case by == device:
-				card := &held{entry: asked, Link: link, Choices: []choice{{Question: "Reply to the worker", Options: options}}, done: make(chan string, 1)}
-				s.mu.Lock()
-				// Checked under the lock that settle holds, so a canceled task never gains a card.
-				if ctx.Err() != nil {
-					s.mu.Unlock()
-					return
+		return position{Phase: settling, By: orchestrator, Turn: at.Turn, Streak: at.Streak, Kind: kind, Report: report, Options: options, Shown: shown, Link: link, Unpushed: unpushed}, nil
+	}
+	kind, report, shown, note, link, unpushed, by, streak := at.Kind, at.Report, at.Shown, at.Note, at.Link, at.Unpushed, at.By, at.Streak
+	subject := func(parts ...string) string {
+		return strings.Join(slices.DeleteFunc(slices.Concat([]string{"Task: " + title, report}, parts), func(part string) bool { return part == "" }), "\n\n")
+	}
+	asked, reply := entry{ID: uuid.New().String(), Kind: kind, Session: task.ID, Dir: task.Dir, Machine: task.Machine, Created: time.Now().UTC(), Subject: subject(shown, link, unpushed, note)}, at.Reply
+	if at.Phase == waiting {
+		options := make([]option, 0, len(at.Options))
+		for _, label := range at.Options {
+			options = append(options, option{Label: label})
+		}
+		card := &held{entry: asked, Link: link, Choices: []choice{{Question: "Reply to the worker", Options: options}}, done: make(chan string, 1)}
+		s.mu.Lock()
+		// Checked under the lock that settle holds, so a canceled task never gains a card.
+		if ctx.Err() != nil {
+			s.mu.Unlock()
+			return at, ctx.Err()
+		}
+		s.open = append(s.open, card)
+		s.mu.Unlock()
+		// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
+		_ = s.push(ctx, card.entry, report)
+		select {
+		case answer, answered := <-card.done:
+			// A card that was withdrawn unanswered went with its task.
+			if !answered {
+				return at, context.Canceled
+			}
+			at.Phase, at.By, at.Reply, at.Streak = settling, device, answer, 0
+			return at, nil
+		case <-ctx.Done():
+			// The card goes with its worker, so a tap while hq stops is refused instead of logged and lost.
+			s.release(func(h *held) bool { return h == card })
+			return at, ctx.Err()
+		}
+	}
+	// What is left to the user is put to them on a card, with what the orchestrator found.
+	wait := func() (position, error) {
+		at.Phase, at.By, at.Reply, at.Shown, at.Note = waiting, device, "", shown, note
+		return at, nil
+	}
+	switch {
+	case by == device:
+	// Work that could not be pushed is settled all the same: the user reads only what is left to them.
+	case kind == review:
+		reply = accept
+	case kind == decision:
+		s.mu.Lock()
+		exchanges, _ := answered(s.chat, s.principles)
+		logged, unread := answered(s.asks)
+		s.mu.Unlock()
+		stated := principles(exchanges)
+		// With no principle on file there is only the task, which the worker has already read.
+		if stated == "" {
+			return wait()
+		}
+		// What was answered before is what keeps a worker from asking in circles, so without it nothing is answered.
+		if unread != nil {
+			note = "The orchestrator left this to you: " + unread.Error()
+			return wait()
+		}
+		// The turn keeps no memory, so it is shown what was asked before: a worker going in circles is a reason to escalate.
+		slices.SortFunc(logged, func(a, b entry) int { return a.Answered.Compare(b.Answered) })
+		earlier := ""
+		for _, past := range logged {
+			if past.Session == task.ID && past.Kind == decision {
+				// The answer and who gave it lead. The question is the worker's own text and comes last, marked as such.
+				earlier += "- Answered by the " + strings.Replace(past.By, device, "user", 1) + ": " + flat(past.Answer) + ". The worker had asked: " + flat(past.Subject) + "\n"
+			}
+		}
+		var answer struct {
+			Answer string `json:"answer"`
+			Quote  string `json:"quote"`
+			Why    string `json:"why"`
+		}
+		limited, stop := context.WithTimeout(ctx, chatTimeout)
+		_, err := s.claude(limited, "", "", filepath.Dir(s.chat), "Principles the user has stated:\n"+stated+"\n"+brief+"\nQuestions already answered for this task, oldest first:\n"+earlier+
+			"\nThe worker's question:\n"+report+"\n\nOptions:\n- "+strings.Join(at.Options, "\n- ")+"\n", answerSchema, &answer, slices.Concat(silent, []string{answerRules})...)
+		stop()
+		asked.Subject += "\n\nEvidence, in your words: " + flat(answer.Quote) + "\n" + answer.Why
+		asked.Answer, asked.Answered, asked.By = answer.Answer, time.Now().UTC(), orchestrator
+		switch {
+		case err != nil:
+		case answer.Answer == "":
+			err = errors.New(answer.Why)
+		// The quote is the one part hq can check: it must be the user's own words, and the answer one the worker offered.
+		case !slices.Contains(at.Options, answer.Answer) || len(flat(answer.Quote)) < quoteLength || !strings.Contains(flat(stated+wrote), flat(answer.Quote)):
+			err = fmt.Errorf("it chose %q and quoted %q, which is not an option of the worker's backed by your own words", answer.Answer, flat(answer.Quote))
+		default:
+			// An answer that cannot be logged is not given: every decision made for the user must be one they can read.
+			err = write(s.asks, asked)
+		}
+		if err != nil {
+			note = "The orchestrator left this to you: " + err.Error()
+			return wait()
+		}
+		reply = answer.Answer
+	}
+	if kind == review && reply == accept {
+		// back is set when the reason the work did not land is one its worker can put right.
+		back := false
+		note = func() string {
+			// Work left uncommitted would stay behind. An ignored file counts for the orchestrator, whose tests read it.
+			status := []string{"status", "--porcelain"}
+			if by == orchestrator {
+				status = append(status, "--ignored")
+			}
+			dirty, err := git(ctx, tree, status...)
+			if err == nil && dirty != "" {
+				// A file git ignores may be hq's own doing, such as what its test run wrote, so it is not put to the worker.
+				err = errors.New("the worker left files uncommitted:\n" + dirty)
+				back = slices.ContainsFunc(strings.Split(dirty, "\n"), func(line string) bool { return !strings.HasPrefix(line, "!!") })
+			}
+			// A checkout that is on no branch, as in the middle of a rebase, has nowhere for the work to go.
+			branch, detached := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
+			if detached != nil {
+				detached = errors.New("the repository is not on a branch")
+			}
+			head, lost := git(ctx, task.Dir, "rev-parse", "HEAD")
+			before, gone := git(ctx, tree, "rev-parse", "HEAD")
+			if err = errors.Join(err, detached, lost, gone); err != nil {
+				return "Not merged: " + err.Error()
+			}
+			// The repository's branch goes into the work first, so what is listed, tested and judged is what lands.
+			// Unless it lands or stops on a conflict, the task's branch is put back to the worker's own commits.
+			keep := false
+			defer func() {
+				if !keep {
+					_, _ = git(context.WithoutCancel(ctx), tree, "reset", "--hard", before)
 				}
-				s.open = append(s.open, card)
-				s.mu.Unlock()
-				// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
-				_ = s.push(ctx, card.entry, report)
-				select {
-				case answer, answered := <-card.done:
-					if !answered {
-						return
+			}()
+			if printed, err := git(context.WithoutCancel(ctx), tree, "merge", "--no-edit", head); err != nil {
+				// A conflict is left open for the worker, which knows what its change is for. Its commit ends the merge.
+				if clashing, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U"); clashing != "" {
+					keep, back = true, true
+					return "Not merged: the repository's branch changed the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\n" + clashing +
+						"\nThe worker resolves each one so that both changes hold, then adds the files and commits, which ends the merge."
+				}
+				return "Not merged: the repository's branch does not merge into the work.\n" + printed + "\n" + err.Error()
+			}
+			tip, err := git(ctx, tree, "rev-parse", "HEAD")
+			stat, failed := git(ctx, tree, "diff", "--stat", head, tip)
+			if err = errors.Join(err, failed); err != nil {
+				return "Not merged: " + err.Error()
+			}
+			// The user accepted a list of files. When the repository has moved since, they are shown the new list first.
+			if by == device && stat != shown {
+				shown = stat
+				return "Not merged: what would land has changed since this card was made. Accept again if the list above is right."
+			}
+			shown = stat
+			reason := ""
+			if by == orchestrator {
+				// The rule below reads the principles folder on hq's own disk, which says nothing of a repository elsewhere.
+				if task.Machine != "" {
+					return "Not merged: this work is on " + task.Machine + ", where hq cannot yet check a change against your principles folder, so it merges only with you."
+				}
+				if wrote == "" {
+					return "Not merged: the message this task was made from is gone, so nothing shows what you asked for."
+				}
+				// Only the tests hq runs itself are evidence: the worker's report is a claim.
+				if _, missing := git(ctx, tree, "ls-files", "--error-unmatch", "go.mod"); missing != nil {
+					return "Not merged: hq can only test a Go module, and nothing merges untested without you."
+				}
+				// A model's word alone never merges a file that builds or deploys, or one that instructs an agent.
+				// Only ordinary files that are Go source, go.mod, go.sum, an HTML page or a README, outside hidden and vendored directories, land without the user.
+				raw, err := git(ctx, tree, "diff", "--raw", "--no-renames", "-z", head, tip)
+				if err != nil {
+					return "Not merged: " + err.Error()
+				}
+				if raw == "" {
+					return "Not merged: the worker committed nothing."
+				}
+				// The folder the store's principles are linked to holds the user's words whatever it is named, so it is found on disk.
+				top, err := git(ctx, task.Dir, "rev-parse", "--show-toplevel")
+				shared, lost := os.Stat(s.principles)
+				if err = errors.Join(err, lost); err != nil {
+					return "Not merged: the folder your principles are kept in cannot be found, so nothing shows this change leaves them alone: " + err.Error()
+				}
+				// Each change is two fields: the old and new file modes with the kind of change, then the path as it is on disk.
+				changed := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
+				for at := 0; at < len(changed); at += 2 {
+					// Each folder above the file is asked of the disk, which knows two spellings of one folder where a comparison of names does not.
+					for dir := filepath.Dir(filepath.Join(top, changed[min(at+1, len(changed)-1)])); ; dir = filepath.Dir(dir) {
+						above, err := os.Stat(dir)
+						if err == nil && os.SameFile(above, shared) || err != nil && !errors.Is(err, os.ErrNotExist) {
+							return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is in the folder your principles are kept in, and they change only with you."
+						}
+						// The walk goes to the root: the repository may itself sit inside that folder.
+						if dir == filepath.Dir(dir) {
+							break
+						}
 					}
-					reply, streak = answer, 0
-				case <-ctx.Done():
-					// The card goes with its worker, so a tap while hq stops is refused instead of logged and lost.
-					s.release(func(h *held) bool { return h == card })
-					return
-				}
-			// Work that could not be pushed is settled all the same: the user reads only what is left to them.
-			case kind == review:
-				reply = accept
-			case kind == decision:
-				s.mu.Lock()
-				exchanges, _ := answered(s.chat, s.principles)
-				logged, unread := answered(s.asks)
-				s.mu.Unlock()
-				stated := principles(exchanges)
-				// With no principle on file there is only the task, which the worker has already read.
-				if stated == "" {
-					continue
-				}
-				// What was answered before is what keeps a worker from asking in circles, so without it nothing is answered.
-				if unread != nil {
-					note = "The orchestrator left this to you: " + unread.Error()
-					continue
-				}
-				// The turn keeps no memory, so it is shown what was asked before: a worker going in circles is a reason to escalate.
-				slices.SortFunc(logged, func(a, b entry) int { return a.Answered.Compare(b.Answered) })
-				earlier := ""
-				for _, past := range logged {
-					if past.Session == task.ID && past.Kind == decision {
-						// The answer and who gave it lead. The question is the worker's own text and comes last, marked as such.
-						earlier += "- Answered by the " + strings.Replace(past.By, device, "user", 1) + ": " + flat(past.Answer) + ". The worker had asked: " + flat(past.Subject) + "\n"
+					modes, path := strings.Fields(changed[at]), strings.ToLower(changed[min(at+1, len(changed)-1)])
+					// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
+					ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") && (modes[1] == "100644" || modes[1] == "000000")
+					if !ordinary || !strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, ".html") && !slices.Contains([]string{"readme.md", "go.mod", "go.sum"}, filepath.Base(path)) || slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
+						return strings.HasPrefix(part, ".") || part == "vendor" || part == "principles"
+					}) {
+						return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is not an ordinary Go source or module file, HTML page or README, and only those merge without you."
 					}
 				}
-				var answer struct {
-					Answer string `json:"answer"`
-					Quote  string `json:"quote"`
-					Why    string `json:"why"`
+				tested, err := s.run(ctx, task.Machine, "", tree, "", "go", "test", "./...")
+				if err != nil {
+					// A build that fails prints its errors on the other stream, which the error carries.
+					tested += err.Error()
+				}
+				// go test also passes when it found no test to run, which is evidence of nothing.
+				if err != nil || !slices.ContainsFunc(strings.Split(tested, "\n"), func(line string) bool {
+					return strings.HasPrefix(line, "ok ") && !strings.Contains(line, "[no tests to run]")
+				}) {
+					// The worker can mend a test that ran and failed on its own commits. It cannot mend one the user's
+					// branch brought in, a go that would not start, or a run that hq itself cut short.
+					var exit *exec.ExitError
+					back = errors.As(err, &exit) && exit.Exited() && tip == before
+					return "Not merged: go test did not pass.\n" + strings.ToValidUTF8(tested[max(0, len(tested)-outputLimit):], "")
+				}
+				// As text and with no outside driver: the judge must be shown the bytes that land, whatever git is set to display.
+				diff, err := git(ctx, tree, "diff", "--text", "--no-ext-diff", "--no-textconv", head, tip)
+				if err != nil {
+					return "Not merged: " + err.Error()
+				}
+				if len(diff) > diffLimit {
+					return "Not merged: the diff is too large to judge."
+				}
+				// The diff is another agent's text. A marker it cannot guess keeps it from passing for the end of the diff.
+				fence := rand.Text()
+				// Every answer must be true to merge, so a verdict with a part missing sends the work to the user.
+				var verdict struct {
+					Meets bool   `json:"meets"`
+					Exact bool   `json:"nothing_extra"`
+					Safe  bool   `json:"low_risk"`
+					Why   string `json:"why"`
 				}
 				limited, stop := context.WithTimeout(ctx, chatTimeout)
-				_, err := s.claude(limited, "", "", filepath.Dir(s.chat), "Principles the user has stated:\n"+stated+"\n"+brief+"\nQuestions already answered for this task, oldest first:\n"+earlier+
-					"\nThe worker's question:\n"+report+"\n\nOptions:\n- "+strings.Join(result.Options, "\n- ")+"\n", answerSchema, &answer, slices.Concat(silent, []string{answerRules})...)
+				// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
+				_, err = s.claude(limited, "", "", filepath.Dir(s.chat), brief+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n", judgeSchema, &verdict, slices.Concat(silent, []string{judgeRules})...)
 				stop()
-				asked.Subject += "\n\nEvidence, in your words: " + flat(answer.Quote) + "\n" + answer.Why
-				asked.Answer, asked.Answered, asked.By = answer.Answer, time.Now().UTC(), orchestrator
-				switch {
-				case err != nil:
-				case answer.Answer == "":
-					err = errors.New(answer.Why)
-				// The quote is the one part hq can check: it must be the user's own words, and the answer one the worker offered.
-				case !slices.Contains(result.Options, answer.Answer) || len(flat(answer.Quote)) < quoteLength || !strings.Contains(flat(stated+wrote), flat(answer.Quote)):
-					err = fmt.Errorf("it chose %q and quoted %q, which is not an option of the worker's backed by your own words", answer.Answer, flat(answer.Quote))
-				default:
-					// An answer that cannot be logged is not given: every decision made for the user must be one they can read.
-					err = write(s.asks, asked)
-				}
 				if err != nil {
-					note = "The orchestrator left this to you: " + err.Error()
-					continue
+					return "Not merged: the judge did not answer: " + err.Error()
 				}
-				reply = answer.Answer
-			}
-			if kind == review && reply == accept {
-				// back is set when the reason the work did not land is one its worker can put right.
-				back := false
-				note = func() string {
-					// Work left uncommitted would stay behind. An ignored file counts for the orchestrator, whose tests read it.
-					status := []string{"status", "--porcelain"}
-					if by == orchestrator {
-						status = append(status, "--ignored")
-					}
-					dirty, err := git(ctx, tree, status...)
-					if err == nil && dirty != "" {
-						// A file git ignores may be hq's own doing, such as what its test run wrote, so it is not put to the worker.
-						err = errors.New("the worker left files uncommitted:\n" + dirty)
-						back = slices.ContainsFunc(strings.Split(dirty, "\n"), func(line string) bool { return !strings.HasPrefix(line, "!!") })
-					}
-					// A checkout that is on no branch, as in the middle of a rebase, has nowhere for the work to go.
-					branch, detached := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
-					if detached != nil {
-						detached = errors.New("the repository is not on a branch")
-					}
-					head, lost := git(ctx, task.Dir, "rev-parse", "HEAD")
-					before, gone := git(ctx, tree, "rev-parse", "HEAD")
-					if err = errors.Join(err, detached, lost, gone); err != nil {
-						return "Not merged: " + err.Error()
-					}
-					// The repository's branch goes into the work first, so what is listed, tested and judged is what lands.
-					// Unless it lands or stops on a conflict, the task's branch is put back to the worker's own commits.
-					keep := false
-					defer func() {
-						if !keep {
-							_, _ = git(context.WithoutCancel(ctx), tree, "reset", "--hard", before)
-						}
-					}()
-					if printed, err := git(context.WithoutCancel(ctx), tree, "merge", "--no-edit", head); err != nil {
-						// A conflict is left open for the worker, which knows what its change is for. Its commit ends the merge.
-						if clashing, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U"); clashing != "" {
-							keep, back = true, true
-							return "Not merged: the repository's branch changed the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\n" + clashing +
-								"\nThe worker resolves each one so that both changes hold, then adds the files and commits, which ends the merge."
-						}
-						return "Not merged: the repository's branch does not merge into the work.\n" + printed + "\n" + err.Error()
-					}
-					tip, err := git(ctx, tree, "rev-parse", "HEAD")
-					stat, failed := git(ctx, tree, "diff", "--stat", head, tip)
-					if err = errors.Join(err, failed); err != nil {
-						return "Not merged: " + err.Error()
-					}
-					// The user accepted a list of files. When the repository has moved since, they are shown the new list first.
-					if by == device && stat != shown {
-						shown = stat
-						return "Not merged: what would land has changed since this card was made. Accept again if the list above is right."
-					}
-					shown = stat
-					reason := ""
-					if by == orchestrator {
-						// The rule below reads the principles folder on hq's own disk, which says nothing of a repository elsewhere.
-						if task.Machine != "" {
-							return "Not merged: this work is on " + task.Machine + ", where hq cannot yet check a change against your principles folder, so it merges only with you."
-						}
-						if wrote == "" {
-							return "Not merged: the message this task was made from is gone, so nothing shows what you asked for."
-						}
-						// Only the tests hq runs itself are evidence: the worker's report is a claim.
-						if _, missing := git(ctx, tree, "ls-files", "--error-unmatch", "go.mod"); missing != nil {
-							return "Not merged: hq can only test a Go module, and nothing merges untested without you."
-						}
-						// A model's word alone never merges a file that builds or deploys, or one that instructs an agent.
-						// Only ordinary files that are Go source, go.mod, go.sum, an HTML page or a README, outside hidden and vendored directories, land without the user.
-						raw, err := git(ctx, tree, "diff", "--raw", "--no-renames", "-z", head, tip)
-						if err != nil {
-							return "Not merged: " + err.Error()
-						}
-						if raw == "" {
-							return "Not merged: the worker committed nothing."
-						}
-						// The folder the store's principles are linked to holds the user's words whatever it is named, so it is found on disk.
-						top, err := git(ctx, task.Dir, "rev-parse", "--show-toplevel")
-						shared, lost := os.Stat(s.principles)
-						if err = errors.Join(err, lost); err != nil {
-							return "Not merged: the folder your principles are kept in cannot be found, so nothing shows this change leaves them alone: " + err.Error()
-						}
-						// Each change is two fields: the old and new file modes with the kind of change, then the path as it is on disk.
-						changed := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
-						for at := 0; at < len(changed); at += 2 {
-							// Each folder above the file is asked of the disk, which knows two spellings of one folder where a comparison of names does not.
-							for dir := filepath.Dir(filepath.Join(top, changed[min(at+1, len(changed)-1)])); ; dir = filepath.Dir(dir) {
-								above, err := os.Stat(dir)
-								if err == nil && os.SameFile(above, shared) || err != nil && !errors.Is(err, os.ErrNotExist) {
-									return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is in the folder your principles are kept in, and they change only with you."
-								}
-								// The walk goes to the root: the repository may itself sit inside that folder.
-								if dir == filepath.Dir(dir) {
-									break
-								}
-							}
-							modes, path := strings.Fields(changed[at]), strings.ToLower(changed[min(at+1, len(changed)-1)])
-							// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
-							ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") && (modes[1] == "100644" || modes[1] == "000000")
-							if !ordinary || !strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, ".html") && !slices.Contains([]string{"readme.md", "go.mod", "go.sum"}, filepath.Base(path)) || slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
-								return strings.HasPrefix(part, ".") || part == "vendor" || part == "principles"
-							}) {
-								return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is not an ordinary Go source or module file, HTML page or README, and only those merge without you."
-							}
-						}
-						tested, err := s.run(ctx, task.Machine, "", tree, "", "go", "test", "./...")
-						if err != nil {
-							// A build that fails prints its errors on the other stream, which the error carries.
-							tested += err.Error()
-						}
-						// go test also passes when it found no test to run, which is evidence of nothing.
-						if err != nil || !slices.ContainsFunc(strings.Split(tested, "\n"), func(line string) bool {
-							return strings.HasPrefix(line, "ok ") && !strings.Contains(line, "[no tests to run]")
-						}) {
-							// The worker can mend a test that ran and failed on its own commits. It cannot mend one the user's
-							// branch brought in, a go that would not start, or a run that hq itself cut short.
-							var exit *exec.ExitError
-							back = errors.As(err, &exit) && exit.Exited() && tip == before
-							return "Not merged: go test did not pass.\n" + strings.ToValidUTF8(tested[max(0, len(tested)-outputLimit):], "")
-						}
-						// As text and with no outside driver: the judge must be shown the bytes that land, whatever git is set to display.
-						diff, err := git(ctx, tree, "diff", "--text", "--no-ext-diff", "--no-textconv", head, tip)
-						if err != nil {
-							return "Not merged: " + err.Error()
-						}
-						if len(diff) > diffLimit {
-							return "Not merged: the diff is too large to judge."
-						}
-						// The diff is another agent's text. A marker it cannot guess keeps it from passing for the end of the diff.
-						fence := rand.Text()
-						// Every answer must be true to merge, so a verdict with a part missing sends the work to the user.
-						var verdict struct {
-							Meets bool   `json:"meets"`
-							Exact bool   `json:"nothing_extra"`
-							Safe  bool   `json:"low_risk"`
-							Why   string `json:"why"`
-						}
-						limited, stop := context.WithTimeout(ctx, chatTimeout)
-						// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
-						_, err = s.claude(limited, "", "", filepath.Dir(s.chat), brief+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n", judgeSchema, &verdict, slices.Concat(silent, []string{judgeRules})...)
-						stop()
-						if err != nil {
-							return "Not merged: the judge did not answer: " + err.Error()
-						}
-						if !verdict.Meets || !verdict.Exact || !verdict.Safe {
-							// A worker can finish a task or take out an extra, given a reason. A risk is the user's to weigh.
-							back = verdict.Safe && (!verdict.Meets || !verdict.Exact) && verdict.Why != ""
-							return "Not merged. The judge: " + verdict.Why
-						}
-						reason = "The judge: " + verdict.Why
-					}
-					// The checks took a while. The work lands only on the branch and commit they were made against.
-					again, _ := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
-					if now, err := git(ctx, task.Dir, "rev-parse", "HEAD"); err != nil || again != branch || now != head {
-						return "Not merged: the repository moved while the work was checked."
-					}
-					if by == orchestrator {
-						asked.Subject, asked.Answer, asked.Answered, asked.By = subject(shown, link, unpushed, reason), accept, time.Now().UTC(), orchestrator
-						// A merge that cannot be logged is not made: every decision made for the user must be one they can read.
-						if err := write(s.asks, asked); err != nil {
-							return "Not merged: " + err.Error()
-						}
-					}
-					// This is the user's own checkout: only a fast-forward, never cut off by a cancel, and no file of theirs replaced.
-					if printed, err := git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", tip); err != nil {
-						if by == orchestrator {
-							_ = os.Remove(filepath.Join(s.asks, asked.ID+".md"))
-						}
-						return "Not merged: the repository refused the merge.\n" + err.Error() + "\n" + printed
-					}
-					keep = true
-					return ""
-				}()
-				if note == "" {
-					// A close that cannot be stored leaves the task open; its worker is asked again at the next start.
-					_ = s.settle(task.ID, accept, by)
-					return
+				if !verdict.Meets || !verdict.Exact || !verdict.Safe {
+					// A worker can finish a task or take out an extra, given a reason. A risk is the user's to weigh.
+					back = verdict.Safe && (!verdict.Meets || !verdict.Exact) && verdict.Why != ""
+					return "Not merged. The judge: " + verdict.Why
 				}
-				asked.Subject, asked.Answer, asked.Answered, asked.By = subject(shown, link), "Sent back to the worker. "+note, time.Now().UTC(), orchestrator
-				// Work the worker can put right goes back to it without a card, a few times and never unlogged. Then the user sees it.
-				if by == device || !back || streak == unattended || ctx.Err() != nil || write(s.asks, asked) != nil {
-					continue
+				reason = "The judge: " + verdict.Why
+			}
+			// The checks took a while. The work lands only on the branch and commit they were made against.
+			again, _ := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
+			if now, err := git(ctx, task.Dir, "rev-parse", "HEAD"); err != nil || again != branch || now != head {
+				return "Not merged: the repository moved while the work was checked."
+			}
+			if by == orchestrator {
+				asked.Subject, asked.Answer, asked.Answered, asked.By = subject(shown, link, unpushed, reason), accept, time.Now().UTC(), orchestrator
+				// A merge that cannot be logged is not made: every decision made for the user must be one they can read.
+				if err := write(s.asks, asked); err != nil {
+					return "Not merged: " + err.Error()
 				}
-				reply, streak, note = sentBack+note, streak+1, ""
 			}
-			if reply == "" {
-				continue
+			// This is the user's own checkout: only a fast-forward, never cut off by a cancel, and no file of theirs replaced.
+			if printed, err := git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", tip); err != nil {
+				if by == orchestrator {
+					_ = os.Remove(filepath.Join(s.asks, asked.ID+".md"))
+				}
+				return "Not merged: the repository refused the merge.\n" + err.Error() + "\n" + printed
 			}
-			// Retry sends the turn that failed again: the user's last answer may never have reached the session.
-			if kind != failure || reply != retry {
-				turn = reply
-			}
-			break
+			keep = true
+			return ""
+		}()
+		if note == "" {
+			// A close that cannot be stored leaves the task open; its worker is asked again at the next start.
+			_ = s.settle(task.ID, accept, by)
+			return position{Done: true}, nil
 		}
-		s.mu.Lock()
-		wake = s.line(task.ID)
-		s.mu.Unlock()
+		asked.Subject, asked.Answer, asked.Answered, asked.By = subject(shown, link), "Sent back to the worker. "+note, time.Now().UTC(), orchestrator
+		// Work the worker can put right goes back to it without a card, a few times and never unlogged. Then the user sees it.
+		if by == device || !back || streak == unattended || ctx.Err() != nil || write(s.asks, asked) != nil {
+			return wait()
+		}
+		reply, streak, note = sentBack+note, streak+1, ""
 	}
+	if reply == "" {
+		return wait()
+	}
+	// Retry sends the turn that failed again: the user's last answer may never have reached the session.
+	if kind != failure || reply != retry {
+		at.Turn = reply
+	}
+	return position{Turn: at.Turn, Streak: streak}, nil
 }
 
 // free gives up a task's worker slot and hands it to the waiting task that is first in the order, if one waits.
