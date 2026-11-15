@@ -327,6 +327,8 @@ func assign(t *testing.T, started site, cookie, text, dir string) string {
 // temporal starts a Temporal server for one test and returns its address.
 func temporal(t *testing.T) string {
 	t.Helper()
+	// The server asks who runs it, and in a container that user may have no name.
+	t.Setenv("USER", "test")
 	server, err := testsuite.StartDevServer(context.Background(), testsuite.DevServerOptions{LogLevel: "error", Stdout: io.Discard, Stderr: io.Discard})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = server.Stop() })
