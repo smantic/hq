@@ -28,7 +28,6 @@ These are fixed. Do not reopen them.
 - Life items arrive two ways: he captures them, and agents watch personal Gmail and Google Calendar.
 - Autonomy: "Agents can only implement functionality that I have asked for. A orchastrator can determine whether it needs to escalate to me, but low risk changes that have a high confidence of meeting the expected functional ask can be merged automonlously."
 - "I want to be integrated into claude harnesses as well." Overruled on 2026-11-15, below. The sessions he runs himself, in a terminal, the desktop app and IDE extensions, send their permission prompts, questions and idle waits to the queue, and can use the brain and the log. They must not hand tasks to the orchestrator.
-- The work workstation gets its own copy of `hq`, so work questions stay on his employer's systems.
 - "I want to be able to view the HQ from my chrome box as well." Any number of devices pair.
 - "can we build a chat box on the page to talk to the orchastrator, and i want to maintain a list of tasks that the orchastrator will delegate to ai agents"
 
@@ -59,6 +58,7 @@ These are fixed. Do not reopen them.
 - "YES one temporal workflow per task." A worker's turn on another machine runs under the task's id, so a second start joins the first.
 - "hq should be able to push and merge to any of my repos". Accepted work now reaches `origin`: through a pull request for GitHub (see below), and as a push to the branch elsewhere. In the cluster `hq` holds a token for all of his repositories; the workers' pod does not.
 - "move claude runners to run a pod in the cluster by default when no machine is selected". With `-workers`, a task that names no machine has its worker's turns run on a runner that shares `hq`'s disk, and a deploy of `hq` no longer ends them.
+- "I want workstation it get its own runner. So I can delegate tasks to my work machine". An earlier entry here said the work machine keeps its own copy of `hq` so work questions stay on his employer's systems. He did not decide that, and it is removed.
 - "We need to have the workers pod get updated on a deploy as well". A runner told to stop finishes the turns in hand first, so the workers' pod takes each new image without ending a worker.
 - "Lets put the task position in the workflow". With Temporal, a task is one workflow that holds where the task stands, and each step is an activity `hq` carries out. He chose this over keeping the position in the store, which survives the same restarts but gives no timeline of the task in Temporal.
 - "Whenever we reference a task we can link to the temporal workflow that task was for". With `-temporal-ui`, the Tasks page links every task, and the Workers page each working agent, to the task's workflow in the Temporal UI.
@@ -173,7 +173,7 @@ Not to be built yet, by his word. The goal is one place to orchestrate work and 
 
 Open before any design:
 
-- **Work content.** On 2026-11-13 he ruled that work questions stay on his employer's systems. On 2026-11-14 the work machine's store held a task in the employer's repository and six log entries about it. Sharing the log and tasks through this repository would carry those to his personal GitHub and home machine. The two wishes are not yet reconciled, and the employer's data is not only his to move.
+- **Work content.** On 2026-11-14 the work machine's store held a task in the employer's repository and six log entries about it. Sharing the log and tasks through this repository would carry those to his personal GitHub and home machine. The employer's data is not only his to move.
 - **A waiting card is a held request** on the machine where the agent runs. Another instance can show it and link to it, not answer it.
 - **A shared task would run on both machines** unless each task names its machine.
 - **Where the store lives.** He wants `hq` to run inside the repository and use it as its data store. A checkout used as a database is exposed to `git clean -x` and to branch switches, and a worker's merge can plant a file, which is why `principles/` needed its own guard.
@@ -196,7 +196,7 @@ Left out of the first slice, each named in the README: unattended merge, a worke
 
 Open before the runner is built:
 
-- **The workstation.** On 2026-11-13 he ruled that the work workstation gets its own copy so work questions stay on his employer's systems. If the workstation he means here is that one, a task's report and diff would reach the home store. His to settle.
+- **The workstation.** It is his work machine, and it gets a runner by his word. A task there sends its prompt, report and diff to the home store and to Temporal's history. Not yet installed.
 - **The principles check.** The merge rule finds the store's principles folder by comparing folders on disk. With the store in a pod and the repository on another machine, there is nothing to compare. This check still reads the disk directly.
 - **A held prompt.** A worker's permission prompt is one request that waits up to a day. Across the tailnet it can drop, so the hook must send it again and find the same card.
 - **The live view** reads Claude Code's transcripts under `~/.claude` on the machine `hq` runs on. A remote worker's are elsewhere.
