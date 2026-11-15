@@ -146,11 +146,6 @@ func request(ctx context.Context, method, target, header, value, body string) re
 	return reply{status: response.StatusCode, body: string(text), err: err}
 }
 
-// hook posts one event with the token alone, the way a session that is no worker of hq's would.
-func hook(started site, payload string) reply {
-	return request(context.Background(), http.MethodPost, started.url+"/hook", "Authorization", "Bearer "+started.token, payload)
-}
-
 // hold posts an event the way a worker's hook does, with the workers' key hq wrote under HOME, and delivers the eventual reply.
 func hold(ctx context.Context, t *testing.T, started site, payload string) <-chan reply {
 	t.Helper()
