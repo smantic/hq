@@ -104,6 +104,7 @@ Not proven anywhere:
 - **No project config.** A task names the full path of a clone. There is no `hq.yaml`, so no per-project test command, allowed commands or protected paths.
 - **Workers run as Tyler.** The plan had them run as a second Unix user. That boundary is not built.
 - **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards are not built.
+- **Models.** The orchestrator and the judge run on Fable 5.2. A worker runs on Opus 5.5, or on Sonnet 5.5 when the orchestrator names it for an easier task. No other model can be named, and the add form has no model field.
 - **A rule in code, not protected paths.** Work merges without him only if it changes ordinary `.go` and `README.md` files outside hidden directories and `vendor/`.
 - **Merge, not rebase.** `hq` merges the checked-out branch into the task's branch, tests that commit, and fast-forwards the checkout to it. A conflict is left open for the task's worker to resolve, with no card.
 - **Pushes.** The plan had workers never push. `hq` now pushes each task's branch to `hq/<task id>` for review. It never pushes the repository's own branch.

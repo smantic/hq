@@ -21,7 +21,9 @@ type entry struct {
 	Session string `yaml:"session"`
 	Dir     string `yaml:"dir"`
 	// Machine names the machine a task's repository is on, when it is not hq's own.
-	Machine  string    `yaml:"machine,omitempty"`
+	Machine string `yaml:"machine,omitempty"`
+	// Model is the one the orchestrator chose for a task's worker. Empty means the default.
+	Model    string    `yaml:"model,omitempty"`
 	Created  time.Time `yaml:"created"`
 	Answered time.Time `yaml:"answered"`
 	By       string    `yaml:"by"`

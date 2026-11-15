@@ -948,6 +948,7 @@ func TestWorkThatPassesItsTestsAndTheJudgeIsMergedWithoutACard(t *testing.T) {
 
 	judge := next(t, turns)
 	// The judge has no tools and keeps no session. It reads the task and the diff, never the worker's own report.
+	assert.Contains(t, judge.flags, "--model\nclaude-fable-5-2\n")
 	for _, flag := range []string{"-p\n", "--safe-mode\n", "--tools\n\n", "--no-session-persistence\n", "--strict-mcp-config\n", "--system-prompt\n"} {
 		assert.Contains(t, judge.flags, flag)
 	}
@@ -1583,6 +1584,7 @@ func TestOrchestratorAnswersAWorkersQuestionFromAPrinciple(t *testing.T) {
 	begin(t, turns, id).print <- typed(greetingAsk)
 
 	asked := next(t, turns)
+	assert.Contains(t, asked.flags, "--model\nclaude-fable-5-2\n")
 	for _, flag := range []string{"-p\n", "--safe-mode\n", "--tools\n\n", "--no-session-persistence\n", "--strict-mcp-config\n", "--system-prompt\n"} {
 		assert.Contains(t, asked.flags, flag)
 	}
@@ -2406,4 +2408,14 @@ func TestListenFlagWidensTheAddressButSessionsKeepLoopback(t *testing.T) {
 	conn, err := net.Dial("tcp", strings.TrimSpace(strings.TrimPrefix(string(address), "http://")))
 	require.NoError(t, err)
 	_ = conn.Close()
+}
+
+func TestWorkerRunsOnOpusByDefault(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	worker := begin(t, turns, assign(t, started, cookie, greeting, repository(t)))
+
+	assert.Contains(t, worker.flags, "--model\nclaude-opus-5-5\n")
 }
