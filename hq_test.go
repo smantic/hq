@@ -489,8 +489,12 @@ func module(t *testing.T) string {
 	dir := repository(t)
 	commit(t, dir, "go.mod", "module greet\n\ngo 1.21\n")
 	commit(t, dir, "greet_test.go", "package greet\n\nimport \"testing\"\n\nfunc TestGreet(t *testing.T) {}\n")
+	// A cold cache can make hq's own go test outlast patience, so the first module is tested once here.
+	warm.Do(func() { require.NoError(t, exec.Command("go", "-C", dir, "test", "./...").Run()) })
 	return dir
 }
+
+var warm sync.Once
 
 // stopped fails the test unless hq has stopped the run.
 func stopped(t *testing.T, run turn) {
@@ -2386,6 +2390,39 @@ func TestAcceptedWorkLandsOnOriginOnlyAsAStepOnFromWhatOriginHolds(t *testing.T)
 	}
 }
 
+func TestPushThatCannotReachGitHubIsTriedAgain(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	bare := origin(t, repo, "git@github.com:acme/greet.git")
+	// The first push finds no network, as when the name github.com does not resolve for a moment. The real git runs otherwise.
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin, dropped := t.TempDir(), filepath.Join(t.TempDir(), "dropped")
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+
+		`case " $* " in *" push "*) if [ ! -f "`+dropped+`" ]; then touch "`+dropped+`"; echo "fatal: unable to access 'https://github.com/acme/greet.git/': Could not resolve host: github.com" >&2; exit 128; fi ;; esac`+"\n"+
+		`exec "`+real+`" "$@"`+"\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	made, err := exec.Command("git", "-C", worker.dir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+
+	worker.print <- typed(greetingDone)
+
+	waitForCard(t, started, cookie, "go test passes")
+	_, err = os.Stat(dropped)
+	require.NoError(t, err)
+	pushed, err := exec.Command("git", "-C", bare, "rev-parse", "refs/heads/hq/"+id).Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(made), string(pushed))
+	queue := page(started, cookie, "/").body
+	assert.NotContains(t, queue, "Not pushed for review")
+	assert.Contains(t, queue, `<a class="review" href="`+pullRequest+`">Review on GitHub</a>`)
+}
+
 func TestWorkThatCannotBePushedForReviewIsNotMergedOnGitHub(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -2577,6 +2614,52 @@ func TestPullRequestWithoutChecksIsMerged(t *testing.T) {
 				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
 			}, patience, tick)
 			assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+		})
+	}
+}
+
+func TestAcceptThatPushesTheWorkWaitsForItsChecksToStart(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// workflows is whether the repository has any, so that a push to GitHub starts runs.
+		workflows bool
+	}{
+		{"Workflows", true},
+		{"NoWorkflows", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			if test.workflows {
+				require.NoError(t, os.MkdirAll(filepath.Join(repo, ".github", "workflows"), 0o700))
+				commit(t, repo, ".github/workflows/ci.yml", "on: pull_request\n")
+			}
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			require.NoError(t, exec.Command("git", "-C", repo, "config", "remote.origin.pushurl", filepath.Join(t.TempDir(), "gone")).Run())
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			worker.print <- typed(greetingDone)
+			review := waitForCard(t, started, cookie, "Not pushed for review: git: exit status 128")
+			require.NoError(t, exec.Command("git", "-C", repo, "config", "--unset", "remote.origin.pushurl").Run())
+			// GitHub has started no runs on the commit when hq first asks.
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), nil, 0o600))
+
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+			if test.workflows {
+				require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "run list") }, patience, tick)
+				require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), []byte("7\n"), 0o600))
+			}
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+			}, patience, tick)
+			assert.Equal(t, test.workflows, strings.Contains(calls(t, bare), "run watch 7"))
+			assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			assert.Empty(t, turns)
 		})
 	}
 }
