@@ -59,6 +59,7 @@ These are fixed. Do not reopen them.
 - "YES one temporal workflow per task." A worker's turn on another machine runs under the task's id, so a second start joins the first.
 - "hq should be able to push and merge to any of my repos". Accepted work now reaches `origin`: through a pull request for GitHub (see below), and as a push to the branch elsewhere. In the cluster `hq` holds a token for all of his repositories; the workers' pod does not.
 - "move claude runners to run a pod in the cluster by default when no machine is selected". With `-workers`, a task that names no machine has its worker's turns run on a runner that shares `hq`'s disk, and a deploy of `hq` no longer ends them.
+- "We need to have the workers pod get updated on a deploy as well". A runner told to stop finishes the turns in hand first, so the workers' pod takes each new image without ending a worker.
 - "Lets put the task position in the workflow". With Temporal, a task is one workflow that holds where the task stands, and each step is an activity `hq` carries out. He chose this over keeping the position in the store, which survives the same restarts but gives no timeline of the task in Temporal.
 - Temporal carries the work to each machine: "I agree on the plan to use temporal". He is installing it in a Kubernetes cluster on lime and ripper.
 - "I dont want a fixed allow list of commands. In fact what I want is claude code auto mode, where the auto mode needs approval, I can do it in the HQ app." Workers now run in auto mode, and a call it blocks is his card.

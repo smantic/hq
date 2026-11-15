@@ -217,7 +217,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		}
 		defer reached.Close()
 		// Only commands are taken here: the workflow that hands them out runs in hq.
-		runner := worker.New(reached, *machine, worker.Options{DisableWorkflowWorker: true, MaxHeartbeatThrottleInterval: heartbeat})
+		runner := worker.New(reached, *machine, worker.Options{DisableWorkflowWorker: true, MaxHeartbeatThrottleInterval: heartbeat, WorkerStopTimeout: turnLimit})
 		runner.RegisterActivityWithOptions(func(ctx context.Context, order command) (outcome, error) {
 			ctx, stop := context.WithCancel(ctx)
 			defer stop()
@@ -236,7 +236,8 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		}
 		_, _ = fmt.Fprintf(opts.Stdout, "running commands for %s\n", *machine)
 		<-ctx.Done()
-		// Stop waits for the command in hand, which ends with ctx like any other.
+		_, _ = fmt.Fprintf(opts.Stdout, "stopping once the commands in hand are done\n")
+		// Stop takes no new command and waits for those in hand, so a deploy of the runner ends no worker's turn.
 		runner.Stop()
 	}
 	if err != nil {
