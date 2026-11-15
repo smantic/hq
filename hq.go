@@ -1025,6 +1025,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					}
 				case errors.Is(err, context.DeadlineExceeded):
 					return "Not merged: the checks on the pull request did not finish in " + checksTimeout.String() + ". See them at " + link
+				// gh lists the checks when some failed. An error with no list is GitHub refusing to show them, which no worker can mend.
+				case err != nil && ctx.Err() == nil && printed == "":
+					return "Not merged: GitHub would not show the checks on the pull request, so nothing shows they passed. " +
+						"The GitHub token hq uses needs read access to the repository's commit statuses and Actions. Then Accept again.\n" + err.Error()
 				case err != nil && ctx.Err() == nil:
 					back, red = true, true
 					return "Not merged: the checks on the pull request did not pass.\n" + printed + "\n" + err.Error()

@@ -434,7 +434,7 @@ const pullRequest = "https://github.com/acme/greet/pull/1"
 
 // github puts a fake gh first on PATH. It writes each call's arguments, one line per call, to <bare>/gh.calls.
 // A test steers it with files in bare: gh.checks is what pr checks prints, with gh.failed making it fail;
-// gh.nochecks makes it report none; gh.refused makes pr merge fail. A merge marks the pull request merged.
+// gh.nochecks makes it report none; gh.unreadable is the error it gives in place of the checks; gh.refused makes pr merge fail. A merge marks the pull request merged.
 func github(t *testing.T, bare string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -444,7 +444,7 @@ func github(t *testing.T, bare string) {
 		`case "$1 $2" in`+"\n"+
 		`"pr view") cat "$at.state" 2>/dev/null || { echo "no pull requests found" >&2; exit 1; } ;;`+"\n"+
 		`"pr create") cat > "$at.body"; echo "OPEN `+pullRequest+`" > "$at.state"; echo `+pullRequest+` ;;`+"\n"+
-		`"pr checks") if [ -f "$at.nochecks" ]; then echo "no checks reported on the '$3' branch" >&2; exit 1; fi; cat "$at.checks" 2>/dev/null; if [ -f "$at.failed" ]; then exit 1; fi ;;`+"\n"+
+		`"pr checks") if [ -f "$at.nochecks" ]; then echo "no checks reported on the '$3' branch" >&2; exit 1; fi; if [ -f "$at.unreadable" ]; then cat "$at.unreadable" >&2; exit 1; fi; cat "$at.checks" 2>/dev/null; if [ -f "$at.failed" ]; then exit 1; fi ;;`+"\n"+
 		`"pr merge") if [ -f "$at.refused" ]; then cat "$at.refused" >&2; exit 1; fi; echo "MERGED `+pullRequest+`" > "$at.state" ;;`+"\n"+
 		"esac\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -2489,6 +2489,34 @@ func TestFailedChecksGoBackToTheWorkerEvenFromTheUsersAccept(t *testing.T) {
 	assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\nNot merged: the checks on the pull request did not pass.\nimage\tfail\t1m\t"))
 	assert.NotContains(t, calls(t, bare), "pr merge")
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+}
+
+func TestChecksGitHubWillNotShowComeToTheUser(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	bare := origin(t, repo, "git@github.com:acme/greet.git")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	review := waitForCard(t, started, cookie, "go test passes")
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.unreadable"), []byte("GraphQL: Resource not accessible by personal access token"), 0o600))
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+	// The worker cannot give the token access, so the user gets the card, and nothing merges unchecked.
+	again := waitForCard(t, started, cookie, "Not merged: GitHub would not show the checks on the pull request")
+	assert.Contains(t, page(started, cookie, "/").body, "Resource not accessible by personal access token")
+	assert.NotContains(t, calls(t, bare), "pr merge")
+
+	// Once the token can read them, Accept on that card merges the pull request.
+	require.NoError(t, os.Remove(filepath.Join(bare, "gh.unreadable")))
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {again}, "q0": {"Accept"}}).status)
+	require.Eventually(t, func() bool {
+		return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ")
+	}, patience, tick)
 }
 
 func TestAcceptOfWorkAlreadyMergedOnGitHubClosesTheTask(t *testing.T) {

@@ -263,6 +263,7 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 `hq` runs `gh` for the pull request, which needs a GitHub token in `GH_TOKEN` (or a `gh auth login`) with read and write access to the repository's contents and pull requests, and read access to its commit statuses and Actions. Merging work that changes `.github/workflows/` also needs the Workflows permission.
 
+- If the token cannot read a pull request's checks, GitHub answers `Resource not accessible by personal access token`. `hq` then merges nothing and gives you a card that says so. The work does not go back to the worker. Give the token the access above, then tap Accept.
 - A repository with no `origin` is not pushed. One whose `origin` is not on GitHub is pushed and gets no pull request, and accepted work is pushed to its branch (see Merging).
 - On GitHub, work lands only through its pull request, so work that could not be pushed is not merged. The card says why. Put the cause right and tap Accept: `hq` tries the push again.
 - `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. A GitHub task starts from `origin`, so this applies only to the other repositories.
