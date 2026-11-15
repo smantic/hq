@@ -60,6 +60,8 @@ const (
 	pushBrief = 100
 	// The Chat page and the orchestrator's prompt both carry this many of the latest exchanges.
 	shown = 10
+	// logged is how many entries one page of the Log holds.
+	logged = 25
 
 	permission = "permission"
 	question   = "question"
@@ -630,7 +632,28 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	render(w, http.StatusOK, "log", entries)
+	query := r.URL.Query().Get("q")
+	// An entry stays when it holds every word searched for, in any letter case.
+	for _, word := range strings.Fields(strings.ToLower(query)) {
+		entries = slices.DeleteFunc(entries, func(e entry) bool {
+			return !strings.Contains(strings.ToLower(strings.Join([]string{e.Where(), e.Kind, e.By, e.Answer, e.Subject}, "\n")), word)
+		})
+	}
+	// A place that is not a number, or is past either end, shows the nearest entry there is.
+	from, _ := strconv.Atoi(r.URL.Query().Get("from"))
+	from = min(max(from, 0), max(len(entries)-1, 0))
+	var newer, older string
+	if from > 0 {
+		newer = "/log?" + url.Values{"q": {query}, "from": {strconv.Itoa(max(from-logged, 0))}}.Encode()
+	}
+	if from+logged < len(entries) {
+		older = "/log?" + url.Values{"q": {query}, "from": {strconv.Itoa(from + logged)}}.Encode()
+	}
+	render(w, http.StatusOK, "log", struct {
+		Entries      []entry
+		Query        string
+		Newer, Older string
+	}{entries[from:min(from+logged, len(entries))], query, newer, older})
 }
 
 // principlePage lists every principle the user has stated, oldest first.
