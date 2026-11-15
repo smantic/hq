@@ -1711,12 +1711,14 @@ func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
 	begin(t, turns, assign(t, started, cookie, "First task", picked))
 
 	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option></select>`)
+	assert.Contains(t, tasks, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option><option value="(another)">Another repository…</option></select>`)
 	assert.Contains(t, tasks, `<input name="otherdir"`)
-	// A path typed beside the list is used in place of the one picked from it.
-	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Second task"}, "dir": {picked}, "otherdir": {typed}}.Encode())
+	// The box beside the list is read only when the list's last choice is picked.
+	ignored := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Second task"}, "dir": {picked}, "otherdir": {"/not/a/repository"}}.Encode())
+	require.Equal(t, http.StatusSeeOther, ignored.status)
+	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Third task"}, "dir": {"(another)"}, "otherdir": {typed}}.Encode())
 	require.Equal(t, http.StatusSeeOther, added.status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option><option value="`+typed+`">`+typed+`</option></select>`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option><option value="`+typed+`">`+typed+`</option><option value="(another)">Another repository…</option></select>`)
 }
 
 func TestTasksPagePicksAMachineFromAListOrTakesAnother(t *testing.T) {
@@ -1731,11 +1733,11 @@ func TestTasksPagePicksAMachineFromAListOrTakesAnother(t *testing.T) {
 	begin(t, turns, first)
 
 	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, `<select name="machine" aria-label="Machine"><option value="">This machine</option><option value="lime">lime</option></select>`)
+	assert.Contains(t, tasks, `<select name="machine" aria-label="Machine"><option value="">This machine</option><option value="lime">lime</option><option value="(another)">Another machine…</option></select>`)
 	assert.Contains(t, tasks, `<input name="othermachine"`)
-	// A name typed beside the list is used in place of the one picked from it.
+	// A name typed in the box beside the list is used once the list's last choice is picked.
 	second := uuid.New().String()
-	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {second}, "text": {"Second task"}, "dir": {repo}, "machine": {""}, "othermachine": {"lime"}}.Encode())
+	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {second}, "text": {"Second task"}, "dir": {repo}, "machine": {"(another)"}, "othermachine": {"lime"}}.Encode())
 	require.Equal(t, http.StatusSeeOther, added.status)
 	assert.Equal(t, filepath.Join(repo+".hq", second), begin(t, turns, second).dir)
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)

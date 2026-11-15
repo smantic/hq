@@ -77,6 +77,8 @@ const (
 	budgetID = "budget-"
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
 	principle = "principle"
+	// another is the last choice of a list on the Tasks page. It means the value is the one typed in the box beside the list.
+	another = "(another)"
 
 	// Long enough for a round trip across the tailnet. The Workers page waits this long to hear which runners are up.
 	describeTimeout = 2 * time.Second
@@ -932,9 +934,13 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 	} else {
-		// What is typed beside a list wins over what is picked from it.
-		dir := cmp.Or(strings.TrimSpace(r.PostForm.Get("otherdir")), r.PostForm.Get("dir"))
-		machine := cmp.Or(strings.TrimSpace(r.PostForm.Get("othermachine")), r.PostForm.Get("machine"))
+		dir, machine := r.PostForm.Get("dir"), r.PostForm.Get("machine")
+		if dir == another {
+			dir = r.PostForm.Get("otherdir")
+		}
+		if machine == another {
+			machine = r.PostForm.Get("othermachine")
+		}
 		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "")
 	}
 	if errors.Is(err, errUsed) {
