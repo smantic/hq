@@ -22,13 +22,13 @@ pair a device at /pair?code=…
 
 Once a device is paired the second line is `devices paired: 1` instead, and no code is printed again. A count you do not recognise means something added a device to `~/.hq/device`.
 
-`-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` still names `127.0.0.1`, because sessions and workers run beside `hq`.
+`-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` names the address `hq` listens on, or `127.0.0.1` when it listens on every address.
 
 It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
 
 The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `principles/` (principles kept as files of their own) and `work/` (one git worktree per task).
 
-`-temporal` and `-runner` are for [tasks on another machine](#tasks-on-another-machine). With `-temporal`, `hq` does not start until it reaches that server.
+`-temporal` and `-runner` are for [tasks on another machine](#tasks-on-another-machine), and `-workers` for [workers in a container of their own](#workers-in-a-container-of-their-own). With `-temporal`, `hq` does not start until it reaches that server.
 
 `hq` refuses to start while `ANTHROPIC_API_KEY` is set: workers would bill that API account instead of the Claude account `claude` is signed in to.
 
@@ -89,7 +89,19 @@ The `Dockerfile` builds an image with `hq`, `claude`, `git` and Go. Run it as `h
 
 A push to `main` runs `go vet` and `go test -race`, then pushes the image to `ghcr.io/smantic/hq`, tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
 
-In the home cluster, Flux watches that registry and rolls out each new image by itself. A deploy restarts `hq` and ends any worker that is running.
+In the home cluster, Flux watches that registry and rolls out each new image by itself. A deploy restarts `hq` and ends any worker that runs beside it.
+
+### Workers in a container of their own
+
+To keep workers running through a deploy, run them in a second container: the same image, started as `hq -temporal <address> -runner workers`, with the same home volume at the same path and the same Claude sign-in. Then start `hq` with `-workers workers`, and with `-listen` set to its own address in place of `0.0.0.0`, so `url` names an address the workers' container reaches.
+
+A task that names no machine then has its worker's turns run in that container. Everything else stays with `hq`: the worktree, git, the tests, the judge and the push. The disk is shared, so such a task merges, asks and shows on the Workers page like any other.
+
+- When `hq` stops, a worker's turn goes on. The next `hq` joins it and reads its result. A turn that finished while `hq` was away is run again.
+- While `hq` is away, a worker's permission prompt fails, and the worker carries on without that call. One raised in the moment before `hq` has taken the task up again shows as an ordinary session's card.
+- Restarting the workers' container ends its workers. Their turns fail and each gets a card with Retry.
+- If that container is down, a worker's turn fails after 15 seconds with a card. The chat, the judge and the orchestrator's answers still work.
+- Do not roll that container out with every new image, or it restarts as often as `hq` does.
 
 ## Pair a device
 
@@ -150,7 +162,7 @@ When `hq` restarts, each workflow gives its step out again and the task goes on 
 
 - A task waiting on you shows the same card again, and its worker is asked nothing.
 - A task whose result was being tested or judged is tested and judged again.
-- A task in the middle of a worker's turn has that turn run again, since a worker beside `hq` stops with it. On another machine the turn is joined instead.
+- A task in the middle of a worker's turn has that turn run again, since a worker beside `hq` stops with it. On another machine, or with `-workers`, the turn is joined instead.
 
 The Temporal UI shows each task as one workflow, with a line for every step. Tasks that were open before `-temporal` was set get their workflow at the next start.
 

@@ -147,6 +147,7 @@ type server struct {
 	workers      sync.WaitGroup
 	token        string
 	temporal     client.Client // carries commands to the runners on other machines; nil when hq was started without one
+	pool         string        // the machine whose runner runs the workers of tasks that name none; it shares hq's disk
 	key          string        // made at each start and given to hq's own workers, which send it with a permission prompt
 	device       string
 	vapidPublic  string
