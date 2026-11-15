@@ -165,7 +165,7 @@ One `hq` hands tasks to several machines on his tailnet: lime and ripper first, 
 - **A runner on each machine.** It is `hq` started in a second mode. It asks Temporal for work on a queue named after its machine, runs each command there and reports what it printed. A dropped connection stops the asking, not the command.
 - **A task names its machine** beside its repository. Its worktree is made on that machine, and the merge and the push run there with that machine's GitHub login.
 - **A machine that is off keeps its queue.** Its tasks wait and start when its runner is back. Temporal says which machines have a runner, so `hq` keeps no list of them.
-- **`hq` moves into the cluster.** It then has no repository and no Claude login of its own, so the judge and the orchestrator's other turns run on a runner too. The store needs a volume that outlives the pod.
+- **`hq` runs in the cluster.** Since 2026-11-15 it is a pod on ripper, at `hq.tail1133a.ts.net`, with a home volume that holds the store, its repositories and its Claude login. So the pod is itself the first machine, and its own tasks need no runner. A task for lime or the workstation does.
 - **Budgets** are per machine and repository.
 
 Built so far: `hq` reaches a task's repository only by running a command there, through `run` in `hq.go`. That is the one call a runner replaces. The machine field on a task is left out until a runner can act on it.
