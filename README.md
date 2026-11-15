@@ -1,8 +1,8 @@
 # hq
 
-A command center for Claude sessions. Sessions you run yourself send their permission prompts, questions and idle waits to `hq`; you answer from a phone; the answer goes back into the live session and is kept as a log entry.
+A command center for Claude workers. `hq` keeps a task list. Each task goes to a Claude worker in its own git worktree. An orchestrator stands between the workers and you: it orders the tasks, answers a worker's question when your own stated principles settle it, and merges finished work that passes its tests and a judge. Everything else arrives on one queue that you answer from a phone, and every answer, yours or its own, and every merge it made is in the log. The Chat page talks to it.
 
-It also keeps a task list. Each task goes to a Claude worker in its own git worktree. An orchestrator stands between the workers and you: it orders the tasks, answers a worker's question when your own stated principles settle it, and merges finished work that passes its tests and a judge. Everything else arrives on the same queue, and every answer it gave and every merge it made is in the log. The Chat page talks to it.
+Only `hq`'s own workers reach the queue. A Claude session you run yourself is ignored: its prompts stay at its terminal.
 
 Still to come: a boundary that keeps a worker away from your files, a second brain with an intake agent, and a mail and calendar sweep.
 
@@ -26,7 +26,7 @@ Once a device is paired the second line is `devices paired: 1` instead, and no c
 
 `-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` names the address `hq` listens on, or `127.0.0.1` when it listens on every address.
 
-It keeps five files in `~/.hq/`: `url`, the address sessions post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and the sessions agree whatever `XDG_CONFIG_HOME` says.
+It keeps five files in `~/.hq/`: `url`, the address its workers post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and its workers agree whatever `XDG_CONFIG_HOME` says.
 
 The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `principles/` (principles kept as files of their own) and `work/` (one git worktree per task).
 
@@ -79,11 +79,11 @@ For a Linux machine that stays on. It needs Go 1.21 or newer (the build fetches 
    journalctl --user -u hq -n 5
    ```
 
-5. Follow "Notifications", "Link sessions" and "Tasks".
+5. Follow "Notifications" and "Tasks".
 
-6. Check it: start `claude`, ask for something that needs permission, and leave the prompt alone. A notification arrives after 6 seconds, and Allow on the phone lets the tool run.
+6. Check it: add a task on the Tasks page. Its worker's card arrives on the Queue with a notification.
 
-To update: `cd ~/hq && git pull && go build -o hq ./cmd/hq && systemctl --user restart hq`. Paired devices stay paired and open tasks carry on; session cards are dropped (see Limits).
+To update: `cd ~/hq && git pull && go build -o hq ./cmd/hq && systemctl --user restart hq`. Paired devices stay paired and open tasks carry on (see Limits).
 
 ## Run in a container
 
@@ -100,7 +100,7 @@ To keep workers running through a deploy, run them in a second container: the sa
 A task that names no machine then has its worker's turns run in that container. Everything else stays with `hq`: the worktree, git, the tests, the judge and the push. The disk is shared, so such a task merges, asks and shows on the Workers page like any other.
 
 - When `hq` stops, a worker's turn goes on. The next `hq` joins it and reads its result. A turn that finished while `hq` was away is run again.
-- While `hq` is away, a worker's permission prompt fails, and the worker carries on without that call. One raised in the moment before `hq` has taken the task up again shows as an ordinary session's card.
+- While `hq` is away, a worker's permission prompt fails, and the worker carries on without that call. One raised in the moment before `hq` has taken the task up again is ignored, and the worker carries on without that call too.
 - Restarting the workers' container ends its workers. Their turns fail and each gets a card with Retry.
 - If that container is down, a worker's turn fails after 15 seconds with a card. The chat, the judge and the orchestrator's answers still work.
 - Do not roll that container out with every new image, or it restarts as often as `hq` does.
@@ -120,26 +120,9 @@ Devices are not named, so one cannot be removed alone. To unpair them all, stop 
 
 ## Notifications
 
-Tap "Turn on notifications" on the Queue page. `hq` then sends a push when Claude Code reports that a prompt or an idle session has sat unanswered: 6 seconds for a permission prompt or a question, 60 seconds for an idle session, and not at all if you are typing in that session. Those delays are Claude Code's, not `hq`'s.
+Tap "Turn on notifications" on the Queue page. `hq` then sends a push the moment a worker's card arrives: nobody sits at a worker's terminal.
 
-A push names the session's directory and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, the question, or a worker's report. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
-
-## Link sessions
-
-For one session:
-
-```sh
-claude --plugin-dir /path/to/hq/plugin
-```
-
-For every session on the machine:
-
-```sh
-claude plugin marketplace add /path/to/hq
-claude plugin install hq@hq
-```
-
-A session on another machine needs its own `~/.hq/url` holding the HTTPS address and a copy of `~/.hq/token`, both mode 600.
+A push names the task's repository and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, or the worker's report. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
 
 ## Models
 
@@ -171,7 +154,6 @@ The Temporal UI shows each task as one workflow, with a line for every step. Tas
 What to know:
 
 - A card that comes back is a new card. A tap on the page as it was before the restart is refused; reload it.
-- Your sessions' own cards are still dropped by a restart. Only a task's card comes back.
 - If `hq` stops in the instant between a merge landing and the task being closed, a GitHub repository's task finds its pull request merged and closes. Any other comes back with a card that says the worker committed nothing. Accept, twice, closes it.
 - A workflow that cannot be started when you add a task is started at the next restart of `hq`.
 - What Temporal holds decides what `hq` does next, a merge on your word included. Whoever can reach Temporal can forge it.
@@ -222,7 +204,7 @@ Nothing in code limits how many questions it answers for one task. It is shown e
 
 ### Commands a worker runs
 
-A worker runs in Claude Code's auto mode. Auto mode decides, call by call, whether a command is safe to run for the task, so there is no list of allowed commands. `hq` gives each worker three hooks that report to `hq`, the way the plugin reports from your own sessions.
+A worker runs in Claude Code's auto mode. Auto mode decides, call by call, whether a command is safe to run for the task, so there is no list of allowed commands. `hq` gives each worker three hooks that report to `hq`: `PermissionRequest`, `PermissionDenied` and `PreToolUse`. Each posts the hook's JSON to `POST /hook` with the token and the workers' key.
 
 When auto mode blocks a call, you get a `permission` card with Allow and Deny, with a notification at once. The card shows the whole call and auto mode's reason. The worker waits until you answer.
 
@@ -335,23 +317,15 @@ The Chat page sends a message to the orchestrator: a Claude turn with no tools t
 
 ## How it works
 
-The plugin is one script, `plugin/hooks/post.sh`, run by seven hooks. It posts the hook's JSON to `POST /hook`.
+`POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there.
 
-| In the session | Hook | What `hq` does |
-|---|---|---|
-| A permission prompt or a multiple-choice question opens | `PermissionRequest` | Shows a card and holds the request. Your tap answers it; the terminal prompt stays usable the whole time. |
-| A tool finishes | `PostToolUse`, `PostToolUseFailure` | Removes the card for that tool call, because you answered at the terminal. |
-| A turn ends | `Stop` (`asyncRewake`) | Removes the session's other cards and shows an `idle` card with its last message, if the last paragraph of that message holds a question mark. A turn that ends on a report gets no card. A reply wakes the session with your text. Dismiss drops the card and leaves the session asleep; nothing is logged. |
-| You type, or the session ends | `UserPromptSubmit`, `SessionEnd` | Removes that session's cards. |
-| A prompt or an idle wait has sat unanswered | `Notification` | Sends one push for that session's oldest card. |
+A worker's card exists only while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first, 25 to a page, with links to older and newer entries. Each entry shows the answer and the start of what was asked, one line each. Tap an entry to read all of it. The search box keeps the entries that hold every word you type, in what was asked, the answer, the folder, the kind or who answered. Letter case does not matter.
 
-A session's card exists only while its hook request is held, and a worker's card while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first, 25 to a page, with links to older and newer entries. Each entry shows the answer and the start of what was asked, one line each. Tap an entry to read all of it. The search box keeps the entries that hold every word you type, in what was asked, the answer, the folder, the kind or who answered. Letter case does not matter.
+Queue order: cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads.
 
-Queue order: a session's `permission` cards, then its `question` cards, then workers' cards, then `idle` sessions. Workers' cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads. Sessions' cards are oldest first within a kind. A session's prompt leads because it blocks that session now.
+The device cookie opens the pages and answers cards. The token can only raise cards. A worker can read the token, so it must not be able to approve its own prompt.
 
-The device cookie opens the pages and answers cards. The token can only raise cards. A session can read the token, so it must not be able to approve its own prompt.
-
-The reply to a `PermissionRequest` decides whether a tool runs, so the script takes the address and the token from `~/.hq/`, not from variables of its own, and it ignores proxy variables and `~/.curlrc`. That keeps a stray `HQ_URL` or `http_proxy` from sending approvals somewhere else. It is not a defence against a hostile environment: whatever can set `HOME`, `PATH` or `BASH_ENV` for a hook already runs its own code, which is what Claude Code's trust prompt for a project guards.
+The reply to a `PermissionRequest` decides whether a tool runs, so a worker's hook takes the address, the token and the key from `~/.hq/`, not from variables of its own, and it ignores proxy variables and `~/.curlrc`. That keeps a stray `http_proxy` from sending approvals somewhere else. It is not a defence against a hostile environment: whatever can set `HOME` or `PATH` for a hook already runs its own code.
 
 A page that answers, subscribes or opens pairing must be `hq`'s own. The cookie alone is not enough: another page on a sibling port or host of the same site sends it too, so `hq` refuses any post the browser does not mark same-origin, and no page may frame it.
 
@@ -359,20 +333,15 @@ A permission card shows the whole tool input: a shell command first, then every 
 
 A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is also its worker's Claude session id, so a worker is resumed by task id alone. Open means it has no `answered` time; closing writes `answer: Accept` or `answer: cancel`, and `by: device` or `by: orchestrator`. Each turn of a worker is one `claude -p --restricted` run that returns a typed result; the orchestrator settles that result or `hq` turns it into a card. A message to the orchestrator is a file in `<store>/chat/`, of kind `chat` or `principle`.
 
-Only a paired device can add or cancel a task or message the orchestrator. A session cannot dismiss or answer a worker's card, and cannot ask in a worker's name: a worker's prompt carries a key that `hq` makes at each start and gives only to its own workers. A session on another machine holds the token and not that key. The key is in `~/.hq/worker`, which only you can read, and never on a command line. A process running as you on the same machine can read that file, as it can read everything else of yours. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task and the diff alone, so an answer the orchestrator gave cannot widen what merges.
+Only a paired device can add or cancel a task or message the orchestrator. A session cannot answer a worker's card, and cannot ask in a worker's name: a worker's prompt carries a key that `hq` makes at each start and gives only to its own workers. A session on another machine holds the token and not that key. The key is in `~/.hq/worker`, which only you can read, and never on a command line. A process running as you on the same machine can read that file, as it can read everything else of yours. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task and the diff alone, so an answer the orchestrator gave cannot widen what merges.
 
 A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: `go test` runs code the worker wrote, `make` runs whatever a Makefile the worker can edit says, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
 
-Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUDE_CODE_SESSION_ATTENDED` is `0`.
-
 ## Limits
 
-- A prompt answered at the terminal leaves no log entry.
-- After you deny a prompt at the terminal, its card stays until the session's next event.
-- Two identical tool calls waiting at once cannot be told apart; settling one removes the older card.
-- Without `-temporal`, cards do not survive an `hq` restart. An idle session reappears at its next stop. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you. The count of send-backs starts again too, so a task that fails its tests can take three more turns before you see it.
+- Without `-temporal`, cards do not survive an `hq` restart. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you. The count of send-backs starts again too, so a task that fails its tests can take three more turns before you see it.
 - The orchestrator's order is not stored. After a restart the oldest task leads until your next message.
-- The orchestrator does not rank your own sessions' cards, and it orders tasks, not single cards: a task's card takes the task's place.
+- The orchestrator orders tasks, not single cards: a task's card takes the task's place.
 - `hq` pushes a worker's commits before the tests and the judge, since the push is how you get to read them. On a public repository the branch is public at once, and whatever CI the repository already runs on a push runs the worker's code. Only a change to a hidden file or directory holds the push back.
 - `hq/<task id>` branches on GitHub are never deleted, and no pull request is opened for you. A pull request you merge on GitHub is not seen by `hq`: the task stays open until you accept or cancel it.
 - Every repository with an `origin` gets these pushes, a shared one included, and its branch gets each merge.
@@ -417,7 +386,6 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - Worktrees and `hq/<task id>` branches are never removed, merged ones included. Prune them with `git worktree remove` and `git branch -d`. Until then the branch is the record of what a merge brought in.
 - A message to the orchestrator holds its request open for the whole turn, a few seconds. A turn cut short by an `hq` restart leaves the message with no reply.
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
-- A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
 - The Queue's cards, the Workers page's list and the Tasks page's open and closed tasks refresh themselves. `hq` keeps a stream open at `/events` for each page, and sends a line when a card arrives or goes, when a task is added, ordered or closed, and every four seconds while an agent works. A page out of view skips those lines and refreshes as it comes back into view. A stream that drops is opened again by the browser, and the page refreshes then. The chat, the budgets, the Log and the Principles show what was true when the page loaded.
 - A task's slot changing hands, such as a worker that stops before the orchestrator judges its work, shows within four seconds, not at once.
@@ -425,8 +393,8 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A blurb can show part of a command line, and so anything a worker put on one.
 - `hq` testing or judging finished work is not shown as an agent working.
 - A notification cannot be answered from the lock screen and is not withdrawn when its card is settled.
-- A harness that does not raise Claude Code's `Notification` hook sends no push.
-- Measured on Claude Code 2.1.323 in terminal sessions, with a stand-in push service; tasks and the orchestrator on 2.1.325 against one toy repository. Not yet tried: a real phone (the page script, the worker, Apple's and Google's push services), the desktop app, the VS Code extension, holds longer than a few minutes, holds through `tailscale serve`, and the systemd unit above running as a service (its syntax passes `systemd-analyze verify`).
+- A push that fails leaves its card on the queue and is not tried again.
+- Measured on Claude Code 2.1.323 with a stand-in push service; tasks and the orchestrator on 2.1.325 against one toy repository. Not yet tried: a real phone (the page script, the worker, Apple's and Google's push services), holds longer than a few minutes, holds through `tailscale serve`, and the systemd unit above running as a service (its syntax passes `systemd-analyze verify`).
 
 ## Test
 
@@ -434,4 +402,4 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 go vet ./... && go test -race ./... && golangci-lint run ./...
 ```
 
-The tests drive `hq.Run` and its HTTP interface the way the plugin and a phone do. The ones for another machine start Temporal's development server, which the SDK downloads on first use.
+The tests drive `hq.Run` and its HTTP interface the way a worker's hooks and a phone do. The ones for another machine start Temporal's development server, which the SDK downloads on first use.
