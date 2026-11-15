@@ -2018,6 +2018,91 @@ func TestPrincipleIsDeletedFromThePage(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 }
 
+// essay asks for the orchestrator's essay on the principles from the Principles page.
+func essay(started site, cookie string) <-chan reply {
+	sent := make(chan reply, 1)
+	go func() {
+		sent <- request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"essay": {"1"}}.Encode())
+	}()
+	return sent
+}
+
+func TestOrchestratorWritesThePrinciplesInItsOwnWordsOnce(t *testing.T) {
+	const written, calmer = "You want tests that wait on events.\n\nA clock makes them flaky.", "A test waits on an event, never on a clock."
+	turns := agents(t)
+	store := t.TempDir()
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "no-sleep.md"), []byte(sleepFile), 0o600))
+	assert.Contains(t, page(started, cookie, "/principles").body, `<button name="essay" value="1">Have it write them in its own words`)
+
+	sent := essay(started, cookie)
+	asked := next(t, turns)
+	assert.Equal(t, "Principles the user has stated, oldest first:\n- "+sleepRule+"\n", asked.stdin)
+	assert.Contains(t, asked.flags, "--tools\n\n")
+	assert.Contains(t, asked.flags, "Write an essay, in your own words")
+	// A second tap while the first is being written starts no run of its own.
+	again := essay(started, cookie)
+	require.Equal(t, http.StatusSeeOther, await(t, again).status)
+	asked.print <- typed(`{"essay":" ` + strings.ReplaceAll(written, "\n", `\n`) + `\n"}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+
+	// The page and a form sent twice read the kept essay: a run would wait on the fake until the test ends.
+	require.Equal(t, http.StatusSeeOther, await(t, essay(started, cookie)).status)
+	listed := page(started, cookie, "/principles").body
+	assert.Contains(t, listed, `<p class="reply">`+written+`</p>`)
+	assert.NotContains(t, listed, `name="essay"`)
+	assert.Empty(t, turns)
+
+	edited := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"id": {"no-sleep"}, "text": {calmer}}.Encode())
+	require.NoError(t, edited.err)
+	require.Equal(t, http.StatusSeeOther, edited.status)
+	listed = page(started, cookie, "/principles").body
+	assert.Contains(t, listed, `<p class="reply">`+written+`</p>`)
+	assert.Contains(t, listed, "Written before your latest change to the principles.")
+	assert.Contains(t, listed, `<button name="essay" value="1">Have it write them again`)
+	rewritten := essay(started, cookie)
+	asked = next(t, turns)
+	assert.Equal(t, "Principles the user has stated, oldest first:\n- "+calmer+"\n", asked.stdin)
+	asked.print <- typed(`{"essay":"You want tests to wait on events."}`)
+	require.Equal(t, http.StatusSeeOther, await(t, rewritten).status)
+	listed = page(started, cookie, "/principles").body
+	assert.Contains(t, listed, `<p class="reply">You want tests to wait on events.</p>`)
+	assert.NotContains(t, listed, "Written before your latest change")
+}
+
+func TestEssayThatCannotBeWrittenKeepsNothing(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		principle  bool
+		print      string
+		wantStatus int
+		wantErr    string
+	}{
+		{name: "no principles", wantStatus: http.StatusBadRequest, wantErr: "there are no principles to write about"},
+		{name: "a run that fails", principle: true, wantStatus: http.StatusInternalServerError, wantErr: "The orchestrator did not write the essay: "},
+		{name: "an empty essay", principle: true, print: typed(`{"essay":" \n"}`), wantStatus: http.StatusInternalServerError, wantErr: "the essay is empty"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			store := t.TempDir()
+			started := start(t, store, t.TempDir())
+			cookie := pair(t, started)
+			if test.principle {
+				require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "no-sleep.md"), []byte(sleepFile), 0o600))
+			}
+			sent := essay(started, cookie)
+			if test.principle {
+				next(t, turns).print <- test.print
+			}
+			got := await(t, sent)
+			assert.Equal(t, test.wantStatus, got.status)
+			assert.Contains(t, got.body, test.wantErr)
+			assert.NoFileExists(t, filepath.Join(store, "essay"))
+		})
+	}
+}
+
 func TestPrincipleFormIsValidated(t *testing.T) {
 	turns := agents(t)
 	store := t.TempDir()

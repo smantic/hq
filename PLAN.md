@@ -84,7 +84,7 @@ These are fixed. Do not reopen them.
 | 1b | Web push and home-screen install | Built |
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
-| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
+| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
 | 5 | Ready for real projects | Started: workers run in auto mode. Next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
@@ -230,6 +230,7 @@ Claude made these. They are his to overrule.
 - 44 of the 52 rules loaded from his rules file are in `principles/` as generic, beside the 4 he stated in chat. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
 - The shared folder is linked into the store by hand, and `hq` commits and pushes nothing in it.
 - Editing a principle he stated in chat drops the orchestrator's reply to the old words.
+- The orchestrator's essay on the principles is written only on his tap and kept until a principle changes. One stale essay is shown with a note, not rewritten by itself.
 - The commits in this repository carry his work email as author.
 
 ## Risks

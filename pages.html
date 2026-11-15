@@ -185,7 +185,19 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "principles"}}{{template "head" "Principles"}}
 <main>
-{{range .}}
+{{if .Principles}}
+<article>
+  <header><span>In the orchestrator's words</span></header>
+  {{if .Essay}}<p class="reply">{{.Essay}}</p>{{end}}
+  {{if not .Current}}
+  <p class="about">{{if .Essay}}Written before your latest change to the principles.{{else}}The orchestrator has not written about your principles yet.{{end}}</p>
+  <form method="post" action="/principles">
+    <button name="essay" value="1">{{if .Essay}}Have it write them again{{else}}Have it write them in its own words{{end}}<small>This takes a few minutes.</small></button>
+  </form>
+  {{end}}
+</article>
+{{end}}
+{{range .Principles}}
 <article>
   <header><time>{{.Created.Local.Format "Jan 2 2006"}}</time></header>
   <pre>{{.Subject}}</pre>

@@ -84,6 +84,16 @@ const (
 	describeTimeout = 2 * time.Second
 	// A turn with no tools reads one prompt and answers; one slower than this has hung.
 	chatTimeout = 2 * time.Minute
+	// An essay on every principle is a long answer, so its turn has longer than a reply in the chat.
+	essayTimeout = 5 * time.Minute
+	// essayFile holds the orchestrator's essay on the principles, after a line with the digest of the principles it read.
+	essayFile = "essay"
+
+	essayRules = "You are the orchestrator of hq, the user's task list. You answer workers' questions for the user and order their tasks by the principles below, which are the user's own words. " +
+		"Write an essay, in your own words and not theirs, that shows the user how you understand them: what each asks for, the reason it likely has, how they fit together, " +
+		"and where two pull against each other or a case is left open. The user reads it to check your understanding and to change a principle you have misread. " +
+		"Group related principles into paragraphs of plain prose. No headings, lists or quotes. Separate paragraphs with a blank line."
+	essaySchema = `{"type":"object","properties":{"essay":{"type":"string"}},"required":["essay"]}`
 
 	chatRules = "You are the orchestrator of hq, the user's task list. A worker agent is started for every task you add; you do no work yourself. " +
 		"Reply in one or two plain sentences. Add a task only when the user asks for work to be done, in the user's words, and only in a directory from the list you are given. " +
@@ -164,6 +174,8 @@ type server struct {
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
 	turn sync.Mutex
+	// essay is held while the orchestrator writes its essay on the principles, so a second tap does not start a second run.
+	essay sync.Mutex
 }
 
 func (s *server) routes() http.Handler {
@@ -610,23 +622,46 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 	}{entries[from:min(from+logged, len(entries))], query, newer, older})
 }
 
-// principlePage lists every principle the user has stated, oldest first.
+// principlePage lists every principle the user has stated, oldest first, below the orchestrator's essay on them.
 func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
 		return
 	}
-	exchanges, err := answered(s.chat, s.principles)
+	stated, essay, current, err := s.stated()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	exchanges = slices.DeleteFunc(exchanges, func(said entry) bool { return said.Kind != principle })
-	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
-	render(w, http.StatusOK, "principles", exchanges)
+	render(w, http.StatusOK, "principles", struct {
+		Principles []entry
+		Essay      string
+		Current    bool
+	}{stated, essay, current})
 }
 
-// revise takes the Principles page's forms: new words for a principle, or its removal.
+// stated lists the principles oldest first, with the orchestrator's last essay on them and whether it read these same words.
+func (s *server) stated() ([]entry, string, bool, error) {
+	s.mu.Lock()
+	exchanges, err := answered(s.chat, s.principles)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, "", false, err
+	}
+	exchanges = slices.DeleteFunc(exchanges, func(said entry) bool { return said.Kind != principle })
+	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
+	kept, err := os.ReadFile(filepath.Join(filepath.Dir(s.chat), essayFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return exchanges, "", false, nil
+	}
+	if err != nil {
+		return nil, "", false, fmt.Errorf("read the essay: %w", err)
+	}
+	read, essay, _ := strings.Cut(string(kept), "\n")
+	return exchanges, strings.TrimSpace(essay), read == digest(principles(exchanges)), nil
+}
+
+// revise takes the Principles page's forms: new words for a principle, its removal, or a call for the orchestrator's essay on them.
 func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -635,6 +670,44 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	if r.PostForm.Has("essay") {
+		// A tap while the essay is being written finds it on the page once it is done.
+		if !s.essay.TryLock() {
+			http.Redirect(w, r, "/principles", http.StatusSeeOther)
+			return
+		}
+		defer s.essay.Unlock()
+		stated, _, current, err := s.stated()
+		switch {
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		case len(stated) == 0:
+			http.Error(w, "there are no principles to write about", http.StatusBadRequest)
+			return
+		// An essay on these same words is kept, so a form sent twice writes it once.
+		case !current:
+			var written struct {
+				Essay string `json:"essay"`
+			}
+			// The run goes on under hq's own context: a phone that drops the connection still finds the essay on the page.
+			limited, stop := context.WithTimeout(s.ctx, essayTimeout)
+			defer stop()
+			_, err = s.claude(limited, "", "", filepath.Dir(s.chat), "Principles the user has stated, oldest first:\n"+principles(stated), essaySchema, &written, slices.Concat(silent, []string{essayRules})...)
+			if err == nil && strings.TrimSpace(written.Essay) == "" {
+				err = errors.New("the essay is empty")
+			}
+			if err == nil {
+				err = replace(filepath.Join(filepath.Dir(s.chat), essayFile), []byte(digest(principles(stated))+"\n"+strings.TrimSpace(written.Essay)+"\n"))
+			}
+			if err != nil {
+				http.Error(w, "The orchestrator did not write the essay: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		http.Redirect(w, r, "/principles", http.StatusSeeOther)
 		return
 	}
 	s.mu.Lock()
