@@ -349,6 +349,7 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool stri
 		ctx:          ctx,
 		waiting:      map[string]chan struct{}{},
 		doing:        map[string]time.Time{},
+		changed:      make(chan struct{}),
 		sessions:     filepath.Join(home, ".claude", "projects"),
 		cancels:      map[string]context.CancelFunc{},
 		token:        token,

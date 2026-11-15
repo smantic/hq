@@ -62,6 +62,8 @@ const (
 	shown = 10
 	// logged is how many entries one page of the Log holds.
 	logged = 25
+	// While a worker works, what it is doing changes with no request to say so, so open pages are told this often.
+	renew = 4 * time.Second
 
 	permission = "permission"
 	question   = "question"
@@ -164,6 +166,7 @@ type server struct {
 	order   []string                      // open task ids; the first gets the next free worker slot
 	doing   map[string]time.Time          // when each task's worker got the slot it holds, at most workers of them
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
+	changed chan struct{}                 // closed, and replaced, whenever the cards or the tasks may have changed
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
 	turn sync.Mutex
@@ -187,8 +190,51 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /workers", s.workerPage)
 	mux.HandleFunc("GET /chat", s.chatPage)
 	mux.HandleFunc("GET /{$}", s.queue)
+	mux.HandleFunc("GET /events", s.events)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
 	return http.NewCrossOriginProtection().Handler(mux)
+}
+
+// touch tells every open page that something may have changed. The caller holds the lock.
+func (s *server) touch() {
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
+// events holds a page's connection open and sends a line each time something it shows may have changed.
+// The first line goes at once, so a page that reconnects catches up on what it missed.
+func (s *server) events(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	stream := http.NewResponseController(w)
+	ticker := time.NewTicker(renew)
+	defer ticker.Stop()
+	working := false
+	for {
+		s.mu.Lock()
+		changed := s.changed
+		s.mu.Unlock()
+		if _, err := io.WriteString(w, "data: change\n\n"); err != nil || stream.Flush() != nil {
+			return
+		}
+		for quiet := true; quiet; {
+			select {
+			case <-changed:
+				quiet = false
+			case <-ticker.C:
+				// Pages are told while a worker holds a slot, and once more after the last one gives it up.
+				s.mu.Lock()
+				quiet, working = !working && len(s.doing) == 0, len(s.doing) > 0
+				s.mu.Unlock()
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}
 }
 
 // hook takes every event the plugin forwards. Prompts and stops are held open; the rest settle held asks.
@@ -343,6 +389,8 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 // push tells every subscribed device that a card is waiting and what it asks, and returns what failed, if anything did.
 func (s *server) push(ctx context.Context, card entry, asked string) string {
 	s.mu.Lock()
+	// Open pages are told of the card too.
+	s.touch()
 	devices := maps.Clone(s.devices)
 	s.mu.Unlock()
 	// Only the first line of what was asked is sent, cut short: enough to judge it from the lock screen.
@@ -403,6 +451,7 @@ func (s *server) push(ctx context.Context, card entry, asked string) string {
 func (s *server) hold(w http.ResponseWriter, r *http.Request, ask *held) {
 	s.mu.Lock()
 	s.open = append(s.open, ask)
+	s.touch()
 	s.mu.Unlock()
 	select {
 	case reply, answered := <-ask.done:
@@ -425,6 +474,7 @@ func (s *server) release(match func(*held) bool) {
 
 // withdraw is release for a caller that already holds the lock.
 func (s *server) withdraw(match func(*held) bool) {
+	s.touch()
 	s.open = slices.DeleteFunc(s.open, func(h *held) bool {
 		if !match(h) {
 			return false
@@ -479,6 +529,7 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.open = slices.Delete(s.open, at, at+1)
+	s.touch()
 	if ask.blocked && reply != "" {
 		s.allowed = append(s.allowed, ask)
 	}
@@ -1012,6 +1063,7 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from st
 		return err
 	}
 	s.start(task)
+	s.touch()
 	return nil
 }
 
@@ -1199,6 +1251,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		}
 	}
 	s.order = append(ranked, slices.DeleteFunc(s.order, func(id string) bool { return slices.Contains(ranked, id) })...)
+	s.touch()
 	return turn.Reply, turn.Principle, nil
 }
 

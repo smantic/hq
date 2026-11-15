@@ -267,7 +267,7 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 ### Who is working
 
-The Workers page says how many agents are working, and for each one its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes every few seconds.
+The Workers page says how many agents are working, and for each one its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes itself while an agent works, every four seconds, so the blurbs stay current. The Queue's cards and the Tasks page's open and closed tasks refresh too, as soon as a card arrives or goes or a task is added, ordered or closed. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
 
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
 - `hq` reads this from the transcript Claude Code keeps for each session under `~/.claude/projects/`, as the run appends to it. Nothing extra is asked of a model.
@@ -407,7 +407,8 @@ Headless runs (`claude -p`) are left alone: the script exits at once when `CLAUD
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A turn that ends on an API error fires `StopFailure`, not `Stop`, so that session gets no idle card.
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
-- Only the Workers page's list refreshes itself. The rest of each page shows what was true when it loaded.
+- The Queue's cards, the Workers page's list and the Tasks page's open and closed tasks refresh themselves. `hq` keeps a stream open at `/events` for each page, and sends a line when a card arrives or goes, when a task is added, ordered or closed, and every four seconds while an agent works. A page out of view skips those lines and refreshes as it comes back into view. A stream that drops is opened again by the browser, and the page refreshes then. The chat, the budgets, the Log and the Principles show what was true when the page loaded.
+- A task's slot changing hands, such as a worker that stops before the orchestrator judges its work, shows within four seconds, not at once.
 - What an agent is doing comes from files Claude Code keeps for itself. If a later version moves or reshapes them, or `CLAUDE_CONFIG_DIR` points elsewhere, every agent shows as "Thinking"; the count and the numbers stay right.
 - A blurb can show part of a command line, and so anything a worker put on one.
 - `hq` testing or judging finished work is not shown as an agent working.
