@@ -229,32 +229,43 @@ type turn struct {
 }
 
 // agents puts a fake claude first on PATH. Each run of it waits for the test to say what it prints.
-// hq starts runs of its own to put tasks in order when one is added beside another. Those fail at once here.
+// hq starts runs of its own to put tasks in order and to summarize a card. Those fail at once here.
 func agents(t *testing.T) <-chan turn {
 	t.Helper()
-	turns, _ := fakes(t, false)
+	turns, _, _ := fakes(t, false, false)
 	return turns
 }
 
 // crew is agents for a test about the order of tasks: the runs that only put tasks in order arrive on their own channel.
 func crew(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	return fakes(t, true)
+	turns, orders, _ := fakes(t, true, false)
+	return turns, orders
 }
 
-func fakes(t *testing.T, ordering bool) (<-chan turn, <-chan turn) {
+// scribes is agents for a test about a card's summary: the runs that summarize a card arrive on their own channel.
+func scribes(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, orders, over := make(chan turn, 16), make(chan turn, 16), make(chan struct{})
+	turns, _, summaries := fakes(t, false, true)
+	return turns, summaries
+}
+
+func fakes(t *testing.T, ordering, summing bool) (<-chan turn, <-chan turn, <-chan turn) {
+	t.Helper()
+	turns, orders, summaries, over := make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan struct{})
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		prompt, _ := io.ReadAll(r.Body)
 		flags, _ := base64.StdEncoding.DecodeString(r.Header.Get("Flags"))
 		print := make(chan string, 1)
 		started := turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), print: print, gone: r.Context().Done()}
+		ordered, summarized := strings.HasSuffix(started.stdin, "Give the order of the open tasks.\n"), strings.HasSuffix(started.stdin, "Summarize this card for the user.\n")
 		switch {
-		case !strings.HasSuffix(started.stdin, "Give the order of the open tasks.\n"):
+		case !ordered && !summarized:
 			turns <- started
-		case ordering:
+		case ordered && ordering:
 			orders <- started
+		case summarized && summing:
+			summaries <- started
 		default:
 			// A test that is not about the order has the orchestrator hold nothing back, so tasks run side by side.
 			_, _ = io.WriteString(w, typed(`{"reply":"","tasks":[],"order":[],"held":[],"principle":false}`))
@@ -291,7 +302,7 @@ func fakes(t *testing.T, ordering bool) (<-chan turn, <-chan turn) {
 		`curl -sS --fail-with-body --max-time 30 --data-binary @- -H "Dir: $(pwd)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
 		"wait $!\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return turns, orders
+	return turns, orders, summaries
 }
 
 // next returns the fake claude's next run, failing the test if hq starts none.
@@ -1550,6 +1561,8 @@ func TestAcceptOnAReviewMergesTheWorkIntoTheRepository(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/").body, "greeting.txt | 1 ")
 	// A repository with no origin has nowhere to push to, so there is nothing to link.
 	assert.NotContains(t, page(started, cookie, "/").body, "Review on GitHub")
+	// The turn that summarizes the card failed, so the card holds the worker's report without a summary.
+	assert.NotContains(t, page(started, cookie, "/").body, "In short:")
 	assert.Empty(t, turns)
 	_, err := os.Stat(filepath.Join(repo, "greeting.txt"))
 	require.ErrorIs(t, err, os.ErrNotExist)
@@ -1564,6 +1577,61 @@ func TestAcceptOnAReviewMergesTheWorkIntoTheRepository(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Hello!\n", string(merged))
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>device</span>")
+}
+
+func TestReviewCardLeadsWithASummaryOfTheChange(t *testing.T) {
+	turns, summaries := scribes(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+
+	summary := next(t, summaries)
+	// The summary has no tools and keeps no session. It reads what was asked, the card's text and the worker's change.
+	assert.Contains(t, summary.flags, "--model\nclaude-fable-5-2\n")
+	for _, flag := range []string{"--safe-mode\n", "--tools\n\n", "--no-session-persistence\n"} {
+		assert.Contains(t, summary.flags, flag)
+	}
+	assert.True(t, strings.HasPrefix(summary.stdin, "What the user wrote:\n"+greetingTask+"\n"))
+	assert.Contains(t, summary.stdin, "The card asks for a review.")
+	assert.Contains(t, summary.stdin, "The greeting ends with an exclamation mark. go test passes.")
+	assert.Contains(t, summary.stdin, "Not merged: hq can only test a Go module, and nothing merges untested without you.")
+	assert.Contains(t, summary.stdin, "diff --git a/greeting.txt b/greeting.txt\n")
+	assert.Contains(t, summary.stdin, "+Hello!\n")
+	summary.print <- typed(`{"summary":"The greeting now ends with an exclamation mark.\nIt waits for you because hq cannot test it."}`)
+
+	review := waitForCard(t, started, cookie, "In short: The greeting now ends with an exclamation mark. It waits for you because hq cannot test it.\n\nThe greeting ends with an exclamation mark.")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(repo, "greeting.txt"))
+		return err == nil
+	}, patience, tick)
+}
+
+func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
+	turns, summaries := scribes(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- typed(greetingAsk)
+
+	summary := next(t, summaries)
+	assert.Contains(t, summary.stdin, "The card asks for a decision.")
+	assert.Contains(t, summary.stdin, "Which mark should the greeting end with?")
+	assert.Contains(t, summary.stdin, "Its options:\n- Exclamation mark\n- Period\n")
+	summary.print <- typed(`{"summary":"Pick the mark the greeting ends with."}`)
+
+	decision := waitForCard(t, started, cookie, "In short: Pick the mark the greeting ends with.\n\nWhich mark should the greeting end with?")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	assert.Equal(t, "Pick the mark the greeting ends with.", device.open(t, device.received()[0].body)["body"])
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {decision}, "q0": {"Period"}}).status)
+	assert.Equal(t, "Period", strings.TrimSpace(next(t, turns).stdin))
 }
 
 func TestChangesAskedForOnAReviewAreAddedToTheTask(t *testing.T) {

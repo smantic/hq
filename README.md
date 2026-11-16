@@ -124,11 +124,11 @@ Devices are not named, so one cannot be removed alone. To unpair them all, stop 
 
 Tap "Turn on notifications" on the Queue page. `hq` then sends a push the moment a worker's card arrives: nobody sits at a worker's terminal.
 
-A push names the task's repository and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, or the worker's report. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
+A push names the task's repository and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, or the card's summary, or the worker's report when there is no summary. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
 
 ## Models
 
-The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers and checks of a command. A worker runs on `claude-opus-5-5`.
+The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers, the summaries on cards and checks of a command. A worker runs on `claude-opus-5-5`.
 
 When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier one. The task shows its model. The orchestrator can name no other model, and a name it makes up is dropped. A task you add on the Tasks page always runs on Opus. The names are constants in `hq.go`.
 
@@ -280,6 +280,8 @@ Under Budgets on the Tasks page, set an amount in dollars for any repository tha
 
 ### Cards
 
+A `decision` or `review` card starts with "In short:", two sentences that say what you are asked to decide and what each answer leads to. A Claude turn with no tools writes them. It reads what you wrote, the card's text and its options. For a review it also reads the worker's diff, unless the diff is over 100 KB. If that turn fails, the card shows without a summary.
+
 | Card | When | Your answers |
 |---|---|---|
 | `decision` | The worker needs a call the orchestrator could not make for you. | One of its options, or your own text. The worker carries on with it. |
@@ -375,7 +377,8 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A cancel that arrives while a merge is under way loses: the work lands and the task is recorded as accepted.
 - Two workers in one repository are each given the whole of what is left, so a project can overshoot its budget by that much.
 - Claude Code checks a run's cap between steps, so a run ends one step past it. In a real run a $0.03 cap ended at $0.06.
-- Only workers' runs count against a budget. The orchestrator's own turns (chat, answers, the judge) do not.
+- Only workers' runs count against a budget. The orchestrator's own turns (chat, answers, the judge, the summaries on cards) do not.
+- A summary is a model's reading of the worker's text and diff, which a worker can word to mislead it. The card shows the worker's report and the files below it.
 - A budget cannot be removed from the page: set a large one, or delete its file in `<store>/asks/`.
 - A budget belongs to a path as typed. The same repository reached through a symlink or a subdirectory is another project with no budget.
 - After a restart, a task in a project whose budget is used up shows the used-up card in place of the card it had, since rebuilding a card takes a worker turn.
