@@ -22,6 +22,15 @@ RUN curl -fsSLo /tmp/gh.tar.gz "https://github.com/cli/cli/releases/download/v${
  && mv "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh \
  && rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_VERSION}_linux_amd64" \
  && gh --version
+# Workers lint before they report, as a repository's CLAUDE.md may ask. The checksum is the release's own.
+ARG GOLANGCI_LINT_VERSION=2.15.0
+ARG GOLANGCI_LINT_SHA256=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+RUN curl -fsSLo /tmp/lint.tar.gz "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz" \
+ && echo "${GOLANGCI_LINT_SHA256}  /tmp/lint.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/lint.tar.gz -C /tmp \
+ && mv "/tmp/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" /usr/local/bin/golangci-lint \
+ && rm -rf /tmp/lint.tar.gz "/tmp/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64" \
+ && golangci-lint version
 COPY --from=build /out/hq /usr/local/bin/hq
 RUN useradd --create-home --uid 1000 --shell /bin/bash smantic
 USER smantic
