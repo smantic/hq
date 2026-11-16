@@ -2613,3 +2613,132 @@ func TestLogSearchKeepsTheEntriesThatHoldEveryWord(t *testing.T) {
 		})
 	}
 }
+
+const outsideAsk = `{"id":"1","question":"Move the media stack to lime?\nIt has the larger disk.","options":["Move it","<i>Leave</i> it"]}`
+
+// ask sends an outside agent's question and returns where its reply will arrive.
+func ask(started site, body string) <-chan reply {
+	held := make(chan reply, 1)
+	go func() {
+		held <- request(context.Background(), http.MethodPost, started.url+"/ask", "Authorization", "Bearer "+started.token, body)
+	}()
+	return held
+}
+
+func TestAgentThatIsNotAWorkerAsksAndGetsTheAnswer(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		form url.Values
+		want string
+	}{
+		{"AnOption", url.Values{"q0": {"Move it"}}, "Move it"},
+		{"TypedText", url.Values{"q0other": {"Ask me next week"}}, "Ask me next week"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			device := newPhone(t, http.StatusCreated)
+			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+
+			held := ask(started, outsideAsk)
+			id := waitForCard(t, started, cookie, "Move the media stack to lime?")
+			// The card says it is from outside, in words the asker cannot change, and shows what it sent as text.
+			queue := page(started, cookie, "/").body
+			assert.Contains(t, queue, "An agent that is not one of hq&#39;s workers asks this. hq cannot check who it is.")
+			assert.Contains(t, queue, "outside")
+			assert.Contains(t, queue, "&lt;i&gt;Leave&lt;/i&gt; it")
+			assert.NotContains(t, queue, "<i>Leave")
+			test.form.Set("id", id)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.form).status)
+
+			got := await(t, held)
+			assert.Equal(t, http.StatusOK, got.status)
+			assert.Equal(t, test.want, got.body)
+			require.Len(t, device.received(), 1)
+			assert.Equal(t, map[string]string{"title": "outside · decision", "body": "Move the media stack to lime?", "url": "/?" + id + "#" + id}, device.open(t, device.received()[0].body))
+			assert.Contains(t, page(started, cookie, "/log").body, test.want)
+		})
+	}
+}
+
+func TestAskSentAgainIsTheSameCard(t *testing.T) {
+	store, home := t.TempDir(), t.TempDir()
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+
+	// The first caller is cut off, as by a proxy between it and hq. Its card stays.
+	ctx, hangup := context.WithCancel(context.Background())
+	dropped := make(chan reply, 1)
+	go func() {
+		dropped <- request(ctx, http.MethodPost, started.url+"/ask", "Authorization", "Bearer "+started.token, outsideAsk)
+	}()
+	id := waitForCard(t, started, cookie, "Move the media stack to lime?")
+	hangup()
+	require.Error(t, (<-dropped).err)
+	assert.Equal(t, id, waitForCard(t, started, cookie, "Move the media stack to lime?"))
+
+	// The same body sent again joins that card.
+	again := ask(started, outsideAsk)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0": {"Move it"}}).status)
+	assert.Equal(t, "Move it", await(t, again).body)
+	assert.Len(t, device.received(), 1)
+	assert.Equal(t, 1, strings.Count(page(started, cookie, "/log").body, "Move the media stack to lime?"))
+
+	// Once answered, it replies at once, from the next hq on the same store too.
+	assert.Equal(t, "Move it", await(t, ask(started, outsideAsk)).body)
+	require.Equal(t, 0, started.stop())
+	next := start(t, store, home)
+	assert.Equal(t, "Move it", await(t, ask(next, outsideAsk)).body)
+	assert.Contains(t, page(next, cookie, "/").body, "Nothing is waiting on you.")
+}
+
+func TestAskCannotNameAWorkersCard(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, greeting, repository(t))).print <- needs(t, "Which greeting?", "Hello", "Hi")
+	id := waitForCard(t, started, cookie, "Which greeting?")
+
+	// An outside ask that gives a worker's card id gets a card of its own, and none of that card's answer.
+	held := ask(started, `{"id":"`+id+`","question":"Which one?","options":["Hello","Hi"]}`)
+	own := waitForCard(t, started, cookie, "Which one?")
+	assert.NotEqual(t, id, own)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0": {"Hello"}}).status)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {own}, "q0": {"Hi"}}).status)
+	assert.Equal(t, "Hi", await(t, held).body)
+}
+
+func TestAskRejectsWhatItCannotRaise(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	for _, test := range []struct {
+		name       string
+		header     string
+		value      string
+		body       string
+		wantStatus int
+		wantErr    string
+	}{
+		{"BadToken", "Authorization", "Bearer wrong", outsideAsk, http.StatusUnauthorized, "bad token"},
+		{"DeviceCookieOnly", "Cookie", cookie, outsideAsk, http.StatusUnauthorized, "bad token"},
+		{"NotJSON", "Authorization", "Bearer " + started.token, `{"id":`, http.StatusBadRequest, "bad ask"},
+		{"NoID", "Authorization", "Bearer " + started.token, `{"question":"Which?","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
+		{"NoQuestion", "Authorization", "Bearer " + started.token, `{"id":"1","question":" ","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
+		{"EmptyOption", "Authorization", "Bearer " + started.token, `{"id":"1","question":"Which?","options":["A",""]}`, http.StatusBadRequest, "bad ask"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// A body wrongly taken as an ask would be held open, so the call is given a deadline.
+			ctx, cancel := context.WithTimeout(context.Background(), patience)
+			defer cancel()
+			got := request(ctx, http.MethodPost, started.url+"/ask", test.header, test.value, test.body)
+			require.NoError(t, got.err)
+			assert.Equal(t, test.wantStatus, got.status)
+			assert.Contains(t, got.body, test.wantErr)
+		})
+	}
+
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+}
