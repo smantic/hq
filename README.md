@@ -325,7 +325,7 @@ The orchestrator also holds back a task whose work would change the same code as
 
 Cancel on the Tasks page stops the worker and closes the task.
 
-The Chat page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. The page shows those exchanges above the box. It answers, it can add tasks, which start at once, and it can reorder them. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
+The Chat page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. The page shows those exchanges above the box. It answers, it can add tasks, which start at once, and it can reorder them. When a message is unclear, or a task would need a guess to word, it adds no task and asks you what you mean. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
 
 ## How it works
 

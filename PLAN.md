@@ -81,6 +81,10 @@ These are fixed. Do not reopen them.
 - On a merge stopped by hq's own tools: "Orchastrator should be to create a new task, if it means unblocking something that I asked for". When git cannot read the branch, the judge does not answer, or GitHub will not show the checks, the orchestrator may add one task in a repository he has used. The blocked work is checked again once that task merges. A merge GitHub refuses gets no such task: on the work copy that is the employer's review, which The Mandate keeps.
 - From the same review, "do 1 and 2": a review card the orchestrator left to him has Retry, which runs its checks again with no worker turn, and the image has `golangci-lint`, which workers kept being blocked on.
 
+2026-11-16:
+
+- "The orchastrator should ask me questions if a given task instruction was not clear. It should never assume." When a message in the chat is unclear, or a task would need a guess to word, the orchestrator adds no task and asks him in its reply.
+
 ## Status
 
 | Phase | What | State |
