@@ -316,7 +316,7 @@ document.getElementById('notify').onclick = async () => {
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}waiting for a worker{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{if .Unblocks}} <span>to unblock #{{index $.Number .Unblocks}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}{{index $.Queued .ID}}{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
   <pre>{{.Subject}}</pre>
   <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
 </article>

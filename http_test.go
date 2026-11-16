@@ -2171,7 +2171,10 @@ func TestTaskAnsweredWhileBothWorkersAreBusyWaitsForOne(t *testing.T) {
 	asking := begin(t, turns, first)
 	busy := begin(t, turns, assign(t, started, cookie, "Second task", repo))
 	third := assign(t, started, cookie, "Third task", repo)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting for a worker</span>")
+	// Once the orchestrator holds nothing back, the third task waits only for a free slot.
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>waiting for a worker</span>")
+	}, patience, tick)
 	// The first task's question frees its slot for the third task, which now runs beside the second.
 	asking.print <- typed(askResult)
 	begin(t, turns, third)
@@ -2191,6 +2194,34 @@ func TestTaskAnsweredWhileBothWorkersAreBusyWaitsForOne(t *testing.T) {
 	assert.Equal(t, "Period", again.stdin)
 }
 
+func TestTaskTheOrchestratorHoldsWaitsForTheTaskAheadOfItInItsRepository(t *testing.T) {
+	turns, orders := crew(t)
+	repo, other := repository(t), repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, "First task", repo)
+	running := begin(t, turns, first)
+
+	// An orchestrator that does not answer leaves the new task held, though a slot is free.
+	second := assign(t, started, cookie, "Second task", repo)
+	next(t, orders).print <- ""
+	// A task in another repository has nothing ahead of it to wait for, so it takes the free slot.
+	begin(t, turns, assign(t, started, cookie, "Third task", other))
+	asked := next(t, orders)
+	assert.Contains(t, asked.stdin, "first:\n#1 open, in "+repo+": First task\n#2 open, held until #1 closes, in "+repo+": Second task\n#3 open, in "+other+": Third task\n")
+
+	// The task the orchestrator holds waits on. A number that names no open task is passed over.
+	asked.print <- typed(`{"reply":"","tasks":[],"order":[],"held":[2,9],"principle":false}`)
+	// The first task's question frees its slot, which the held task is not given while the first is open.
+	running.print <- typed(askResult)
+	waitForCard(t, started, cookie, "Task: First task")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>#2</span> <b>"+filepath.Base(repo)+"</b> <span>waiting for #1 to close</span>")
+	assert.Empty(t, turns)
+
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	begin(t, turns, second)
+}
+
 func TestTaskAddedFromTheFormIsPutInOrderByTheOrchestrator(t *testing.T) {
 	turns, orders := crew(t)
 	store, repo := t.TempDir(), repository(t)
@@ -2200,16 +2231,19 @@ func TestTaskAddedFromTheFormIsPutInOrderByTheOrchestrator(t *testing.T) {
 	assert.Empty(t, orders)
 
 	// From the second open task on there is an order to decide, so a task added from the form asks the orchestrator for one.
-	begin(t, turns, assign(t, started, cookie, "Second task", repo))
+	// Until it answers, the new task is held behind the open one in its repository.
+	second := assign(t, started, cookie, "Second task", repo)
 
 	asked := next(t, orders)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting for #1 to close</span>")
 	for _, flag := range []string{"-p\n", "--safe-mode\n", "--tools\n\n", "--no-session-persistence\n", "--system-prompt\n"} {
 		assert.Contains(t, asked.flags, flag)
 	}
-	assert.Contains(t, asked.stdin, "first:\n#1 open, in "+repo+": First task\n#2 open, in "+repo+": Second task\nA task you add takes the number 3, and each one after it the next.\n\nClosed tasks:\n")
+	assert.Contains(t, asked.stdin, "first:\n#1 open, in "+repo+": First task\n#2 open, held until #1 closes, in "+repo+": Second task\nA task you add takes the number 3, and each one after it the next.\n\nClosed tasks:\n")
 	assert.True(t, strings.HasSuffix(asked.stdin, "\nConversation so far:\n\nA task was added from the Tasks page. Give the order of the open tasks.\n"))
 	// With no message from the user the turn can only order: a task or a principle it returns is not taken.
-	asked.print <- typed(`{"reply":"Kept.","tasks":[{"text":"Sneaked in","dir":"` + repo + `"}],"order":[2],"principle":true}`)
+	asked.print <- typed(`{"reply":"Kept.","tasks":[{"text":"Sneaked in","dir":"` + repo + `"}],"order":[2],"held":[],"principle":true}`)
+	begin(t, turns, second)
 	require.Eventually(t, func() bool {
 		tasks := page(started, cookie, "/tasks").body
 		return strings.Index(tasks, "<pre>Second task</pre>") < strings.Index(tasks, "<pre>First task</pre>")
@@ -2226,7 +2260,7 @@ func TestTaskAddedFromTheFormIsPutInOrderByTheOrchestrator(t *testing.T) {
 	next(t, orders).print <- typed(`{"reply":"","tasks":[],"order":[],"principle":false}`)
 	fourth := assign(t, started, cookie, "Fourth task", repo)
 	latest := next(t, orders)
-	assert.Contains(t, latest.stdin, "first:\n#2 open, in "+repo+": Second task\n#1 open, in "+repo+": First task\n#3 open, in "+repo+": Third task\n#4 open, in "+repo+": Fourth task\nA task you add takes the number 5, and each one after it the next.\n")
+	assert.Contains(t, latest.stdin, "first:\n#2 open, in "+repo+": Second task\n#1 open, in "+repo+": First task\n#3 open, in "+repo+": Third task\n#4 open, held until #2 closes, in "+repo+": Fourth task\nA task you add takes the number 5, and each one after it the next.\n")
 	latest.print <- typed(`{"reply":"","tasks":[],"order":[4],"principle":false}`)
 	require.Eventually(t, func() bool {
 		tasks := page(started, cookie, "/tasks").body
@@ -2417,7 +2451,9 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	assert.Contains(t, workers, "<span>#1</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">First task</p>\n    <p class=\"doing\">Thinking</p>")
 	assert.Contains(t, workers, "<span>#2</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">Second task</p>\n    <p class=\"doing\">Thinking</p>")
 	assert.NotContains(t, workers, "#3")
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>#3</span> <b>"+filepath.Base(repo)+"</b> <span>waiting for a worker</span>")
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>#3</span> <b>"+filepath.Base(repo)+"</b> <span>waiting for a worker</span>")
+	}, patience, tick)
 
 	// Claude Code appends each tool call to the session's transcript. The newest one made in this run is what the agent is doing.
 	sessions := filepath.Join(home, ".claude", "projects", "-some-project")

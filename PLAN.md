@@ -28,7 +28,6 @@ These are fixed. Do not reopen them.
 - Life items arrive two ways: he captures them, and agents watch personal Gmail and Google Calendar.
 - Autonomy: "Agents can only implement functionality that I have asked for. A orchastrator can determine whether it needs to escalate to me, but low risk changes that have a high confidence of meeting the expected functional ask can be merged automonlously."
 - "I want to be integrated into claude harnesses as well." Overruled on 2026-11-15, below. The sessions he runs himself, in a terminal, the desktop app and IDE extensions, send their permission prompts, questions and idle waits to the queue, and can use the brain and the log. They must not hand tasks to the orchestrator.
-- The work workstation gets its own copy of `hq`, so work questions stay on his employer's systems.
 - "I want to be able to view the HQ from my chrome box as well." Any number of devices pair.
 - "can we build a chat box on the page to talk to the orchastrator, and i want to maintain a list of tasks that the orchastrator will delegate to ai agents"
 
@@ -59,6 +58,7 @@ These are fixed. Do not reopen them.
 - "YES one temporal workflow per task." A worker's turn on another machine runs under the task's id, so a second start joins the first.
 - "hq should be able to push and merge to any of my repos". Accepted work now reaches `origin`: through a pull request for GitHub (see below), and as a push to the branch elsewhere. In the cluster `hq` holds a token for all of his repositories; the workers' pod does not.
 - "move claude runners to run a pod in the cluster by default when no machine is selected". With `-workers`, a task that names no machine has its worker's turns run on a runner that shares `hq`'s disk, and a deploy of `hq` no longer ends them.
+- "I want workstation it get its own runner. So I can delegate tasks to my work machine". An earlier entry here said the work machine keeps its own copy of `hq` so work questions stay on his employer's systems. He did not decide that, and it is removed.
 - "We need to have the workers pod get updated on a deploy as well". A runner told to stop finishes the turns in hand first, so the workers' pod takes each new image without ending a worker.
 - "Lets put the task position in the workflow". With Temporal, a task is one workflow that holds where the task stands, and each step is an activity `hq` carries out. He chose this over keeping the position in the store, which survives the same restarts but gives no timeline of the task in Temporal.
 - "Whenever we reference a task we can link to the temporal workflow that task was for". With `-temporal-ui`, the Tasks page links every task, and the Workers page each working agent, to the task's workflow in the Temporal UI.
@@ -77,6 +77,9 @@ These are fixed. Do not reopen them.
 - On a card that told him to Accept again because GitHub had not started the checks: "This should not happen. If its not ready for review Dont ask me to approve it." An Accept that pushes the work now waits for its checks to start, then for them to pass.
 - On a card whose push failed with "Could not resolve host: github.com": "fix the cannot resolve github issue". A git or `gh` command that cannot reach the host is now run again for about a minute before it makes a card.
 - "I want the judge to summarize decision requests or reviews for me". A `decision` or `review` card now starts with a two-sentence summary, written by a turn with no tools that reads the card and, for a review, the diff. The push carries it too. The judge itself still never reads the worker's report, so the summary is a turn of its own.
+- A review of the finished tasks found six merges that clashed: tasks in one repository ran side by side from the same commit. Offered one worker slot per repository, he said: "implement orchastrator ordering instead of one slot per repo". The orchestrator now holds back a task whose work would change the same code as one ahead of it in that repository, until that one closes.
+- On a merge stopped by hq's own tools: "Orchastrator should be to create a new task, if it means unblocking something that I asked for". When git cannot read the branch, the judge does not answer, or GitHub will not show the checks, the orchestrator may add one task in a repository he has used. The blocked work is checked again once that task merges. A merge GitHub refuses gets no such task: on the work copy that is the employer's review, which The Mandate keeps.
+- From the same review, "do 1 and 2": a review card the orchestrator left to him has Retry, which runs its checks again with no worker turn, and the image has `golangci-lint`, which workers kept being blocked on.
 
 ## Status
 
@@ -97,7 +100,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-169 tests pass under the race detector. `golangci-lint` was not run on the change that removed the session link. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+175 tests pass under the race detector, and `golangci-lint` finds nothing. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit; it passes here. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -174,7 +177,7 @@ Not to be built yet, by his word. The goal is one place to orchestrate work and 
 
 Open before any design:
 
-- **Work content.** On 2026-11-13 he ruled that work questions stay on his employer's systems. On 2026-11-14 the work machine's store held a task in the employer's repository and six log entries about it. Sharing the log and tasks through this repository would carry those to his personal GitHub and home machine. The two wishes are not yet reconciled, and the employer's data is not only his to move.
+- **Work content.** On 2026-11-14 the work machine's store held a task in the employer's repository and six log entries about it. Sharing the log and tasks through this repository would carry those to his personal GitHub and home machine. The employer's data is not only his to move.
 - **A waiting card is a held request** on the machine where the agent runs. Another instance can show it and link to it, not answer it.
 - **A shared task would run on both machines** unless each task names its machine.
 - **Where the store lives.** He wants `hq` to run inside the repository and use it as its data store. A checkout used as a database is exposed to `git clean -x` and to branch switches, and a worker's merge can plant a file, which is why `principles/` needed its own guard.
@@ -197,7 +200,7 @@ Left out of the first slice, each named in the README: unattended merge, a worke
 
 Open before the runner is built:
 
-- **The workstation.** On 2026-11-13 he ruled that the work workstation gets its own copy so work questions stay on his employer's systems. If the workstation he means here is that one, a task's report and diff would reach the home store. His to settle.
+- **The workstation.** It is his work machine, and it gets a runner by his word. A task there sends its prompt, report and diff to the home store and to Temporal's history. Not yet installed.
 - **The principles check.** The merge rule finds the store's principles folder by comparing folders on disk. With the store in a pod and the repository on another machine, there is nothing to compare. This check still reads the disk directly.
 - **A held prompt.** A worker's permission prompt is one request that waits up to a day. Across the tailnet it can drop, so the hook must send it again and find the same card.
 - **The live view** reads Claude Code's transcripts under `~/.claude` on the machine `hq` runs on. A remote worker's are elsewhere.
@@ -224,6 +227,11 @@ Claude made these. They are his to overrule.
 - A repository on GitHub with no checks on a pull request opened at the worker's report merges at once.
 - Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
 - A task the chat adds starts with no confirming tap.
+- A new task in a repository with an open task is held until the orchestrator's turn answers, and stays held if that turn fails. Without it, the new task's worker starts before the orchestrator can hold it.
+- The orchestrator names every held task each turn. One it leaves out runs beside the tasks ahead of it.
+- A task made to unblock a merge starts with no confirming tap, like a task the chat adds. Its merge follows the usual rules, so a `Dockerfile` or deploy fix still comes to him.
+- A failed push is not yet one of the stops that get such a task: `hq`'s error for it can carry file names a worker chose.
+- Retry on a review card is offered only when the orchestrator left the work to him, not after his own Accept failed: Accept again does that.
 - Only a Go module can merge without his tap.
 - The judge does not read his principles, or the answers a worker was given.
 - A notification's summary of what was asked is its first line, cut to 100 characters. No model writes it.

@@ -100,12 +100,14 @@ const (
 		"Never add a task the user did not ask for. You cannot cancel a task or change its text: tell the user to use the Tasks page for that, for the first task in a new directory, and to set a project's budget. " +
 		"order decides which open task gets the next free worker: give the numbers of the open tasks, most urgent first, following what the user and their principles say. " +
 		"A task you add in this turn takes the number you are told. Leave order empty to keep the order as it is. " +
+		"held names the open tasks that must wait until every open task ahead of them in the order, in the same directory, has closed: those whose work would change the same code, so that each starts from the work merged before it. " +
+		"Give the whole list each turn. A task you leave out runs beside the tasks ahead of it, and an empty list holds nothing back. A new task is held until you answer. " +
 		"A worker runs on " + opus + " unless you name another model for its task: name " + sonnet + " for an easier task, such as a small fix, a rename, a mechanical edit or a change to text. " +
 		"Set principle to true only when the message states a standing rule for how work is to be done or decided, not a single request: " +
 		"the message is then kept word for word and used to answer workers' questions for the user."
 	// orderOnly ends the prompt of a turn that has no message to answer.
 	orderOnly  = "\nA task was added from the Tasks page. Give the order of the open tasks.\n"
-	chatSchema = `{"type":"object","properties":{"reply":{"type":"string"},"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"},"model":{"type":"string","enum":["` + sonnet + `","` + opus + `"]}},"required":["text","dir"]}},"order":{"type":"array","items":{"type":"integer"}},"principle":{"type":"boolean"}},"required":["reply","tasks","order","principle"]}`
+	chatSchema = `{"type":"object","properties":{"reply":{"type":"string"},"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"},"model":{"type":"string","enum":["` + sonnet + `","` + opus + `"]}},"required":["text","dir"]}},"order":{"type":"array","items":{"type":"integer"}},"held":{"type":"array","items":{"type":"integer"}},"principle":{"type":"boolean"}},"required":["reply","tasks","order","held","principle"]}`
 )
 
 // errUsed answers a form whose id has already stored something else.
@@ -170,6 +172,7 @@ type server struct {
 	order   []string                      // open task ids; the first gets the next free worker slot
 	doing   map[string]time.Time          // when each task's worker got the slot it holds, at most workers of them
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
+	held    map[string]bool               // open tasks that wait for those ahead of them in their repository to close
 	changed chan struct{}                 // closed, and replaced, whenever the cards or the tasks may have changed
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
@@ -779,9 +782,10 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	for _, card := range s.open {
 		waiting[card.Session] = true
 	}
-	queued := map[string]bool{}
+	// A task in line for a worker says what it waits for: a free slot, or a task ahead of it in its repository.
+	queued := map[string]string{}
 	for id := range s.waiting {
-		queued[id] = true
+		queued[id] = s.ahead(id)
 	}
 	order := slices.Clone(s.order)
 	s.mu.Unlock()
@@ -799,6 +803,12 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	number := map[string]int{}
 	for at, task := range slices.SortedFunc(slices.Values(tasks), func(a, b entry) int { return a.Created.Compare(b.Created) }) {
 		number[task.ID] = at + 1
+	}
+	for id, ahead := range queued {
+		queued[id] = "waiting for a worker"
+		if ahead != "" {
+			queued[id] = "waiting for #" + strconv.Itoa(number[ahead]) + " to close"
+		}
 	}
 	// project is one repository with what its workers have cost and may cost.
 	type project struct {
@@ -826,7 +836,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Open     []entry
 		Closed   []entry
 		Waiting  map[string]bool
-		Queued   map[string]bool
+		Queued   map[string]string
 		Dirs     []string
 		Machines []string
 		Remote   bool
@@ -1018,7 +1028,7 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		if machine == another {
 			machine = r.PostForm.Get("othermachine")
 		}
-		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "")
+		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "")
 	}
 	if errors.Is(err, errUsed) {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -1063,7 +1073,7 @@ func (s *server) budget(dir string) (float64, float64, error) {
 
 // add stores a task and starts its worker. The id comes from the form, so a resent form adds nothing.
 // from names the message a task was made from when the orchestrator, not the user, worded it.
-func (s *server) add(ctx context.Context, id, text, dir, machine, model, from string) error {
+func (s *server) add(ctx context.Context, id, text, dir, machine, model, from, unblocks string) error {
 	// The id is also the worker's Claude session id, which must be a UUID.
 	parsed, err := uuid.Parse(id)
 	if err != nil {
@@ -1081,7 +1091,7 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from st
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	task := entry{ID: parsed.String(), Kind: "task", Session: from, Dir: filepath.Clean(dir), Machine: machine, Model: model, Created: time.Now().UTC(), Subject: text}
+	task := entry{ID: parsed.String(), Kind: "task", Session: from, Unblocks: unblocks, Dir: filepath.Clean(dir), Machine: machine, Model: model, Created: time.Now().UTC(), Subject: text}
 	// A form sent twice adds one task. A form from a stale page, sent with new text, must not vanish silently.
 	if sent, err := load(s.tasks, task.ID); err == nil {
 		if sent.Subject != task.Subject || sent.Dir != task.Dir || sent.Machine != task.Machine {
@@ -1092,7 +1102,13 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from st
 	if err := write(s.tasks, task); err != nil {
 		return err
 	}
+	// A new task waits behind the open ones in its repository until the orchestrator says it may run beside them.
+	s.held[task.ID] = true
 	s.start(task)
+	// A task that unblocks another goes first: that one waits on it.
+	if unblocks != "" {
+		s.order = append([]string{task.ID}, slices.DeleteFunc(s.order, func(open string) bool { return open == task.ID })...)
+	}
 	s.touch()
 	return nil
 }
@@ -1114,6 +1130,8 @@ func (s *server) settle(id, answer, by string) error {
 			delete(s.cancels, id)
 		}
 		s.order = slices.DeleteFunc(s.order, func(open string) bool { return open == id })
+		delete(s.held, id)
+		s.hand()
 		// The card goes under the same lock, so no tap lands on a task that has just closed.
 		s.withdraw(func(h *held) bool { return h.Session == id })
 	}
@@ -1188,6 +1206,10 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		waiting[card.Session] = true
 	}
 	order := slices.Clone(s.order)
+	ahead := map[string]string{}
+	for _, id := range order {
+		ahead[id] = s.ahead(id)
+	}
 	s.mu.Unlock()
 	if err = errors.Join(err, failed); err != nil {
 		return "", false, err
@@ -1220,6 +1242,12 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		if waiting[id] {
 			state = "open, waiting on the user"
 		}
+		if task.Unblocks != "" {
+			state += ", to unblock #" + strconv.Itoa(slices.Index(listed, task.Unblocks)+1)
+		}
+		if ahead[id] != "" {
+			state += ", held until #" + strconv.Itoa(slices.Index(listed, ahead[id])+1) + " closes"
+		}
 		_, _ = fmt.Fprintf(&prompt, "#%d %s, in %s: %s\n", slices.Index(listed, id)+1, state, task.Dir, flat(task.Subject))
 	}
 	_, _ = fmt.Fprintf(&prompt, "A task you add takes the number %d, and each one after it the next.\n", len(listed)+1)
@@ -1247,13 +1275,15 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 			Model string `json:"model"`
 		} `json:"tasks"`
 		Order     []int `json:"order"`
+		Held      []int `json:"held"`
 		Principle bool  `json:"principle"`
 	}
 	limited, stop := context.WithTimeout(ctx, chatTimeout)
 	defer stop()
-	if _, err := s.claude(limited, "", "", filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...); err != nil {
-		// A result that could not be read in full adds nothing, orders nothing and keeps no principle.
-		turn.Reply, turn.Tasks, turn.Order, turn.Principle = "The orchestrator did not answer: "+err.Error(), nil, nil, false
+	_, failed = s.claude(limited, "", "", filepath.Dir(s.chat), prompt.String(), chatSchema, &turn, slices.Concat(silent, []string{chatRules})...)
+	if failed != nil {
+		// A result that could not be read in full adds nothing, orders nothing, holds nothing back and keeps no principle.
+		turn.Reply, turn.Tasks, turn.Order, turn.Principle = "The orchestrator did not answer: "+failed.Error(), nil, nil, false
 	}
 	// With no message there is nothing of the user's to add a task from or to keep: the turn may only order.
 	if message == "" {
@@ -1263,7 +1293,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		// Only a directory the user typed into the form may be used, so the model cannot send a worker somewhere new.
 		id, err := uuid.New().String(), fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
 		if slices.Contains(known, filepath.Clean(task.Dir)) {
-			err = s.add(limited, id, task.Text, task.Dir, "", task.Model, from)
+			err = s.add(limited, id, task.Text, task.Dir, "", task.Model, from, "")
 		}
 		if err != nil {
 			turn.Reply += "\nNot added: " + err.Error()
@@ -1281,6 +1311,16 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		}
 	}
 	s.order = append(ranked, slices.DeleteFunc(s.order, func(id string) bool { return slices.Contains(ranked, id) })...)
+	// The turn names every task it holds back, so the rest may run beside the tasks ahead of them.
+	if failed == nil {
+		s.held = map[string]bool{}
+		for _, number := range turn.Held {
+			if number >= 1 && number <= len(listed) && slices.Contains(s.order, listed[number-1]) {
+				s.held[listed[number-1]] = true
+			}
+		}
+	}
+	s.hand()
 	s.touch()
 	return turn.Reply, turn.Principle, nil
 }
