@@ -2660,14 +2660,21 @@ func TestFailedChecksGoBackToTheWorkerEvenFromTheUsersAccept(t *testing.T) {
 	worker.print <- typed(greetingDone)
 	review := waitForCard(t, started, cookie, "go test passes")
 	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.conclusion"), []byte("failure\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.log"), []byte("image\tgo test\t--- FAIL: TestGreet\n"), 0o600))
+	// GitHub's cleanup steps follow the error and are longer than what the worker is shown.
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.log"), []byte(
+		"image\tgo test\t2026-11-15T18:48:23.3269863Z --- FAIL: TestGreet (0.00s)\n"+
+			"image\tgo test\t2026-11-15T18:48:23.3273134Z     \tError:\tgot \"Hello\"\n"+
+			"image\tgo test\t2026-11-15T18:48:25.0888337Z ##[error]Process completed with exit code 1.\n"+
+			strings.Repeat("image\tPost checkout\t2026-11-15T18:48:25.3427105Z [command]/usr/bin/git config --local --unset\n", 50)), 0o600))
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
 	// Only passing checks merge: the worker is told which run failed, with its failed steps' log, and the user sees no card for it.
 	again := next(t, turns)
 	assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
-		"Not merged: the checks on the pull request did not pass: run 7 ended failure.\nimage\tgo test\t--- FAIL: TestGreet"))
+		"Not merged: the checks on the pull request did not pass: run 7 ended failure.\n"+
+		"--- FAIL: TestGreet (0.00s)\n    \tError:\tgot \"Hello\"\n##[error]Process completed with exit code 1.\n"))
+	assert.NotContains(t, again.stdin, "/usr/bin/git config")
 	assert.NotContains(t, calls(t, bare), "pr merge")
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
