@@ -59,6 +59,7 @@ These are fixed. Do not reopen them.
 - "hq should be able to push and merge to any of my repos". Accepted work now reaches `origin`: through a pull request for GitHub (see below), and as a push to the branch elsewhere. In the cluster `hq` holds a token for all of his repositories; the workers' pod does not.
 - "move claude runners to run a pod in the cluster by default when no machine is selected". With `-workers`, a task that names no machine has its worker's turns run on a runner that shares `hq`'s disk, and a deploy of `hq` no longer ends them.
 - "I want workstation it get its own runner. So I can delegate tasks to my work machine". An earlier entry here said the work machine keeps its own copy of `hq` so work questions stay on his employer's systems. He did not decide that, and it is removed.
+- "I want other agents to be able to create decision requests". An agent that is not a worker asks through `POST /ask` with the token and gets his answer back. Its hooks still raise nothing, so the queue holds only what an agent chose to ask.
 - "We need to have the workers pod get updated on a deploy as well". A runner told to stop finishes the turns in hand first, so the workers' pod takes each new image without ending a worker.
 - "Lets put the task position in the workflow". With Temporal, a task is one workflow that holds where the task stands, and each step is an activity `hq` carries out. He chose this over keeping the position in the store, which survives the same restarts but gives no timeline of the task in Temporal.
 - "Whenever we reference a task we can link to the temporal workflow that task was for". With `-temporal-ui`, the Tasks page links every task, and the Workers page each working agent, to the task's workflow in the Temporal UI.
@@ -137,7 +138,7 @@ Not proven anywhere:
 - **Tasks need a repository.** Life items with no repository are not built. Tasks have no priority or due date; the orchestrator's order replaces them.
 - **Failures.** Every failed run raises a `failure` card. The three-in-a-row rule and the pause on a usage-limit message are not built.
 - **The store is plain files.** It is not a git repository and `hq` commits nothing in it.
-- **No session link.** Only `hq`'s own workers raise cards. The sessions he runs himself are ignored.
+- **No session link.** The sessions he runs himself are ignored, unless one asks him a question outright through `POST /ask`.
 - **The Log page lists, newest first.** Each entry is a one-line summary of the decision, and a tap opens the rest. It shows 25 entries to a page and has a search box. It has no filters.
 
 ## Next phases

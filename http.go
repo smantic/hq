@@ -73,6 +73,10 @@ const (
 	transcriptTail = 1 << 20
 	// A blurb is one short line on a phone.
 	blurbLength = 60
+	// outside stands where a card's repository would: the card is from an agent that is not one of hq's workers.
+	outside     = "outside"
+	outsideID   = "ask-"
+	outsideNote = "An agent that is not one of hq's workers asks this. hq cannot check who it is."
 	// budgetID starts the id of the log entry that holds a repository's budget.
 	budgetID = "budget-"
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
@@ -184,6 +188,7 @@ type server struct {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /hook", s.hook)
+	mux.HandleFunc("POST /ask", s.ask)
 	mux.HandleFunc("POST /answer", s.answer)
 	mux.HandleFunc("POST /subscribe", s.subscribe)
 	mux.HandleFunc("POST /pair", s.invite)
@@ -458,7 +463,68 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 		s.allowed = append(s.allowed, ask)
 	}
 	ask.done <- reply
+	// Closed as well: each caller waiting on an outside ask is woken, and reads the answer from the log.
+	close(ask.done)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// ask raises a decision card for an agent that is not one of hq's workers, and replies with the user's answer once it is given.
+// The card outlives the request: a caller cut off asks again with the same body and joins it, or reads the answer.
+func (s *server) ask(w http.ResponseWriter, r *http.Request) {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) != 1 {
+		http.Error(w, "bad token", http.StatusUnauthorized)
+		return
+	}
+	var sent struct {
+		ID       string   `json:"id"`
+		Question string   `json:"question"`
+		Options  []string `json:"options"`
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, formLimit))
+	if err != nil || json.Unmarshal(body, &sent) != nil || sent.ID == "" || strings.TrimSpace(sent.Question) == "" || slices.ContainsFunc(sent.Options, func(label string) bool { return strings.TrimSpace(label) == "" }) {
+		http.Error(w, `bad ask: send JSON with an id of your own, a question and options, such as {"id":"1","question":"Which?","options":["A","B"]}`, http.StatusBadRequest)
+		return
+	}
+	// The card's id is made from the whole body. So a resend is the same card, and no caller can name a card that is not its own.
+	id := outsideID + digest(string(body))
+	s.mu.Lock()
+	prior, err := load(s.asks, id)
+	at := slices.IndexFunc(s.open, func(h *held) bool { return h.ID == id })
+	var card *held
+	switch {
+	case err == nil:
+	case at >= 0:
+		card = s.open[at]
+	default:
+		// It names no task and no folder of the caller's choosing, so it cannot pass for a worker's card.
+		card = &held{
+			entry:   entry{ID: id, Kind: decision, Dir: outside, Created: time.Now().UTC(), Subject: outsideNote + "\n\n" + strings.TrimSpace(sent.Question)},
+			Choices: []choice{{Question: "Reply"}},
+			done:    make(chan string, 1),
+		}
+		for _, label := range sent.Options {
+			card.Choices[0].Options = append(card.Choices[0].Options, option{Label: label})
+		}
+		s.open = append(s.open, card)
+	}
+	s.mu.Unlock()
+	if card != nil {
+		if at < 0 {
+			s.push(r.Context(), card.entry, sent.Question)
+		}
+		select {
+		case <-card.done:
+		case <-r.Context().Done():
+		}
+		s.mu.Lock()
+		prior, err = load(s.asks, id)
+		s.mu.Unlock()
+	}
+	if err != nil {
+		http.Error(w, "not answered yet: ask again with the same body", http.StatusServiceUnavailable)
+		return
+	}
+	_, _ = w.Write([]byte(prior.Answer))
 }
 
 // invite opens pairing for one more device. Only a paired device may ask, and the code is shown on the queue page alone.

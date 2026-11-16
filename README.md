@@ -289,6 +289,22 @@ A `decision` or `review` card starts with "In short:", two sentences that say wh
 | `permission` | Auto mode blocked a call a worker made, or Claude Code asks before running it. | Allow lets the worker run that call once. Deny leaves it blocked, and the worker carries on without it. |
 | `failure` | The run did not produce a usable result, or the project's budget is used up. The card shows which. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
 
+### A question from another agent
+
+An agent that is not one of `hq`'s workers can ask you a question: a Claude session you run yourself, or a script on another machine. It needs the address of `hq` and the token in `~/.hq/token`.
+
+```sh
+curl -sS -H "Authorization: Bearer $(cat ~/.hq/token)" \
+  -d '{"id":"1","question":"Move the media stack to lime?","options":["Move it","Leave it"]}' \
+  https://hq.example/ask
+```
+
+The question shows as a `decision` card under the name "outside", with a push. Its first line says an agent that is not a worker asks it, and that `hq` cannot check who. So the agent should say who it is in the question. The call waits, and prints your answer once you give it: the option you tapped, or your own text. `options` may be left out.
+
+If the call is cut off, or `hq` restarts, send the very same body again. While the card is open that joins it. After you have answered, it prints the answer at once. A reply of 503 means not answered yet. A new question needs a new `id`, or a body that differs in any way.
+
+The orchestrator never answers these, and no summary is written for them.
+
 ### Merging
 
 A merge, yours or the orchestrator's, has the same steps:
@@ -329,7 +345,7 @@ The Chat page sends a message to the orchestrator: a Claude turn with no tools t
 
 ## How it works
 
-`POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there.
+`POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there. Such a session raises a card only by asking outright, through `POST /ask`.
 
 A worker's card exists only while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first, 25 to a page, with links to older and newer entries. Each entry shows the answer and the start of what was asked, one line each. Tap an entry to read all of it. The search box keeps the entries that hold every word you type, in what was asked, the answer, the folder, the kind or who answered. Letter case does not matter.
 
@@ -410,6 +426,8 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A notification cannot be answered from the lock screen and is not withdrawn when its card is settled.
 - A push that fails leaves its card on the queue and is not tried again.
 - Measured on Claude Code 2.1.323 with a stand-in push service; tasks and the orchestrator on 2.1.325 against one toy repository. Not yet tried: a real phone (the page script, the worker, Apple's and Google's push services), holds longer than a few minutes, holds through `tailscale serve`, and the systemd unit above running as a service (its syntax passes `systemd-analyze verify`).
+- A question from another agent has no limit on how many may be asked: whoever holds the token can fill the queue and send pushes. A worker can read the token, so a worker can ask this way too, past the orchestrator. Its card still says it is from outside.
+- A question from an agent that has gone stays on the queue until you answer it or `hq` restarts.
 
 ## Test
 
