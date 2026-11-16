@@ -323,6 +323,8 @@ At most two workers run at once; the Tasks page marks the rest "waiting for a wo
 
 The orchestrator also holds back a task whose work would change the same code as a task ahead of it in the same repository. A held task gets no worker until every open task ahead of it there has closed, so it starts from their merged work and its merge does not clash with theirs. The Tasks page marks it "waiting for #3 to close". A new task in a repository that already has an open task is held until the orchestrator answers; if its turn fails, the task stays held. A task held behind none in its own repository runs as soon as a slot frees.
 
+Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 02:00". At that time it takes the next free slot in its place in the order. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
+
 Cancel on the Tasks page stops the worker and closes the task.
 
 The Chat page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. The page shows those exchanges above the box. It answers, it can add tasks, which start at once, and it can reorder them. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
@@ -383,6 +385,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A budget belongs to a path as typed. The same repository reached through a symlink or a subdirectory is another project with no budget.
 - After a restart, a task in a project whose budget is used up shows the used-up card in place of the card it had, since rebuilding a card takes a worker turn.
 - A worker session that is lost and started again counts from zero, so the task shows the larger of the two totals.
+- Only the orchestrator sets a start time. The add form has none, and a start time cannot be changed once the task is added: cancel the task and ask again.
 - The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
 - An Allow is for one call, written exactly as the card shows it. A worker that tries again with other words is blocked again, and you get a new card.
