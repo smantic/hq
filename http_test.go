@@ -1069,8 +1069,10 @@ func TestWorkerThatCannotGiveAResultRaisesAFailureCard(t *testing.T) {
 		name    string
 		printed string
 		wantErr string
+		// triaged is set when the failure is hq's own, so the orchestrator is asked for a task to put it right.
+		triaged bool
 	}{
-		{name: "the run exits with an error", printed: "", wantErr: "exit status 22"},
+		{name: "the run exits with an error", printed: "", wantErr: "exit status 22", triaged: true},
 		{name: "the run reports an error", printed: `{"is_error":true,"result":"Usage limit reached"}`, wantErr: "Usage limit reached"},
 		{name: "the run gives no typed result", printed: `{"is_error":false,"result":"Just prose"}`, wantErr: "claude gave no typed result: Just prose"},
 		{name: "the run prints something that is not JSON", printed: "Segmentation fault", wantErr: "read claude output"},
@@ -1081,6 +1083,11 @@ func TestWorkerThatCannotGiveAResultRaisesAFailureCard(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			id := assign(t, started, cookie, test.name, repo)
 			begin(t, turns, id).print <- test.printed
+			if test.triaged {
+				triage := next(t, turns)
+				assert.Contains(t, triage.stdin, "\nthe worker's turn failed: claude: exit status 22")
+				triage.print <- typed(`{"text":"","dir":""}`)
+			}
 
 			failed := waitForCard(t, started, cookie, "Task: "+test.name)
 
@@ -1109,6 +1116,7 @@ func TestRetryAfterAFailedTurnSendsTheAnswerAgain(t *testing.T) {
 	// The turn that carries the answer fails, and so does the attempt to start the session anew.
 	next(t, turns).print <- ""
 	next(t, turns).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
 	failed := waitForCard(t, started, cookie, "exit status 22")
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0": {"Retry"}}).status)
@@ -1119,6 +1127,7 @@ func TestRetryAfterAFailedTurnSendsTheAnswerAgain(t *testing.T) {
 	// Text typed on a failure card is the next turn instead.
 	retried.print <- ""
 	next(t, turns).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
 	require.Eventually(t, func() bool {
 		failed = card(page(started, cookie, "/").body, "exit status 22")
 		return failed != ""
@@ -1137,6 +1146,10 @@ func TestTaskInARepositoryThatCannotBranchRaisesAFailureCard(t *testing.T) {
 
 	assign(t, started, cookie, greeting, empty)
 
+	// git failing is hq's own, so the orchestrator is asked for a task to put it right. It finds none.
+	triage := next(t, turns)
+	assert.Contains(t, triage.stdin, "\nthe worker's turn failed: git worktree: git: exit status")
+	triage.print <- typed(`{"text":"","dir":""}`)
 	waitForCard(t, started, cookie, "git worktree")
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, "<span>failure</span>")
@@ -2284,6 +2297,7 @@ func TestWorkersCardsOfTheFirstRankedTaskLeadWhateverTheirKind(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	begin(t, turns, assign(t, started, cookie, "First task", repo)).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
 	waitForCard(t, started, cookie, "Task: First task")
 	begin(t, turns, assign(t, started, cookie, "Second task", repo)).print <- typed(askResult)
 	waitForCard(t, started, cookie, "Task: Second task")

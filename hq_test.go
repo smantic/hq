@@ -1371,7 +1371,7 @@ func TestWorkHqCouldNotMergeIsUnblockedByATaskTheOrchestratorAdds(t *testing.T) 
 
 	// The fix is judged by what the user wrote for the work it unblocks.
 	judge := next(t, turns)
-	assert.True(t, strings.HasPrefix(judge.stdin, "What the user wrote:\n"+greetingTask+"\n\nThe task the orchestrator made to unblock that work, which hq could not merge:\nMake the judge answer\n"))
+	assert.True(t, strings.HasPrefix(judge.stdin, "What the user wrote:\n"+greetingTask+"\n\nThe task the orchestrator made to unblock that work, which hq's own tools stopped:\nMake the judge answer\n"))
 	judge.print <- typed(passed)
 
 	// Its merge has the orchestrator check the blocked work again, with no turn of its worker's.
@@ -1435,6 +1435,37 @@ func TestWorkHqCouldNotMergeIsLeftToTheUserWhenNoTaskWouldUnblockIt(t *testing.T
 			assert.Empty(t, turns)
 		})
 	}
+}
+
+func TestTurnHqCouldNotRunIsUnblockedByATaskTheOrchestratorAdds(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo := module(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- ""
+
+	// claude exiting badly is hq's own failure. The orchestrator reads the user's words and what claude said, marked as data.
+	asked := next(t, turns)
+	assert.True(t, strings.HasPrefix(asked.stdin, "What the user wrote:\n"+greetingTask+"\n\nDirectories you may add the task in:\n- "))
+	assert.Contains(t, asked.stdin, "\nthe worker's turn failed: claude: exit status 22")
+	dir := strings.TrimPrefix(strings.Split(asked.stdin, "\n")[4], "- ")
+	asked.print <- typed(`{"text":"Make claude start","dir":"` + dir + `"}`)
+
+	waitForCard(t, started, cookie, "hq added a task to unblock this: Make claude start\nOnce it merges, hq runs its worker again.")
+	fix := fixFor(t, started, id)
+	require.NotEmpty(t, fix)
+	worker := begin(t, turns, fix)
+	commit(t, worker.dir, "start.go", "package greet\n")
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(passed)
+
+	// Its merge runs the blocked task's worker again in the same session, as Retry does, and the card goes.
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+	assert.Empty(t, turns)
 }
 
 func TestMergeGitHubRefusesGetsNoTaskToUnblockIt(t *testing.T) {

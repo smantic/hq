@@ -79,6 +79,7 @@ These are fixed. Do not reopen them.
 - "I want the judge to summarize decision requests or reviews for me". A `decision` or `review` card now starts with a two-sentence summary, written by a turn with no tools that reads the card and, for a review, the diff. The push carries it too. The judge itself still never reads the worker's report, so the summary is a turn of its own.
 - A review of the finished tasks found six merges that clashed: tasks in one repository ran side by side from the same commit. Offered one worker slot per repository, he said: "implement orchastrator ordering instead of one slot per repo". The orchestrator now holds back a task whose work would change the same code as one ahead of it in that repository, until that one closes.
 - On a merge stopped by hq's own tools: "Orchastrator should be to create a new task, if it means unblocking something that I asked for". When git cannot read the branch, the judge does not answer, or GitHub will not show the checks, the orchestrator may add one task in a repository he has used. The blocked work is checked again once that task merges. A merge GitHub refuses gets no such task: on the work copy that is the employer's review, which The Mandate keeps.
+- "If there is an infrastructure failure the orchastrator should triage it and then immediately create worker tasks to fix the issue." 2026-11-16. A worker's turn that fails because git or `claude` exited with an error now goes to the orchestrator, which may add one task to put it right, the same way as a merge hq's tools stopped. Once that task merges, the turn runs again.
 - From the same review, "do 1 and 2": a review card the orchestrator left to him has Retry, which runs its checks again with no worker turn, and the image has `golangci-lint`, which workers kept being blocked on.
 
 ## Status
@@ -100,7 +101,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-175 tests pass under the race detector, and `golangci-lint` finds nothing. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit; it passes here. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+176 tests pass under the race detector, and `golangci-lint` finds nothing. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit; it passes here. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -231,6 +232,8 @@ Claude made these. They are his to overrule.
 - The orchestrator names every held task each turn. One it leaves out runs beside the tasks ahead of it.
 - A task made to unblock a merge starts with no confirming tap, like a task the chat adds. Its merge follows the usual rules, so a `Dockerfile` or deploy fix still comes to him.
 - A failed push is not yet one of the stops that get such a task: `hq`'s error for it can carry file names a worker chose.
+- Of a worker's failed turns, only those where git or `claude` exited with an error count as an infrastructure failure. A used-up budget is his to raise, and a turn that ran but gave no usable result carries the worker's own text.
+- A failed turn's fix task, once merged, reruns the turn with no tap of his, like Retry.
 - Retry on a review card is offered only when the orchestrator left the work to him, not after his own Accept failed: Accept again does that.
 - Only a Go module can merge without his tap.
 - The judge does not read his principles, or the answers a worker was given.

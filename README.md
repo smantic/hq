@@ -287,7 +287,7 @@ A `decision` or `review` card starts with "In short:", two sentences that say wh
 | `decision` | The worker needs a call the orchestrator could not make for you. | One of its options, or your own text. The worker carries on with it. |
 | `review` | The worker says it is finished and the orchestrator did not merge it. The card shows the report, why it was not merged, and the files that would land once `hq` could list them. | Accept merges the work and closes the task. When the orchestrator left the work to you, Retry has it run its checks again, the tests, the judge and the pull request's checks, with no turn of the worker's: use it once you have fixed what stopped it, such as a token or a missing tool. Any other text goes back to the worker as feedback, and is added to the task's text under "Changes you asked for:", which the judge reads. |
 | `permission` | Auto mode blocked a call a worker made, or Claude Code asks before running it. | Allow lets the worker run that call once. Deny leaves it blocked, and the worker carries on without it. |
-| `failure` | The run did not produce a usable result, or the project's budget is used up. The card shows which. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
+| `failure` | The run did not produce a usable result, or the project's budget is used up. The card shows which, and any task the orchestrator added to put it right. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
 
 ### Merging
 
@@ -299,6 +299,8 @@ A merge, yours or the orchestrator's, has the same steps:
 4. For another `origin`, it pushes the tested commit to the branch on `origin`, as a step on from what `origin` holds and never forced, then fast-forwards your checkout to it.
 
 When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch, the judge does not answer, or GitHub will not show the pull request's checks. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
+
+A worker's turn that fails because git or `claude` exited with an error is treated the same way. The orchestrator is shown your words and what the program said, and may add one task to put it right. Its `failure` card says what was added. Once that task merges, `hq` runs the worker's turn again, as Retry does. A used-up budget, and a turn that ran but gave no usable result, never get such a task.
 
 For a repository not on GitHub, the work lands in your checkout alone, with no push, when there is no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.
 
@@ -367,8 +369,9 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A principle is used to answer workers' questions and to order tasks. The judge does not read principles, so "always ask me before touching sign-in" does not stop a merge.
 - A worker can read `<store>/chat/`, so it can word a question to fit a principle. It still gets only one of its own options back.
 - Work is merged into whatever branch is checked out in the repository at that moment, which may not be the branch the task started from. The card's file list is made against that branch.
-- A task made to unblock a merge fixes the repository, not the `hq` that is running. A fix to `hq` itself takes effect only once it is deployed, so the check of the blocked work may stop the same way again and come to you.
-- A task to unblock a merge is made only for work on `hq`'s own machine.
+- A task made to unblock work fixes the repository, not the `hq` that is running or the machine. A fix to `hq` itself takes effect only once it is deployed, so the blocked work may stop the same way again and come to you. A login that ran out, a usage limit or a full disk has no task that puts it right, so the orchestrator adds none and the card is yours.
+- A task to unblock work is made only for work on `hq`'s own machine.
+- Only a failed worker's turn or a stopped merge gets such a task. A failed push, a push notification that does not send, or Temporal being down does not.
 - Which tasks would change the same code is the orchestrator's guess from their text. Two it lets run side by side can still clash, and the second to finish resolves the conflict.
 - A worker that resolves a conflict can also be sent back for a failing test your branch brought in, since its resolution may be the cause.
 - A merge left open stays open if you reply about something else or `hq` restarts. The worker's next report is sent back for the unresolved files.
