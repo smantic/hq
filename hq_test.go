@@ -232,24 +232,24 @@ type turn struct {
 }
 
 // agents puts a fake claude first on PATH. Each run of it waits for the test to say what it prints.
-// hq starts runs of its own to put tasks in order and to summarize a card. Those fail at once here.
+// hq starts runs of its own to put tasks in order, to summarize a card, to read a task from the form and to write its checklist. Those get no result here.
 func agents(t *testing.T) <-chan turn {
 	t.Helper()
-	turns, _, _, _ := fakes(t, false, false, false)
+	turns, _, _, _, _ := fakes(t, false, false, false, false)
 	return turns
 }
 
 // crew is agents for a test about the order of tasks: the runs that only put tasks in order arrive on their own channel.
 func crew(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, orders, _, _ := fakes(t, true, false, false)
+	turns, orders, _, _, _ := fakes(t, true, false, false, false)
 	return turns, orders
 }
 
 // scribes is agents for a test about a card's summary: the runs that summarize a card arrive on their own channel.
 func scribes(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, _, summaries, _ := fakes(t, false, true, false)
+	turns, _, summaries, _, _ := fakes(t, false, true, false, false)
 	return turns, summaries
 }
 
@@ -257,13 +257,20 @@ func scribes(t *testing.T) (<-chan turn, <-chan turn) {
 // Elsewhere such a run finds the task clear.
 func readers(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, _, _, checks := fakes(t, false, false, true)
+	turns, _, _, checks, _ := fakes(t, false, false, true, false)
 	return turns, checks
 }
 
-func fakes(t *testing.T, ordering, summing, reading bool) (<-chan turn, <-chan turn, <-chan turn, <-chan turn) {
+// clerks is agents for a test about a task's checklist: the runs that write one arrive on their own channel.
+func clerks(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, orders, summaries, checks, over := make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan struct{})
+	turns, _, _, _, lists := fakes(t, false, false, false, true)
+	return turns, lists
+}
+
+func fakes(t *testing.T, ordering, summing, reading, listing bool) (<-chan turn, <-chan turn, <-chan turn, <-chan turn, <-chan turn) {
+	t.Helper()
+	turns, orders, summaries, checks, lists, over := make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan struct{})
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		prompt, _ := io.ReadAll(r.Body)
 		flags, _ := base64.StdEncoding.DecodeString(r.Header.Get("Flags"))
@@ -271,8 +278,9 @@ func fakes(t *testing.T, ordering, summing, reading bool) (<-chan turn, <-chan t
 		started := turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), print: print, gone: r.Context().Done()}
 		ordered, summarized := strings.HasSuffix(started.stdin, "Give the order of the open tasks.\n"), strings.HasSuffix(started.stdin, "Summarize this card for the user.\n")
 		read := strings.HasSuffix(started.stdin, "Is this task clear enough to start?\n")
+		listed := strings.HasSuffix(started.stdin, "Write the checklist for this task.\n")
 		switch {
-		case !ordered && !summarized && !read:
+		case !ordered && !summarized && !read && !listed:
 			turns <- started
 		case ordered && ordering:
 			orders <- started
@@ -280,6 +288,8 @@ func fakes(t *testing.T, ordering, summing, reading bool) (<-chan turn, <-chan t
 			summaries <- started
 		case read && reading:
 			checks <- started
+		case listed && listing:
+			lists <- started
 		default:
 			// A test that is not about the order has the orchestrator hold nothing back, so tasks run side by side.
 			_, _ = io.WriteString(w, typed(`{"reply":"","tasks":[],"order":[],"held":[],"principle":false}`))
@@ -316,7 +326,7 @@ func fakes(t *testing.T, ordering, summing, reading bool) (<-chan turn, <-chan t
 		`curl -sS --fail-with-body --max-time 30 --data-binary @- -H "Dir: $(pwd)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
 		"wait $!\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return turns, orders, summaries, checks
+	return turns, orders, summaries, checks, lists
 }
 
 // next returns the fake claude's next run, failing the test if hq starts none.
@@ -546,7 +556,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 	_, closed, err := net.SplitHostPort(freed.Addr().String())
 	require.NoError(t, err)
 	require.NoError(t, freed.Close())
-	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-evaluate 24h] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	for _, test := range []struct {
 		name     string
@@ -557,6 +567,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 		{name: "no store", args: nil, wantCode: 2, wantErr: usage},
 		{name: "two stores", args: []string{"one", "two"}, wantCode: 2, wantErr: usage},
 		{name: "unknown flag", args: []string{"-nope", "store"}, wantCode: 2, wantErr: "flag provided but not defined"},
+		{name: "evaluate not a duration", args: []string{"-evaluate", "daily", t.TempDir()}, wantCode: 2, wantErr: `invalid value "daily" for flag -evaluate`},
 		{name: "store under a file", args: []string{file}, wantCode: 1, wantErr: "create store"},
 		{name: "repository not cloned", args: []string{"-repo", t.TempDir(), t.TempDir()}, wantCode: 1, wantErr: "is not the full path of a git repository on this machine"},
 		{name: "repository not a full path", args: []string{"-repo", "project", t.TempDir()}, wantCode: 1, wantErr: "is not the full path of a git repository on this machine"},
@@ -3126,6 +3137,7 @@ func TestProjectWithItsBudgetUsedUpRunsNoWorker(t *testing.T) {
 	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
 	assert.Contains(t, again.flags, "--max-budget-usd\n3.00\n")
 	assert.Equal(t, "Period", again.stdin)
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>failure</span> <span>device</span> <span>budget</span>")
 }
 
 func TestWorkerStoppedAtItsBudgetIsReportedAndCounted(t *testing.T) {
@@ -3141,10 +3153,12 @@ func TestWorkerStoppedAtItsBudgetIsReportedAndCounted(t *testing.T) {
 
 	next(t, turns).print <- `stopped:{"is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":2.1}`
 
-	waitForCard(t, started, cookie, "the run was stopped: it reached what was left of the project&#39;s budget")
+	halted := waitForCard(t, started, cookie, "the run was stopped: it reached what was left of the project&#39;s budget")
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$2.10 spent of $2.00</span>")
 	// The session exists, so no second run is started in its place.
 	assert.Empty(t, turns)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {halted}, "q0": {"Retry"}}).status)
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>failure</span> <span>device</span> <span>budget</span>")
 }
 
 func TestWorkSentBackAndPutRightIsPushedAgainAndMerged(t *testing.T) {
@@ -3334,4 +3348,111 @@ func TestWorkerRunsOnOpusByDefault(t *testing.T) {
 	worker := begin(t, turns, assign(t, started, cookie, greeting, repository(t)))
 
 	assert.Contains(t, worker.flags, "--model\nclaude-opus-5-5\n")
+}
+
+const (
+	markItem  = "The greeting ends with a punctuation mark"
+	aloneItem = "Nothing but the greeting changes"
+	checked   = `{"criteria":["` + markItem + `","  ` + aloneItem + `  "]}`
+)
+
+func TestChecklistIsGivenToTheWorkerAndHeldToByTheJudge(t *testing.T) {
+	turns, lists := clerks(t)
+	repo := module(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+
+	// The checklist is written from the user's words by a turn with no tools, before the worker's first turn.
+	list := next(t, lists)
+	assert.Equal(t, "What the user wrote:\n"+greetingTask+"\n\nWrite the checklist for this task.\n", list.stdin)
+	for _, flag := range []string{"--model\nclaude-fable-5-2\n", "--tools\n\n", "--no-session-persistence\n"} {
+		assert.Contains(t, list.flags, flag)
+	}
+	list.print <- typed(checked)
+	worker := begin(t, turns, id)
+	assert.Equal(t, greetingTask+"\n\nhq checks your finished work against this list:\n- "+markItem+"\n- "+aloneItem, worker.stdin)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<li>"+markItem+"</li><li>"+aloneItem+"</li>")
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+
+	judge := next(t, turns)
+	assert.Contains(t, judge.stdin, "What the user wrote:\n"+greetingTask+"\n\nThe checklist the orchestrator wrote from it, which the worker was given:\n- "+markItem+"\n- "+aloneItem+"\n\nThe diff,")
+	judge.print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"why":"greet.go ends the greeting with a mark.","criteria":[{"criterion":"mark","met":true},{"criterion":"alone","met":true}]}`)
+
+	require.Eventually(t, func() bool {
+		merged, err := os.ReadFile(filepath.Join(repo, "greet.go"))
+		return err == nil && string(merged) == greetingCode
+	}, patience, tick)
+	assert.Empty(t, turns)
+}
+
+func TestWorkThatMissesAnItemOfItsChecklistGoesBackToTheWorker(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		criteria string
+	}{
+		{"ItemNotMet", `[{"criterion":"mark","met":true},{"criterion":"alone","met":false}]`},
+		// An item the judge gave no verdict on counts as not met.
+		{"ItemWithNoVerdict", `[{"criterion":"mark","met":true}]`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns, lists := clerks(t)
+			repo := module(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			next(t, lists).print <- typed(checked)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greet.go", greetingCode)
+			worker.print <- typed(greetingDone)
+
+			next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"why":"greet.go also renames the package.","criteria":` + test.criteria + `}`)
+
+			// The item is named in hq's own copy of its words, not the judge's.
+			again := next(t, turns)
+			assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+			assert.Contains(t, again.stdin, "Not merged. The judge: greet.go also renames the package.\nNot met:\n- "+aloneItem)
+			assert.NotContains(t, again.stdin, markItem)
+			assert.Contains(t, page(started, cookie, "/log").body, "<span>orchestrator</span> <span>judge</span>")
+			_, err := os.Stat(filepath.Join(repo, "greet.go"))
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	}
+}
+
+func TestTaskKeepsWhatItTook(t *testing.T) {
+	turns := agents(t)
+	repo := module(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	// A file left uncommitted is the worker's to put right, so its work goes back to it.
+	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "notes.txt"), []byte("draft\n"), 0o600))
+	worker.print <- typed(greetingDone)
+	again := next(t, turns)
+	assert.Contains(t, again.stdin, "the worker left files uncommitted")
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>orchestrator</span> <span>uncommitted</span>")
+	require.NoError(t, os.Remove(filepath.Join(worker.dir, "notes.txt")))
+	again.print <- typed(greetingAsk)
+	decision := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {decision}, "q0": {"Period"}}).status)
+	last := next(t, turns)
+	commit(t, last.dir, "greet.go", greetingCode)
+	last.print <- typed(greetingDone)
+	next(t, turns).print <- typed(passed)
+
+	var stored string
+	require.Eventually(t, func() bool {
+		read, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+		stored = string(read)
+		return err == nil && strings.Contains(stored, "answer: Accept\n")
+	}, patience, tick)
+	assert.Contains(t, stored, "\nturns: 3\nsent: 1\nwaited: ")
+	assert.Regexp(t, "\nrules: [0-9a-f]{12}\n", stored)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>3 turns</span> <span>sent back 1</span> <span>waited on you ")
+	// The merge itself names no cause: nothing stopped it.
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>orchestrator</span> <time>")
+	assert.Empty(t, turns)
 }
