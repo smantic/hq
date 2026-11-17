@@ -59,6 +59,9 @@ var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) er
 func start(t *testing.T, store, home string, flags ...string) site {
 	t.Helper()
 	t.Setenv("HOME", home)
+	// The Tasks page asks gh for the user's repositories. With no token and an empty home, the real one asks GitHub nothing.
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
 	ctx, cancel := context.WithCancel(context.Background())
 	reader, writer := io.Pipe()
 	exit := make(chan int, 1)

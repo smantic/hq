@@ -90,6 +90,7 @@ These are fixed. Do not reopen them.
 
 2026-11-17:
 
+- "Any of my GitHub repos should be chooseable from the task list". The Tasks page lists his GitHub repositories beside the folders, and `hq` clones the one he picks.
 - "Our workflow needs to work with any GitHub repo, and most GitHub repos don't allow force pushing master, every deploy needs to be a pull request." On GitHub, work lands only through its pull request. The one forced push is to the task's own `hq/<task id>` branch.
 - "Incorrect is never escalated unless it fails 3 times." Work the judge finds wrong or doing more than was asked goes back to its worker even when it also calls it risky. Only right work that is risky comes to him.
 - "I don't care what lanage the code is in, remove allowlist/blocklist by language." The list of file kinds that may merge without him is gone. Links, programs, hidden files and principles still come to him, and the judge weighs build, deploy and `CLAUDE.md` changes.
@@ -141,7 +142,7 @@ Not proven anywhere:
 
 ## What was built differently from the first plan
 
-- **No project config.** A task names the full path of a clone. There is no `hq.yaml`, so no per-project test command, allowed commands or protected paths.
+- **No project config.** A task names the full path of a clone, or a repository of his on GitHub, which `hq` clones into the store the first time. There is no `hq.yaml`, so no per-project test command, allowed commands or protected paths.
 - **Workers run as Tyler.** The plan had them run as a second Unix user. That boundary is not built.
 - **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards are not built.
 - **Models.** The orchestrator and the judge run on Fable 5.2. A worker runs on Opus 5.5, or on Sonnet 5.5 when the orchestrator names it for an easier task. No other model can be named, and the add form has no model field.
@@ -235,6 +236,8 @@ Open before the runner is built:
 ## Calls Tyler has not confirmed
 
 Claude made these. They are his to overrule.
+
+- The Tasks page lists only the GitHub repositories he owns, not those of organizations or others he can push to. A pick is cloned into `<store>/repos`, on `hq`'s own machine only, and a clone he made elsewhere is not matched to its entry in the list.
 
 - A budget is a standing total and does not renew. A weekly reset was cut because `hq` cannot read when his subscription week starts.
 - A pull request is merged with a merge commit, not squashed.

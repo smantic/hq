@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,6 +86,8 @@ const (
 	principle = "principle"
 	// another is the last choice of a list on the Tasks page. It means the value is the one typed in the box beside the list.
 	another = "(another)"
+	// listing is how long gh keeps the user's list of GitHub repositories before the Tasks page asks GitHub again.
+	listing = "5m"
 
 	// Long enough for a round trip across the tailnet. The Workers page waits this long to hear which runners are up.
 	describeTimeout = 2 * time.Second
@@ -147,6 +150,9 @@ type held struct {
 }
 
 // subscriber is one device's push subscription and the origin it subscribed from, which signs each push.
+// hosted matches a repository on GitHub as the Tasks page lists it, owner/name. Neither part can pass for a flag or step out of a folder.
+var hosted = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/\.*[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
+
 type subscriber struct {
 	webpush.Subscription
 	Origin string `json:"origin"`
@@ -159,6 +165,7 @@ type server struct {
 	principles   string   // principles kept as files of their own; the user may link it to a folder that git carries between machines
 	trees        string   // one git worktree per task
 	repos        []string // the repositories hq was started with, offered on the Tasks page before any task names them
+	clones       string   // where a repository picked from GitHub on the Tasks page is cloned, as <owner>/<name>
 	sessions     string   // where Claude Code keeps each session's transcript, in a directory per project
 	ctx          context.Context
 	workers      sync.WaitGroup
@@ -906,6 +913,16 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 			offered = append(offered, dir)
 		}
 	}
+	// Then the user's own repositories on GitHub, less those already cloned here. One gh cannot list leaves the list as it was.
+	waited, stop := context.WithTimeout(r.Context(), unanswered)
+	listed, err := s.run(waited, "", "", "", "", "gh", "api", "--cache", listing, "--paginate", "user/repos?affiliation=owner&per_page=100", "--jq", ".[].full_name")
+	stop()
+	var github []string
+	for _, name := range strings.Fields(listed) {
+		if err == nil && hosted.MatchString(name) && !slices.Contains(offered, filepath.Join(s.clones, name)) {
+			github = append(github, name)
+		}
+	}
 	render(w, http.StatusOK, "tasks", struct {
 		Fresh    string
 		Open     []entry
@@ -913,12 +930,13 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Waiting  map[string]bool
 		Queued   map[string]string
 		Dirs     []string
+		GitHub   []string
 		Machines []string
 		Remote   bool
 		Projects []project
 		Number   map[string]int
 		Workflow string
-	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, machines(tasks), s.temporal != nil, projects, number, s.history})
+	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, github, machines(tasks), s.temporal != nil, projects, number, s.history})
 }
 
 // workerPage shows the machines that run workers, then each agent that holds a slot: its task, and the last thing its run is known to have started.
@@ -1103,7 +1121,23 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		if machine == another {
 			machine = r.PostForm.Get("othermachine")
 		}
-		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "", time.Time{})
+		// A repository picked from GitHub is cloned on this machine the first time, then used from there.
+		if hosted.MatchString(dir) {
+			clone := filepath.Join(s.clones, dir)
+			_, missing := os.Stat(clone)
+			switch {
+			case strings.TrimSpace(machine) != "":
+				err = fmt.Errorf("hq clones a repository from GitHub only on the machine it runs on. Clone %s on %s, then give that folder", dir, machine)
+			case errors.Is(missing, fs.ErrNotExist):
+				cloning, stop := context.WithTimeout(r.Context(), gitTimeout)
+				_, err = s.run(cloning, "", "", "", "", "gh", "repo", "clone", dir, clone)
+				stop()
+			}
+			dir = clone
+		}
+		if err == nil {
+			err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "", time.Time{})
+		}
 	}
 	if errors.Is(err, errUsed) {
 		http.Error(w, err.Error(), http.StatusConflict)
