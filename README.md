@@ -202,7 +202,7 @@ What is different for such a task:
 | asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, or you have stated no principle |
 | says it is finished | merges the work, in any language, if its tests pass and a judge finds the diff does what you asked, adds nothing else and is low risk. The tests are `hq`'s own `go test ./...` for a Go module, and the pull request's checks on GitHub. For GitHub it waits for those checks to pass and merges the pull request | there is no test to run: the repository is neither a Go module nor checked by GitHub Actions; a link, a program, a hidden file or a principle changed; the judge calls work that does what you asked risky, or gives no full verdict; the work could not be pushed; GitHub refuses the merge; the checks do not finish in 30 minutes; or the worker has been sent back three times in a row |
 | finishes work whose pull request checks fail | sends the failed checks back to the worker, with no card, whether the orchestrator or you accepted it. Work merges only once its checks pass | that has happened three times in a row since you last replied. Accept on that card waits for the checks again |
-| finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it; the resolved work is then tested and judged like any other | that has happened three times in a row since you last replied, or the merge brought in a commit of yours that `origin` does not have |
+| finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it, with no card, whether the orchestrator or you accepted it; the resolved work is then tested and judged like any other | that has happened three times in a row since you last replied, or the merge brought in a commit of yours that `origin` does not have |
 | leaves a test of its own failing, a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card, even when the judge also calls the work risky | that has happened three times in a row since you last replied, or the fault is not the worker's: a test your own branch brought in, a run that found no test, a file git ignores |
 
 Every answer, every merge and every send-back it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
@@ -355,8 +355,7 @@ If a step fails, the next card shows git's message, and the task's branch is put
 
 A conflict in step 1 is the one exception. `hq` leaves the merge open in the worktree and names the files. The worker resolves them and commits, which ends the merge, and the steps start again.
 
-- When the orchestrator finds the conflict, the worker gets it as its next turn, with no card. It is on the Log page as a send-back.
-- When your Accept finds it, you get a card that says so. Any reply sends the worker to resolve it.
+- Whether the orchestrator or your Accept finds the conflict, the worker gets it as its next turn, with no card. It is on the Log page as a send-back.
 - The task's branch then holds a merge of your branch. The files listed, the diff the judge reads and the GitHub link all start from the commit of yours that was merged in, so they show the worker's change alone.
 
 ### Order

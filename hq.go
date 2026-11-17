@@ -1202,7 +1202,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	}
 	if kind == review && reply == accept {
 		// back is set when the reason the work did not land is one its worker can put right. red is set when that reason is
-		// the pull request's checks, which go back to the worker even from the user's own tap: only passing checks merge.
+		// the pull request's checks or a conflict, which go back to the worker even from the user's own tap.
 		// own is set when one of hq's own tools stopped the merge: what hq wrote of it and what the tool said, never the worker's text.
 		back, red, own := false, false, ""
 		at.Waits, cause = "", ""
@@ -1273,7 +1273,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			if printed, err := git(context.WithoutCancel(ctx), tree, "merge", "--no-edit", head); err != nil {
 				// A conflict is left open for the worker, which knows what its change is for. Its commit ends the merge.
 				if clashing, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U"); clashing != "" {
-					keep, back = true, true
+					keep, back, red = true, true, true
 					cause = conflicted
 					return "Not merged: the repository's branch changed the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\n" + clashing +
 						"\nThe worker resolves each one so that both changes hold, then adds the files and commits, which ends the merge."
