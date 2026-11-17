@@ -232,40 +232,51 @@ type turn struct {
 // hq starts runs of its own to put tasks in order and to summarize a card. Those fail at once here.
 func agents(t *testing.T) <-chan turn {
 	t.Helper()
-	turns, _, _ := fakes(t, false, false)
+	turns, _, _, _ := fakes(t, false, false, false)
 	return turns
 }
 
 // crew is agents for a test about the order of tasks: the runs that only put tasks in order arrive on their own channel.
 func crew(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, orders, _ := fakes(t, true, false)
+	turns, orders, _, _ := fakes(t, true, false, false)
 	return turns, orders
 }
 
 // scribes is agents for a test about a card's summary: the runs that summarize a card arrive on their own channel.
 func scribes(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, _, summaries := fakes(t, false, true)
+	turns, _, summaries, _ := fakes(t, false, true, false)
 	return turns, summaries
 }
 
-func fakes(t *testing.T, ordering, summing bool) (<-chan turn, <-chan turn, <-chan turn) {
+// readers is agents for a test about the orchestrator reading a task from the form: the runs that read one arrive on their own channel.
+// Elsewhere such a run finds the task clear.
+func readers(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, orders, summaries, over := make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan struct{})
+	turns, _, _, checks := fakes(t, false, false, true)
+	return turns, checks
+}
+
+func fakes(t *testing.T, ordering, summing, reading bool) (<-chan turn, <-chan turn, <-chan turn, <-chan turn) {
+	t.Helper()
+	turns, orders, summaries, checks, over := make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan struct{})
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		prompt, _ := io.ReadAll(r.Body)
 		flags, _ := base64.StdEncoding.DecodeString(r.Header.Get("Flags"))
 		print := make(chan string, 1)
 		started := turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), print: print, gone: r.Context().Done()}
 		ordered, summarized := strings.HasSuffix(started.stdin, "Give the order of the open tasks.\n"), strings.HasSuffix(started.stdin, "Summarize this card for the user.\n")
+		read := strings.HasSuffix(started.stdin, "Is this task clear enough to start?\n")
 		switch {
-		case !ordered && !summarized:
+		case !ordered && !summarized && !read:
 			turns <- started
 		case ordered && ordering:
 			orders <- started
 		case summarized && summing:
 			summaries <- started
+		case read && reading:
+			checks <- started
 		default:
 			// A test that is not about the order has the orchestrator hold nothing back, so tasks run side by side.
 			_, _ = io.WriteString(w, typed(`{"reply":"","tasks":[],"order":[],"held":[],"principle":false}`))
@@ -302,7 +313,7 @@ func fakes(t *testing.T, ordering, summing bool) (<-chan turn, <-chan turn, <-ch
 		`curl -sS --fail-with-body --max-time 30 --data-binary @- -H "Dir: $(pwd)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
 		"wait $!\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return turns, orders, summaries
+	return turns, orders, summaries, checks
 }
 
 // next returns the fake claude's next run, failing the test if hq starts none.
@@ -1632,6 +1643,70 @@ func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
 	assert.Equal(t, "Pick the mark the greeting ends with.", device.open(t, device.received()[0].body)["body"])
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {decision}, "q0": {"Period"}}).status)
 	assert.Equal(t, "Period", strings.TrimSpace(next(t, turns).stdin))
+}
+
+func TestUnclearTaskFromTheFormIsAskedAboutBeforeItsWorkerStarts(t *testing.T) {
+	turns, checks := readers(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repository(t))
+	check := next(t, checks)
+	assert.Contains(t, check.stdin, "\n\nThe task:\n"+greetingTask+"\n\n")
+	check.print <- typed(`{"question":"Which mark should the greeting end with?","options":["Exclamation mark","Period"]}`)
+
+	asked := waitForCard(t, started, cookie, "Task: "+greetingTask+"\n\nWhich mark should the greeting end with?")
+	queue := page(started, cookie, "/").body
+	assert.Contains(t, queue, "<span>question</span>")
+	assert.Contains(t, queue, "<legend>Reply to the orchestrator</legend>")
+	assert.Contains(t, queue, `<button name="q0" value="Period">`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "waiting on you")
+	assert.Empty(t, turns)
+
+	// The answer becomes part of the task, which is read again before the worker starts from it.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	answered := greetingTask + "\n\nhq asked: Which mark should the greeting end with?\nYou answered: Period"
+	again := next(t, checks)
+	assert.Contains(t, again.stdin, "\n\nThe task:\n"+answered+"\n\n")
+	again.print <- typed(`{"question":"","options":[]}`)
+	assert.Equal(t, answered, begin(t, turns, id).stdin)
+}
+
+func TestTaskTheOrchestratorCouldNotReadWaitsForRetry(t *testing.T) {
+	turns, checks := readers(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repository(t))
+	next(t, checks).print <- ""
+
+	failed := waitForCard(t, started, cookie, "The orchestrator could not read the task before its worker started: claude: exit status 22")
+	assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Retry">`)
+	assert.Empty(t, turns)
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0": {"Retry"}}).status)
+	next(t, checks).print <- typed(`{"question":"","options":[]}`)
+	assert.Equal(t, greetingTask, begin(t, turns, id).stdin)
+}
+
+func TestTaskTheChatAddsIsNotReadAgainBeforeItsWorkerStarts(t *testing.T) {
+	turns, checks := readers(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// The orchestrator may add a task only where a task from the form has been.
+	earlier := assign(t, started, cookie, "Set the module up", repo)
+	next(t, checks).print <- typed(`{"question":"","options":[]}`)
+	setup := next(t, turns)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, earlier).status)
+	stopped(t, setup)
+
+	sent := say(started, cookie, uuid.New().String(), "Also end the greeting with punctuation")
+	next(t, turns).print <- typed(`{"reply":"Added.","tasks":[{"text":"End the greeting with an exclamation mark","dir":"` + repo + `"}],"order":[],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	resumed := next(t, turns)
+	require.Contains(t, resumed.flags, "--resume\n")
+	resumed.print <- ""
+	assert.Equal(t, "End the greeting with an exclamation mark", next(t, turns).stdin)
+	assert.Empty(t, checks)
 }
 
 func TestChangesAskedForOnAReviewAreAddedToTheTask(t *testing.T) {

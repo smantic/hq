@@ -69,6 +69,8 @@ const (
 	decision   = "decision"
 	review     = "review"
 	failure    = "failure"
+	// question is the kind of a card on which the orchestrator asks what a task means before its worker starts.
+	question = "question"
 	// A transcript line can be tens of kilobytes; this much of the file's end holds the last few tool calls.
 	transcriptTail = 1 << 20
 	// A blurb is one short line on a phone.

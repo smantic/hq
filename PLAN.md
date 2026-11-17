@@ -84,6 +84,7 @@ These are fixed. Do not reopen them.
 2026-11-16:
 
 - "The orchastrator should ask me questions if a given task instruction was not clear. It should never assume." When a message in the chat is unclear, or a task would need a guess to word, the orchestrator adds no task and asks him in its reply.
+- Asked whether a task typed on the Tasks page should be checked too, he chose: "Also check form tasks: before a worker starts, the orchestrator reads the task and, if it is unclear, holds it and asks you on the Queue". Before such a task's worker first starts, a turn with no tools reads it. One it finds unclear gets a `question` card, and his answer is added to the task's text. Tasks the chat or hq added are not read again: the orchestrator worded them.
 
 ## Status
 
