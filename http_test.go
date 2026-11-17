@@ -2543,6 +2543,89 @@ func TestWorkerRunsOnTheModelTheOrchestratorNamedForItsTask(t *testing.T) {
 	}
 }
 
+func TestTaskTheOrchestratorSchedulesWaitsForItsStartAcrossARestart(t *testing.T) {
+	turns := agents(t)
+	store, home, repo, other := t.TempDir(), t.TempDir(), repository(t), repository(t)
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, greeting, repo)
+	begin(t, turns, first).print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+	at := time.Now().Add(time.Hour).Truncate(time.Second)
+
+	sent := say(started, cookie, uuid.New().String(), "Greet in French in an hour")
+	asked := next(t, turns)
+	assert.Contains(t, asked.stdin, "\nThe time now is ")
+	asked.print <- typed(`{"reply":"Added.","tasks":[{"text":"Greet in French","dir":"` + repo + `","start":"` + at.Format(time.RFC3339) + `"}]}`)
+
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>starts "+at.Local().Format("Jan 2 15:04")+"</span>")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	// The scheduled task is first in the order, so a worker for the next task proves it was passed over.
+	wave := assign(t, started, cookie, "Wave", other)
+	running := begin(t, turns, wave)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, wave).status)
+	stopped(t, running)
+	require.Equal(t, 0, started.stop())
+
+	restarted := start(t, store, home)
+
+	assert.Contains(t, page(restarted, cookie, "/tasks").body, "<span>starts "+at.Local().Format("Jan 2 15:04")+"</span>")
+	later := say(restarted, cookie, uuid.New().String(), "What is open?")
+	asked = next(t, turns)
+	assert.Contains(t, asked.stdin, "#2 open, starts at "+at.UTC().Format(time.RFC3339)+", in "+repo+": Greet in French\n")
+	asked.print <- typed(`{"reply":"One task waits.","tasks":[]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, later).status)
+	bow := assign(t, restarted, cookie, "Bow", other)
+	running = begin(t, turns, bow)
+	require.Equal(t, http.StatusSeeOther, cancel(restarted, cookie, bow).status)
+	stopped(t, running)
+}
+
+func TestTaskTheOrchestratorSchedulesGetsAWorkerAtItsStart(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+
+	sent := say(started, cookie, uuid.New().String(), "Greet in French in a moment")
+	next(t, turns).print <- typed(`{"reply":"Added.","tasks":[{"text":"Greet in French","dir":"` + repo + `","start":"` + time.Now().Add(2*time.Second).Format(time.RFC3339) + `"}]}`)
+
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	resumed := next(t, turns)
+	assert.Contains(t, resumed.flags, "--resume\n")
+	resumed.print <- ""
+	assert.Equal(t, "Greet in French", next(t, turns).stdin)
+}
+
+func TestTaskWithAStartThatIsNotATimeIsNotAdded(t *testing.T) {
+	for _, test := range []struct {
+		name, start string
+	}{
+		{"No offset", "2026-11-16T09:00:00"},
+		{"Words", "tomorrow morning"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- typed(doneResult)
+			waitForCard(t, started, cookie, "go test passes")
+
+			sent := say(started, cookie, uuid.New().String(), "Greet in French later")
+			next(t, turns).print <- typed(`{"reply":"Added.","tasks":[{"text":"Greet in French","dir":"` + repo + `","start":"` + test.start + `"}]}`)
+
+			require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+			assert.Contains(t, page(started, cookie, "/chat").body, "Not added: the start &#34;"+test.start+"&#34; is not a time with its offset")
+			assert.NotContains(t, page(started, cookie, "/tasks").body, "<pre>Greet in French</pre>")
+			assert.Empty(t, turns)
+		})
+	}
+}
+
 func TestLogShowsOnePageWithLinksToTheNext(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
@@ -2612,4 +2695,133 @@ func TestLogSearchKeepsTheEntriesThatHoldEveryWord(t *testing.T) {
 			}
 		})
 	}
+}
+
+const outsideAsk = `{"id":"1","question":"Move the media stack to lime?\nIt has the larger disk.","options":["Move it","<i>Leave</i> it"]}`
+
+// ask sends an outside agent's question and returns where its reply will arrive.
+func ask(started site, body string) <-chan reply {
+	held := make(chan reply, 1)
+	go func() {
+		held <- request(context.Background(), http.MethodPost, started.url+"/ask", "Authorization", "Bearer "+started.token, body)
+	}()
+	return held
+}
+
+func TestAgentThatIsNotAWorkerAsksAndGetsTheAnswer(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		form url.Values
+		want string
+	}{
+		{"AnOption", url.Values{"q0": {"Move it"}}, "Move it"},
+		{"TypedText", url.Values{"q0other": {"Ask me next week"}}, "Ask me next week"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			device := newPhone(t, http.StatusCreated)
+			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+
+			held := ask(started, outsideAsk)
+			id := waitForCard(t, started, cookie, "Move the media stack to lime?")
+			// The card says it is from outside, in words the asker cannot change, and shows what it sent as text.
+			queue := page(started, cookie, "/").body
+			assert.Contains(t, queue, "An agent that is not one of hq&#39;s workers asks this. hq cannot check who it is.")
+			assert.Contains(t, queue, "outside")
+			assert.Contains(t, queue, "&lt;i&gt;Leave&lt;/i&gt; it")
+			assert.NotContains(t, queue, "<i>Leave")
+			test.form.Set("id", id)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.form).status)
+
+			got := await(t, held)
+			assert.Equal(t, http.StatusOK, got.status)
+			assert.Equal(t, test.want, got.body)
+			require.Len(t, device.received(), 1)
+			assert.Equal(t, map[string]string{"title": "outside · decision", "body": "Move the media stack to lime?", "url": "/?" + id + "#" + id}, device.open(t, device.received()[0].body))
+			assert.Contains(t, page(started, cookie, "/log").body, test.want)
+		})
+	}
+}
+
+func TestAskSentAgainIsTheSameCard(t *testing.T) {
+	store, home := t.TempDir(), t.TempDir()
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+
+	// The first caller is cut off, as by a proxy between it and hq. Its card stays.
+	ctx, hangup := context.WithCancel(context.Background())
+	dropped := make(chan reply, 1)
+	go func() {
+		dropped <- request(ctx, http.MethodPost, started.url+"/ask", "Authorization", "Bearer "+started.token, outsideAsk)
+	}()
+	id := waitForCard(t, started, cookie, "Move the media stack to lime?")
+	hangup()
+	require.Error(t, (<-dropped).err)
+	assert.Equal(t, id, waitForCard(t, started, cookie, "Move the media stack to lime?"))
+
+	// The same body sent again joins that card.
+	again := ask(started, outsideAsk)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0": {"Move it"}}).status)
+	assert.Equal(t, "Move it", await(t, again).body)
+	assert.Len(t, device.received(), 1)
+	assert.Equal(t, 1, strings.Count(page(started, cookie, "/log").body, "Move the media stack to lime?"))
+
+	// Once answered, it replies at once, from the next hq on the same store too.
+	assert.Equal(t, "Move it", await(t, ask(started, outsideAsk)).body)
+	require.Equal(t, 0, started.stop())
+	next := start(t, store, home)
+	assert.Equal(t, "Move it", await(t, ask(next, outsideAsk)).body)
+	assert.Contains(t, page(next, cookie, "/").body, "Nothing is waiting on you.")
+}
+
+func TestAskCannotNameAWorkersCard(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, greeting, repository(t))).print <- needs(t, "Which greeting?", "Hello", "Hi")
+	id := waitForCard(t, started, cookie, "Which greeting?")
+
+	// An outside ask that gives a worker's card id gets a card of its own, and none of that card's answer.
+	held := ask(started, `{"id":"`+id+`","question":"Which one?","options":["Hello","Hi"]}`)
+	own := waitForCard(t, started, cookie, "Which one?")
+	assert.NotEqual(t, id, own)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0": {"Hello"}}).status)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {own}, "q0": {"Hi"}}).status)
+	assert.Equal(t, "Hi", await(t, held).body)
+}
+
+func TestAskRejectsWhatItCannotRaise(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	for _, test := range []struct {
+		name       string
+		header     string
+		value      string
+		body       string
+		wantStatus int
+		wantErr    string
+	}{
+		{"BadToken", "Authorization", "Bearer wrong", outsideAsk, http.StatusUnauthorized, "bad token"},
+		{"DeviceCookieOnly", "Cookie", cookie, outsideAsk, http.StatusUnauthorized, "bad token"},
+		{"NotJSON", "Authorization", "Bearer " + started.token, `{"id":`, http.StatusBadRequest, "bad ask"},
+		{"NoID", "Authorization", "Bearer " + started.token, `{"question":"Which?","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
+		{"NoQuestion", "Authorization", "Bearer " + started.token, `{"id":"1","question":" ","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
+		{"EmptyOption", "Authorization", "Bearer " + started.token, `{"id":"1","question":"Which?","options":["A",""]}`, http.StatusBadRequest, "bad ask"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// A body wrongly taken as an ask would be held open, so the call is given a deadline.
+			ctx, cancel := context.WithTimeout(context.Background(), patience)
+			defer cancel()
+			got := request(ctx, http.MethodPost, started.url+"/ask", test.header, test.value, test.body)
+			require.NoError(t, got.err)
+			assert.Equal(t, test.wantStatus, got.status)
+			assert.Contains(t, got.body, test.wantErr)
+		})
+	}
+
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 }

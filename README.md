@@ -290,6 +290,22 @@ A `decision` or `review` card starts with "In short:", two sentences that say wh
 | `permission` | Auto mode blocked a call a worker made, or Claude Code asks before running it. | Allow lets the worker run that call once. Deny leaves it blocked, and the worker carries on without it. |
 | `failure` | The run did not produce a usable result, the orchestrator could not read a new task, or the project's budget is used up. The card shows which. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
 
+### A question from another agent
+
+An agent that is not one of `hq`'s workers can ask you a question: a Claude session you run yourself, or a script on another machine. It needs the address of `hq` and the token in `~/.hq/token`.
+
+```sh
+curl -sS -H "Authorization: Bearer $(cat ~/.hq/token)" \
+  -d '{"id":"1","question":"Move the media stack to lime?","options":["Move it","Leave it"]}' \
+  https://hq.example/ask
+```
+
+The question shows as a `decision` card under the name "outside", with a push. Its first line says an agent that is not a worker asks it, and that `hq` cannot check who. So the agent should say who it is in the question. The call waits, and prints your answer once you give it: the option you tapped, or your own text. `options` may be left out.
+
+If the call is cut off, or `hq` restarts, send the very same body again. While the card is open that joins it. After you have answered, it prints the answer at once. A reply of 503 means not answered yet. A new question needs a new `id`, or a body that differs in any way.
+
+The orchestrator never answers these, and no summary is written for them.
+
 ### Merging
 
 A merge, yours or the orchestrator's, has the same steps:
@@ -324,13 +340,15 @@ At most two workers run at once; the Tasks page marks the rest "waiting for a wo
 
 The orchestrator also holds back a task whose work would change the same code as a task ahead of it in the same repository. A held task gets no worker until every open task ahead of it there has closed, so it starts from their merged work and its merge does not clash with theirs. The Tasks page marks it "waiting for #3 to close". A new task in a repository that already has an open task is held until the orchestrator answers; if its turn fails, the task stays held. A task held behind none in its own repository runs as soon as a slot frees.
 
+Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 02:00". At that time it takes the next free slot in its place in the order. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
+
 Cancel on the Tasks page stops the worker and closes the task.
 
 The Chat page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. The page shows those exchanges above the box. It answers, it can add tasks, which start at once, and it can reorder them. When a message is unclear, or a task would need a guess to word, it adds no task and asks you what you mean. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
 
 ## How it works
 
-`POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there.
+`POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there. Such a session raises a card only by asking outright, through `POST /ask`.
 
 A worker's card exists only while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first, 25 to a page, with links to older and newer entries. Each entry shows the answer and the start of what was asked, one line each. Tap an entry to read all of it. The search box keeps the entries that hold every word you type, in what was asked, the answer, the folder, the kind or who answered. Letter case does not matter.
 
@@ -384,6 +402,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A budget belongs to a path as typed. The same repository reached through a symlink or a subdirectory is another project with no budget.
 - After a restart, a task in a project whose budget is used up shows the used-up card in place of the card it had, since rebuilding a card takes a worker turn.
 - A worker session that is lost and started again counts from zero, so the task shows the larger of the two totals.
+- Only the orchestrator sets a start time. The add form has none, and a start time cannot be changed once the task is added: cancel the task and ask again.
 - The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
 - An Allow is for one call, written exactly as the card shows it. A worker that tries again with other words is blocked again, and you get a new card.
@@ -411,6 +430,8 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A notification cannot be answered from the lock screen and is not withdrawn when its card is settled.
 - A push that fails leaves its card on the queue and is not tried again.
 - Measured on Claude Code 2.1.323 with a stand-in push service; tasks and the orchestrator on 2.1.325 against one toy repository. Not yet tried: a real phone (the page script, the worker, Apple's and Google's push services), holds longer than a few minutes, holds through `tailscale serve`, and the systemd unit above running as a service (its syntax passes `systemd-analyze verify`).
+- A question from another agent has no limit on how many may be asked: whoever holds the token can fill the queue and send pushes. A worker can read the token, so a worker can ask this way too, past the orchestrator. Its card still says it is from outside.
+- A question from an agent that has gone stays on the queue until you answer it or `hq` restarts.
 
 ## Test
 
