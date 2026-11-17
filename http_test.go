@@ -2258,6 +2258,23 @@ func TestTaskTheOrchestratorHoldsWaitsForTheTaskAheadOfItInItsRepository(t *test
 	begin(t, turns, second)
 }
 
+func TestTaskAddedWhileTheOrchestratorOrdersStaysHeldUntilATurnHasSeenIt(t *testing.T) {
+	turns, orders := crew(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, "First task", repo))
+	second := assign(t, started, cookie, "Second task", repo)
+	asked := next(t, orders)
+
+	// The third task is added while the turn for the second runs, so that turn's answer says nothing of it.
+	assign(t, started, cookie, "Third task", repo)
+	asked.print <- typed(`{"reply":"","tasks":[],"order":[],"held":[],"principle":false}`)
+
+	begin(t, turns, second)
+	assert.Contains(t, next(t, orders).stdin, "\n#3 open, held until #1 closes, in "+repo+": Third task\n")
+}
+
 func TestTaskAddedFromTheFormIsPutInOrderByTheOrchestrator(t *testing.T) {
 	turns, orders := crew(t)
 	store, repo := t.TempDir(), repository(t)
