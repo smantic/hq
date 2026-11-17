@@ -408,6 +408,7 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool, his
 		principles:   shared,
 		trees:        filepath.Join(store, "work"),
 		repos:        repos,
+		clones:       filepath.Join(store, "repos"),
 		ctx:          ctx,
 		waiting:      map[string]chan struct{}{},
 		held:         map[string]bool{},
