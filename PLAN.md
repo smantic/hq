@@ -85,6 +85,8 @@ These are fixed. Do not reopen them.
 
 2026-11-16:
 
+- "The orchastrator should ask me questions if a given task instruction was not clear. It should never assume." When a message in the chat is unclear, or a task would need a guess to word, the orchestrator adds no task and asks him in its reply.
+- Asked whether a task typed on the Tasks page should be checked too, he chose: "Also check form tasks: before a worker starts, the orchestrator reads the task and, if it is unclear, holds it and asks you on the Queue". Before such a task's worker first starts, a turn with no tools reads it. One it finds unclear gets a `question` card, and his answer is added to the task's text. Tasks the chat or hq added are not read again: the orchestrator worded them.
 - "The orchestrator should be able to schedule tasks". Of a set time, a repeating schedule or both, he chose a set time: "Start at a set time: one start time per task, kept across restarts". A task the chat adds can carry a start time, kept in its file. It gets no worker before then.
 
 ## Status
@@ -106,7 +108,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-183 tests pass under the race detector. `golangci-lint` was last run before the start time was added. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit; it passes here. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+186 tests pass under the race detector. `golangci-lint` was last run before the start time was added. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit; it passes here. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
