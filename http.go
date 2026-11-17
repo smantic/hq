@@ -1401,8 +1401,9 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	}
 	s.order = append(ranked, slices.DeleteFunc(s.order, func(id string) bool { return slices.Contains(ranked, id) })...)
 	// The turn names every task it holds back, so the rest may run beside the tasks ahead of them.
+	// A task added while the turn ran was not shown to it, so it stays held until a turn has seen it.
 	if failed == nil {
-		s.held = map[string]bool{}
+		maps.DeleteFunc(s.held, func(id string, _ bool) bool { return slices.Contains(listed, id) })
 		for _, number := range turn.Held {
 			if number >= 1 && number <= len(listed) && slices.Contains(s.order, listed[number-1]) {
 				s.held[listed[number-1]] = true
