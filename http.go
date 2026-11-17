@@ -124,6 +124,8 @@ const (
 	essayTimeout = 5 * time.Minute
 	// essayFile holds the orchestrator's essay on the principles, after a line with the digest of the principles it read.
 	essayFile = "essay"
+	// clearedFile holds the time of the last exchange cleared from the chat. It and every one before it are left out.
+	clearedFile = "cleared"
 
 	essayRules = "You are the orchestrator of hq, the user's task list. You answer workers' questions for the user and order their tasks by the principles below, which are the user's own words. " +
 		"Write an essay, in your own words and not theirs, that shows the user how you understand them: what each asks for, the reason it likely has, how they fit together, " +
@@ -883,17 +885,24 @@ func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	exchanges, err := answered(s.chat)
+	cleared, failed := s.cleared()
 	s.mu.Unlock()
-	if err != nil {
+	if err = errors.Join(err, failed); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	exchanges = slices.DeleteFunc(exchanges, loaded)
+	exchanges = slices.DeleteFunc(exchanges, func(said entry) bool { return loaded(said) || !said.Created.After(cleared) })
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
+	// Last is the exchange a clear goes up to, empty when there is nothing to clear.
+	last := ""
+	if len(exchanges) > 0 {
+		last = exchanges[len(exchanges)-1].ID
+	}
 	render(w, http.StatusOK, "chat", struct {
 		Fresh     string
+		Last      string
 		Exchanges []entry
-	}{uuid.New().String(), exchanges[max(0, len(exchanges)-shown):]})
+	}{uuid.New().String(), last, exchanges[max(0, len(exchanges)-shown):]})
 }
 
 // taskPage shows the form for a new task, then the task list.
@@ -1309,6 +1318,25 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
+	// A clear names the latest exchange the page showed, so a resent clear leaves the messages sent since.
+	if r.PostForm.Has("clear") {
+		s.mu.Lock()
+		last, err := load(s.chat, r.PostForm.Get("clear"))
+		cleared, failed := s.cleared()
+		if err == nil && failed == nil && last.Created.After(cleared) {
+			failed = replace(filepath.Join(filepath.Dir(s.chat), clearedFile), []byte(last.Created.Format(time.RFC3339Nano)+"\n"))
+		}
+		s.mu.Unlock()
+		switch {
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		case failed != nil:
+			http.Error(w, failed.Error(), http.StatusInternalServerError)
+		default:
+			http.Redirect(w, r, "/chat", http.StatusSeeOther)
+		}
+		return
+	}
 	id, err := uuid.Parse(r.PostForm.Get("id"))
 	message := strings.TrimSpace(r.PostForm.Get("message"))
 	if err != nil || message == "" {
@@ -1360,6 +1388,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
 	exchanges, failed := answered(s.chat, s.principles)
+	cleared, unread := s.cleared()
 	waiting := map[string]bool{}
 	for _, card := range s.open {
 		waiting[card.Session] = true
@@ -1370,7 +1399,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		ahead[id] = s.ahead(id)
 	}
 	s.mu.Unlock()
-	if err = errors.Join(err, failed); err != nil {
+	if err = errors.Join(err, failed, unread); err != nil {
 		return "", false, err
 	}
 
@@ -1381,7 +1410,8 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	var prompt strings.Builder
 	prompt.WriteString("Principles the user has stated:\n" + principles(exchanges) + "\nDirectories you may add tasks in:\n")
-	exchanges = slices.DeleteFunc(exchanges, loaded)
+	// A cleared exchange stays a principle, but is no longer part of the conversation.
+	exchanges = slices.DeleteFunc(exchanges, func(said entry) bool { return loaded(said) || !said.Created.After(cleared) })
 	for _, dir := range known {
 		prompt.WriteString("- " + dir + "\n")
 	}
@@ -1664,6 +1694,22 @@ func principles(exchanges []entry) string {
 		}
 	}
 	return stated.String()
+}
+
+// cleared reads when the chat was last cleared, or the zero time if it never was. The caller holds the lock.
+func (s *server) cleared() (time.Time, error) {
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(s.chat), clearedFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read when the chat was cleared: %w", err)
+	}
+	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(data)))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read when the chat was cleared: %w", err)
+	}
+	return at, nil
 }
 
 // loaded reports a principle put in the store as a file. It was never said in the chat, so it is no part of the conversation.

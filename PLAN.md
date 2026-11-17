@@ -100,6 +100,7 @@ These are fixed. Do not reopen them.
   2. Each task keeps its worker's turns, its send-backs, how long its cards waited on him and the version of the rules `hq` gave its agents.
   3. The orchestrator writes a checklist for each task from his words. The worker is given it, and the judge marks each item; one not met sends the work back with that item named.
   4. On a schedule, 24 hours unless `-evaluate` says otherwise, the orchestrator reviews the tasks closed since its last review, logs what recurs and proposes up to three tasks, the rules `hq` gives its agents included. A proposal becomes a task only on his tap, and that task's work always comes to him for review.
+- "The chat should have an option to clear the previous conversation". A clear hides every exchange up to the latest shown, from the Chat page and from the orchestrator's prompt. The files stay, so a principle he stated in chat is still kept.
 
 ## Status
 
@@ -110,7 +111,7 @@ These are fixed. Do not reopen them.
 | 1b | Web push and home-screen install | Built |
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
-| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
+| Added | Orchestrator chat with a clear, and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
 | Added | Causes in the log with a filter, what each task took, a checklist per task, and a scheduled review of `hq`'s own work that proposes tasks on cards | Built |
 | 5 | Ready for real projects | Started: workers run in auto mode. Next |
 | 6 | Home install | Not started |
