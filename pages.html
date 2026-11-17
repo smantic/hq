@@ -339,6 +339,22 @@ document.getElementById('notify').onclick = async () => {
   {{end}}
 </details>
 {{end}}
+{{if .Dirs}}
+<details>
+  <summary>How the orchestrator did</summary>
+  <article>
+    {{range .Scored.Stretches}}<p class="about">{{.}}</p>{{end}}
+    {{range .Scored.Missed}}<pre>{{.}}</pre>{{else}}<p class="empty">Since the latest change to hq's prompts, the orchestrator decided every case as you did.</p>{{end}}
+    {{if .Scored.Missed}}
+    <form method="post" action="/tasks">
+      <input type="hidden" name="id" value="{{.Fresh}}">
+      <select name="improve" aria-label="Repository of hq's source">{{range .Dirs}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+      <button class="quiet">Improve hq from these<small>A worker changes hq's prompts in the repository you pick. The change always comes to you.</small></button>
+    </form>
+    {{end}}
+  </article>
+</details>
+{{end}}
 <details class="closed">
   <summary>Closed tasks</summary>
   <div id="closed" data-live>

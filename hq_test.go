@@ -1280,6 +1280,86 @@ func TestWorkTheJudgeDoesNotPassGoesToTheUser(t *testing.T) {
 	}
 }
 
+// overrule plays a task whose work the judge refuses and the user then accepts unchanged, which the evaluator counts as a miss.
+func overrule(t *testing.T, turns <-chan turn, started site, cookie, repo string) {
+	t.Helper()
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":false,"why":"greet.go is read by the sign-in page."}`)
+	review := waitForCard(t, started, cookie, "Not merged. The judge: greet.go is read by the sign-in page.")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+	require.Eventually(t, func() bool {
+		stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+		return err == nil && strings.Contains(string(stored), "by: device\nanswer: Accept\n")
+	}, patience, tick)
+}
+
+// improve sends the Tasks page's form that opens a task to change hq's prompts in dir.
+func improve(started site, cookie, id, dir string) reply {
+	return request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {id}, "improve": {dir}}.Encode())
+}
+
+func TestImprovementOfHqsPromptsAlwaysComesToTheUser(t *testing.T) {
+	turns := agents(t)
+	repo := module(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	stated := say(started, cookie, uuid.New().String(), periodRule)
+	next(t, turns).print <- typed(`{"reply":"Kept as a principle.","tasks":[],"order":[],"principle":true}`)
+	require.Equal(t, http.StatusSeeOther, await(t, stated).status)
+	overrule(t, turns, started, cookie, repo)
+	id := uuid.New().String()
+
+	require.Equal(t, http.StatusSeeOther, improve(started, cookie, id, repo).status)
+	// A form sent twice adds one task, though its report is counted afresh.
+	require.Equal(t, http.StatusSeeOther, improve(started, cookie, id, repo).status)
+
+	worker := begin(t, turns, id)
+	// The report quotes workers and models, so it sits between two copies of a marker made for this task.
+	asked, rest, _ := strings.Cut(worker.stdin, "\n\nThe report, between two lines that read ")
+	assert.True(t, strings.HasPrefix(asked, "Improve the instructions hq gives its agents\n\n"))
+	fence, report, _ := strings.Cut(rest, ":\n")
+	assert.Len(t, fence, 26)
+	assert.True(t, strings.HasPrefix(report, fence+"\nFrom the start of the log to now: work the judge refused that came to you: 1, and you accepted 1 of it unchanged."))
+	assert.True(t, strings.HasSuffix(report, "\n- Refused by the judge, accepted by you unchanged: Task: "+greetingTask+". Not merged. The judge: greet.go is read by the sign-in page.\n"+fence))
+	// The chat turn can add tasks, so it is shown the line hq wrote and none of the report.
+	chat := say(started, cookie, uuid.New().String(), "What is open?")
+	orchestrator := next(t, turns)
+	assert.Contains(t, orchestrator.stdin, "#2 open, in "+repo+": Improve the instructions hq gives its agents\n")
+	assert.NotContains(t, orchestrator.stdin, "sign-in page")
+	orchestrator.print <- typed(`{"reply":"One task is open.","tasks":[],"order":[],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, chat).status)
+	// Its question goes to the user although a principle is on file: the report must not pass for the user's words.
+	worker.print <- typed(greetingAsk)
+	question := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	assert.Empty(t, turns)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {question}, "q0": {"Period"}}).status)
+	resumed := next(t, turns)
+	assert.Equal(t, "Period", resumed.stdin)
+	commit(t, resumed.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello.\"\n")
+	resumed.print <- typed(greetingDone)
+	// The change is Go source that passes its tests, and still no judge reads it: only the user may pass it.
+	review := waitForCard(t, started, cookie, "Not merged: this task changes the instructions hq gives its agents, and those change only with you.")
+	assert.Empty(t, turns)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+	require.Eventually(t, func() bool {
+		stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+		return err == nil && strings.Contains(string(stored), "by: device\nanswer: Accept\n")
+	}, patience, tick)
+
+	// The accepted change starts a new stretch, so the user can see whether it helped.
+	tasks := page(started, cookie, "/tasks").body
+	assert.Regexp(t, `From \w+ \d+ \d\d:\d\d to now: work the judge refused that came to you: 0, and you accepted 0 of it unchanged. Questions from workers: 0, `, tasks)
+	assert.Regexp(t, `From the start of the log to \w+ \d+ \d\d:\d\d: work the judge refused that came to you: 1, and you accepted 1 of it unchanged. Questions from workers: 0, `, tasks)
+	assert.Contains(t, tasks, "Since the latest change to hq's prompts, the orchestrator decided every case as you did.")
+	assert.NotContains(t, tasks, `name="improve"`)
+	again := improve(started, cookie, uuid.New().String(), repo)
+	assert.Equal(t, http.StatusBadRequest, again.status)
+	assert.Contains(t, again.body, "nothing to improve")
+}
+
 func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 	for _, test := range []struct {
 		name string

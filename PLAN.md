@@ -77,6 +77,10 @@ These are fixed. Do not reopen them.
 - On a card that told him to Accept again because GitHub had not started the checks: "This should not happen. If its not ready for review Dont ask me to approve it." An Accept that pushes the work now waits for its checks to start, then for them to pass.
 - On a card whose push failed with "Could not resolve host: github.com": "fix the cannot resolve github issue". A git or `gh` command that cannot reach the host is now run again for about a minute before it makes a card.
 
+2026-11-17:
+
+- After the paper "The Last Harness You'll Ever Build" (arXiv 2604.21003), he asked for an evaluator loop that improves `hq`. He chose: Go scores the orchestrator from his taps in the log, with no model, and an "Improve hq" tap opens a task on `hq`'s own repository whose worker proposes prompt changes. On merging them: "A change to the prompt is not a low risk change so it should get my review". An improvement task never merges without him, and the judge's rules call any prompt change not low risk.
+
 ## Status
 
 | Phase | What | State |
@@ -87,6 +91,7 @@ These are fixed. Do not reopen them.
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
 | Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
+| Added | Evaluator loop: the orchestrator's score from the log on the Tasks page, and improvement tasks that always come to him | Built |
 | 5 | Ready for real projects | Started: workers run in auto mode. Next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
@@ -96,7 +101,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-157 tests pass under the race detector. `golangci-lint` was not run on the change that removed the session link. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+Of 170 tests, all pass under the race detector except `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard`, which fails on `main` too. `golangci-lint` reports one finding that is also on `main`: the unused `hook` helper in `hq_test.go`. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -234,6 +239,8 @@ Claude made these. They are his to overrule.
 - Editing a principle he stated in chat drops the orchestrator's reply to the old words.
 - The orchestrator's essay on the principles is written only on his tap and kept until a principle changes. One stale essay is shown with a note, not rewritten by itself.
 - The commits in this repository carry his work email as author.
+- The evaluator counts two misses: work the judge refused that he accepted unchanged, and a worker's question left to him. A stretch starts when he accepts an improvement task, and the report lists the 20 latest misses of the current stretch.
+- A worse score after an accepted improvement reverts nothing. The paper keeps a change only if the score improves; here he decides on the card.
 
 ## Risks
 
