@@ -296,8 +296,8 @@ document.getElementById('notify').onclick = async () => {
   <form method="post" action="/tasks">
     <input type="hidden" name="id" value="{{.Fresh}}">
     <textarea name="text" required aria-label="New task" placeholder="New task, in your words"></textarea>
-    {{if .Dirs}}
-    <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.}}">{{.}}</option>{{end}}<option value="(another)">Another repository…</option></select>
+    {{if or .Dirs .GitHub}}
+    <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.}}">{{.}}</option>{{end}}{{with .GitHub}}<optgroup label="On GitHub">{{range .}}<option value="{{.}}">{{.}}</option>{{end}}</optgroup>{{end}}<option value="(another)">Another repository…</option></select>
     <input name="otherdir" aria-label="Another repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
     {{else}}
     <input name="dir" required aria-label="Repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
