@@ -1440,7 +1440,11 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				case err != nil:
 					own = "GitHub would not show the checks on the pull request: " + err.Error()
 					cause = toolFailed
-					return "Not merged: GitHub would not show the checks on the pull request. hq's token needs read access to the repository's Actions.\n" + err.Error()
+					// Only a refusal is the token's fault. A host that could not be reached or answered with an error of its own is not.
+					if strings.Contains(err.Error(), "HTTP 403") || strings.Contains(err.Error(), "Resource not accessible") {
+						return "Not merged: GitHub would not show the checks on the pull request. hq's token needs read access to the repository's Actions.\n" + err.Error()
+					}
+					return "Not merged: GitHub would not show the checks on the pull request.\n" + err.Error()
 				}
 			} else {
 				// The checks took a while. The work lands only on the branch and commit they were made against.

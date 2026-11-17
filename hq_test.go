@@ -488,7 +488,7 @@ const pullRequest = "https://github.com/acme/greet/pull/1"
 // github puts a fake gh first on PATH. It writes each call's arguments, one line per call, to <bare>/gh.calls.
 // A test steers it with files in bare. The commit has one Actions run, 7, unless gh.runs lists others;
 // gh.conclusion is how it ended (success otherwise) and gh.log what --log-failed prints; gh.unreadable makes
-// run watch fail as a token without Actions access does; gh.refused makes pr merge fail. A merge marks the pull request merged.
+// run watch fail with what it holds; gh.refused makes pr merge fail. A merge marks the pull request merged.
 func github(t *testing.T, bare string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -499,7 +499,7 @@ func github(t *testing.T, bare string) {
 		`"pr view") cat "$at.state" 2>/dev/null || { echo "no pull requests found" >&2; exit 1; } ;;`+"\n"+
 		`"pr create") cat > "$at.body"; echo "OPEN `+pullRequest+`" > "$at.state"; echo `+pullRequest+` ;;`+"\n"+
 		`"run list") cat "$at.runs" 2>/dev/null || echo 7 ;;`+"\n"+
-		`"run watch") if [ -f "$at.unreadable" ]; then echo "HTTP 403: Resource not accessible by personal access token" >&2; exit 1; fi ;;`+"\n"+
+		`"run watch") if [ -f "$at.unreadable" ]; then cat "$at.unreadable" >&2; exit 1; fi ;;`+"\n"+
 		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *) cat "$at.conclusion" 2>/dev/null || echo success ;; esac ;;`+"\n"+
 		`"pr merge") if [ -f "$at.refused" ]; then cat "$at.refused" >&2; exit 1; fi; echo "MERGED `+pullRequest+`" > "$at.state" ;;`+"\n"+
 		"esac\n"), 0o700))
@@ -2865,25 +2865,38 @@ func TestFailedChecksGoBackToTheWorkerEvenFromTheUsersAccept(t *testing.T) {
 }
 
 func TestChecksHqCannotReadComeToTheUser(t *testing.T) {
-	turns := agents(t)
-	repo := repository(t)
-	bare := origin(t, repo, "git@github.com:acme/greet.git")
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	id := assign(t, started, cookie, greetingTask, repo)
-	worker := begin(t, turns, id)
-	commit(t, worker.dir, "greeting.txt", "Hello!\n")
-	worker.print <- typed(greetingDone)
-	review := waitForCard(t, started, cookie, "go test passes")
-	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.unreadable"), nil, 0o600))
+	for _, test := range []struct {
+		name, printed string
+		blamed        bool
+	}{
+		{"a token without Actions access", "HTTP 403: Resource not accessible by personal access token", true},
+		// An error of GitHub's own is no fault of the token's, so the card does not say it is.
+		{"an error on GitHub's side", "HTTP 502: Bad Gateway", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			worker.print <- typed(greetingDone)
+			review := waitForCard(t, started, cookie, "go test passes")
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.unreadable"), []byte(test.printed+"\n"), 0o600))
 
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
-	// A token hq cannot read the checks with is no fault of the worker's: it is the user's card, and nothing merges.
-	waitForCard(t, started, cookie, "Not merged: GitHub would not show the checks on the pull request. hq&#39;s token needs read access to the repository&#39;s Actions.")
-	assert.Contains(t, page(started, cookie, "/").body, "Resource not accessible by personal access token")
-	assert.NotContains(t, calls(t, bare), "pr merge")
-	assert.Empty(t, turns)
+			// Checks hq cannot read are no fault of the worker's: it is the user's card, and nothing merges.
+			waitForCard(t, started, cookie, "Not merged: GitHub would not show the checks on the pull request.")
+			body := page(started, cookie, "/").body
+			assert.Contains(t, body, test.printed)
+			assert.Equal(t, test.blamed, strings.Contains(body, "hq&#39;s token needs read access to the repository&#39;s Actions."))
+			assert.NotContains(t, calls(t, bare), "pr merge")
+			assert.Empty(t, turns)
+		})
+	}
 }
 
 func TestAcceptOfWorkAlreadyMergedOnGitHubClosesTheTask(t *testing.T) {
