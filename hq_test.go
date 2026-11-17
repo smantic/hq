@@ -499,7 +499,7 @@ func github(t *testing.T, bare string) {
 		`"pr view") cat "$at.state" 2>/dev/null || { echo "no pull requests found" >&2; exit 1; } ;;`+"\n"+
 		`"pr create") cat > "$at.body"; echo "OPEN `+pullRequest+`" > "$at.state"; echo `+pullRequest+` ;;`+"\n"+
 		`"run list") cat "$at.runs" 2>/dev/null || echo 7 ;;`+"\n"+
-		`"run watch") if [ -s "$at.offline" ]; then n=$(cat "$at.offline"); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$at.offline"; echo "error connecting to api.github.com" >&2; exit 1; fi; fi`+"\n"+
+		`"run watch") if [ -s "$at.offline" ]; then n=$(cat "$at.offline"); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$at.offline"; printf "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n" >&2; exit 1; fi; fi`+"\n"+
 		`if [ -f "$at.unreadable" ]; then cat "$at.unreadable" >&2; exit 1; fi ;;`+"\n"+
 		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *) cat "$at.conclusion" 2>/dev/null || echo success ;; esac ;;`+"\n"+
 		`"pr merge") if [ -f "$at.refused" ]; then cat "$at.refused" >&2; exit 1; fi; echo "MERGED `+pullRequest+`" > "$at.state" ;;`+"\n"+
