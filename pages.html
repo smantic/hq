@@ -29,6 +29,7 @@
   div[data-live]:empty { display: none; }
   form[action="/log"] { grid-template-columns: minmax(0, 1fr) auto; }
   form[action="/log"] button { width: auto; }
+  form[action="/log"] select { grid-column: 1 / -1; }
   .closed:not(:has(article)) { display: none; }
   article { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; box-shadow: 0 1px 2px rgb(20 22 27 / 4%); }
   article header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
@@ -40,7 +41,7 @@
   [data-kind] > span + span { padding: 0; background: none; color: var(--soft); font-weight: 500; }
   [data-state] > span:first-child { padding: 0; background: none; color: var(--soft); font: 500 13px var(--mono); }
   [data-kind=permission] > span:first-of-type, [data-state=waiting] > span:last-of-type { background: var(--amber-back); color: var(--amber); }
-  [data-kind=question] > span:first-of-type, [data-kind=decision] > span:first-of-type { background: var(--blue-back); color: var(--blue); }
+  [data-kind=question] > span:first-of-type, [data-kind=decision] > span:first-of-type, [data-kind=proposal] > span:first-of-type { background: var(--blue-back); color: var(--blue); }
   [data-kind=review] > span:first-of-type, [data-state=open] > span:last-of-type { background: var(--green-back); color: var(--green); }
   [data-kind=failure] > span:first-of-type { background: var(--red-back); color: var(--red); }
   pre { margin: 0 0 14px; padding: 12px; max-height: 40vh; overflow: auto; background: var(--paper); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
@@ -224,13 +225,14 @@ document.getElementById('notify').onclick = async () => {
 <form method="get" action="/log">
   <input type="search" name="q" value="{{.Query}}" aria-label="Search the log" placeholder="Search the log">
   <button>Search</button>
+  {{if .Causes}}<select name="cause" aria-label="Cause"><option value="">Any cause</option>{{range .Causes}}<option{{if eq . $.Cause}} selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
 </form>
 {{if .Newer}}<a class="review" href="{{.Newer}}">Newer entries</a>{{end}}
 {{range .Entries}}
 <article>
   <details class="entry">
     <summary>
-      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span> <span>{{.By}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span> <span>{{.By}}</span>{{with .Cause}} <span>{{.}}</span>{{end}} <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
       <p class="answer">{{.Answer}}</p>
       <p class="about">{{printf "%.80s" .Subject}}</p>
     </summary>
@@ -238,7 +240,7 @@ document.getElementById('notify').onclick = async () => {
   </details>
 </article>
 {{else}}
-<p class="empty">{{if .Query}}No entry matches your search.{{else}}No answers yet.{{end}}</p>
+<p class="empty">{{if or .Query .Cause}}No entry matches your search.{{else}}No answers yet.{{end}}</p>
 {{end}}
 {{if .Older}}<a class="review" href="{{.Older}}">Older entries</a>{{end}}
 </main>
@@ -290,6 +292,10 @@ document.getElementById('notify').onclick = async () => {
 </html>
 {{end}}
 
+{{define "took"}}{{with .Turns}} <span>{{.}} {{if eq . 1}}turn{{else}}turns{{end}}</span>{{end}}{{with .Sent}} <span>sent back {{.}}</span>{{end}}{{with .Waited}} <span>waited on you {{.Round 1000000000}}</span>{{end}}{{end}}
+
+{{define "criteria"}}{{with .Criteria}}<ul class="about" aria-label="What hq checks the work against">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
+
 {{define "tasks"}}{{template "head" "Tasks"}}
 <main>
 <div id="summary" data-live>{{with .Open}}<p class="status">{{len .}} open</p>{{end}}</div>
@@ -317,8 +323,9 @@ document.getElementById('notify').onclick = async () => {
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{if .Unblocks}} <span>to unblock #{{index $.Number .Unblocks}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}{{index $.Queued .ID}}{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>to unblock #{{index $.Number .Unblocks}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}{{index $.Queued .ID}}{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
   <pre>{{.Subject}}</pre>
+  {{template "criteria" .}}
   <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
 </article>
 {{else}}
@@ -345,8 +352,9 @@ document.getElementById('notify').onclick = async () => {
   <div id="closed" data-live>
   {{range .Closed}}
   <article id="{{.ID}}">
-    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{template "took" .}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <pre>{{.Subject}}</pre>
+    {{template "criteria" .}}
   </article>
   {{end}}
   </div>
