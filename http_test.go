@@ -2543,6 +2543,89 @@ func TestWorkerRunsOnTheModelTheOrchestratorNamedForItsTask(t *testing.T) {
 	}
 }
 
+func TestTaskTheOrchestratorSchedulesWaitsForItsStartAcrossARestart(t *testing.T) {
+	turns := agents(t)
+	store, home, repo, other := t.TempDir(), t.TempDir(), repository(t), repository(t)
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, greeting, repo)
+	begin(t, turns, first).print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+	at := time.Now().Add(time.Hour).Truncate(time.Second)
+
+	sent := say(started, cookie, uuid.New().String(), "Greet in French in an hour")
+	asked := next(t, turns)
+	assert.Contains(t, asked.stdin, "\nThe time now is ")
+	asked.print <- typed(`{"reply":"Added.","tasks":[{"text":"Greet in French","dir":"` + repo + `","start":"` + at.Format(time.RFC3339) + `"}]}`)
+
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>starts "+at.Local().Format("Jan 2 15:04")+"</span>")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	// The scheduled task is first in the order, so a worker for the next task proves it was passed over.
+	wave := assign(t, started, cookie, "Wave", other)
+	running := begin(t, turns, wave)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, wave).status)
+	stopped(t, running)
+	require.Equal(t, 0, started.stop())
+
+	restarted := start(t, store, home)
+
+	assert.Contains(t, page(restarted, cookie, "/tasks").body, "<span>starts "+at.Local().Format("Jan 2 15:04")+"</span>")
+	later := say(restarted, cookie, uuid.New().String(), "What is open?")
+	asked = next(t, turns)
+	assert.Contains(t, asked.stdin, "#2 open, starts at "+at.UTC().Format(time.RFC3339)+", in "+repo+": Greet in French\n")
+	asked.print <- typed(`{"reply":"One task waits.","tasks":[]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, later).status)
+	bow := assign(t, restarted, cookie, "Bow", other)
+	running = begin(t, turns, bow)
+	require.Equal(t, http.StatusSeeOther, cancel(restarted, cookie, bow).status)
+	stopped(t, running)
+}
+
+func TestTaskTheOrchestratorSchedulesGetsAWorkerAtItsStart(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+
+	sent := say(started, cookie, uuid.New().String(), "Greet in French in a moment")
+	next(t, turns).print <- typed(`{"reply":"Added.","tasks":[{"text":"Greet in French","dir":"` + repo + `","start":"` + time.Now().Add(2*time.Second).Format(time.RFC3339) + `"}]}`)
+
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	resumed := next(t, turns)
+	assert.Contains(t, resumed.flags, "--resume\n")
+	resumed.print <- ""
+	assert.Equal(t, "Greet in French", next(t, turns).stdin)
+}
+
+func TestTaskWithAStartThatIsNotATimeIsNotAdded(t *testing.T) {
+	for _, test := range []struct {
+		name, start string
+	}{
+		{"No offset", "2026-11-16T09:00:00"},
+		{"Words", "tomorrow morning"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- typed(doneResult)
+			waitForCard(t, started, cookie, "go test passes")
+
+			sent := say(started, cookie, uuid.New().String(), "Greet in French later")
+			next(t, turns).print <- typed(`{"reply":"Added.","tasks":[{"text":"Greet in French","dir":"` + repo + `","start":"` + test.start + `"}]}`)
+
+			require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+			assert.Contains(t, page(started, cookie, "/chat").body, "Not added: the start &#34;"+test.start+"&#34; is not a time with its offset")
+			assert.NotContains(t, page(started, cookie, "/tasks").body, "<pre>Greet in French</pre>")
+			assert.Empty(t, turns)
+		})
+	}
+}
+
 func TestLogShowsOnePageWithLinksToTheNext(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
