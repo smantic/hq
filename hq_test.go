@@ -2030,7 +2030,7 @@ func TestConflictWithTheRepositoryGoesBackToTheWorkerAndItsResolutionIsMerged(t 
 	}
 }
 
-func TestConflictFoundOnTheUsersAcceptIsLeftOpenForTheWorker(t *testing.T) {
+func TestConflictFoundOnTheUsersAcceptGoesBackToTheWorker(t *testing.T) {
 	identity(t)
 	turns := agents(t)
 	repo := repository(t)
@@ -2046,15 +2046,16 @@ func TestConflictFoundOnTheUsersAcceptIsLeftOpenForTheWorker(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
-	// The user's tap is not turned into a turn of the worker's: the card says what is open, and any reply sends the worker to it.
-	open := waitForCard(t, started, cookie, "hq has left the merge open in the worktree, with conflicts in:\ngreeting.txt\n")
-	assert.Empty(t, turns)
+	// No card: the user's tap sends the worker to the open merge, as the orchestrator's would.
+	told := next(t, turns)
+	assert.Contains(t, told.flags, "--resume\n"+id+"\n")
+	assert.True(t, strings.HasPrefix(told.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
+		"Not merged: the repository's branch changed the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\ngreeting.txt\n"))
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+	assert.Contains(t, page(started, cookie, "/log").body, `<p class="answer">Sent back to the worker. Not merged: the repository&#39;s branch changed the same lines`)
 	kept, err := os.ReadFile(filepath.Join(repo, "greeting.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "Good day\n", string(kept))
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {open}, "q0other": {"Resolve it"}}).status)
-	told := next(t, turns)
-	assert.Equal(t, "Resolve it", told.stdin)
 	commit(t, told.dir, "greeting.txt", "Good day!\n")
 	told.print <- typed(greetingDone)
 	again := waitForCard(t, started, cookie, "Not merged: hq has no test to run here")
