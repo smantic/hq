@@ -50,7 +50,9 @@ type site struct {
 type reply struct {
 	status int
 	body   string
-	err    error
+	// kind is the Content-Type the reply was sent as.
+	kind string
+	err  error
 }
 
 var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -146,7 +148,7 @@ func request(ctx context.Context, method, target, header, value, body string) re
 	if len(response.Cookies()) == 1 {
 		return reply{status: response.StatusCode, body: response.Cookies()[0].Name + "=" + response.Cookies()[0].Value, err: err}
 	}
-	return reply{status: response.StatusCode, body: string(text), err: err}
+	return reply{status: response.StatusCode, body: string(text), kind: response.Header.Get("Content-Type"), err: err}
 }
 
 // hold posts an event the way a worker's hook does, with the workers' key hq wrote under HOME, and delivers the eventual reply.

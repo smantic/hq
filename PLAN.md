@@ -102,6 +102,7 @@ These are fixed. Do not reopen them.
   3. The orchestrator writes a checklist for each task from his words. The worker is given it, and the judge marks each item; one not met sends the work back with that item named.
   4. On a schedule, 24 hours unless `-evaluate` says otherwise, the orchestrator reviews the tasks closed since its last review, logs what recurs and proposes up to three tasks, the rules `hq` gives its agents included. A proposal becomes a task only on his tap, and that task's work always comes to him for review.
 - "The chat should have an option to clear the previous conversation". A clear hides every exchange up to the latest shown, from the Chat page and from the orchestrator's prompt. The files stay, so a principle he stated in chat is still kept.
+- "We should be able to display videos and picture artifacts in the decision request view." A worker's result may list pictures and videos in its worktree, and its `decision` card shows them, the videos playable.
 
 ## Status
 

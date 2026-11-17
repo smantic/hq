@@ -1046,6 +1046,74 @@ func TestWorkersQuestionIsAnsweredFromThePhone(t *testing.T) {
 	assert.Contains(t, log, `<p class="answer">Period</p>`)
 }
 
+func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	outside := filepath.Join(t.TempDir(), "secret.png")
+	require.NoError(t, os.WriteFile(outside, []byte("not the worker's"), 0o600))
+	worker := begin(t, turns, assign(t, started, cookie, greeting, repository(t)))
+	require.NoError(t, os.MkdirAll(filepath.Join(worker.dir, "shots"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "shots", "greeting.png"), []byte("picture bytes"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "demo.mp4"), []byte("video bytes"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "logo.svg"), []byte("<svg/>"), 0o600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(worker.dir, "link.png")))
+	result, err := json.Marshal(map[string]any{"status": "needs_decision", "report": "Which greeting looks right?", "options": []string{"First", "Second"},
+		"artifacts": []string{"shots/greeting.png", "demo.mp4", "logo.svg", "../secret.png", outside, "link.png"}})
+	require.NoError(t, err)
+	worker.print <- typed(string(result))
+	id := waitForCard(t, started, cookie, "Which greeting looks right?")
+
+	queue := page(started, cookie, "/").body
+
+	// The picture and the video are on the card itself. A file of another kind or outside the worktree is not offered.
+	assert.Contains(t, queue, `<img class="artifact" alt="Picture 0 from the worker" src="/artifact/`+id+`/0">`)
+	assert.Contains(t, queue, `<video class="artifact" controls playsinline preload="metadata" src="/artifact/`+id+`/1"></video>`)
+	assert.Contains(t, queue, `src="/artifact/`+id+`/2"`)
+	assert.NotContains(t, queue, `src="/artifact/`+id+`/3"`)
+	for _, test := range []struct {
+		name   string
+		path   string
+		cookie string
+		status int
+		kind   string
+		body   string
+	}{
+		{name: "picture", path: "/artifact/" + id + "/0", cookie: cookie, status: http.StatusOK, kind: "image/png", body: "picture bytes"},
+		{name: "video", path: "/artifact/" + id + "/1", cookie: cookie, status: http.StatusOK, kind: "video/mp4", body: "video bytes"},
+		{name: "link that leads out of the worktree", path: "/artifact/" + id + "/2", cookie: cookie, status: http.StatusNotFound},
+		{name: "index past the last", path: "/artifact/" + id + "/3", cookie: cookie, status: http.StatusNotFound},
+		{name: "card that is not open", path: "/artifact/" + uuid.New().String() + "/0", cookie: cookie, status: http.StatusNotFound},
+		{name: "device that is not paired", path: "/artifact/" + id + "/0", status: http.StatusUnauthorized},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := page(started, test.cookie, test.path)
+			assert.Equal(t, test.status, got.status)
+			if test.body != "" {
+				assert.Equal(t, test.kind, got.kind)
+				assert.Equal(t, test.body, got.body)
+			}
+		})
+	}
+	// A phone plays a video only when it can ask for part of it.
+	ranged, err := http.NewRequest(http.MethodGet, started.url+"/artifact/"+id+"/1", nil)
+	require.NoError(t, err)
+	ranged.Header.Set("Cookie", cookie)
+	ranged.Header.Set("Range", "bytes=0-4")
+	part, err := http.DefaultClient.Do(ranged)
+	require.NoError(t, err)
+	defer func() { _ = part.Body.Close() }()
+	played, err := io.ReadAll(part.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusPartialContent, part.StatusCode)
+	assert.Equal(t, "video", string(played))
+
+	// Once answered, the card's files are no longer served.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0": {"First"}}).status)
+	assert.Equal(t, "First", next(t, turns).stdin)
+	assert.Equal(t, http.StatusNotFound, page(started, cookie, "/artifact/"+id+"/0").status)
+}
+
 func TestWorkersOptionNamedAcceptDoesNotCloseTheTask(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
