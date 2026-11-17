@@ -59,6 +59,7 @@ These are fixed. Do not reopen them.
 - "hq should be able to push and merge to any of my repos". Accepted work now reaches `origin`: through a pull request for GitHub (see below), and as a push to the branch elsewhere. In the cluster `hq` holds a token for all of his repositories; the workers' pod does not.
 - "move claude runners to run a pod in the cluster by default when no machine is selected". With `-workers`, a task that names no machine has its worker's turns run on a runner that shares `hq`'s disk, and a deploy of `hq` no longer ends them.
 - "I want workstation it get its own runner. So I can delegate tasks to my work machine". An earlier entry here said the work machine keeps its own copy of `hq` so work questions stay on his employer's systems. He did not decide that, and it is removed.
+- "I want other agents to be able to create decision requests". An agent that is not a worker asks through `POST /ask` with the token and gets his answer back. Its hooks still raise nothing, so the queue holds only what an agent chose to ask.
 - "We need to have the workers pod get updated on a deploy as well". A runner told to stop finishes the turns in hand first, so the workers' pod takes each new image without ending a worker.
 - "Lets put the task position in the workflow". With Temporal, a task is one workflow that holds where the task stands, and each step is an activity `hq` carries out. He chose this over keeping the position in the store, which survives the same restarts but gives no timeline of the task in Temporal.
 - "Whenever we reference a task we can link to the temporal workflow that task was for". With `-temporal-ui`, the Tasks page links every task, and the Workers page each working agent, to the task's workflow in the Temporal UI.
@@ -82,6 +83,10 @@ These are fixed. Do not reopen them.
 - "If there is an infrastructure failure the orchastrator should triage it and then immediately create worker tasks to fix the issue." 2026-11-16. A worker's turn that fails because git or `claude` exited with an error now goes to the orchestrator, which may add one task to put it right, the same way as a merge hq's tools stopped. Once that task merges, the turn runs again.
 - From the same review, "do 1 and 2": a review card the orchestrator left to him has Retry, which runs its checks again with no worker turn, and the image has `golangci-lint`, which workers kept being blocked on.
 
+2026-11-16:
+
+- "The orchestrator should be able to schedule tasks". Of a set time, a repeating schedule or both, he chose a set time: "Start at a set time: one start time per task, kept across restarts". A task the chat adds can carry a start time, kept in its file. It gets no worker before then.
+
 ## Status
 
 | Phase | What | State |
@@ -101,7 +106,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-176 tests pass under the race detector, and `golangci-lint` finds nothing. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit; it passes here. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+183 tests pass under the race detector. `golangci-lint` was last run before the start time was added. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit; it passes here. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -138,7 +143,7 @@ Not proven anywhere:
 - **Tasks need a repository.** Life items with no repository are not built. Tasks have no priority or due date; the orchestrator's order replaces them.
 - **Failures.** Every failed run raises a `failure` card. The three-in-a-row rule and the pause on a usage-limit message are not built.
 - **The store is plain files.** It is not a git repository and `hq` commits nothing in it.
-- **No session link.** Only `hq`'s own workers raise cards. The sessions he runs himself are ignored.
+- **No session link.** The sessions he runs himself are ignored, unless one asks him a question outright through `POST /ask`.
 - **The Log page lists, newest first.** Each entry is a one-line summary of the decision, and a tap opens the rest. It shows 25 entries to a page and has a search box. It has no filters.
 
 ## Next phases
@@ -228,6 +233,8 @@ Claude made these. They are his to overrule.
 - A repository on GitHub with no checks on a pull request opened at the worker's report merges at once.
 - Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
 - A task the chat adds starts with no confirming tap.
+- The orchestrator works out a start time from the time on `hq`'s machine, and is not told the time zone of his phone.
+- A start time the orchestrator gives in a form `hq` cannot read adds no task, rather than one that starts at once.
 - A new task in a repository with an open task is held until the orchestrator's turn answers, and stays held if that turn fails. Without it, the new task's worker starts before the orchestrator can hold it.
 - The orchestrator names every held task each turn. One it leaves out runs beside the tasks ahead of it.
 - A task made to unblock a merge starts with no confirming tap, like a task the chat adds. Its merge follows the usual rules, so a `Dockerfile` or deploy fix still comes to him.

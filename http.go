@@ -73,6 +73,10 @@ const (
 	transcriptTail = 1 << 20
 	// A blurb is one short line on a phone.
 	blurbLength = 60
+	// outside stands where a card's repository would: the card is from an agent that is not one of hq's workers.
+	outside     = "outside"
+	outsideID   = "ask-"
+	outsideNote = "An agent that is not one of hq's workers asks this. hq cannot check who it is."
 	// budgetID starts the id of the log entry that holds a repository's budget.
 	budgetID = "budget-"
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
@@ -102,12 +106,13 @@ const (
 		"A task you add in this turn takes the number you are told. Leave order empty to keep the order as it is. " +
 		"held names the open tasks that must wait until every open task ahead of them in the order, in the same directory, has closed: those whose work would change the same code, so that each starts from the work merged before it. " +
 		"Give the whole list each turn. A task you leave out runs beside the tasks ahead of it, and an empty list holds nothing back. A new task is held until you answer. " +
+		"Give a task a start only when the user says when it is to begin: the time in RFC 3339, with its offset, worked out from the time now you are told. Until then it gets no worker. " +
 		"A worker runs on " + opus + " unless you name another model for its task: name " + sonnet + " for an easier task, such as a small fix, a rename, a mechanical edit or a change to text. " +
 		"Set principle to true only when the message states a standing rule for how work is to be done or decided, not a single request: " +
 		"the message is then kept word for word and used to answer workers' questions for the user."
 	// orderOnly ends the prompt of a turn that has no message to answer.
 	orderOnly  = "\nA task was added from the Tasks page. Give the order of the open tasks.\n"
-	chatSchema = `{"type":"object","properties":{"reply":{"type":"string"},"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"},"model":{"type":"string","enum":["` + sonnet + `","` + opus + `"]}},"required":["text","dir"]}},"order":{"type":"array","items":{"type":"integer"}},"held":{"type":"array","items":{"type":"integer"}},"principle":{"type":"boolean"}},"required":["reply","tasks","order","held","principle"]}`
+	chatSchema = `{"type":"object","properties":{"reply":{"type":"string"},"tasks":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"},"model":{"type":"string","enum":["` + sonnet + `","` + opus + `"]},"start":{"type":"string"}},"required":["text","dir"]}},"order":{"type":"array","items":{"type":"integer"}},"held":{"type":"array","items":{"type":"integer"}},"principle":{"type":"boolean"}},"required":["reply","tasks","order","held","principle"]}`
 )
 
 // errUsed answers a form whose id has already stored something else.
@@ -184,6 +189,7 @@ type server struct {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /hook", s.hook)
+	mux.HandleFunc("POST /ask", s.ask)
 	mux.HandleFunc("POST /answer", s.answer)
 	mux.HandleFunc("POST /subscribe", s.subscribe)
 	mux.HandleFunc("POST /pair", s.invite)
@@ -458,7 +464,68 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 		s.allowed = append(s.allowed, ask)
 	}
 	ask.done <- reply
+	// Closed as well: each caller waiting on an outside ask is woken, and reads the answer from the log.
+	close(ask.done)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// ask raises a decision card for an agent that is not one of hq's workers, and replies with the user's answer once it is given.
+// The card outlives the request: a caller cut off asks again with the same body and joins it, or reads the answer.
+func (s *server) ask(w http.ResponseWriter, r *http.Request) {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) != 1 {
+		http.Error(w, "bad token", http.StatusUnauthorized)
+		return
+	}
+	var sent struct {
+		ID       string   `json:"id"`
+		Question string   `json:"question"`
+		Options  []string `json:"options"`
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, formLimit))
+	if err != nil || json.Unmarshal(body, &sent) != nil || sent.ID == "" || strings.TrimSpace(sent.Question) == "" || slices.ContainsFunc(sent.Options, func(label string) bool { return strings.TrimSpace(label) == "" }) {
+		http.Error(w, `bad ask: send JSON with an id of your own, a question and options, such as {"id":"1","question":"Which?","options":["A","B"]}`, http.StatusBadRequest)
+		return
+	}
+	// The card's id is made from the whole body. So a resend is the same card, and no caller can name a card that is not its own.
+	id := outsideID + digest(string(body))
+	s.mu.Lock()
+	prior, err := load(s.asks, id)
+	at := slices.IndexFunc(s.open, func(h *held) bool { return h.ID == id })
+	var card *held
+	switch {
+	case err == nil:
+	case at >= 0:
+		card = s.open[at]
+	default:
+		// It names no task and no folder of the caller's choosing, so it cannot pass for a worker's card.
+		card = &held{
+			entry:   entry{ID: id, Kind: decision, Dir: outside, Created: time.Now().UTC(), Subject: outsideNote + "\n\n" + strings.TrimSpace(sent.Question)},
+			Choices: []choice{{Question: "Reply"}},
+			done:    make(chan string, 1),
+		}
+		for _, label := range sent.Options {
+			card.Choices[0].Options = append(card.Choices[0].Options, option{Label: label})
+		}
+		s.open = append(s.open, card)
+	}
+	s.mu.Unlock()
+	if card != nil {
+		if at < 0 {
+			s.push(r.Context(), card.entry, sent.Question)
+		}
+		select {
+		case <-card.done:
+		case <-r.Context().Done():
+		}
+		s.mu.Lock()
+		prior, err = load(s.asks, id)
+		s.mu.Unlock()
+	}
+	if err != nil {
+		http.Error(w, "not answered yet: ask again with the same body", http.StatusServiceUnavailable)
+		return
+	}
+	_, _ = w.Write([]byte(prior.Answer))
 }
 
 // invite opens pairing for one more device. Only a paired device may ask, and the code is shown on the queue page alone.
@@ -810,6 +877,11 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 			queued[id] = "waiting for #" + strconv.Itoa(number[ahead]) + " to close"
 		}
 	}
+	for _, task := range tasks {
+		if _, waits := queued[task.ID]; waits && task.Start.After(time.Now()) {
+			queued[task.ID] = "starts " + task.Start.Local().Format("Jan 2 15:04")
+		}
+	}
 	// project is one repository with what its workers have cost and may cost.
 	type project struct {
 		Dir          string
@@ -1028,7 +1100,7 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		if machine == another {
 			machine = r.PostForm.Get("othermachine")
 		}
-		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "")
+		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "", time.Time{})
 	}
 	if errors.Is(err, errUsed) {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -1073,7 +1145,8 @@ func (s *server) budget(dir string) (float64, float64, error) {
 
 // add stores a task and starts its worker. The id comes from the form, so a resent form adds nothing.
 // from names the message a task was made from when the orchestrator, not the user, worded it.
-func (s *server) add(ctx context.Context, id, text, dir, machine, model, from, unblocks string) error {
+// A task with a start time gets no worker before it.
+func (s *server) add(ctx context.Context, id, text, dir, machine, model, from, unblocks string, start time.Time) error {
 	// The id is also the worker's Claude session id, which must be a UUID.
 	parsed, err := uuid.Parse(id)
 	if err != nil {
@@ -1091,7 +1164,7 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from, u
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	task := entry{ID: parsed.String(), Kind: "task", Session: from, Unblocks: unblocks, Dir: filepath.Clean(dir), Machine: machine, Model: model, Created: time.Now().UTC(), Subject: text}
+	task := entry{ID: parsed.String(), Kind: "task", Session: from, Unblocks: unblocks, Dir: filepath.Clean(dir), Machine: machine, Model: model, Start: start.UTC(), Created: time.Now().UTC(), Subject: text}
 	// A form sent twice adds one task. A form from a stale page, sent with new text, must not vanish silently.
 	if sent, err := load(s.tasks, task.ID); err == nil {
 		if sent.Subject != task.Subject || sent.Dir != task.Dir || sent.Machine != task.Machine {
@@ -1231,7 +1304,8 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	for _, task := range slices.SortedFunc(slices.Values(tasks), func(a, b entry) int { return a.Created.Compare(b.Created) }) {
 		listed = append(listed, task.ID)
 	}
-	prompt.WriteString("\nOpen tasks, the next to get a free worker first:\n")
+	now := time.Now()
+	prompt.WriteString("\nThe time now is " + now.Format(time.RFC3339) + ".\nOpen tasks, the next to get a free worker first:\n")
 	for _, id := range order {
 		at := slices.IndexFunc(tasks, func(task entry) bool { return task.ID == id })
 		// A task whose file has been removed by hand is not listed.
@@ -1247,6 +1321,9 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		}
 		if ahead[id] != "" {
 			state += ", held until #" + strconv.Itoa(slices.Index(listed, ahead[id])+1) + " closes"
+		}
+		if task.Start.After(now) {
+			state += ", starts at " + task.Start.Format(time.RFC3339)
 		}
 		_, _ = fmt.Fprintf(&prompt, "#%d %s, in %s: %s\n", slices.Index(listed, id)+1, state, task.Dir, flat(task.Subject))
 	}
@@ -1273,6 +1350,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 			Text  string `json:"text"`
 			Dir   string `json:"dir"`
 			Model string `json:"model"`
+			Start string `json:"start"`
 		} `json:"tasks"`
 		Order     []int `json:"order"`
 		Held      []int `json:"held"`
@@ -1290,10 +1368,18 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 		turn.Tasks, turn.Principle = nil, false
 	}
 	for _, task := range turn.Tasks {
+		id, start, err := uuid.New().String(), time.Time{}, error(nil)
+		if task.Start != "" {
+			if start, err = time.Parse(time.RFC3339, task.Start); err != nil {
+				err = fmt.Errorf("the start %q is not a time with its offset", task.Start)
+			}
+		}
 		// Only a directory the user typed into the form may be used, so the model cannot send a worker somewhere new.
-		id, err := uuid.New().String(), fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
-		if slices.Contains(known, filepath.Clean(task.Dir)) {
-			err = s.add(limited, id, task.Text, task.Dir, "", task.Model, from, "")
+		if err == nil && !slices.Contains(known, filepath.Clean(task.Dir)) {
+			err = fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
+		}
+		if err == nil {
+			err = s.add(limited, id, task.Text, task.Dir, "", task.Model, from, "", start)
 		}
 		if err != nil {
 			turn.Reply += "\nNot added: " + err.Error()

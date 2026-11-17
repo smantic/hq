@@ -25,7 +25,9 @@ type entry struct {
 	// Unblocks names the task whose work hq's own tools stopped, for a task the orchestrator made to put that right.
 	Unblocks string `yaml:"unblocks,omitempty"`
 	// Model is the one the orchestrator chose for a task's worker. Empty means the default.
-	Model    string    `yaml:"model,omitempty"`
+	Model string `yaml:"model,omitempty"`
+	// Start is when the orchestrator was told a task may begin. Until then it gets no worker.
+	Start    time.Time `yaml:"start,omitempty"`
 	Created  time.Time `yaml:"created"`
 	Answered time.Time `yaml:"answered"`
 	By       string    `yaml:"by"`

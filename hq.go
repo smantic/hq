@@ -530,6 +530,16 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool, his
 // start runs a worker for an open task. The caller holds the lock. The task is registered before the worker runs, so a cancel never misses it.
 func (s *server) start(task entry) {
 	s.order = append(s.order, task.ID)
+	// A task that starts later is given its slot when its time comes. A restart arms this again from the store.
+	if wait := time.Until(task.Start); wait > 0 {
+		timer := time.AfterFunc(wait, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.hand()
+			s.touch()
+		})
+		context.AfterFunc(s.ctx, func() { timer.Stop() })
+	}
 	// With Temporal the task is a workflow, which outlives this hq and is joined by the next one. One that cannot be started waits for the next start.
 	if s.temporal != nil {
 		// A step of a workflow joined at a restart may already wait for a slot, which only a task in the order is given.
@@ -562,10 +572,12 @@ func (s *server) line(id string) chan struct{} {
 	return wake
 }
 
-// hand gives each free worker slot to the waiting task that is first in the order, passing over one held behind another. The caller holds the lock.
+// hand gives each free worker slot to the waiting task that is first in the order, passing over one held behind another
+// and one whose start time has not come. The caller holds the lock.
 func (s *server) hand() {
 	for _, id := range s.order {
-		if wake, waits := s.waiting[id]; waits && len(s.doing) < workers && s.ahead(id) == "" {
+		task, err := load(s.tasks, id)
+		if wake, waits := s.waiting[id]; waits && len(s.doing) < workers && s.ahead(id) == "" && (err != nil || !task.Start.After(time.Now())) {
 			delete(s.waiting, id)
 			s.doing[id] = time.Now()
 			close(wake)
@@ -989,7 +1001,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			// Only a directory the user has used may get the task, and only while the work it unblocks is still open.
 			if fix.Text = strings.TrimSpace(fix.Text); err == nil && ctx.Err() == nil && fix.Text != "" && slices.Contains(dirs(tasks), filepath.Clean(fix.Dir)) {
 				id := uuid.New().String()
-				if s.add(ctx, id, fix.Text, fix.Dir, "", "", "", task.ID) == nil {
+				if s.add(ctx, id, fix.Text, fix.Dir, "", "", "", task.ID, time.Time{}) == nil {
 					at.Waits = id
 					note += "\n\nhq added a task to unblock this: " + fix.Text + "\nOnce it merges, " + again
 				}
