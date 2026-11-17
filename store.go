@@ -33,8 +33,18 @@ type entry struct {
 	By       string    `yaml:"by"`
 	Answer   string    `yaml:"answer"`
 	// Spent is what a task's worker has cost so far, in dollars as Claude Code estimates them.
-	Spent   float64 `yaml:"spent,omitempty"`
-	Subject string  `yaml:"-"`
+	Spent float64 `yaml:"spent,omitempty"`
+	// What a task took: its worker's turns, the times hq sent its work back, and how long its cards waited on the user.
+	Turns  int           `yaml:"turns,omitempty"`
+	Sent   int           `yaml:"sent,omitempty"`
+	Waited time.Duration `yaml:"waited,omitempty"`
+	// Rules is the version of the rules hq gave its agents when the task was added, so a change to them can be measured.
+	Rules string `yaml:"rules,omitempty"`
+	// Criteria is the checklist the orchestrator wrote from the user's words, which the worker is given and the judge holds it to.
+	Criteria []string `yaml:"criteria,omitempty"`
+	// Cause is why hq sent work back or left it to the user, in one word that the Log page filters by.
+	Cause   string `yaml:"cause,omitempty"`
+	Subject string `yaml:"-"`
 }
 
 // Where names the session by the last element of its working directory, and by its machine when that is not hq's own.

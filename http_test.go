@@ -1090,6 +1090,7 @@ func TestWorkerThatCannotGiveAResultRaisesAFailureCard(t *testing.T) {
 			assert.NotContains(t, queue, `value="Accept"`)
 			// Retry sends the worker back into the same session.
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0": {"Retry"}}).status)
+			assert.Contains(t, page(started, cookie, "/log").body, "<span>failure</span> <span>device</span> <span>failed</span>")
 			retried := next(t, turns)
 			assert.Contains(t, retried.flags, "--resume\n"+id+"\n")
 			require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
@@ -2695,6 +2696,145 @@ func TestLogSearchKeepsTheEntriesThatHoldEveryWord(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLogFiltersByCause(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	begin(t, turns, id).print <- ""
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "exit status 22")}, "q0": {"Retry"}}).status)
+	next(t, turns).print <- needs(t, "Shop import finished. Ship it?", "Yes")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Shop import finished.")}, "q0other": {"Now reindex search."}}).status)
+	next(t, turns)
+
+	for _, test := range []struct {
+		name, query    string
+		entries        int
+		holds, without []string
+	}{
+		{"any cause", "", 2, []string{`<option value="">Any cause</option><option>failed</option></select>`, "Now reindex search."}, nil},
+		{"one cause", "cause=failed", 1, []string{"<span>failure</span> <span>device</span> <span>failed</span>", "<option selected>failed</option>"}, []string{"Now reindex search."}},
+		{"a cause with a search", "cause=failed&q=reindex", 0, []string{"No entry matches your search."}, nil},
+		{"a cause the log does not hold", "cause=tests", 0, []string{"No entry matches your search."}, []string{"No answers yet."}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			log := page(started, cookie, "/log?"+test.query)
+			require.Equal(t, http.StatusOK, log.status)
+			assert.Equal(t, test.entries, strings.Count(log.body, "<article>"))
+			for _, want := range test.holds {
+				assert.Contains(t, log.body, want)
+			}
+			for _, absent := range test.without {
+				assert.NotContains(t, log.body, absent)
+			}
+		})
+	}
+}
+
+// evaluating starts hq with a review of its work every few milliseconds, then closes a task in repo for it to review.
+// It returns the review's turn, which nothing runs before a task has closed.
+func evaluating(t *testing.T, turns <-chan turn, store, home, repo string) (site, string, turn) {
+	t.Helper()
+	started := start(t, store, home, "-evaluate", "20ms")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repo)
+	// The worker's turn has ended, and been counted, once its card is up.
+	begin(t, turns, id).print <- ""
+	waitForCard(t, started, cookie, "exit status 22")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	return started, cookie, next(t, turns)
+}
+
+func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
+	turns := agents(t)
+	repo := module(t)
+	started, cookie, review := evaluating(t, turns, t.TempDir(), t.TempDir(), repo)
+
+	// The review is a turn with no tools. It is shown hq's rules, where it may propose, and each closed task with what it took.
+	for _, flag := range []string{"--model\nclaude-fable-5-2\n", "--tools\n\n", "--no-session-persistence\n"} {
+		assert.Contains(t, review.flags, flag)
+	}
+	assert.True(t, strings.HasPrefix(review.stdin, "The rules hq gives its agents, as they are in hq's source, version "))
+	assert.Contains(t, review.stdin, "- To each worker: You are a worker for hq")
+	assert.Contains(t, review.stdin, "Directories you may propose a task in:\n- "+repo+"\n")
+	assert.Contains(t, review.stdin, "Your last report: none, this is the first review.")
+	assert.Regexp(t, "- In "+filepath.Base(repo)+", closed cancel by device, rules version [0-9a-f]{12}: 1 turns, sent back 0 times, cards waited 0s, \\$0.00. Task: "+greeting+"\n", review.stdin)
+	assert.True(t, strings.HasSuffix(review.stdin, "\nReview hq's recent work.\n"))
+	review.print <- typed(`{"report":"Tasks are canceled before their first turn ends.","proposals":[` +
+		`{"text":"Say in the worker rules that a task can be canceled","dir":"` + repo + `"},{"text":"Somewhere new","dir":"/elsewhere"},` +
+		`{"text":"  ","dir":"` + repo + `"},{"text":"Second","dir":"` + repo + `"},{"text":"Third","dir":"` + repo + `"},{"text":"Fourth","dir":"` + repo + `"}]}`)
+
+	// Only a directory a task has used gets a proposal, and only the first three are kept.
+	proposed := waitForCard(t, started, cookie, "Say in the worker rules that a task can be canceled")
+	queue := page(started, cookie, "/").body
+	assert.Contains(t, queue, "<span>proposal</span>")
+	assert.Contains(t, queue, `value="Add task"`)
+	assert.Contains(t, queue, `value="Dismiss"`)
+	assert.Contains(t, queue, "Third")
+	assert.NotContains(t, queue, "Somewhere new")
+	assert.NotContains(t, queue, "Fourth")
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, "<b>all repositories</b> <span>evaluation</span> <span>orchestrator</span>")
+	assert.Contains(t, log, "Tasks are canceled before their first turn ends.")
+	assert.Equal(t, 1, strings.Count(log, "<article>"))
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {proposed}, "q0": {"Add task"}}).status)
+
+	// The task has the proposal's id. Its work comes to the user even when the judge passes it.
+	worker := begin(t, turns, proposed)
+	assert.Equal(t, "Say in the worker rules that a task can be canceled", worker.stdin)
+	commit(t, worker.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello!\"\n")
+	worker.print <- typed(doneResult)
+	waitForCard(t, started, cookie, "Not merged: hq&#39;s review of its own work proposed this task, so its work merges only with you.")
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>proposal</span> <span>device</span>")
+	assert.Empty(t, turns)
+}
+
+func TestProposalIsOnTheQueueAgainAfterARestart(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	store, home := t.TempDir(), t.TempDir()
+	started, cookie, review := evaluating(t, turns, store, home, repo)
+	review.print <- typed(`{"report":"Two fixes.","proposals":[{"text":"Add a lint step","dir":"` + repo + `"},{"text":"Drop the old script","dir":"` + repo + `"}]}`)
+	waitForCard(t, started, cookie, "Drop the old script")
+	require.Zero(t, started.stop())
+
+	// The device stays paired across the restart.
+	again := start(t, store, home, "-evaluate", "0")
+	lint, old := waitForCard(t, again, cookie, "Add a lint step"), waitForCard(t, again, cookie, "Drop the old script")
+
+	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {old}, "q0": {"Dismiss"}}).status)
+	// A task taken beside another open one in its repository runs once the orchestrator has put them in order.
+	begin(t, turns, assign(t, again, cookie, "Rename the script", repo))
+	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {lint}, "q0other": {"Use golangci-lint"}}).status)
+
+	// Words typed on the card are added to the task as changes asked for. A dismissed proposal adds nothing.
+	assert.Equal(t, "Add a lint step\n\nChanges you asked for:\nUse golangci-lint", begin(t, turns, lint).stdin)
+	_, err := os.Stat(filepath.Join(store, "tasks", old+".md"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Contains(t, page(again, cookie, "/log").body, `<p class="answer">Dismiss</p>`)
+	assert.Empty(t, turns)
+}
+
+func TestReviewThatFailsIsLoggedAndItsTasksAreReviewedNextTime(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started, cookie, review := evaluating(t, turns, t.TempDir(), t.TempDir(), repo)
+
+	review.print <- ""
+
+	again := next(t, turns)
+	assert.Contains(t, again.stdin, "Your last report: none, this is the first review.")
+	assert.Contains(t, again.stdin, "closed cancel by device")
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>evaluation</span> <span>orchestrator</span> <span>tools</span>")
+	assert.Contains(t, page(started, cookie, "/log").body, "The review did not run: claude: exit status 22")
+	again.print <- typed(`{"report":"Nothing recurs.","proposals":[]}`)
+
+	// Once a review has run, the next one waits for a task to close after it.
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/log").body, "Nothing recurs.") }, patience, tick)
+	assert.Empty(t, turns)
 }
 
 const outsideAsk = `{"id":"1","question":"Move the media stack to lime?\nIt has the larger disk.","options":["Move it","<i>Leave</i> it"]}`
