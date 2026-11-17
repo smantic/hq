@@ -488,7 +488,7 @@ const pullRequest = "https://github.com/acme/greet/pull/1"
 // github puts a fake gh first on PATH. It writes each call's arguments, one line per call, to <bare>/gh.calls.
 // A test steers it with files in bare. The commit has one Actions run, 7, unless gh.runs lists others;
 // gh.conclusion is how it ended (success otherwise) and gh.log what --log-failed prints; gh.unreadable makes
-// run watch fail with what it holds; gh.refused makes pr merge fail. A merge marks the pull request merged.
+// run watch fail with what it holds, and gh.offline makes that many calls of it find GitHub out of reach; gh.refused makes pr merge fail. A merge marks the pull request merged.
 func github(t *testing.T, bare string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -499,7 +499,8 @@ func github(t *testing.T, bare string) {
 		`"pr view") cat "$at.state" 2>/dev/null || { echo "no pull requests found" >&2; exit 1; } ;;`+"\n"+
 		`"pr create") cat > "$at.body"; echo "OPEN `+pullRequest+`" > "$at.state"; echo `+pullRequest+` ;;`+"\n"+
 		`"run list") cat "$at.runs" 2>/dev/null || echo 7 ;;`+"\n"+
-		`"run watch") if [ -f "$at.unreadable" ]; then cat "$at.unreadable" >&2; exit 1; fi ;;`+"\n"+
+		`"run watch") if [ -s "$at.offline" ]; then n=$(cat "$at.offline"); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$at.offline"; echo "error connecting to api.github.com" >&2; exit 1; fi; fi`+"\n"+
+		`if [ -f "$at.unreadable" ]; then cat "$at.unreadable" >&2; exit 1; fi ;;`+"\n"+
 		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *) cat "$at.conclusion" 2>/dev/null || echo success ;; esac ;;`+"\n"+
 		`"pr merge") if [ -f "$at.refused" ]; then cat "$at.refused" >&2; exit 1; fi; echo "MERGED `+pullRequest+`" > "$at.state" ;;`+"\n"+
 		"esac\n"), 0o700))
@@ -2897,6 +2898,30 @@ func TestChecksHqCannotReadComeToTheUser(t *testing.T) {
 			assert.Empty(t, turns)
 		})
 	}
+}
+
+func TestChecksAreWaitedForThroughAGitHubOutOfReach(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	bare := origin(t, repo, "git@github.com:acme/greet.git")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	review := waitForCard(t, started, cookie, "go test passes")
+	// Six calls in a row outlast the minute any one command is retried for when the network drops.
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.offline"), []byte("6\n"), 0o600))
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+	// A network that dropped is no fault of the work's: once GitHub answers, the checks are read and the work merges.
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+	}, 2*time.Minute, tick)
+	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+	assert.Empty(t, turns)
 }
 
 func TestAcceptOfWorkAlreadyMergedOnGitHubClosesTheTask(t *testing.T) {

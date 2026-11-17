@@ -175,6 +175,11 @@ const (
 var unreachable = []string{"Could not resolve host", "Temporary failure in name resolution", "no such host", "Connection timed out",
 	"Connection reset", "Connection refused", "Network is unreachable", "Failed to connect", "error connecting to", "i/o timeout", "TLS handshake timeout"}
 
+// offline reports whether err is the network failing to reach a host, rather than a host that answered.
+func offline(err error) bool {
+	return slices.ContainsFunc(unreachable, func(sign string) bool { return strings.Contains(err.Error(), sign) })
+}
+
 // relay sends hq a worker's permission prompts, the calls auto mode blocks and each call it is about to make.
 // The Worker header carries the key hq makes at each start for its own workers: a session on another machine holds the token and not this.
 const (
@@ -699,7 +704,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			case err == nil || ctx.Err() != nil:
 				return strings.TrimSpace(printed), err
 			case errors.Is(err, errNoRunner):
-			case wait <= outage && slices.ContainsFunc(unreachable, func(sign string) bool { return strings.Contains(err.Error(), sign) }):
+			case wait <= outage && offline(err):
 				select {
 				case <-ctx.Done():
 					return strings.TrimSpace(printed), err
@@ -1392,8 +1397,22 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				// A fine-grained token cannot read GitHub's check runs, so hq watches the Actions runs on the worker's commit instead.
 				watching, stop := context.WithTimeout(ctx, checksTimeout)
 				defer stop()
+				// GitHub out of reach is waited for as long as the checks are: a network that drops is no reason to stop a merge.
+				read := func(limit time.Duration, args ...string) (string, error) {
+					for {
+						printed, err := gh(watching, limit, "", args...)
+						if err == nil || !offline(err) {
+							return printed, err
+						}
+						select {
+						case <-watching.Done():
+							return printed, err
+						case <-time.After(startPoll):
+						}
+					}
+				}
 				list := []string{"run", "list", "--commit", before, "--json", "databaseId", "--jq", ".[].databaseId"}
-				runs, err := gh(watching, gitTimeout, "", list...)
+				runs, err := read(gitTimeout, list...)
 				// Work pushed only now may not have its runs started yet, nor may work whose checks are its only tests,
 				// so hq waits for them unless the repository has no workflows.
 				if err == nil && runs == "" && (unpushed != "" || untested != nil) {
@@ -1402,16 +1421,16 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 						case <-watching.Done():
 							err = watching.Err()
 						case <-time.After(startPoll):
-							runs, err = gh(watching, gitTimeout, "", list...)
+							runs, err = read(gitTimeout, list...)
 						}
 					}
 				}
 				for _, run := range strings.Fields(runs) {
-					if _, err = gh(watching, checksTimeout, "", "run", "watch", run); err != nil {
+					if _, err = read(checksTimeout, "run", "watch", run); err != nil {
 						break
 					}
 					var conclusion string
-					if conclusion, err = gh(watching, gitTimeout, "", "run", "view", run, "--json", "conclusion", "--jq", ".conclusion"); err != nil {
+					if conclusion, err = read(gitTimeout, "run", "view", run, "--json", "conclusion", "--jq", ".conclusion"); err != nil {
 						break
 					}
 					// A run that failed is the worker's to put right, with the log of the steps that failed.
