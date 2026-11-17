@@ -1734,6 +1734,42 @@ func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option><option value="`+typed+`">`+typed+`</option><option value="(another)">Another repository…</option></select>`)
 }
 
+func TestTasksPageOffersTheUsersGitHubRepositoriesAndClonesOneWhenPicked(t *testing.T) {
+	turns := agents(t)
+	source, bin, store := repository(t), t.TempDir(), t.TempDir()
+	// The fake gh lists two repositories and clones any from source, writing each call's arguments to gh.calls.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+		`echo "$*" >> "$0.calls"`+"\n"+
+		`case "$1 $2" in`+"\n"+
+		`"api --cache") printf 'acme/greet\nacme/shop\n' ;;`+"\n"+
+		`"repo clone") git clone -q `+source+` "$4" ;;`+"\n"+
+		"esac\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	// With no task yet, the list holds the repositories on GitHub alone.
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><optgroup label="On GitHub"><option value="acme/greet">acme/greet</option><option value="acme/shop">acme/shop</option></optgroup><option value="(another)">Another repository…</option></select>`)
+
+	clone := filepath.Join(store, "repos", "acme", "greet")
+	first := assign(t, started, cookie, "First task", "acme/greet")
+	begin(t, turns, first)
+	require.NoError(t, exec.Command("git", "-C", clone, "rev-parse", "--git-dir").Run())
+	// Once cloned, the repository is listed by its folder, and picking it again uses that folder.
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+clone+`">`+clone+`</option><optgroup label="On GitHub"><option value="acme/shop">acme/shop</option></optgroup>`)
+	second := assign(t, started, cookie, "Second task", "acme/greet")
+	begin(t, turns, second)
+	made, err := os.ReadFile(filepath.Join(bin, "gh.calls"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(made), "repo clone acme/greet "+clone+"\n"))
+
+	// hq clones only on its own machine.
+	elsewhere := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Third task"}, "dir": {"acme/shop"}, "machine": {"lime"}}.Encode())
+	assert.Equal(t, http.StatusBadRequest, elsewhere.status)
+	assert.Contains(t, elsewhere.body, "Clone acme/shop on lime")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
+}
+
 func TestTasksPagePicksAMachineFromAListOrTakesAnother(t *testing.T) {
 	turns := agents(t)
 	repo, address := repository(t), temporal(t)
@@ -2233,6 +2269,23 @@ func TestTaskTheOrchestratorHoldsWaitsForTheTaskAheadOfItInItsRepository(t *test
 
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
 	begin(t, turns, second)
+}
+
+func TestTaskAddedWhileTheOrchestratorOrdersStaysHeldUntilATurnHasSeenIt(t *testing.T) {
+	turns, orders := crew(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, "First task", repo))
+	second := assign(t, started, cookie, "Second task", repo)
+	asked := next(t, orders)
+
+	// The third task is added while the turn for the second runs, so that turn's answer says nothing of it.
+	assign(t, started, cookie, "Third task", repo)
+	asked.print <- typed(`{"reply":"","tasks":[],"order":[],"held":[],"principle":false}`)
+
+	begin(t, turns, second)
+	assert.Contains(t, next(t, orders).stdin, "\n#3 open, held until #1 closes, in "+repo+": Third task\n")
 }
 
 func TestTaskAddedFromTheFormIsPutInOrderByTheOrchestrator(t *testing.T) {
