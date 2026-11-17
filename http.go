@@ -69,6 +69,8 @@ const (
 	decision   = "decision"
 	review     = "review"
 	failure    = "failure"
+	// question is the kind of a card on which the orchestrator asks what a task means before its worker starts.
+	question = "question"
 	// A transcript line can be tens of kilobytes; this much of the file's end holds the last few tool calls.
 	transcriptTail = 1 << 20
 	// A blurb is one short line on a phone.
@@ -101,7 +103,8 @@ const (
 
 	chatRules = "You are the orchestrator of hq, the user's task list. A worker agent is started for every task you add; you do no work yourself. " +
 		"Reply in one or two plain sentences. Add a task only when the user asks for work to be done, in the user's words, and only in a directory from the list you are given. " +
-		"Never add a task the user did not ask for. You cannot cancel a task or change its text: tell the user to use the Tasks page for that, for the first task in a new directory, and to set a project's budget. " +
+		"Never add a task the user did not ask for. If what the user asks is unclear, or you would have to assume something to word the task, add no task and ask the user in your reply what they mean. " +
+		"You cannot cancel a task or change its text: tell the user to use the Tasks page for that, for the first task in a new directory, and to set a project's budget. " +
 		"order decides which open task gets the next free worker: give the numbers of the open tasks, most urgent first, following what the user and their principles say. " +
 		"A task you add in this turn takes the number you are told. Leave order empty to keep the order as it is. " +
 		"held names the open tasks that must wait until every open task ahead of them in the order, in the same directory, has closed: those whose work would change the same code, so that each starts from the work merged before it. " +
