@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +70,8 @@ const (
 	decision   = "decision"
 	review     = "review"
 	failure    = "failure"
+	// question is the kind of a card on which the orchestrator asks what a task means before its worker starts.
+	question = "question"
 	// A transcript line can be tens of kilobytes; this much of the file's end holds the last few tool calls.
 	transcriptTail = 1 << 20
 	// A blurb is one short line on a phone.
@@ -110,6 +113,8 @@ const (
 
 	// another is the last choice of a list on the Tasks page. It means the value is the one typed in the box beside the list.
 	another = "(another)"
+	// listing is how long gh keeps the user's list of GitHub repositories before the Tasks page asks GitHub again.
+	listing = "5m"
 
 	// Long enough for a round trip across the tailnet. The Workers page waits this long to hear which runners are up.
 	describeTimeout = 2 * time.Second
@@ -128,7 +133,8 @@ const (
 
 	chatRules = "You are the orchestrator of hq, the user's task list. A worker agent is started for every task you add; you do no work yourself. " +
 		"Reply in one or two plain sentences. Add a task only when the user asks for work to be done, in the user's words, and only in a directory from the list you are given. " +
-		"Never add a task the user did not ask for. You cannot cancel a task or change its text: tell the user to use the Tasks page for that, for the first task in a new directory, and to set a project's budget. " +
+		"Never add a task the user did not ask for. If what the user asks is unclear, or you would have to assume something to word the task, add no task and ask the user in your reply what they mean. " +
+		"You cannot cancel a task or change its text: tell the user to use the Tasks page for that, for the first task in a new directory, and to set a project's budget. " +
 		"order decides which open task gets the next free worker: give the numbers of the open tasks, most urgent first, following what the user and their principles say. " +
 		"A task you add in this turn takes the number you are told. Leave order empty to keep the order as it is. " +
 		"held names the open tasks that must wait until every open task ahead of them in the order, in the same directory, has closed: those whose work would change the same code, so that each starts from the work merged before it. " +
@@ -171,6 +177,9 @@ type held struct {
 }
 
 // subscriber is one device's push subscription and the origin it subscribed from, which signs each push.
+// hosted matches a repository on GitHub as the Tasks page lists it, owner/name. Neither part can pass for a flag or step out of a folder.
+var hosted = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/\.*[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
+
 type subscriber struct {
 	webpush.Subscription
 	Origin string `json:"origin"`
@@ -183,6 +192,7 @@ type server struct {
 	principles   string   // principles kept as files of their own; the user may link it to a folder that git carries between machines
 	trees        string   // one git worktree per task
 	repos        []string // the repositories hq was started with, offered on the Tasks page before any task names them
+	clones       string   // where a repository picked from GitHub on the Tasks page is cloned, as <owner>/<name>
 	sessions     string   // where Claude Code keeps each session's transcript, in a directory per project
 	ctx          context.Context
 	workers      sync.WaitGroup
@@ -537,8 +547,9 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if card != nil {
+		// The card is on the queue already, so its push goes out even if the caller hangs up.
 		if at < 0 {
-			s.push(r.Context(), card.entry, sent.Question)
+			s.push(context.WithoutCancel(r.Context()), card.entry, sent.Question)
 		}
 		select {
 		case <-card.done:
@@ -951,6 +962,16 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 			offered = append(offered, dir)
 		}
 	}
+	// Then the user's own repositories on GitHub, less those already cloned here. One gh cannot list leaves the list as it was.
+	waited, stop := context.WithTimeout(r.Context(), unanswered)
+	listed, err := s.run(waited, "", "", "", "", "gh", "api", "--cache", listing, "--paginate", "user/repos?affiliation=owner&per_page=100", "--jq", ".[].full_name")
+	stop()
+	var github []string
+	for _, name := range strings.Fields(listed) {
+		if err == nil && hosted.MatchString(name) && !slices.Contains(offered, filepath.Join(s.clones, name)) {
+			github = append(github, name)
+		}
+	}
 	render(w, http.StatusOK, "tasks", struct {
 		Fresh    string
 		Open     []entry
@@ -958,12 +979,13 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Waiting  map[string]bool
 		Queued   map[string]string
 		Dirs     []string
+		GitHub   []string
 		Machines []string
 		Remote   bool
 		Projects []project
 		Number   map[string]int
 		Workflow string
-	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, machines(tasks), s.temporal != nil, projects, number, s.history})
+	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, github, machines(tasks), s.temporal != nil, projects, number, s.history})
 }
 
 // workerPage shows the machines that run workers, then each agent that holds a slot: its task, and the last thing its run is known to have started.
@@ -1148,7 +1170,23 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		if machine == another {
 			machine = r.PostForm.Get("othermachine")
 		}
-		err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "", time.Time{})
+		// A repository picked from GitHub is cloned on this machine the first time, then used from there.
+		if hosted.MatchString(dir) {
+			clone := filepath.Join(s.clones, dir)
+			_, missing := os.Stat(clone)
+			switch {
+			case strings.TrimSpace(machine) != "":
+				err = fmt.Errorf("hq clones a repository from GitHub only on the machine it runs on. Clone %s on %s, then give that folder", dir, machine)
+			case errors.Is(missing, fs.ErrNotExist):
+				cloning, stop := context.WithTimeout(r.Context(), gitTimeout)
+				_, err = s.run(cloning, "", "", "", "", "gh", "repo", "clone", dir, clone)
+				stop()
+			}
+			dir = clone
+		}
+		if err == nil {
+			err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "", time.Time{})
+		}
 	}
 	if errors.Is(err, errUsed) {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -1446,8 +1484,9 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 	}
 	s.order = append(ranked, slices.DeleteFunc(s.order, func(id string) bool { return slices.Contains(ranked, id) })...)
 	// The turn names every task it holds back, so the rest may run beside the tasks ahead of them.
+	// A task added while the turn ran was not shown to it, so it stays held until a turn has seen it.
 	if failed == nil {
-		s.held = map[string]bool{}
+		maps.DeleteFunc(s.held, func(id string, _ bool) bool { return slices.Contains(listed, id) })
 		for _, number := range turn.Held {
 			if number >= 1 && number <= len(listed) && slices.Contains(s.order, listed[number-1]) {
 				s.held[listed[number-1]] = true
@@ -1602,7 +1641,7 @@ func (s *server) take(ctx context.Context, offer entry, answer string) {
 	}
 	text := offer.Subject
 	if answer != addProposal {
-		text += "\n\nChanges you asked for:\n" + answer
+		text += changesAsked + answer
 	}
 	s.mu.Lock()
 	open := len(s.order)
