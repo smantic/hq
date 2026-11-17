@@ -172,10 +172,25 @@ type held struct {
 	tool    string
 	// input is the part of tool_input that is unchanged once the prompt is settled.
 	input any
+	// Artifacts are the pictures and videos a worker's question shows, each served on its own address.
+	Artifacts []artifact
 	// blocked marks a call auto mode refused. Its hook cannot allow it, so an Allow is kept for the worker's next try.
 	blocked bool
 	// done receives the reply when the phone answers and is closed when the ask is withdrawn.
 	done chan string
+}
+
+// artifact is one picture or video on a card, read from the worker's worktree each time it is shown.
+type artifact struct {
+	Video bool
+	tree  string
+	path  string
+}
+
+// media maps each kind of file a card shows to the type it is served as. SVG is left out: it can carry script.
+var media = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif",
+	".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".ogv": "video/ogg",
 }
 
 // subscriber is one device's push subscription and the origin it subscribed from, which signs each push.
@@ -244,6 +259,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /workers", s.workerPage)
 	mux.HandleFunc("GET /chat", s.chatPage)
 	mux.HandleFunc("GET /{$}", s.queue)
+	mux.HandleFunc("GET /artifact/{card}/{index}", s.artifact)
 	mux.HandleFunc("GET /events", s.events)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
 	return http.NewCrossOriginProtection().Handler(mux)
@@ -696,6 +712,41 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		Code  string
 		QR    template.HTML
 	}{cards, key, code, scan})
+}
+
+// artifact serves one picture or video of an open card to a paired device. A link the worktree holds may not lead out of it.
+func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	index, err := strconv.Atoi(r.PathValue("index"))
+	s.mu.Lock()
+	at := slices.IndexFunc(s.open, func(h *held) bool { return h.ID == r.PathValue("card") })
+	var shown artifact
+	if at >= 0 && err == nil && index >= 0 && index < len(s.open[at].Artifacts) {
+		shown = s.open[at].Artifacts[index]
+	}
+	s.mu.Unlock()
+	if shown.path == "" {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := os.OpenInRoot(shown.tree, shown.path)
+	if err != nil {
+		http.Error(w, "the worker's file cannot be read: "+err.Error(), http.StatusNotFound)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.Error(w, "the worker's file cannot be read", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", media[strings.ToLower(filepath.Ext(shown.path))])
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// Ranges let a video seek, and a phone play it at all.
+	http.ServeContent(w, r, "", info.ModTime(), file)
 }
 
 func (s *server) logPage(w http.ResponseWriter, r *http.Request) {

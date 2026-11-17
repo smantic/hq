@@ -56,8 +56,9 @@ const (
 		"A call that is blocked is put to the user, and the answer can take a while. If you are then told you may retry, make the same call again, unchanged. " +
 		"When the task is finished, commit your work on the current branch, then return status " + finished + " with a short report of what you changed and how you checked it. " +
 		"Never push, merge or switch branches. " +
-		"If you need a decision only the user can make, return status " + asking + " with the question in report and two to four options."
-	workerSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["` + finished + `","` + asking + `"]},"report":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}},"required":["status","report","options"]}`
+		"If you need a decision only the user can make, return status " + asking + " with the question in report and two to four options. " +
+		"To show the user pictures or videos with the question, save them in this directory and list their paths, relative to it, in artifacts."
+	workerSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["` + finished + `","` + asking + `"]},"report":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"artifacts":{"type":"array","items":{"type":"string"}}},"required":["status","report","options"]}`
 
 	// A larger diff goes to the user unjudged: a verdict on one that size would be a guess.
 	diffLimit = 100 << 10
@@ -253,6 +254,8 @@ type position struct {
 	Cause string
 	// Own is what one of hq's own programs said when it stopped the worker's turn, which a task may put right.
 	Own string
+	// Artifacts are the pictures and videos a worker's question shows, as paths inside its worktree.
+	Artifacts []string
 }
 
 // Options carries the process streams, so a caller can drive Run without a terminal.
@@ -873,9 +876,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			return at, ctx.Err()
 		}
 		var result struct {
-			Status  string   `json:"status"`
-			Report  string   `json:"report"`
-			Options []string `json:"options"`
+			Status    string   `json:"status"`
+			Report    string   `json:"report"`
+			Options   []string `json:"options"`
+			Artifacts []string `json:"artifacts"`
 		}
 		// A project with a budget gives its worker what is left of it, and Claude Code stops the run there. With none left, nothing runs.
 		flags := slices.Concat(workerFlags, []string{"--model", cmp.Or(task.Model, workerModel)})
@@ -946,7 +950,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			})
 		}
 		s.free(task.ID)
-		kind, report, options, cause, own := review, result.Report, []string{accept}, "", ""
+		kind, report, options, cause, own, artifacts := review, result.Report, []string{accept}, "", "", []string(nil)
 		var exit *exec.ExitError
 		switch {
 		case err != nil:
@@ -958,7 +962,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				own = "the worker's turn failed: " + report
 			}
 		case result.Status == asking:
-			kind, options = decision, result.Options
+			kind, options, artifacts = decision, result.Options, result.Artifacts
 		// Accept is offered only for work the worker itself calls finished.
 		case result.Status != finished:
 			kind, report, options, cause = failure, fmt.Sprintf("the worker returned status %q: %s", result.Status, result.Report), []string{retry}, runFailed
@@ -979,7 +983,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			}
 		}
 		// The orchestrator decides first. What it cannot settle from the user's words, or cannot merge, goes to the user.
-		return position{Phase: settling, By: orchestrator, Turn: at.Turn, Streak: at.Streak, Kind: kind, Report: report, Options: options, Shown: shown, Link: link, Unpushed: unpushed, Asked: uuid.New().String(), Cause: cause, Own: own}, nil
+		return position{Phase: settling, By: orchestrator, Turn: at.Turn, Streak: at.Streak, Kind: kind, Report: report, Options: options, Shown: shown, Link: link, Unpushed: unpushed, Asked: uuid.New().String(), Cause: cause, Own: own, Artifacts: artifacts}, nil
 	}
 	kind, report, shown, note, link, unpushed, by, streak, cause := at.Kind, at.Report, at.Shown, at.Note, at.Link, at.Unpushed, at.By, at.Streak, at.Cause
 	// A settling that was cut off may have left that merge behind too, where it would pass for the worker's own commit.
@@ -1006,6 +1010,12 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			heading = "Reply to the orchestrator"
 		}
 		card := &held{entry: asked, Link: link, Choices: []choice{{Question: heading, Options: options}}, done: make(chan string, 1)}
+		// A worktree on another machine is not on hq's disk to be read, and a file of any other kind is not shown.
+		for _, path := range at.Artifacts {
+			if served, known := media[strings.ToLower(filepath.Ext(path))]; known && task.Machine == "" && filepath.IsLocal(path) {
+				card.Artifacts = append(card.Artifacts, artifact{Video: strings.HasPrefix(served, "video/"), tree: tree, path: path})
+			}
+		}
 		s.mu.Lock()
 		// Checked under the lock that settle holds, so a canceled task never gains a card.
 		if ctx.Err() != nil {
