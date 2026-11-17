@@ -325,6 +325,7 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "new task with the session token as the cookie", method: http.MethodPost, path: "/tasks", header: "Cookie", value: "hq=" + started.token, body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
 		{name: "message without a cookie", method: http.MethodPost, path: "/chat", body: "id=" + fresh + "&message=Tidy", wantStatus: http.StatusUnauthorized},
 		{name: "message with the session token", method: http.MethodPost, path: "/chat", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&message=Tidy", wantStatus: http.StatusUnauthorized},
+		{name: "clear with the session token", method: http.MethodPost, path: "/chat", header: "Authorization", value: "Bearer " + started.token, body: "clear=" + fresh, wantStatus: http.StatusUnauthorized},
 		{name: "chat without a cookie", method: http.MethodGet, path: "/chat", wantStatus: http.StatusUnauthorized},
 		{name: "chat with the session token as the cookie", method: http.MethodGet, path: "/chat", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "events without a cookie", method: http.MethodGet, path: "/events", wantStatus: http.StatusUnauthorized},
@@ -1648,6 +1649,8 @@ func TestTaskAndMessageFormsAreValidated(t *testing.T) {
 		{name: "a cancel whose id is a path", path: "/tasks", form: url.Values{"cancel": {"../asks/x"}}, wantErr: "bad id"},
 		{name: "a message with no text", path: "/chat", form: url.Values{"id": {fresh}, "message": {" "}}, wantErr: "bad message"},
 		{name: "a message whose id is not a UUID", path: "/chat", form: url.Values{"id": {"../asks/x"}, "message": {"What is open?"}}, wantErr: "bad message"},
+		{name: "a clear for a message that does not exist", path: "/chat", form: url.Values{"clear": {fresh}}, wantErr: fresh},
+		{name: "a clear whose id is a path", path: "/chat", form: url.Values{"clear": {"../asks/x"}}, wantErr: "bad id"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := request(context.Background(), http.MethodPost, started.url+test.path, "Cookie", cookie, test.form.Encode())
@@ -1914,6 +1917,42 @@ func TestMessageThatStatesAPrincipleIsKeptWordForWord(t *testing.T) {
 	second.print <- typed(`{"reply":"No dependency for a few lines.","tasks":[],"order":[],"principle":false}`)
 	require.Equal(t, http.StatusSeeOther, await(t, later).status)
 	assert.Equal(t, 1, strings.Count(page(started, cookie, "/principles").body, "<pre>"))
+}
+
+func TestClearedConversationLeavesThePageAndThePromptAndKeepsItsPrinciples(t *testing.T) {
+	const rule = "Never add a dependency for a few lines of code."
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	assert.NotContains(t, page(started, cookie, "/chat").body, `name="clear"`)
+	stated := say(started, cookie, uuid.New().String(), rule)
+	next(t, turns).print <- typed(kept)
+	require.Equal(t, http.StatusSeeOther, await(t, stated).status)
+	last := uuid.New().String()
+	asked := say(started, cookie, last, "What is open?")
+	next(t, turns).print <- typed(noted)
+	require.Equal(t, http.StatusSeeOther, await(t, asked).status)
+	assert.Contains(t, page(started, cookie, "/chat").body, `<button name="clear" value="`+last+`" class="quiet">Clear the conversation</button>`)
+
+	clear := url.Values{"clear": {last}}.Encode()
+	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, started.url+"/chat", "Cookie", cookie, clear).status)
+	chat := page(started, cookie, "/chat").body
+	assert.Contains(t, chat, "No messages yet.")
+	assert.NotContains(t, chat, rule)
+	assert.NotContains(t, chat, "What is open?")
+	assert.NotContains(t, chat, `name="clear"`)
+	assert.Contains(t, page(started, cookie, "/principles").body, "<pre>"+rule+"</pre>")
+	// The next turn still goes by the principle, and hears nothing said before the clear.
+	again := say(started, cookie, uuid.New().String(), "Hello again")
+	turn := next(t, turns)
+	assert.True(t, strings.HasPrefix(turn.stdin, "Principles the user has stated:\n- "+rule+"\n\nDirectories you may add tasks in:\n"))
+	assert.Contains(t, turn.stdin, "\nConversation so far:\n\nMessage from the user:\nHello again\n")
+	turn.print <- typed(noted)
+	require.Equal(t, http.StatusSeeOther, await(t, again).status)
+	// The same clear sent again leaves what was said since.
+	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, started.url+"/chat", "Cookie", cookie, clear).status)
+	assert.Contains(t, page(started, cookie, "/chat").body, `<p class="answer">Hello again</p>`)
+	assert.Empty(t, turns)
 }
 
 func TestPrincipleLoadedAsAFileIsListedAndIsNoPartOfTheConversation(t *testing.T) {
