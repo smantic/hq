@@ -902,16 +902,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			if hosted != "" && strings.HasPrefix(pull(ctx), "MERGED ") {
 				return ""
 			}
-			// Work left uncommitted would stay behind. An ignored file counts for the orchestrator, whose tests read it.
-			status := []string{"status", "--porcelain"}
-			if by == orchestrator {
-				status = append(status, "--ignored")
-			}
-			dirty, err := git(ctx, tree, status...)
+			// Work left uncommitted would stay behind.
+			dirty, err := git(ctx, tree, "status", "--porcelain")
 			if err == nil && dirty != "" {
-				// A file git ignores may be hq's own doing, such as what its test run wrote, so it is not put to the worker.
-				err = errors.New("the worker left files uncommitted:\n" + dirty)
-				back = slices.ContainsFunc(strings.Split(dirty, "\n"), func(line string) bool { return !strings.HasPrefix(line, "!!") })
+				err, back = errors.New("the worker left files uncommitted:\n"+dirty), true
 			}
 			// A checkout that is on no branch, as in the middle of a rebase, has nowhere for the work to go.
 			branch, detached := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
@@ -978,9 +972,9 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				if wrote == "" {
 					return "Not merged: the message this task was made from is gone, so nothing shows what you asked for."
 				}
-				// Only the tests hq runs itself are evidence: the worker's report is a claim.
-				if _, missing := git(ctx, tree, "ls-files", "--error-unmatch", "go.mod"); missing != nil {
-					return "Not merged: hq can only test a Go module, and nothing merges untested without you."
+				// Each project's own checks on GitHub are the tests: the worker's report is a claim.
+				if hosted == "" {
+					return "Not merged: only work on GitHub merges without you, where the project's own checks test it."
 				}
 				// A model's word alone never merges a file that builds or deploys, or one that instructs an agent.
 				// Only ordinary files that are Go source, go.mod, go.sum, an HTML page or a README, outside hidden and vendored directories, land without the user.
@@ -1019,21 +1013,6 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					}) {
 						return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is not an ordinary Go source or module file, HTML page or README, and only those merge without you."
 					}
-				}
-				tested, err := s.run(ctx, task.Machine, "", tree, "", "go", "test", "./...")
-				if err != nil {
-					// A build that fails prints its errors on the other stream, which the error carries.
-					tested += err.Error()
-				}
-				// go test also passes when it found no test to run, which is evidence of nothing.
-				if err != nil || !slices.ContainsFunc(strings.Split(tested, "\n"), func(line string) bool {
-					return strings.HasPrefix(line, "ok ") && !strings.Contains(line, "[no tests to run]")
-				}) {
-					// The worker can mend a test that ran and failed on its own commits. It cannot mend one the user's
-					// branch brought in, a go that would not start, or a run that hq itself cut short.
-					var exit *exec.ExitError
-					back = errors.As(err, &exit) && exit.Exited() && tip == before
-					return "Not merged: go test did not pass.\n" + strings.ToValidUTF8(tested[max(0, len(tested)-outputLimit):], "")
 				}
 				// As text and with no outside driver: the judge must be shown the bytes that land, whatever git is set to display.
 				diff, err := git(ctx, tree, "diff", "--text", "--no-ext-diff", "--no-textconv", head, tip)
@@ -1076,8 +1055,9 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				defer stop()
 				list := []string{"run", "list", "--commit", before, "--json", "databaseId", "--jq", ".[].databaseId"}
 				runs, err := gh(watching, gitTimeout, "", list...)
-				// Work pushed only now may not have its runs started yet, so hq waits for them unless the repository has no workflows.
-				if err == nil && runs == "" && unpushed != "" {
+				// Work pushed only now, or moments ago for the orchestrator, may not have its runs started yet.
+				// hq waits for them unless the repository has no workflows.
+				if err == nil && runs == "" && (unpushed != "" || by == orchestrator) {
 					for workflows, unread := git(ctx, tree, "ls-tree", "--name-only", before, ".github/workflows/"); (workflows != "" || unread != nil) && err == nil && runs == ""; {
 						select {
 						case <-watching.Done():
@@ -1087,6 +1067,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 						}
 					}
 				}
+				passed := false
 				for _, run := range strings.Fields(runs) {
 					if _, err = gh(watching, checksTimeout, "", "run", "watch", run); err != nil {
 						break
@@ -1101,6 +1082,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 						back, red = true, true
 						return "Not merged: the checks on the pull request did not pass: run " + run + " ended " + conclusion + ".\n" + strings.ToValidUTF8(failed[max(0, len(failed)-outputLimit):], "")
 					}
+					passed = passed || conclusion == "success"
 				}
 				switch {
 				case errors.Is(err, context.DeadlineExceeded):
@@ -1108,12 +1090,9 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				// What hq could not read is no fault of the worker's, so it is the user's card, and nothing merges unchecked.
 				case err != nil:
 					return "Not merged: GitHub would not show the checks on the pull request. hq's token needs read access to the repository's Actions.\n" + err.Error()
-				}
-			} else {
-				// The checks took a while. The work lands only on the branch and commit they were made against.
-				again, _ := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
-				if now, err := git(ctx, task.Dir, "rev-parse", "HEAD"); err != nil || again != branch || now != head {
-					return "Not merged: the repository moved while the work was checked."
+				// A run that was skipped or neutral tested nothing, and nothing merges untested without the user.
+				case by == orchestrator && !passed:
+					return "Not merged: no check on the pull request passed, and nothing merges untested without you."
 				}
 			}
 			if by == orchestrator {
@@ -1144,9 +1123,6 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				printed, err = git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", tip)
 			}
 			if err != nil {
-				if by == orchestrator {
-					_ = os.Remove(filepath.Join(s.asks, asked.ID+".md"))
-				}
 				return "Not merged: " + refused + ".\n" + err.Error() + "\n" + printed
 			}
 			keep = true

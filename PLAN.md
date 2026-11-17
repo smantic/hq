@@ -77,6 +77,10 @@ These are fixed. Do not reopen them.
 - On a card that told him to Accept again because GitHub had not started the checks: "This should not happen. If its not ready for review Dont ask me to approve it." An Accept that pushes the work now waits for its checks to start, then for them to pass.
 - On a card whose push failed with "Could not resolve host: github.com": "fix the cannot resolve github issue". A git or `gh` command that cannot reach the host is now run again for about a minute before it makes a card.
 
+2026-11-17:
+
+- "We should rely on ci definition to make sure that the tests run sucessfullly, each project defines how its tests get run". `hq` no longer runs `go test` itself. The orchestrator merges only work on GitHub whose pull request has at least one Actions run that passed and none that failed. Those runs are on the worker's commit, which `gh pr merge --match-head-commit` merges. A repository not on GitHub, or one with no run that passed, is his card.
+
 ## Status
 
 | Phase | What | State |
@@ -87,7 +91,7 @@ These are fixed. Do not reopen them.
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
 | Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
-| 5 | Ready for real projects | Started: workers run in auto mode. Next |
+| 5 | Ready for real projects | Started: workers run in auto mode, and CI on GitHub is each project's tests. The worker boundary is next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
 | 3 | Sweep | Not started |
@@ -96,7 +100,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-157 tests pass under the race detector. `golangci-lint` was not run on the change that removed the session link. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+166 of 167 tests pass under the race detector, and `golangci-lint` finds nothing. The one that fails, `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard`, failed before the change to CI as well: git 2.43 makes a worktree in a repository with no commit, so the test's failure never comes. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -123,7 +127,7 @@ Not proven anywhere:
 
 ## What was built differently from the first plan
 
-- **No project config.** A task names the full path of a clone. There is no `hq.yaml`, so no per-project test command, allowed commands or protected paths.
+- **No project config.** A task names the full path of a clone. There is no `hq.yaml`, so no allowed commands or protected paths. Each project's tests are its own CI on GitHub.
 - **Workers run as Tyler.** The plan had them run as a second Unix user. That boundary is not built.
 - **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards are not built.
 - **Models.** The orchestrator and the judge run on Fable 5.2. A worker runs on Opus 5.5, or on Sonnet 5.5 when the orchestrator names it for an easier task. No other model can be named, and the add form has no model field.
@@ -142,8 +146,8 @@ In order.
 
 ### 5. Ready for real projects
 
-- **Per-project tests.** Each project names the test command `hq` runs before an unattended merge. Today that is `go test ./...` only, so nothing but a Go module merges without Tyler.
-- **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine. On 2026-11-15 a token for every repository went into the `hq` pod. The workers' pod holds none, but `hq` still runs `go test` on code a worker wrote in its own pod, where that token is.
+- **Per-project tests.** Done on 2026-11-17: each project's CI on GitHub is its tests. The kinds of file that merge without him are still Go source, `go.mod`, `go.sum`, HTML pages and README files, so a project in another language still reaches him.
+- **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine. On 2026-11-15 a token for every repository went into the `hq` pod. The workers' pod holds none, and since 2026-11-17 `hq` runs no code a worker wrote, so the token stays out of a worker's reach in the pod. A worker on a machine with his GitHub login still has it.
 
 Projects stay one repository each. Tyler asked whether to use a monorepo; the advice was no, because `hq` treats the repository as the project: a worker's worktree is the whole repository, the budget is per repository, the tests run from its root, and every merge moves its one branch under the other open tasks.
 
@@ -220,10 +224,10 @@ Claude made these. They are his to overrule.
 
 - A budget is a standing total and does not renew. A weekly reset was cut because `hq` cannot read when his subscription week starts.
 - A pull request is merged with a merge commit, not squashed.
-- A repository on GitHub with no checks on a pull request opened at the worker's report merges at once.
+- On his Accept, a repository on GitHub with no checks on a pull request opened at the worker's report merges at once. The orchestrator needs a run that passed.
 - Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
 - A task the chat adds starts with no confirming tap.
-- Only a Go module can merge without his tap.
+- Only a GitHub repository whose pull request has a passing Actions run can merge without his tap. Checks from anything but Actions are not counted.
 - The judge does not read his principles, or the answers a worker was given.
 - A notification's summary of what was asked is its first line, cut to 100 characters. No model writes it.
 - Workers commit with the machine's git identity.
