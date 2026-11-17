@@ -520,8 +520,9 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if card != nil {
+		// The card is on the queue already, so its push goes out even if the caller hangs up.
 		if at < 0 {
-			s.push(r.Context(), card.entry, sent.Question)
+			s.push(context.WithoutCancel(r.Context()), card.entry, sent.Question)
 		}
 		select {
 		case <-card.done:
