@@ -4,6 +4,17 @@ Rules for a Claude session working in this repository.
 
 `README.md` says how `hq` works and lists its limits. `PLAN.md` says why it exists, what Tyler decided, what is built and what comes next. Read both before proposing a design. A change that makes either one wrong updates it in the same commit.
 
+## PLAN.md and README.md
+
+Many tasks run side by side in this repository, and nearly all of them edit these two files. Write to them so that two tasks never change the same line:
+
+- A new fact is a new line: a bullet, a numbered step or a paragraph of its own, put at the end of the list or section it belongs to. Do not add a sentence to the end of an existing line or table row.
+- Change or remove an existing line only when what it says is now wrong.
+- A row of the status table in `PLAN.md` changes only when its phase's state changes. Progress inside a phase is a new line in its section under Next phases. Work outside the phases is a new line at the end of "Built beyond the first plan".
+- Leave the "Brought up to date" line and the test count in `PLAN.md` alone. They change only when the whole file is checked again.
+- A new decision of Tyler's goes at the end of the list under its date, and a new date line goes at the end of "Decided by Tyler".
+- `.gitattributes` merges both files with git's union driver, so lines two tasks add at the same place are both kept. It also keeps both versions of a line two tasks each changed. After merging the main branch, read the merged diff of both files and remove a line that is now there twice, or in an old and a new version.
+
 ## Design
 
 - The best design has the fewest new parts that fully solve the task. Before adding a type, function, file, flag or service, find the closest existing one and change it. A new part needs a second caller. Code with one caller is written inline.
