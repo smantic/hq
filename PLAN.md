@@ -1,6 +1,6 @@
 # hq: plan and status
 
-Brought up to date on 2026-11-14, at commit `6282827`.
+Brought up to date on 2026-11-17, at commit `6aa1077`.
 
 `README.md` says how `hq` works today and lists its limits. This file says why `hq` exists, what Tyler decided, what is built, what is not, and what comes next.
 
@@ -59,6 +59,7 @@ These are fixed. Do not reopen them.
 - "hq should be able to push and merge to any of my repos". Accepted work now reaches `origin`: through a pull request for GitHub (see below), and as a push to the branch elsewhere. In the cluster `hq` holds a token for all of his repositories; the workers' pod does not.
 - "move claude runners to run a pod in the cluster by default when no machine is selected". With `-workers`, a task that names no machine has its worker's turns run on a runner that shares `hq`'s disk, and a deploy of `hq` no longer ends them.
 - "I want workstation it get its own runner. So I can delegate tasks to my work machine". An earlier entry here said the work machine keeps its own copy of `hq` so work questions stay on his employer's systems. He did not decide that, and it is removed.
+- "I want other agents to be able to create decision requests". An agent that is not a worker asks through `POST /ask` with the token and gets his answer back. Its hooks still raise nothing, so the queue holds only what an agent chose to ask.
 - "We need to have the workers pod get updated on a deploy as well". A runner told to stop finishes the turns in hand first, so the workers' pod takes each new image without ending a worker.
 - "Lets put the task position in the workflow". With Temporal, a task is one workflow that holds where the task stands, and each step is an activity `hq` carries out. He chose this over keeping the position in the store, which survives the same restarts but gives no timeline of the task in Temporal.
 - "Whenever we reference a task we can link to the temporal workflow that task was for". With `-temporal-ui`, the Tasks page links every task, and the Workers page each working agent, to the task's workflow in the Temporal UI.
@@ -76,10 +77,32 @@ These are fixed. Do not reopen them.
 - "Sessions that I am running in claude apart from HQ runners should not appear in the decision queue tab." "I just want hq to ignore sessions that arent its workers." `POST /hook` now takes only what a task's worker sends while it holds a slot. Any other session gets an empty reply and no card or push. The plugin, its idle and question cards, and the pushes on Claude Code's `Notification` hook are removed. Workers never needed the plugin: `hq` gives each its own hooks.
 - On a card that told him to Accept again because GitHub had not started the checks: "This should not happen. If its not ready for review Dont ask me to approve it." An Accept that pushes the work now waits for its checks to start, then for them to pass.
 - On a card whose push failed with "Could not resolve host: github.com": "fix the cannot resolve github issue". A git or `gh` command that cannot reach the host is now run again for about a minute before it makes a card.
+- "I want the judge to summarize decision requests or reviews for me". A `decision` or `review` card now starts with a two-sentence summary, written by a turn with no tools that reads the card and, for a review, the diff. The push carries it too. The judge itself still never reads the worker's report, so the summary is a turn of its own.
+- A review of the finished tasks found six merges that clashed: tasks in one repository ran side by side from the same commit. Offered one worker slot per repository, he said: "implement orchastrator ordering instead of one slot per repo". The orchestrator now holds back a task whose work would change the same code as one ahead of it in that repository, until that one closes.
+- On a merge stopped by hq's own tools: "Orchastrator should be to create a new task, if it means unblocking something that I asked for". When git cannot read the branch, the judge does not answer, or GitHub will not show the checks, the orchestrator may add one task in a repository he has used. The blocked work is checked again once that task merges. A merge GitHub refuses gets no such task: on the work copy that is the employer's review, which The Mandate keeps.
+- "If there is an infrastructure failure the orchastrator should triage it and then immediately create worker tasks to fix the issue." 2026-11-16. A worker's turn that fails because git or `claude` exited with an error now goes to the orchestrator, which may add one task to put it right, the same way as a merge hq's tools stopped. Once that task merges, the turn runs again.
+- From the same review, "do 1 and 2": a review card the orchestrator left to him has Retry, which runs its checks again with no worker turn, and the image has `golangci-lint`, which workers kept being blocked on.
+
+2026-11-16:
+
+- "The orchastrator should ask me questions if a given task instruction was not clear. It should never assume." When a message in the chat is unclear, or a task would need a guess to word, the orchestrator adds no task and asks him in its reply.
+- Asked whether a task typed on the Tasks page should be checked too, he chose: "Also check form tasks: before a worker starts, the orchestrator reads the task and, if it is unclear, holds it and asks you on the Queue". Before such a task's worker first starts, a turn with no tools reads it. One it finds unclear gets a `question` card, and his answer is added to the task's text. Tasks the chat or hq added are not read again: the orchestrator worded them.
+- "The orchestrator should be able to schedule tasks". Of a set time, a repeating schedule or both, he chose a set time: "Start at a set time: one start time per task, kept across restarts". A task the chat adds can carry a start time, kept in its file. It gets no worker before then.
 
 2026-11-17:
 
-- "We should rely on ci definition to make sure that the tests run sucessfullly, each project defines how its tests get run". `hq` no longer runs `go test` itself. The orchestrator merges only work on GitHub whose pull request has at least one Actions run that passed and none that failed. Those runs are on the worker's commit, which `gh pr merge --match-head-commit` merges. A repository not on GitHub, or one with no run that passed, is his card.
+- "Any of my GitHub repos should be chooseable from the task list". The Tasks page lists his GitHub repositories beside the folders, and `hq` clones the one he picks.
+- "Our workflow needs to work with any GitHub repo, and most GitHub repos don't allow force pushing master, every deploy needs to be a pull request." On GitHub, work lands only through its pull request. The one forced push is to the task's own `hq/<task id>` branch.
+- "Incorrect is never escalated unless it fails 3 times." Work the judge finds wrong or doing more than was asked goes back to its worker even when it also calls it risky. Only right work that is risky comes to him.
+- "I don't care what lanage the code is in, remove allowlist/blocklist by language." The list of file kinds that may merge without him is gone. Links, programs, hidden files and principles still come to him, and the judge weighs build, deploy and `CLAUDE.md` changes.
+- "A change I requested changed on should be able to auto merge if the judge deems that the requested changes and original task are satisfied". The judge reads the changes he asked for on a review card as his own words, also for a task the orchestrator worded.
+- From a review of the paper "The Last Harness You'll Ever Build" (arXiv 2604.21003), which loops a worker, an evaluator and an agent that improves the worker's harness from the history of its attempts, he took all four suggestions: "I want all of 1,2,3, and 4. I want the evaluator loop to run on a schedule and it can proposal changes as tasks. Even to prompts, but require my approval". Built:
+  1. Each send-back, card and failure in the log names its cause, and the Log page filters by it.
+  2. Each task keeps its worker's turns, its send-backs, how long its cards waited on him and the version of the rules `hq` gave its agents.
+  3. The orchestrator writes a checklist for each task from his words. The worker is given it, and the judge marks each item; one not met sends the work back with that item named.
+  4. On a schedule, 24 hours unless `-evaluate` says otherwise, the orchestrator reviews the tasks closed since its last review, logs what recurs and proposes up to three tasks, the rules `hq` gives its agents included. A proposal becomes a task only on his tap, and that task's work always comes to him for review.
+- "The chat should have an option to clear the previous conversation". A clear hides every exchange up to the latest shown, from the Chat page and from the orchestrator's prompt. The files stay, so a principle he stated in chat is still kept.
+- "We should be able to display videos and picture artifacts in the decision request view." A worker's result may list pictures and videos in its worktree, and its `decision` card shows them, the videos playable.
 
 ## Status
 
@@ -90,7 +113,8 @@ These are fixed. Do not reopen them.
 | 1b | Web push and home-screen install | Built |
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
-| Added | Orchestrator chat and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
+| Added | Orchestrator chat with a clear, and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
+| Added | Causes in the log with a filter, what each task took, a checklist per task, and a scheduled review of `hq`'s own work that proposes tasks on cards | Built |
 | 5 | Ready for real projects | Started: workers run in auto mode, and CI on GitHub is each project's tests. The worker boundary is next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
@@ -100,7 +124,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-166 of 167 tests pass under the race detector, and `golangci-lint` finds nothing. The one that fails, `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard`, failed before the change to CI as well: git 2.43 makes a worktree in a repository with no commit, so the test's failure never comes. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+197 tests. On 2026-11-17 all passed under the race detector here, and `golangci-lint` found nothing. In another container the Temporal tests could not download Temporal's server and the two tests that make a file unwritable ran as root. `TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound` failed once in five full runs on 2026-11-17: under load, the form's 15-second wait for a runner can end before Temporal's own 15 seconds do, so the error names the deadline instead of the missing runner. It passes on its own. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -127,18 +151,18 @@ Not proven anywhere:
 
 ## What was built differently from the first plan
 
-- **No project config.** A task names the full path of a clone. There is no `hq.yaml`, so no allowed commands or protected paths. Each project's tests are its own CI on GitHub.
+- **No project config.** A task names the full path of a clone, or a repository of his on GitHub, which `hq` clones into the store the first time. There is no `hq.yaml`, so no allowed commands or protected paths. Each project's tests are its own CI on GitHub.
 - **Workers run as Tyler.** The plan had them run as a second Unix user. That boundary is not built.
-- **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards are not built.
+- **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards exist only for the review of `hq`'s own work.
 - **Models.** The orchestrator and the judge run on Fable 5.2. A worker runs on Opus 5.5, or on Sonnet 5.5 when the orchestrator names it for an easier task. No other model can be named, and the add form has no model field.
-- **A rule in code, not protected paths.** Work merges without him only if it changes ordinary `.go`, `go.mod`, `go.sum`, `.html` and `README.md` files outside hidden directories and `vendor/`.
+- **A rule in code, not protected paths.** Work merges without him only if tests ran on it, and it changes only ordinary files, not links or programs, outside hidden directories and `principles/`.
 - **Merge, not rebase.** `hq` merges the checked-out branch into the task's branch and tests that commit. For GitHub it merges `origin`'s copy of the branch, then merges the task's pull request once its checks pass. For another `origin` it pushes the tested commit to the branch, then fast-forwards the checkout. A conflict is left open for the task's worker to resolve, with no card.
 - **Pushes.** The plan had workers never push. `hq` now pushes each task's branch to `hq/<task id>` and, for GitHub, opens a pull request from it. A GitHub repository's own branch changes only through GitHub's merge of that pull request. Another `origin`'s branch is pushed as the last step of a merge.
 - **Tasks need a repository.** Life items with no repository are not built. Tasks have no priority or due date; the orchestrator's order replaces them.
 - **Failures.** Every failed run raises a `failure` card. The three-in-a-row rule and the pause on a usage-limit message are not built.
 - **The store is plain files.** It is not a git repository and `hq` commits nothing in it.
-- **No session link.** Only `hq`'s own workers raise cards. The sessions he runs himself are ignored.
-- **The Log page lists, newest first.** Each entry is a one-line summary of the decision, and a tap opens the rest. It shows 25 entries to a page and has a search box. It has no filters.
+- **No session link.** The sessions he runs himself are ignored, unless one asks him a question outright through `POST /ask`.
+- **The Log page lists, newest first.** Each entry is a one-line summary of the decision, and a tap opens the rest. It shows 25 entries to a page, has a search box and filters by cause.
 
 ## Next phases
 
@@ -146,7 +170,7 @@ In order.
 
 ### 5. Ready for real projects
 
-- **Per-project tests.** Done on 2026-11-17: each project's CI on GitHub is its tests. The kinds of file that merge without him are still Go source, `go.mod`, `go.sum`, HTML pages and README files, so a project in another language still reaches him.
+- **Per-project tests.** Done on 2026-11-17: each project's CI on GitHub is its tests, and `hq` runs none of its own.
 - **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine. On 2026-11-15 a token for every repository went into the `hq` pod. The workers' pod holds none, and since 2026-11-17 `hq` runs no code a worker wrote, so the token stays out of a worker's reach in the pod. A worker on a machine with his GitHub login still has it.
 
 Projects stay one repository each. Tyler asked whether to use a monorepo; the advice was no, because `hq` treats the repository as the project: a worker's worktree is the whole repository, the budget is per repository, the tests run from its root, and every merge moves its one branch under the other open tasks.
@@ -212,22 +236,36 @@ Open before the runner is built:
 
 ### Smaller pieces
 
-- Tasks with no repository, and proposal cards.
+- Tasks with no repository.
 - A pause when his Claude usage limit is hit.
 - The task order kept across a restart.
 - Worktrees and branches removed after a task closes.
-- Filters on the Log page.
 
 ## Calls Tyler has not confirmed
 
 Claude made these. They are his to overrule.
+
+- The Tasks page lists only the GitHub repositories he owns, not those of organizations or others he can push to. A pick is cloned into `<store>/repos`, on `hq`'s own machine only, and a clone he made elsewhere is not matched to its entry in the list.
 
 - A budget is a standing total and does not renew. A weekly reset was cut because `hq` cannot read when his subscription week starts.
 - A pull request is merged with a merge commit, not squashed.
 - On his Accept, a repository on GitHub with no checks on a pull request opened at the worker's report merges at once. The orchestrator needs a run that passed.
 - Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
 - A task the chat adds starts with no confirming tap.
-- Only a GitHub repository whose pull request has a passing Actions run can merge without his tap. Checks from anything but Actions are not counted.
+- The orchestrator works out a start time from the time on `hq`'s machine, and is not told the time zone of his phone.
+- A start time the orchestrator gives in a form `hq` cannot read adds no task, rather than one that starts at once.
+- A new task in a repository with an open task is held until the orchestrator's turn answers, and stays held if that turn fails. Without it, the new task's worker starts before the orchestrator can hold it.
+- The orchestrator names every held task each turn. One it leaves out runs beside the tasks ahead of it.
+- A task made to unblock a merge starts with no confirming tap, like a task the chat adds. Its merge follows the usual rules, so a `Dockerfile` or deploy fix still comes to him.
+- A failed push is not yet one of the stops that get such a task: `hq`'s error for it can carry file names a worker chose.
+- Of a worker's failed turns, only those where git or `claude` exited with an error count as an infrastructure failure. A used-up budget is his to raise, and a turn that ran but gave no usable result carries the worker's own text.
+- A failed turn's fix task, once merged, reruns the turn with no tap of his, like Retry.
+- Retry on a review card is offered only when the orchestrator left the work to him, not after his own Accept failed: Accept again does that.
+- Work merges without his tap only on GitHub, once Actions checks have started and at least one run has passed on its pull request. With no workflow, or off GitHub, it comes to him. Checks from anything but Actions are not counted.
+- A program (an executable file) still comes to him, whatever its language, as do links and hidden files.
+- A judge's verdict with a part missing is no verdict and comes to him, rather than going back to the worker.
+- "We should rely on ci definition to make sure that the tests run sucessfullly, each project defines how its tests get run". `hq` no longer runs `go test` itself, for a Go module either. The orchestrator merges only work on GitHub whose pull request has at least one Actions run that passed and none that failed. Those runs are on the worker's commit, which `gh pr merge --match-head-commit` merges. A repository not on GitHub, or one with no run that passed, is his card.
+- Work that is wrong and risky goes back to the worker. After three send-backs he sees it, and the judge's risk finding with it.
 - The judge does not read his principles, or the answers a worker was given.
 - A notification's summary of what was asked is its first line, cut to 100 characters. No model writes it.
 - Workers commit with the machine's git identity.
@@ -238,6 +276,13 @@ Claude made these. They are his to overrule.
 - Editing a principle he stated in chat drops the orchestrator's reply to the old words.
 - The orchestrator's essay on the principles is written only on his tap and kept until a principle changes. One stale essay is shown with a note, not rewritten by itself.
 - The commits in this repository carry his work email as author.
+- The work of a task the review proposed never merges without him, even when the tests and the judge pass. He asked that proposals need his approval; that the work does too is Claude's reading.
+- The review runs every 24 hours by default, counted from the last review that ran, and runs nothing when no task has closed since.
+- The review proposes at most three tasks at a time, and only in repositories a task has used. It is told not to propose a change to his principles.
+- The checklist is written once, by a turn of the orchestrator's model, before the worker's first turn, with two to six items. A task whose checklist turn fails has none.
+- A checklist item the judge gives no verdict on counts as not met, and sends the work back.
+- The rules version is a digest of the rules' text, not `hq`'s commit, so it can be recorded in tests and in a build with no git history.
+- The time a card waited is counted only while it is shown. A restart drops the time before.
 
 ## Risks
 

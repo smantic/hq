@@ -4,6 +4,8 @@ A command center for Claude workers. `hq` keeps a task list. Each task goes to a
 
 Only `hq`'s own workers reach the queue. A Claude session you run yourself is ignored: its prompts stay at its terminal.
 
+Once a day the orchestrator reviews the tasks that closed since its last review, says on the Log page what keeps going wrong, and proposes up to three tasks to fix it. A proposal becomes a task only when you tap Add task, and that task's work is always yours to review.
+
 Still to come: a boundary that keeps a worker away from your files, a second brain with an intake agent, and a mail and calendar sweep.
 
 ## Run
@@ -24,11 +26,13 @@ Once a device is paired the second line is `devices paired: 1` instead, and no c
 
 `-repo` names a repository on this machine for the Tasks page to offer before any task has used it: `./hq -repo /home/you/project -repo /home/you/other ~/hq-store`. Give it once for each repository. `hq` does not start if one is not the full path of a git repository. The orchestrator's chat still adds tasks only in repositories an earlier task used.
 
+`-evaluate` sets how often the orchestrator reviews `hq`'s own work, 24 hours unless you say: `./hq -evaluate 12h ~/hq-store`. `-evaluate 0` turns the review off. See "Review of hq's own work" below.
+
 `-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` names the address `hq` listens on, or `127.0.0.1` when it listens on every address.
 
 It keeps five files in `~/.hq/`: `url`, the address its workers post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and its workers agree whatever `XDG_CONFIG_HOME` says.
 
-The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `principles/` (principles kept as files of their own), `essay` (the orchestrator's essay on them) and `work/` (one git worktree per task).
+The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (principles kept as files of their own), `essay` (the orchestrator's essay on them) and `work/` (one git worktree per task).
 
 `-temporal` and `-runner` are for [tasks on another machine](#tasks-on-another-machine), and `-workers` for [workers in a container of their own](#workers-in-a-container-of-their-own). With `-temporal`, `hq` does not start until it reaches that server.
 
@@ -87,7 +91,7 @@ To update: `cd ~/hq && git pull && go build -o hq ./cmd/hq && systemctl --user r
 
 ## Run in a container
 
-The `Dockerfile` builds an image with `hq`, `claude`, `git` and Go. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
+The `Dockerfile` builds an image with `hq`, `claude`, `git`, `gh`, Go and `golangci-lint`. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
 
 A push to `main` runs `go vet` and `go test -race`, then pushes the image to `ghcr.io/smantic/hq`, tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
 
@@ -124,22 +128,27 @@ Devices are not named, so one cannot be removed alone. To unpair them all, stop 
 
 Tap "Turn on notifications" on the Queue page. `hq` then sends a push the moment a worker's card arrives: nobody sits at a worker's terminal.
 
-A push names the task's repository and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, or the worker's report. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
+A push names the task's repository and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, or the card's summary, or the worker's report when there is no summary. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
 
 ## Models
 
-The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers and checks of a command. A worker runs on `claude-opus-5-5`.
+The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers, the summaries on cards and checks of a command. A worker runs on `claude-opus-5-5`.
 
 When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier one. The task shows its model. The orchestrator can name no other model, and a name it makes up is dropped. A task you add on the Tasks page always runs on Opus. The names are constants in `hq.go`.
 
 ## Tasks
 
-On the Tasks page, add a task: what you want, in your words, and the git repository it is for. Pick it from the list, which holds the repositories given with `-repo` and those earlier tasks used, or type the full path of another beside it; with neither, type the path. That is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not clone from an address and does not expand `~`. `hq` then:
+On the Tasks page, add a task: what you want, in your words, and the git repository it is for. Pick it from the list, which holds the repositories given with `-repo` and those earlier tasks used, then under "On GitHub" the repositories you own on GitHub, or type the full path of another beside it; with neither, type the path. A typed path is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not expand `~`.
+
+The GitHub list is what `gh api user/repos?affiliation=owner` returns with `hq`'s GitHub login. `gh` keeps it for five minutes, so a new repository can take that long to show. When `gh` cannot list them, for example with no login, the list holds only the folders. A repository picked from it, or typed as `owner/name`, is cloned with `gh repo clone` into `<store>/repos/<owner>/<name>` the first time, and used from there after. The list then shows that folder in its place. A repository you cloned elsewhere yourself still shows under "On GitHub", and picking it there makes a second clone. `hq` clones only on its own machine: for a task on another machine, clone it there and give the path. `hq` then:
 
 1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`. For a repository on GitHub it fetches `origin` first and starts the branch from `origin`'s copy of the branch your checkout is on, so the work holds what earlier tasks merged there;
-2. runs a Claude worker there, which edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
-3. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, and for a GitHub repository opens a pull request from it into that branch;
-4. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
+2. once the orchestrator has read the task and found it clear, or you have answered its `question` card, has the orchestrator write the task's checklist: two to six short conditions, taken from your words, that a reviewer can check by reading the change. The Tasks page shows it under the task. If that turn fails, the task has no checklist and is judged as before;
+3. runs a Claude worker there, which is given the task and its checklist, edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
+4. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, and for a GitHub repository opens a pull request from it into that branch;
+5. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
+
+Each task on the Tasks page also shows what it took: its worker's turns, how often `hq` sent its work back, and how long its cards waited on you. Its file keeps the same, with `rules`, the version of the rules `hq` gave its agents when the task was added. That version changes whenever one of those rules changes, so the review can compare tasks run under each.
 
 ### A task as a workflow
 
@@ -191,16 +200,16 @@ What is different for such a task:
 | The worker | The orchestrator | You get a card when |
 |---|---|---|
 | asks a question | answers it with one of the worker's own options, if a principle of yours or what you wrote for the task settles it | it has any doubt, the quote it gives is not word for word yours, or you have stated no principle |
-| says it is finished | merges the work, if the repository is on GitHub, the work changes only Go source, `go.mod`, `go.sum`, HTML pages and README files, and a judge finds the diff does what you asked, adds nothing else and is low risk. It then waits for the pull request's checks, which are the project's own tests, and merges the pull request once at least one run has passed and none has failed | the repository is not on GitHub, no run passed, another kind of file changed, the judge calls it risky or does not answer, the work could not be pushed, GitHub refuses the merge, the checks do not finish in 30 minutes, or the worker has been sent back three times in a row |
+| says it is finished | merges the work, in any language, if a judge finds the diff does what you asked, adds nothing else and is low risk, and its tests pass. The tests are the project's own: the pull request's GitHub Actions checks. `hq` waits for at least one run to pass and none to fail, then merges the pull request | there is no test to run: the repository is not on GitHub or has no Actions workflow; no run passed; a link, a program, a hidden file or a principle changed; the judge calls work that does what you asked risky, or gives no full verdict; the work could not be pushed; GitHub refuses the merge; the checks do not finish in 30 minutes; or the worker has been sent back three times in a row |
 | finishes work whose pull request checks fail | sends the failed checks back to the worker, with no card, whether the orchestrator or you accepted it. Work merges only once its checks pass | that has happened three times in a row since you last replied. Accept on that card waits for the checks again |
-| finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it; the resolved work is then judged and checked like any other | that has happened three times in a row since you last replied, or the merge brought in a commit of yours that `origin` does not have |
-| leaves a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card | that has happened three times in a row since you last replied, or the judge also calls the work risky |
+| finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it, with no card, whether the orchestrator or you accepted it; the resolved work is then tested and judged like any other | that has happened three times in a row since you last replied, or the merge brought in a commit of yours that `origin` does not have |
+| leaves a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card, even when the judge also calls the work risky | that has happened three times in a row since you last replied |
 
 Every answer, every merge and every send-back it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
 
-The judge is a Claude turn with no tools. It reads what you wrote and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes; a verdict with one missing counts as no. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
+The judge is a Claude turn with no tools. It reads what you wrote, the task's checklist and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes, and it must mark each item of the checklist met; a verdict with one missing counts as no. Work with an item not met goes back to the worker with that item named, in the checklist's own words. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
 
-The judge is a model, and a diff can be written to mislead one. So one rule is in code and no verdict overrides it: a change merges without you only if every file it touches is an ordinary file, is Go source (`.go`), `go.mod`, `go.sum`, an HTML page (`.html`) or a `README.md`, and sits outside hidden directories, `vendor/`, `principles/` and the folder your principles are linked to. CI and build files, scripts, symlinks, executables, other Markdown such as `CLAUDE.md`, and anything under `.github/` always come to you.
+The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, outside hidden directories such as `.github/`, `principles/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -280,12 +289,45 @@ Under Budgets on the Tasks page, set an amount in dollars for any repository tha
 
 ### Cards
 
+A `decision` or `review` card starts with "In short:", two sentences that say what you are asked to decide and what each answer leads to. A Claude turn with no tools writes them. It reads what you wrote, the card's text and its options. For a review it also reads the worker's diff, unless the diff is over 100 KB. If that turn fails, the card shows without a summary.
+
 | Card | When | Your answers |
 |---|---|---|
-| `decision` | The worker needs a call the orchestrator could not make for you. | One of its options, or your own text. The worker carries on with it. |
-| `review` | The worker says it is finished and the orchestrator did not merge it. The card shows the report, why it was not merged, and the files that would land once `hq` could list them. | Accept merges the work and closes the task. Any other text goes back to the worker as feedback, and is added to the task's text under "Changes you asked for:", which the judge reads. |
+| `question` | Before the worker of a task from the Tasks page first starts, the orchestrator found the task unclear. A Claude turn with no tools reads the task, its repository and your principles. | One of its options, or your own text. It is added to the task's text under "hq asked:" and "You answered:", which the worker starts from and the judge reads. The orchestrator then reads the task again, and may ask again. |
+| `decision` | The worker needs a call the orchestrator could not make for you. Pictures and videos the worker saved in its worktree and listed in its result show on the card, and a video plays there. | One of its options, or your own text. The worker carries on with it. |
+| `review` | The worker says it is finished and the orchestrator did not merge it. The card shows the report, why it was not merged, and the files that would land once `hq` could list them. | Accept merges the work and closes the task. When the orchestrator left the work to you, Retry has it run its checks again, the judge and the pull request's checks, with no turn of the worker's: use it once you have fixed what stopped it, such as a token or a missing tool. Any other text goes back to the worker as feedback, and is added to the task's text under "Changes you asked for:". The judge reads it as your own words, even for a task the orchestrator worded, so reworked work that does what you and the task asked can merge without you. |
 | `permission` | Auto mode blocked a call a worker made, or Claude Code asks before running it. | Allow lets the worker run that call once. Deny leaves it blocked, and the worker carries on without it. |
-| `failure` | The run did not produce a usable result, or the project's budget is used up. The card shows which. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
+| `failure` | The run did not produce a usable result, the orchestrator could not read a new task, or the project's budget is used up. The card shows which, and any task the orchestrator added to put it right. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
+| `proposal` | The review of `hq`'s work proposes a task. | Add task adds it in the repository the card names. Your own text adds it too, with your words under "Changes you asked for:". Dismiss adds nothing, and the next review is told you dismissed it. |
+
+### Review of hq's own work
+
+Every 24 hours the orchestrator reviews the tasks that closed since its last review. Set how often with `-evaluate`, such as `-evaluate 12h`; `-evaluate 0` turns it off. The schedule runs from the last review that ran, so a restart neither skips one nor runs one early. With no task closed since, nothing runs.
+
+The review is a Claude turn with no tools. It is shown the rules `hq` gives its agents and their version, the repositories tasks have used, its last report, the tasks it proposed before and what you did with each, and each closed task: how it closed, its checklist, what it took, and each time `hq` sent its work back or put it to you, with why. Text from workers and tools is handed over between two marker lines made for that turn.
+
+It writes what it found on the Log page, as an `evaluation` entry, and proposes up to three tasks, each to fix a cause that recurs: a project's CLAUDE.md, tests or tooling, or the rules `hq` gives its agents, which are in `hq`'s own source. Each proposal is a card. Only a directory a task has used gets one, and only the first three are kept.
+
+- A proposal is a task only once you tap Add task. A task you added that way never merges without you, whatever the judge says: you get a review card for its work.
+- A proposal waits in `<store>/asks/` until you answer it, so it is on the Queue again after a restart. Answered, it is on the Log page.
+- A review that fails is logged with the cause `tools`, and its tasks are reviewed the next time.
+- It does not propose a change to your principles. It can say in its report that one would help.
+
+### A question from another agent
+
+An agent that is not one of `hq`'s workers can ask you a question: a Claude session you run yourself, or a script on another machine. It needs the address of `hq` and the token in `~/.hq/token`.
+
+```sh
+curl -sS -H "Authorization: Bearer $(cat ~/.hq/token)" \
+  -d '{"id":"1","question":"Move the media stack to lime?","options":["Move it","Leave it"]}' \
+  https://hq.example/ask
+```
+
+The question shows as a `decision` card under the name "outside", with a push. Its first line says an agent that is not a worker asks it, and that `hq` cannot check who. So the agent should say who it is in the question. The call waits, and prints your answer once you give it: the option you tapped, or your own text. `options` may be left out.
+
+If the call is cut off, or `hq` restarts, send the very same body again. While the card is open that joins it. After you have answered, it prints the answer at once. A reply of 503 means not answered yet. A new question needs a new `id`, or a body that differs in any way.
+
+The orchestrator never answers these, and no summary is written for them.
 
 ### Merging
 
@@ -293,8 +335,12 @@ A merge, yours or the orchestrator's, has the same steps:
 
 1. For GitHub, `hq` fetches `origin` and merges `origin`'s copy of the checked-out branch into the task's branch, in the worktree. For another `origin`, it fetches the checked-out branch, fast-forwards your checkout to it, and merges the checkout's branch into the task's. With no `origin`, it merges the checkout's branch.
 2. It lists the files that differ. The orchestrator then runs the judge on exactly that commit. `hq` runs no tests itself: each project's CI says how its tests run.
-3. For GitHub, it waits for each GitHub Actions run on the worker's commit with `gh run watch`, then merges the pull request with `gh pr merge --merge`, naming the commit the runs were on. A run that fails goes back to the worker with the log of its failed steps. A run `hq` cannot read is your card. When the work was pushed only at the Accept, or the orchestrator accepts it, `hq` first waits for GitHub to start those runs, if the repository has workflows. On your Accept, a repository with no workflows is merged at once. The orchestrator merges only once a run has passed: a run that was skipped or neutral tested nothing. Checks from anything but Actions are not waited for; a branch rule that requires them still holds the merge. GitHub's merge of the pull request is what lands, not the commit `hq` tested; CI on the branch then runs on that.
+3. For GitHub, it waits for each GitHub Actions run on the worker's commit with `gh run watch`, then merges the pull request with `gh pr merge --merge`, naming the commit the runs were on. A run that fails goes back to the worker with the end of its failed steps' log, up to the first error. A run `hq` cannot read is your card, with what `gh` said. The card blames the token only when GitHub refused it. While `hq` waits for the runs, a GitHub it cannot reach is asked again until it answers or the 30 minutes are up. When the work was pushed only at the Accept, or the orchestrator accepts it, `hq` first waits for GitHub to start those runs, if the repository has workflows. On your Accept, a repository with no workflows is merged at once. The orchestrator merges only once a run has passed: a run that was skipped or neutral tested nothing. Checks from anything but Actions are not waited for; a branch rule that requires them still holds the merge. GitHub's merge of the pull request is what lands, not the commit `hq` tested; CI on the branch then runs on that.
 4. For another `origin`, it pushes the tested commit to the branch on `origin`, as a step on from what `origin` holds and never forced, then fast-forwards your checkout to it.
+
+When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch, the judge does not answer, or GitHub will not show the pull request's checks. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
+
+A worker's turn that fails because git or `claude` exited with an error is treated the same way. The orchestrator is shown your words and what the program said, and may add one task to put it right. Its `failure` card says what was added. Once that task merges, `hq` runs the worker's turn again, as Retry does. A used-up budget, and a turn that ran but gave no usable result, never get such a task.
 
 For a repository not on GitHub, the work lands in your checkout alone, with no push, when there is no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.
 
@@ -309,23 +355,42 @@ If a step fails, the next card shows git's message, and the task's branch is put
 
 A conflict in step 1 is the one exception. `hq` leaves the merge open in the worktree and names the files. The worker resolves them and commits, which ends the merge, and the steps start again.
 
-- When the orchestrator finds the conflict, the worker gets it as its next turn, with no card. It is on the Log page as a send-back.
-- When your Accept finds it, you get a card that says so. Any reply sends the worker to resolve it.
+- Whether the orchestrator or your Accept finds the conflict, the worker gets it as its next turn, with no card. It is on the Log page as a send-back.
 - The task's branch then holds a merge of your branch. The files listed, the diff the judge reads and the GitHub link all start from the commit of yours that was merged in, so they show the worker's change alone.
 
 ### Order
 
 At most two workers run at once; the Tasks page marks the rest "waiting for a worker". When a slot frees, it goes to the waiting task that is first in the orchestrator's order, which is also the order of the Tasks page and of workers' cards on the Queue. The orchestrator sets the order again whenever you send it a message and whenever a task is added from the form while another is open; say what is urgent, or state it as a principle.
 
+The orchestrator also holds back a task whose work would change the same code as a task ahead of it in the same repository. A held task gets no worker until every open task ahead of it there has closed, so it starts from their merged work and its merge does not clash with theirs. The Tasks page marks it "waiting for #3 to close". A new task in a repository that already has an open task is held until the orchestrator answers; if its turn fails, the task stays held. A task held behind none in its own repository runs as soon as a slot frees.
+
+Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 02:00". At that time it takes the next free slot in its place in the order. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
+
 Cancel on the Tasks page stops the worker and closes the task.
 
-The Chat page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. The page shows those exchanges above the box. It answers, it can add tasks, which start at once, and it can reorder them. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
+The Chat page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. The page shows those exchanges above the box. Clear the conversation, above them, leaves every exchange up to the latest one shown out of the page and out of the orchestrator's prompt. Their files stay in `<store>/chat/`, so a principle stated in them is still kept and used, and `<store>/cleared` holds the time it cleared up to. It answers, it can add tasks, which start at once, and it can reorder them. When a message is unclear, or a task would need a guess to word, it adds no task and asks you what you mean. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
 
 ## How it works
 
-`POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there.
+`POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there. Such a session raises a card only by asking outright, through `POST /ask`.
 
-A worker's card exists only while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`) followed by what was asked. The Log page lists those files, newest answer first, 25 to a page, with links to older and newer entries. Each entry shows the answer and the start of what was asked, one line each. Tap an entry to read all of it. The search box keeps the entries that hold every word you type, in what was asked, the answer, the folder, the kind or who answered. Letter case does not matter.
+A worker's card exists only while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`, and `cause` when there is one) followed by what was asked. The Log page lists those files, newest answer first, 25 to a page, with links to older and newer entries. Each entry shows the answer and the start of what was asked, one line each. Tap an entry to read all of it. The search box keeps the entries that hold every word you type, in what was asked, the answer, the folder, the kind, who answered or the cause. Letter case does not matter.
+
+An entry for work `hq` sent back or left to you, and for a failure, names its cause, which the list below the search box filters by:
+
+| Cause | What stopped the work |
+|---|---|
+| `uncommitted` | The worker left files uncommitted. |
+| `conflict` | Your branch changed the same lines, or does not merge into the work. |
+| `moved` | Your repository is on no branch, or moved while the work was checked, or what would land changed since the card. |
+| `rule` | The rule in code keeps it for you: a link, a program, a hidden file or principles, no Actions workflow or no run that passed, another machine, a diff too large, nothing committed, or a task the review proposed. |
+| `judge` | The judge did not pass it. |
+| `tools` | One of `hq`'s own tools failed, such as git, the judge's turn, the turn that reads a new task, or GitHub's checks. |
+| `push` | The work could not be pushed. |
+| `checks` | The pull request's checks failed or did not finish. |
+| `refused` | GitHub or `origin` refused the merge. |
+| `budget` | The project's budget is used up. |
+| `failed` | The worker's run gave no usable result. |
 
 Queue order: cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads.
 
@@ -339,29 +404,33 @@ A permission card shows the whole tool input: a shell command first, then every 
 
 A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is also its worker's Claude session id, so a worker is resumed by task id alone. Open means it has no `answered` time; closing writes `answer: Accept` or `answer: cancel`, and `by: device` or `by: orchestrator`. Each turn of a worker is one `claude -p --restricted` run that returns a typed result; the orchestrator settles that result or `hq` turns it into a card. A message to the orchestrator is a file in `<store>/chat/`, of kind `chat` or `principle`.
 
-Only a paired device can add or cancel a task or message the orchestrator. A session cannot answer a worker's card, and cannot ask in a worker's name: a worker's prompt carries a key that `hq` makes at each start and gives only to its own workers. A session on another machine holds the token and not that key. The key is in `~/.hq/worker`, which only you can read, and never on a command line. A process running as you on the same machine can read that file, as it can read everything else of yours. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task and the diff alone, so an answer the orchestrator gave cannot widen what merges.
+Only a paired device can add or cancel a task or message the orchestrator. A session cannot answer a worker's card, and cannot ask in a worker's name: a worker's prompt carries a key that `hq` makes at each start and gives only to its own workers. A session on another machine holds the token and not that key. The key is in `~/.hq/worker`, which only you can read, and never on a command line. A process running as you on the same machine can read that file, as it can read everything else of yours. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task, its checklist and the diff alone, so an answer the orchestrator gave cannot widen what merges. The checklist is written from the task's text alone. The review of `hq`'s work does read workers' text, between marker lines, and what it writes becomes a task only on your tap, with work that comes to you.
 
 A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: a worker's own `go test` runs code it wrote, `make` runs whatever a Makefile the worker can edit says, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
 
 ## Limits
 
 - Without `-temporal`, cards do not survive an `hq` restart. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you. The count of send-backs starts again too, so a task that fails its tests can take three more turns before you see it.
-- The orchestrator's order is not stored. After a restart the oldest task leads until your next message.
+- The orchestrator's order and the tasks it holds are not stored. After a restart the oldest task leads and none is held until your next message or task.
 - The orchestrator orders tasks, not single cards: a task's card takes the task's place.
 - `hq` pushes a worker's commits before the tests and the judge, since the push is how you get to read them. On a public repository the branch is public at once, and whatever CI the repository already runs on a push runs the worker's code. Only a change to a hidden file or directory holds the push back.
-- `hq/<task id>` branches on GitHub are never deleted, and no pull request is opened for you. A pull request you merge on GitHub is not seen by `hq`: the task stays open until you accept or cancel it.
+- `hq/<task id>` branches on GitHub are never deleted. A pull request you merge on GitHub yourself is not seen by `hq`: the task stays open until you tap Accept, which finds it merged and closes the task, or cancel it.
 - Every repository with an `origin` gets these pushes, a shared one included, and its branch gets each merge.
-- A repository whose branch takes changes only through a pull request refuses the push. `hq` opens no pull request, so work there waits on a card until you merge the `hq/<task id>` branch yourself.
+- A repository not on GitHub whose branch takes changes only through a pull request refuses the push. `hq` opens pull requests only on GitHub, so work there waits on a card until you merge the `hq/<task id>` branch yourself.
+- On GitHub, a branch rule that requires an approving review blocks every merge `hq` makes: its pull requests are opened with your token, so they are yours, and GitHub does not let you approve your own. Require the pull request and its checks, not a review.
 - If `hq` stops in the instant between the push and the task being closed, the task comes back with a card that says the worker committed nothing. Accept, twice, closes it.
 - The link on a card is made from `origin`'s fetch address, and only for an address that is plainly GitHub's. If the remote has a separate push address, the link may not be where the branch went.
-- After a push that failed, only the worker's next report pushes again: send it any reply. Accept still merges into your checkout.
+- After a push that failed, the worker's next report pushes again. On GitHub, Accept does too. Elsewhere, Accept merges into your checkout.
 - Orchestrator turns over the task list run one at a time, so a message sent while tasks are being put in order waits for that turn.
 - Work sent back to the worker has already been pushed to its branch.
 - A restart judges every finished task again, so work that waited for your tap may be merged by the orchestrator instead.
 - A principle is used to answer workers' questions and to order tasks. The judge does not read principles, so "always ask me before touching sign-in" does not stop a merge.
 - A worker can read `<store>/chat/`, so it can word a question to fit a principle. It still gets only one of its own options back.
 - Work is merged into whatever branch is checked out in the repository at that moment, which may not be the branch the task started from. The card's file list is made against that branch.
-- The orchestrator does not order tasks to keep them off the same files. Two tasks that change the same lines both run, and the second to finish resolves the conflict.
+- A task made to unblock work fixes the repository, not the `hq` that is running or the machine. A fix to `hq` itself takes effect only once it is deployed, so the blocked work may stop the same way again and come to you. A login that ran out, a usage limit or a full disk has no task that puts it right, so the orchestrator adds none and the card is yours.
+- A task to unblock work is made only for work on `hq`'s own machine.
+- Only a failed worker's turn or a stopped merge gets such a task. A failed push, a push notification that does not send, or Temporal being down does not.
+- Which tasks would change the same code is the orchestrator's guess from their text. Two it lets run side by side can still clash, and the second to finish resolves the conflict.
 - A worker that resolves a conflict can also be sent back for a failing test your branch brought in, since its resolution may be the cause.
 - A merge left open stays open if you reply about something else or `hq` restarts. The worker's next report is sent back for the unresolved files.
 - Two tasks in one repository that finish at the same moment: the second is not merged and comes to you as a card.
@@ -369,11 +438,13 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A cancel that arrives while a merge is under way loses: the work lands and the task is recorded as accepted.
 - Two workers in one repository are each given the whole of what is left, so a project can overshoot its budget by that much.
 - Claude Code checks a run's cap between steps, so a run ends one step past it. In a real run a $0.03 cap ended at $0.06.
-- Only workers' runs count against a budget. The orchestrator's own turns (chat, answers, the judge) do not.
+- Only workers' runs count against a budget. The orchestrator's own turns (chat, answers, the judge, the summaries on cards) do not.
+- A summary is a model's reading of the worker's text and diff, which a worker can word to mislead it. The card shows the worker's report and the files below it.
 - A budget cannot be removed from the page: set a large one, or delete its file in `<store>/asks/`.
 - A budget belongs to a path as typed. The same repository reached through a symlink or a subdirectory is another project with no budget.
 - After a restart, a task in a project whose budget is used up shows the used-up card in place of the card it had, since rebuilding a card takes a worker turn.
 - A worker session that is lost and started again counts from zero, so the task shows the larger of the two totals.
+- Only the orchestrator sets a start time. The add form has none, and a start time cannot be changed once the task is added: cancel the task and ask again.
 - The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
 - An Allow is for one call, written exactly as the card shows it. A worker that tries again with other words is blocked again, and you get a new card.
@@ -384,10 +455,9 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A worker is told never to run a target that deploys, publishes, releases, pushes or deletes data. That is an instruction to a model, not a rule in code, so a Makefile with such a target needs its credentials kept away from the machine that runs workers.
 - The first run of a new task begins with a resume that fails after about two seconds; that is how `hq` learns the session does not exist yet.
 - A review card shows the worker's report and the files changed, not the diff.
-- Only work on GitHub can be merged without your tap: its pull request's Actions runs are the only tests `hq` trusts. Another kind of check, and a repository elsewhere, leave the merge to you.
-- The kinds of file that merge without you are still Go source, `go.mod`, `go.sum`, HTML pages and README files, so a project in another language reaches you even when its checks pass.
-- A workflow that never runs on the task's pull request leaves the orchestrator waiting 30 minutes, then gives you a card that the checks did not finish.
+- `hq` runs no tests itself. Work merges without your tap only on GitHub, once the pull request's Actions checks have started and at least one run has passed. Checks from anything but Actions do not count, and a repository elsewhere always comes to you. A workflow that never runs on a pull request leaves the work to you after 30 minutes.
 - A file the worker leaves uncommitted stops the merge. A file git ignores does not: it is never pushed, so CI never reads it.
+- A `decision` card shows a worker's pictures and videos only for a task on `hq`'s own machine, or on the runner that shares its disk: a worktree on another machine is not there to read. It shows PNG, JPEG, GIF, WebP, AVIF, MP4, WebM, QuickTime and Ogg video files, and no SVG, which can carry script. The files are read from the worktree while the card is open, so the log keeps only the question, and a question from another agent through `/ask` shows none.
 - A worker's turn has no time limit. One that hangs holds one of the two slots until you cancel its task.
 - If `hq` is killed with SIGKILL outside systemd, its workers keep running. Stop them before the next start, or two workers share one worktree. Ctrl-C, SIGTERM and a closed terminal stop them.
 - An answer tapped in the second `hq` takes to stop can be logged without reaching the worker, which then asks again after the restart.
@@ -403,6 +473,16 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A notification cannot be answered from the lock screen and is not withdrawn when its card is settled.
 - A push that fails leaves its card on the queue and is not tried again.
 - Measured on Claude Code 2.1.323 with a stand-in push service; tasks and the orchestrator on 2.1.325 against one toy repository. Not yet tried: a real phone (the page script, the worker, Apple's and Google's push services), holds longer than a few minutes, holds through `tailscale serve`, and the systemd unit above running as a service (its syntax passes `systemd-analyze verify`).
+- A question from another agent has no limit on how many may be asked: whoever holds the token can fill the queue and send pushes. A worker can read the token, so a worker can ask this way too, past the orchestrator. Its card still says it is from outside.
+- A question from an agent that has gone stays on the queue until you answer it or `hq` restarts.
+- The checklist is the orchestrator's reading of your words, which can be wrong. The judge still answers whether the change adds anything your own words do not ask for, so an item that widens the ask stops the merge rather than passing it.
+- A task added before the checklist was built, and one whose checklist turn failed, has none. Neither is written later.
+- The time a card waited counts from when it was last shown: a restart shows it anew, and the time before is lost.
+- The rules version is a digest of the rules' text, not `hq`'s commit. A change to the Go rules of a merge does not change it.
+- The review sees at most the 50 latest closed tasks and its own 20 latest proposals, and the first 300 characters of each entry's text. Its proposals are a model's reading of that history; nothing checks that a fix would help.
+- The review runs on its schedule only. It cannot be started from a page.
+- A proposal says what to change and why, in one text. The task it becomes has the same text.
+- The review's turn counts against no budget, like the orchestrator's other turns.
 
 ## Test
 
