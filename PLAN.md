@@ -4,6 +4,8 @@ Brought up to date on 2026-11-18.
 
 `README.md` says how `hq` works today and lists its limits. This file says why `hq` exists, what Tyler decided, what is built, what is not, and what comes next.
 
+Tasks run side by side and each edits this file, so each adds lines rather than rewriting shared ones. The "Brought up to date" line changes only when the whole file is checked again, not for one task. Every other rule is under "PLAN.md and README.md" in `CLAUDE.md`.
+
 ## Why
 
 Tyler runs dozens of Claude sessions at once, plus delegated agents. They stall on decisions only he can make, and those decisions reach him in four places: a ticket tracker, a team dashboard, chat and terminal panes. Personal projects and real life have no queue at all. He wants:
@@ -16,7 +18,7 @@ Tyler runs dozens of Claude sessions at once, plus delegated agents. They stall 
 
 ## Decided by Tyler
 
-These are fixed. Do not reopen them.
+These are fixed. Do not reopen them. A new decision is a new line at the end of the list under its date, with a new date line when the day has none yet.
 
 2026-11-13:
 
@@ -113,6 +115,8 @@ These are fixed. Do not reopen them.
 
 ## Status
 
+A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
+
 | Phase | What | State |
 |---|---|---|
 | 0 | Spike of the hook and headless behaviour the design rests on | Done |
@@ -120,19 +124,50 @@ These are fixed. Do not reopen them.
 | 1b | Web push and home-screen install | Built |
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
-| Added | Orchestrator chat with a clear, and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
-| Added | Causes in the log with a filter, what each task took, a checklist per task, and a review of `hq`'s own work, on a schedule or a tap, that proposes tasks on cards | Built |
-| Added | Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, repositories named by their GitHub owner and name | Built |
-| 5 | Ready for real projects | Started: workers run in auto mode, and CI on GitHub is each project's tests. The worker boundary is next |
+| Added | Work beyond the first plan, one line each under "Built beyond the first plan" | Built |
+| 5 | Ready for real projects | Started. What is done and what is next is under "5. Ready for real projects" |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
 | 3 | Sweep | Not started |
 | 4 | One queue across the home and work copies | Not started |
-| 7 | Work on other machines | Built: a runner, a machine on a task, merge on a tap, and each task as a workflow that survives a restart of `hq`. Not yet run on a real second machine |
+| 7 | Work on other machines | Built. Not yet run on a real second machine. What is built is under "7. Work on other machines" |
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-205 tests. On 2026-11-18 all passed under the race detector here but 19, none for a cause in the code: the 16 that start Temporal's development server, which this container could not download, the two that make a file unwritable, which ran as root, and `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` under git 2.43. `golangci-lint` found nothing. `TestOnlyTwoWorkersRunAtOnce` failed once in three full runs that day and passed 25 times on its own. On 2026-11-17 all passed. In another container the Temporal tests could not download Temporal's server and the two tests that make a file unwritable ran as root. `TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound` failed once in five full runs on 2026-11-17: under load, the form's 15-second wait for a runner can end before Temporal's own 15 seconds do, so the error names the deadline instead of the missing runner. It passes on its own. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+### Built beyond the first plan
+
+One line for each piece. A new piece is a new line at the end.
+
+- Orchestrator chat with a clear
+- Principles
+- Answers to workers
+- Send-back
+- Push for review
+- Order
+- Budgets
+- Live view
+- A Principles page with edit and delete and the orchestrator's essay on them
+- A shared `principles/` folder
+- Workers in auto mode with the calls it blocks on the Queue
+- Causes in the log with a filter
+- What each task took
+- A checklist per task
+- A review of `hq`'s own work, on a schedule or a tap, that proposes tasks on cards
+- His answers to a worker's questions are his words for the judge and the checklist, and work the judge turns down twice for what the worker did not change comes to him
+- Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, and repositories named by their owner and name on GitHub
+
+### Tests
+
+The count below is the one taken on 2026-11-17. A task does not change it; `go test` gives the count today. A new finding about the tests is a new line at the end.
+
+- 197 tests.
+- On 2026-11-17 all passed under the race detector here, and `golangci-lint` found nothing.
+- In another container the Temporal tests could not download Temporal's server and the two tests that make a file unwritable ran as root.
+- `TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound` failed once in five full runs on 2026-11-17: under load, the form's 15-second wait for a runner can end before Temporal's own 15 seconds do, so the error names the deadline instead of the missing runner. It passes on its own.
+- `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit.
+- Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+- On 2026-11-18, in a container that could not download Temporal's server, ran as root and had git 2.43, the tests that need those failed there and all others passed. In CI on GitHub all passed.
+- `TestOnlyTwoWorkersRunAtOnce` failed once in three full runs on 2026-11-18 and passed 25 times on its own.
 
 ### Proven and not proven
 
@@ -182,8 +217,9 @@ In order.
 
 ### 5. Ready for real projects
 
+- **Auto mode.** Done: workers run in auto mode.
 - **Per-project tests.** Done on 2026-11-17: each project's CI on GitHub is its tests, and `hq` runs none of its own.
-- **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine. On 2026-11-15 a token for every repository went into the `hq` pod. The workers' pod holds none, and since 2026-11-17 `hq` runs no code a worker wrote, so the token stays out of a worker's reach in the pod. A worker on a machine with his GitHub login still has it.
+- **Worker boundary.** Next. Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine. On 2026-11-15 a token for every repository went into the `hq` pod. The workers' pod holds none, and since 2026-11-17 `hq` runs no code a worker wrote, so the token stays out of a worker's reach in the pod. A worker on a machine with his GitHub login still has it.
 
 Projects stay one repository each. Tyler asked whether to use a monorepo; the advice was no, because `hq` treats the repository as the project: a worker's worktree is the whole repository, the budget is per repository, the tests run from its root, and every merge moves its one branch under the other open tasks.
 
@@ -222,6 +258,8 @@ The advice so far: every task and log entry carries its repository, only entries
 
 ### 7. Work on other machines
 
+- Built: a runner, a machine on a task, merge on a tap, and each task as a workflow that survives a restart of `hq`. Not yet run on a real second machine.
+
 One `hq` hands tasks to several machines on his tailnet: lime and ripper first, his workstation later.
 
 - **A runner on each machine.** It is `hq` started in a second mode. It asks Temporal for work on a queue named after its machine, runs each command there and reports what it printed. A dropped connection stops the asking, not the command.
@@ -255,7 +293,7 @@ Open before the runner is built:
 
 ## Calls Tyler has not confirmed
 
-Claude made these. They are his to overrule.
+Claude made these. They are his to overrule. A new call is a new line at the end.
 
 - The Tasks page lists only the GitHub repositories he owns, not those of organizations or others he can push to. A pick is cloned into `<store>/repos`, on `hq`'s own machine only, and a clone he made elsewhere is not matched to its entry in the list.
 
@@ -289,7 +327,7 @@ Claude made these. They are his to overrule.
 - Workers commit with the machine's git identity.
 - An Allow for a call auto mode blocked lets that exact call run once, and is dropped when the worker's turn ends.
 - A worker waiting on his permission card keeps its slot.
-- 44 of the 52 rules loaded from his rules file are in `principles/` as generic, beside the 4 he stated in chat. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
+- 44 of the 52 rules loaded from his rules file went into `principles/` as generic, beside the 4 he stated in chat. After his interview on them, rules that said the same thing were merged and the ones naming testify or `lo` were removed, leaving 30 files. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
 - The shared folder is linked into the store by hand, and `hq` commits and pushes nothing in it.
 - Editing a principle he stated in chat drops the orchestrator's reply to the old words.
 - The orchestrator's essay on the principles is written only on his tap and kept until a principle changes. One stale essay is shown with a note, not rewritten by itself.
@@ -297,10 +335,11 @@ Claude made these. They are his to overrule.
 - The work of a task the review proposed never merges without him, even when the tests and the judge pass. He asked that proposals need his approval; that the work does too is Claude's reading.
 - The review runs every 24 hours by default, counted from the last review that ran, and runs nothing when no task has closed since.
 - The review proposes at most three tasks at a time, and only in repositories a task has used. It is told not to propose a change to his principles.
-- The checklist is written once, by a turn of the orchestrator's model, before the worker's first turn, with two to six items. A task whose checklist turn fails has none.
+- The checklist is written by a turn of the orchestrator's model before the worker's first turn, and again each time he answers a worker's question, with two to six items. A task whose first checklist turn fails has none, and a later turn that fails or gives no items leaves the list there was.
 - A checklist item the judge gives no verdict on counts as not met, and sends the work back.
 - The rules version is a digest of the rules' text, not `hq`'s commit, so it can be recorded in tests and in a build with no git history.
 - The time a card waited is counted only while it is shown. A restart drops the time before.
+- The judge turns work down "for the same reason" when the same checklist items are not met or, with none unmet, when its words are the same exactly. A reworded reason with an unchanged diff still counts, since the diff is compared too.
 
 ## Risks
 

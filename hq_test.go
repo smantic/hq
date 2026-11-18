@@ -2226,12 +2226,14 @@ func TestOrchestratorsOwnWordingOfATaskIsNotTheUsersWords(t *testing.T) {
 	question := waitForCard(t, started, cookie, "The orchestrator left this to you: it chose &#34;Exclamation mark&#34; and quoted &#34;End the greeting with an exclamation mark&#34;")
 
 	// The judge is shown the user's message beside that wording, so it can tell when the task asks for more than they did.
+	// The user's answer to the question is their own words too.
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {question}, "q0": {"Period"}}).status)
 	finishing := next(t, turns)
 	commit(t, finishing.dir, "greet.go", greetingCode)
 	finishing.print <- typed(greetingDone)
 	judge := next(t, turns)
-	assert.True(t, strings.HasPrefix(judge.stdin, "What the user wrote:\nAlso end the greeting with punctuation\n\nThe task the orchestrator made from it:\nEnd the greeting with an exclamation mark\n\nThe diff, between two lines that read "))
+	assert.True(t, strings.HasPrefix(judge.stdin, "What the user wrote:\nAlso end the greeting with punctuation\n\nYour answer to the worker's question:\nPeriod\n\n"+
+		"The task the orchestrator made from it:\nEnd the greeting with an exclamation mark\n\nYour answer to the worker's question:\nPeriod\n\nThe diff, between two lines that read "))
 	assert.Contains(t, judge.stdin, "\ndiff --git a/greet.go b/greet.go\n")
 	judge.print <- typed(passed)
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge ") }, patience, tick)
@@ -2439,6 +2441,77 @@ func TestWorkSentBackThreeTimesInARowGoesToTheUser(t *testing.T) {
 	told.print <- typed(greetingDone)
 	next(t, turns).print <- typed(passed)
 	assert.True(t, strings.HasPrefix(next(t, turns).stdin, "hq checked your work and did not accept it."))
+}
+
+func TestWorkTheJudgeTurnsDownTwiceForWhatTheWorkerDidNotChangeGoesToTheUser(t *testing.T) {
+	const (
+		first  = `{"meets":false,"nothing_extra":true,"low_risk":true,"why":"greet.go leaves the greeting without punctuation."}`
+		second = `{"meets":false,"nothing_extra":true,"low_risk":true,"why":"The greeting still has no mark at its end."}`
+	)
+	for _, test := range []struct {
+		name string
+		// code is what the worker commits after the first turn-down, or nothing; verdict is the judge's second.
+		code    string
+		verdict string
+		finding string
+	}{
+		{"SameDiff", "", second, "Not merged. The judge: The greeting still has no mark at its end."},
+		{"SameReason", "package greet\n\nconst Greeting = \"Hello there\"\n", first, "Not merged. The judge: greet.go leaves the greeting without punctuation."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo, bare := hub(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello\"\n")
+			worker.print <- typed(greetingDone)
+			next(t, turns).print <- typed(first)
+			again := next(t, turns)
+			require.Contains(t, again.flags, "--resume\n"+id+"\n")
+			if test.code != "" {
+				commit(t, again.dir, "greet.go", test.code)
+			}
+			again.print <- typed(greetingDone)
+
+			next(t, turns).print <- typed(test.verdict)
+
+			review := waitForCard(t, started, cookie, test.finding+"\n\nThe judge turned this work down before, with the same diff or for the same reason, so hq has not sent it back again.")
+			queue := page(started, cookie, "/").body
+			assert.Contains(t, queue, "<span>review</span>")
+			assert.Contains(t, queue, `<button name="q0" value="Accept">`)
+			assert.Contains(t, queue, `<button name="q0" value="Retry">`)
+			assert.Empty(t, turns)
+			assert.Equal(t, 1, strings.Count(page(started, cookie, "/log").body, "Sent back to the worker."))
+			assert.NotContains(t, calls(t, bare), "pr merge")
+			// The user's Accept merges what the judge would not.
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+			require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+		})
+	}
+}
+
+func TestWorkTheJudgeTurnsDownAgainAfterTheWorkerChangedItGoesBackToTheWorker(t *testing.T) {
+	turns := agents(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello\"\n")
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(`{"meets":false,"nothing_extra":true,"low_risk":true,"why":"greet.go leaves the greeting without punctuation."}`)
+	again := next(t, turns)
+	commit(t, again.dir, "greet.go", greetingCode)
+	again.print <- typed(greetingDone)
+
+	next(t, turns).print <- typed(`{"meets":true,"nothing_extra":false,"low_risk":true,"why":"greet.go also exports a new constant."}`)
+
+	third := next(t, turns)
+	assert.Contains(t, third.flags, "--resume\n"+id+"\n")
+	assert.True(t, strings.HasPrefix(third.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\nNot merged. The judge: greet.go also exports a new constant."))
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
 
 func TestDecisionThatCannotBeLoggedIsNotMadeForTheUser(t *testing.T) {
@@ -3471,9 +3544,10 @@ func TestWorkerRunsOnOpusByDefault(t *testing.T) {
 }
 
 const (
-	markItem  = "The greeting ends with a punctuation mark"
-	aloneItem = "Nothing but the greeting changes"
-	checked   = `{"criteria":["` + markItem + `","  ` + aloneItem + `  "]}`
+	markItem   = "The greeting ends with a punctuation mark"
+	aloneItem  = "Nothing but the greeting changes"
+	periodItem = "The greeting ends with a period"
+	checked    = `{"criteria":["` + markItem + `","  ` + aloneItem + `  "]}`
 )
 
 func TestChecklistIsGivenToTheWorkerAndHeldToByTheJudge(t *testing.T) {
@@ -3502,6 +3576,39 @@ func TestChecklistIsGivenToTheWorkerAndHeldToByTheJudge(t *testing.T) {
 
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
 	assert.Empty(t, turns)
+}
+
+func TestAnswerToAWorkersQuestionIsHeldToByTheChecklistAndTheJudge(t *testing.T) {
+	turns, lists := clerks(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	next(t, lists).print <- typed(checked)
+	begin(t, turns, id).print <- typed(greetingAsk)
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+
+	// The checklist is written again from the user's words, which now hold their answer, and the worker is given it.
+	list := next(t, lists)
+	assert.Equal(t, "What the user wrote:\n"+greetingTask+"\n\nYour answer to the worker's question:\nPeriod\n\nWrite the checklist for this task.\n", list.stdin)
+	list.print <- typed(`{"criteria":["` + periodItem + `"]}`)
+	again := next(t, turns)
+	assert.Equal(t, "Period\n\nhq checks your finished work against this list:\n- "+periodItem, again.stdin)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<li>"+periodItem+"</li>")
+	commit(t, again.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello.\"\n")
+	again.print <- typed(greetingDone)
+
+	judge := next(t, turns)
+	assert.Contains(t, judge.stdin, "What the user wrote:\n"+greetingTask+"\n\nYour answer to the worker's question:\nPeriod\n\n"+
+		"The checklist the orchestrator wrote from it, which the worker was given:\n- "+periodItem+"\n\nThe diff,")
+	judge.print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"why":"greet.go ends the greeting with a period.","criteria":[{"criterion":"period","met":true}]}`)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	// A worker whose session is gone starts again from the task, which holds the answer too.
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), greetingTask+"\n\nYour answer to the worker's question:\nPeriod\n")
 }
 
 func TestWorkThatMissesAnItemOfItsChecklistGoesBackToTheWorker(t *testing.T) {

@@ -72,6 +72,8 @@ const (
 	sentBack   = "hq checked your work and did not accept it. Put this right, then report again.\n\n"
 	// changesAsked heads what the user asked for on a review card, where it is added to the task's text.
 	changesAsked = "\n\nChanges you asked for:\n"
+	// decided heads the user's answer to a worker's question, where it is added to the task's text in the same way.
+	decided = "\n\nYour answer to the worker's question:\n"
 	// overBudget is how Claude Code names a run it stopped at --max-budget-usd.
 	overBudget = "error_max_budget_usd"
 	// No git step here takes longer on a healthy repository; one that does is waiting on something.
@@ -131,7 +133,7 @@ const (
 
 	// criteriaAsk ends the prompt of the turn that writes a task's checklist, which is how that turn is told from the others.
 	criteriaAsk   = "Write the checklist for this task.\n"
-	criteriaRules = "You are the orchestrator of hq, the user's task list. A worker agent is about to start on a task. Write the checklist hq gives it and a judge holds its finished change to: " +
+	criteriaRules = "You are the orchestrator of hq, the user's task list. A worker agent is about to start on a task, or has just been given the user's answer to its question. Write the checklist hq gives it and a judge holds its finished change to: " +
 		"two to six short conditions, each one a reviewer can check by reading the change, and each one something the user's own words ask for. " +
 		"Add nothing they did not ask for, and leave out how the worker should go about it."
 	criteriaSchema = `{"type":"object","properties":{"criteria":{"type":"array","items":{"type":"string"}}},"required":["criteria"]}`
@@ -267,6 +269,8 @@ type position struct {
 	Own string
 	// Artifacts are the pictures and videos a worker's question shows, as paths inside its worktree.
 	Artifacts []string
+	// Rejected is the digest of the diff the judge last turned down, and Reason why: its unmet items, or else its words.
+	Rejected, Reason string
 }
 
 // Options carries the process streams, so a caller can drive Run without a terminal.
@@ -851,21 +855,48 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		message, _ := load(s.chat, task.Session)
 		wrote, worded = message.Subject, "The task the orchestrator made from it:\n"+task.Subject
 	}
-	// What the user asked for on this task's review cards is in their own words too. Only a paired device writes those answers.
+	// What the user asked for on this task's review cards, and answered on its decision cards, is in their own words too. Only a paired device writes those answers.
 	if worded != "" {
 		s.mu.Lock()
 		logged, _ := answered(s.asks)
 		s.mu.Unlock()
 		slices.SortFunc(logged, func(a, b entry) int { return a.Answered.Compare(b.Answered) })
 		for _, past := range logged {
-			if past.Session == task.ID && past.Kind == review && past.By == device && past.Answer != accept && past.Answer != retry {
+			switch {
+			case past.Session != task.ID || past.By != device:
+			case past.Kind == review && past.Answer != accept && past.Answer != retry:
 				wrote += changesAsked + past.Answer
+			case past.Kind == decision:
+				wrote += decided + past.Answer
 			}
 		}
 	}
 	brief := "What the user wrote:\n" + wrote + "\n"
 	if worded != "" {
 		brief += "\n" + worded + "\n"
+	}
+	// list writes the task's checklist from what the user wrote and says whether it did. A turn that fails or gives none leaves the one there was.
+	list := func() bool {
+		var written struct {
+			Criteria []string `json:"criteria"`
+		}
+		limited, stop := context.WithTimeout(ctx, chatTimeout)
+		defer stop()
+		if _, err := s.claude(limited, "", "", filepath.Dir(s.chat), brief+"\n"+criteriaAsk, criteriaSchema, &written, slices.Concat(silent, []string{criteriaRules})...); err != nil {
+			return false
+		}
+		criteria := []string{}
+		for _, item := range written.Criteria {
+			if item = flat(item); item != "" && len(criteria) < criteriaLimit {
+				criteria = append(criteria, item)
+			}
+		}
+		if len(criteria) == 0 {
+			return false
+		}
+		task.Criteria = criteria
+		s.amend(task.ID, func(stored *entry) { stored.Criteria = criteria })
+		return true
 	}
 	// A place this hq does not know, such as one a later version named, is taken up again from the worker's turn.
 	if at.Phase != settling && at.Phase != waiting {
@@ -985,21 +1016,9 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					err = fmt.Errorf("git worktree: %w", err)
 				}
 			}
-			// The checklist is written once, before the first turn. A turn that fails leaves the task without one, judged as before.
+			// The checklist is written before the first turn, and again on the user's answer to a question. A first turn that fails leaves the task without one.
 			if err == nil && len(task.Criteria) == 0 {
-				var written struct {
-					Criteria []string `json:"criteria"`
-				}
-				limited, stop := context.WithTimeout(ctx, chatTimeout)
-				if _, failed := s.claude(limited, "", "", filepath.Dir(s.chat), brief+"\n"+criteriaAsk, criteriaSchema, &written, slices.Concat(silent, []string{criteriaRules})...); failed == nil {
-					for _, item := range written.Criteria {
-						if item = flat(item); item != "" && len(task.Criteria) < criteriaLimit {
-							task.Criteria = append(task.Criteria, item)
-						}
-					}
-					s.amend(task.ID, func(stored *entry) { stored.Criteria = task.Criteria })
-				}
-				stop()
+				list()
 			}
 		}
 		// fault is what ended the turn, leaving out a resume that found no session to resume.
@@ -1076,7 +1095,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			}
 		}
 		// The orchestrator decides first. What it cannot settle from the user's words, or cannot merge, goes to the user.
-		return position{Phase: settling, By: orchestrator, Turn: at.Turn, Streak: at.Streak, Kind: kind, Report: report, Options: options, Shown: shown, Link: link, Unpushed: unpushed, Asked: uuid.New().String(), Cause: cause, Own: own, Artifacts: artifacts}, nil
+		return position{Phase: settling, By: orchestrator, Turn: at.Turn, Streak: at.Streak, Kind: kind, Report: report, Options: options, Shown: shown, Link: link, Unpushed: unpushed, Asked: uuid.New().String(), Cause: cause, Own: own, Artifacts: artifacts, Rejected: at.Rejected, Reason: at.Reason}, nil
 	}
 	kind, report, shown, note, link, unpushed, by, streak, cause := at.Kind, at.Report, at.Shown, at.Note, at.Link, at.Unpushed, at.By, at.Streak, at.Cause
 	// A settling that was cut off may have left that merge behind too, where it would pass for the worker's own commit.
@@ -1155,11 +1174,13 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					at.Phase, at.By, at.Reply, at.Streak = settling, orchestrator, "", 0
 					return at, nil
 				}
-				// Changes the user asks for on a review, and their answer to the orchestrator's question, become part of the task, which the judge and a fresh worker read.
+				// Changes the user asks for on a review, and their answers to the worker's and the orchestrator's questions, become part of the task, which the judge and a fresh worker read.
 				added := ""
 				switch {
 				case at.Kind == review && answer != accept:
 					added = changesAsked + answer
+				case at.Kind == decision:
+					added = decided + answer
 				case at.Kind == question:
 					added = "\n\nhq asked: " + at.Report + "\nYou answered: " + answer
 				}
@@ -1510,10 +1531,21 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					// Work that is wrong, does more than was asked or misses an item goes back to its worker, risky or not. Only right work that is risky is the user's to weigh.
 					back = !*verdict.Meets || !*verdict.Exact || unmet != ""
 					cause = judgedNo
+					found := "Not merged. The judge: " + verdict.Why
 					if unmet != "" {
-						unmet = "\nNot met:" + unmet
+						found += "\nNot met:" + unmet
 					}
-					return "Not merged. The judge: " + verdict.Why + unmet
+					if !back {
+						return found
+					}
+					// A second turn-down of the same diff, or for the same reason, is one the worker has not put right, so the user weighs it.
+					rejected, reason := digest(diff), cmp.Or(unmet, flat(verdict.Why))
+					if rejected == at.Rejected || reason != "" && reason == at.Reason {
+						back = false
+						found += "\n\nThe judge turned this work down before, with the same diff or for the same reason, so hq has not sent it back again."
+					}
+					at.Rejected, at.Reason = rejected, reason
+					return found
 				}
 				reason = "The judge: " + verdict.Why
 			}
@@ -1660,7 +1692,11 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	if kind != failure || reply != retry {
 		at.Turn = reply
 	}
-	return position{Turn: at.Turn, Streak: streak}, nil
+	// The user's answer to the worker's question is part of the task now, so the checklist is written again with it and given to the worker.
+	if kind == decision && by == device && list() {
+		at.Turn += checklist + strings.Join(task.Criteria, "\n- ")
+	}
+	return position{Turn: at.Turn, Streak: streak, Rejected: at.Rejected, Reason: at.Reason}, nil
 }
 
 // amend changes a task as it is stored now. A caller's own copy may be of a task that has since been closed or changed.
@@ -1700,6 +1736,10 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 			if err == nil {
 				err = started.Get(ctx, &done)
 				untaken = false
+				// The client can report ctx's deadline a moment before ctx itself is done.
+				if deadline, set := ctx.Deadline(); err != nil && set && !time.Now().Before(deadline) {
+					<-ctx.Done()
+				}
 				// When hq itself stops, a worker's turn is left running on its machine: the next hq joins it under its id.
 				if ctx.Err() != nil && (id == "" || s.ctx.Err() == nil) {
 					// The command is stopped on its machine too, and waited for: its worker must not write on after its task has gone.
