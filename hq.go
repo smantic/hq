@@ -1620,6 +1620,7 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 			started, err := s.temporal.SignalWithStartWorkflow(ctx, cmp.Or(id, uuid.New().String()), joined, nil, client.StartWorkflowOptions{TaskQueue: hub},
 				carried, machine, command{Dir: dir, Input: input, Name: name, Args: args})
 			var done outcome
+			var late *temporal.TimeoutError
 			if err == nil {
 				err = started.Get(ctx, &done)
 				untaken = false
@@ -1632,11 +1633,13 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 						untaken = len(pending) == 1 && pending[0].GetState() == enums.PENDING_ACTIVITY_STATE_SCHEDULED
 					}
 					_ = s.temporal.CancelWorkflow(grace, started.GetID(), "")
-					_ = started.Get(grace, nil)
+					// A wait for a runner that ran out just before ctx did leaves no activity pending, and was untaken too.
+					if waited := started.Get(grace, nil); errors.As(waited, &late) && late.TimeoutType() == enums.TIMEOUT_TYPE_SCHEDULE_TO_START {
+						untaken = true
+					}
 					release()
 				}
 			}
-			var late *temporal.TimeoutError
 			if errors.As(err, &late) && late.TimeoutType() == enums.TIMEOUT_TYPE_SCHEDULE_TO_START {
 				untaken = true
 				if ctx.Err() == nil && s.ctx.Err() == nil {
