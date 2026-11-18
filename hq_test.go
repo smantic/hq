@@ -346,9 +346,21 @@ func costing(result, dollars string) string {
 	return `{"is_error":false,"result":"","total_cost_usd":` + dollars + `,"structured_output":` + result + `}`
 }
 
-// allot sets a project's budget on the Tasks page.
-func allot(started site, cookie, dir, dollars string) reply {
-	return request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"dir": {dir}, "budget": {dollars}}.Encode())
+// allot sets a repository's share of the weekly limit on the Tasks page, from the share the page showed for it.
+func allot(started site, cookie, dir, shown, share string) reply {
+	return request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"dir": {dir}, "shown": {shown}, "share": {share}}.Encode())
+}
+
+// limits is the line Claude Code prints as a run goes, with the fraction of the weekly limit used and when that week ends.
+func limits(used float64, ends time.Time) string {
+	return fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":%d,"rateLimitType":"five_hour","unifiedWindows":`+
+		`{"five_hour":{"utilization":0.1,"resetsAt":%d,"status":"allowed"},"seven_day":{"utilization":%g,"resetsAt":%d,"status":"allowed"}}}}`,
+		ends.Unix(), ends.Unix(), used, ends.Unix())
+}
+
+// refusal is the line Claude Code prints when the 5-hour limit refuses a run, with when the limit resets.
+func refusal(resets time.Time) string {
+	return fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%d,"rateLimitType":"five_hour"}}`, resets.Unix())
 }
 
 // typed is a typed result the way claude -p prints it.
@@ -3146,89 +3158,185 @@ func TestReviewBranchFollowsACommitTheWorkerAmended(t *testing.T) {
 	assert.Equal(t, string(amended), string(pushed))
 }
 
-func TestWorkerIsGivenWhatIsLeftOfItsProjectsBudget(t *testing.T) {
+func TestWorkerIsGivenWhatIsLeftOfItsRepositorysShare(t *testing.T) {
 	turns := agents(t)
-	repo := repository(t)
+	repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greetingTask, repo)
 	worker := begin(t, turns, id)
-	// A project with no budget runs its workers without a cap.
+	// A repository with no share runs its workers without a cap.
 	assert.NotContains(t, worker.flags, "--max-budget-usd")
-	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "5").status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<b>"+repo+"</b> <span>$0.00 spent of $5.00</span>")
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "10").status)
 
-	worker.print <- costing(greetingAsk, "1.5")
+	// The weekly limit moved from 20% to 22% while the worker ran, which cost a dollar.
+	worker.print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(greetingAsk, "1")
 
 	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
 	require.NoError(t, err)
-	assert.Contains(t, string(stored), "spent: 1.5\n")
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$1.50 spent of $5.00</span>")
+	assert.Contains(t, string(stored), "used: 2\n")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 	again := next(t, turns)
-	assert.Contains(t, again.flags, "--max-budget-usd\n3.50\n")
-	// What a session reports is its running total, so a later, larger figure replaces the earlier one.
-	again.print <- costing(greetingAsk, "2.25")
+	// 8 points are left of the share, and a point has cost 50 cents.
+	assert.Contains(t, again.flags, "--max-budget-usd\n4.00\n")
+	// A run that says nothing of the weekly limit leaves what the task used as it was.
+	again.print <- costing(greetingAsk, "1.5")
 	latest := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$2.25 spent of $5.00</span>")
-	// A run that fails without a figure, or a session that starts over, never lowers what the task has spent.
+	require.NotEqual(t, asked, latest)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {latest}, "q0": {"Period"}}).status)
-	next(t, turns).print <- costing(greetingAsk, "0.4")
-	require.Eventually(t, func() bool {
-		return card(page(started, cookie, "/").body, "Which mark") != latest && card(page(started, cookie, "/").body, "Which mark") != ""
-	}, patience, tick)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$2.25 spent of $5.00</span>")
+	// 8 points are still left, and the 2 points measured have now cost $1.50.
+	assert.Contains(t, next(t, turns).flags, "--max-budget-usd\n6.00\n")
 }
 
-func TestProjectWithItsBudgetUsedUpRunsNoWorker(t *testing.T) {
+func TestRepositoryWithItsShareUsedUpWaitsForItsWeekToEnd(t *testing.T) {
 	turns := agents(t)
-	repo := repository(t)
+	repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greetingTask, repo)
-	begin(t, turns, id).print <- costing(greetingAsk, "5")
+	begin(t, turns, id).print <- limits(0.1, week) + "\n" + limits(0.16, week) + "\n" + costing(greetingAsk, "3")
 	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
-	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "5").status)
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "5").status)
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 
-	spent := waitForCard(t, started, cookie, "the budget for "+filepath.Base(repo)+" is used up: $5.00 spent of $5.00. Raise it on the Tasks page, then tap Retry")
-	assert.Contains(t, page(started, cookie, "/").body, "<span>failure</span>")
+	// The share is used up, so the task waits for the week to end, with no card.
+	waits := "starts " + week.Local().Format("Jan 2 15:04")
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, waits) }, patience, tick)
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 	assert.Empty(t, turns)
-	// The budget is the project's: another task there cannot run either.
-	assign(t, started, cookie, "Second task", repo)
-	waitForCard(t, started, cookie, "Task: Second task\n\nthe budget for "+filepath.Base(repo)+" is used up")
+	// The share is the repository's: another task there waits too.
+	second := assign(t, started, cookie, "Second task", repo)
+	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/tasks").body, waits) == 2 }, patience, tick)
 	assert.Empty(t, turns)
-	// Raised, the turn that was held back runs with the answer it carried.
-	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "8").status)
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {spent}, "q0": {"Retry"}}).status)
-	again := next(t, turns)
-	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
-	assert.Contains(t, again.flags, "--max-budget-usd\n3.00\n")
+	// Raised, the turn that was held back runs with the answer it carried, and the second task starts.
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "5", "20").status)
+	var again turn
+	// Three runs: the first task's turn, and the second task's resume that finds no session, then its new session.
+	for range 3 {
+		run := next(t, turns)
+		switch {
+		case strings.Contains(run.flags, "--resume\n"+id+"\n"):
+			again = run
+		case strings.Contains(run.flags, "--resume\n"+second+"\n"):
+			run.print <- ""
+		}
+	}
 	assert.Equal(t, "Period", again.stdin)
-	assert.Contains(t, page(started, cookie, "/log").body, "<span>failure</span> <span>device</span> <span>budget</span>")
+	assert.NotContains(t, page(started, cookie, "/tasks").body, waits)
 }
 
-func TestWorkerStoppedAtItsBudgetIsReportedAndCounted(t *testing.T) {
+func TestWorkerStoppedAtItsShareWaitsForItsWeekToEnd(t *testing.T) {
 	turns := agents(t)
-	repo := repository(t)
+	repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greetingTask, repo)
-	begin(t, turns, id).print <- costing(greetingAsk, "0.5")
+	begin(t, turns, id).print <- limits(0.1, week) + "\n" + limits(0.12, week) + "\n" + costing(greetingAsk, "1")
 	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
-	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "2").status)
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "10").status)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	run := next(t, turns)
+	require.Contains(t, run.flags, "--max-budget-usd\n4.00\n")
 
-	next(t, turns).print <- `stopped:{"is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":2.1}`
+	run.print <- "stopped:" + limits(0.12, week) + "\n" + limits(0.2, week) + "\n" + `{"is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":5}`
 
-	halted := waitForCard(t, started, cookie, "the run was stopped: it reached what was left of the project&#39;s budget")
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$2.10 spent of $2.00</span>")
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "starts "+week.Local().Format("Jan 2 15:04"))
+	}, patience, tick)
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "spent: 5\n")
+	assert.Contains(t, string(stored), "used: 10\n")
 	// The session exists, so no second run is started in its place.
 	assert.Empty(t, turns)
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {halted}, "q0": {"Retry"}}).status)
-	assert.Contains(t, page(started, cookie, "/log").body, "<span>failure</span> <span>device</span> <span>budget</span>")
+}
+
+func TestWorkerRefusedAtAUsageLimitRunsTheSameTurnOnceItResets(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- typed(greetingAsk)
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	resets := time.Now().Add(2 * time.Second).Truncate(time.Second).UTC()
+
+	next(t, turns).print <- refusal(resets) + "\n" + `{"is_error":true,"result":"You've hit your limit"}`
+
+	// The task waits for the limit to reset, with no card and no new session started in place of the refused one.
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
+	}, patience, tick)
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+	assert.Equal(t, "Period", again.stdin)
+	again.print <- typed(greetingAsk)
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	// The refused run did no turn's work.
+	assert.Contains(t, string(stored), "turns: 2\n")
+}
+
+func TestTaskAddedWhileAUsageLimitRefusesIsReadOnceItResets(t *testing.T) {
+	turns, checks := readers(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	resets := time.Now().Add(2 * time.Second).Truncate(time.Second).UTC()
+
+	next(t, checks).print <- refusal(resets) + "\n" + `{"is_error":true,"result":"You've hit your limit"}`
+
+	// The orchestrator reads the task again once the limit resets, and no card says it could not.
+	next(t, checks).print <- typed(`{"question":"","options":[]}`)
+	begin(t, turns, id)
+	assert.NotContains(t, page(started, cookie, "/").body, "could not read the task")
+}
+
+func TestTaskOnGitHubIsNamedByItsOwnerAndRepository(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	origin(t, repo, "git@github.com:acme/greet.git")
+	// gh lists the same repository among the user's own. It is offered once, by the folder its task used.
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+		`case "$1 $2" in "api --cache") printf 'acme/greet\nacme/shop\n' ;; esac`+"\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+
+	begin(t, turns, id).print <- typed(greetingAsk)
+
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	assert.Contains(t, page(started, cookie, "/").body, "<b>acme/greet</b>")
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "<b>acme/greet</b>")
+	assert.Contains(t, tasks, `<option value="`+repo+`">acme/greet</option><optgroup label="On GitHub"><option value="acme/shop">acme/shop</option></optgroup>`)
+	assert.Contains(t, tasks, "<label><span>acme/greet</span>")
+}
+
+func TestRunnerCarriesAWorkersUsageAndResultHowEverMuchItPrinted(t *testing.T) {
+	turns := agents(t)
+	repo, address, store, week := repository(t), temporal(t), t.TempDir(), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
+	started := start(t, store, t.TempDir(), "-temporal", address, "-workers", "pool")
+	runner(t, address, "pool")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+
+	// A file the worker read is in its stream, more than Temporal carries in one result.
+	begin(t, turns, id).print <- `{"type":"user","message":{"content":"` + strings.Repeat("x", 2<<20) + `"}}` + "\n" + limits(0.2, week) + "\n" + limits(0.23, week) + "\n" + typed(greetingAsk)
+
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "used: 3\n")
 }
 
 func TestWorkSentBackAndPutRightIsPushedAgainAndMerged(t *testing.T) {

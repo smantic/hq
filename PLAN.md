@@ -1,6 +1,6 @@
 # hq: plan and status
 
-Brought up to date on 2026-11-17, at commit `6aa1077`.
+Brought up to date on 2026-11-18.
 
 `README.md` says how `hq` works today and lists its limits. This file says why `hq` exists, what Tyler decided, what is built, what is not, and what comes next.
 
@@ -103,6 +103,12 @@ These are fixed. Do not reopen them.
   4. On a schedule, 24 hours unless `-evaluate` says otherwise, the orchestrator reviews the tasks closed since its last review, logs what recurs and proposes up to three tasks, the rules `hq` gives its agents included. A proposal becomes a task only on his tap, and that task's work always comes to him for review.
 - "The chat should have an option to clear the previous conversation". A clear hides every exchange up to the latest shown, from the Chat page and from the orchestrator's prompt. The files stay, so a principle he stated in chat is still kept.
 
+2026-11-18:
+
+- "I want per repo budgets that budget a percentage of my usage limit", then "I am ok with making the budget be the weekly limit, as long as the orchastrator handles scheduling tasks when the 5 hour limit resets". A repository's budget is now a share of his weekly limit, in percent, and renews when the week resets. A worker's turn that a usage limit refuses waits for it to reset and runs again, with no card. This overrules the call that a budget is a standing total that does not renew.
+- "The only information I care about is how each project is budgeted in terms of a configurable % of my weekly limit". The Budgets card on the Tasks page shows each repository with one box for its share and nothing else.
+- "change the repos to be githubname/repo instead of the path based one". A repository whose origin is on GitHub is named by its owner and name on every page and card.
+
 ## Status
 
 | Phase | What | State |
@@ -114,6 +120,7 @@ These are fixed. Do not reopen them.
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
 | Added | Orchestrator chat with a clear, and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
 | Added | Causes in the log with a filter, what each task took, a checklist per task, and a scheduled review of `hq`'s own work that proposes tasks on cards | Built |
+| Added | Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, repositories named by their GitHub owner and name | Built |
 | 5 | Ready for real projects | Started: workers run in auto mode. Next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
@@ -123,7 +130,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-197 tests. On 2026-11-17 all passed under the race detector here, and `golangci-lint` found nothing. In another container the Temporal tests could not download Temporal's server and the two tests that make a file unwritable ran as root. `TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound` failed once in five full runs on 2026-11-17: under load, the form's 15-second wait for a runner can end before Temporal's own 15 seconds do, so the error names the deadline instead of the missing runner. It passes on its own. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+203 tests. On 2026-11-18 all passed under the race detector here but 19, none for a cause in the code: the 16 that start Temporal's development server, which this container could not download, the two that make a file unwritable, which ran as root, and `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` under git 2.43. `golangci-lint` found nothing. On 2026-11-17 all passed. In another container the Temporal tests could not download Temporal's server and the two tests that make a file unwritable ran as root. `TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound` failed once in five full runs on 2026-11-17: under load, the form's 15-second wait for a runner can end before Temporal's own 15 seconds do, so the error names the deadline instead of the missing runner. It passes on its own. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -133,12 +140,16 @@ Proven with the real `claude`, on toy Go repositories on the work workstation:
 - a worker's question left to Tyler with the reason shown;
 - an unattended merge, for a task from the form and for one the chat added;
 - a merge on his tap;
-- a budget stopping a worker;
+- a dollar budget stopping a worker, before budgets became shares;
+- the stream `claude -p --output-format stream-json --verbose` prints, with the weekly and 5-hour figures in its `rate_limit_event` (one run, 2026-11-18);
 - a worker's permission prompt answered by a tap;
 - auto mode in a headless run, outside `hq`: a blocked call reaches a `PermissionDenied` hook, and a `PreToolUse` hook that allows the call lets it run;
 - the live view following a worker through a task.
 
 Not proven anywhere:
+
+- a share stopping a real worker, and a real turn waiting for a usage limit to reset: no refused run has been seen;
+- a worker's stream trimmed by a runner on another machine, since the Temporal tests could not run where it was built;
 
 - a real worker's blocked call allowed from the Queue and then run, end to end;
 - a blocked call's hook held open for hours;
@@ -236,7 +247,7 @@ Open before the runner is built:
 ### Smaller pieces
 
 - Tasks with no repository.
-- A pause when his Claude usage limit is hit.
+- A pause before a usage limit is reached. Today a worker's turn waits only once a limit refuses it.
 - The task order kept across a restart.
 - Worktrees and branches removed after a task closes.
 
@@ -246,7 +257,13 @@ Claude made these. They are his to overrule.
 
 - The Tasks page lists only the GitHub repositories he owns, not those of organizations or others he can push to. A pick is cloned into `<store>/repos`, on `hq`'s own machine only, and a clone he made elsewhere is not matched to its entry in the list.
 
-- A budget is a standing total and does not renew. A weekly reset was cut because `hq` cannot read when his subscription week starts.
+- A repository's use of its share is how far the weekly limit moved while its worker ran. What else ran then, his own sessions included, counts too.
+- A worker run's cap is what is left of the share, in dollars at what a point has cost over every task that began inside the week it measured. Before any is measured, no run has a cap.
+- A share is a percent above 0 and up to 100, the shares add up to 100% at most, and an empty share means no cap.
+- A task whose repository has used its share waits for the week to reset, with no card, and starts at once if he raises the share.
+- A turn a usage limit refused, and the orchestrator's read of a new task, run again at the reset with no tap. The orchestrator's other turns still fail at a limit.
+- Budgets set in dollars are dropped, not turned into shares.
+- A repository whose origin is not on GitHub is still named by its folder.
 - A pull request is merged with a merge commit, not squashed.
 - A repository on GitHub with no checks on a pull request opened at the worker's report merges at once.
 - Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
@@ -257,7 +274,7 @@ Claude made these. They are his to overrule.
 - The orchestrator names every held task each turn. One it leaves out runs beside the tasks ahead of it.
 - A task made to unblock a merge starts with no confirming tap, like a task the chat adds. Its merge follows the usual rules, so a `Dockerfile` or deploy fix still comes to him.
 - A failed push is not yet one of the stops that get such a task: `hq`'s error for it can carry file names a worker chose.
-- Of a worker's failed turns, only those where git or `claude` exited with an error count as an infrastructure failure. A used-up budget is his to raise, and a turn that ran but gave no usable result carries the worker's own text.
+- Of a worker's failed turns, only those where git or `claude` exited with an error count as an infrastructure failure. A run stopped at its share waits for the week, and a turn that ran but gave no usable result carries the worker's own text.
 - A failed turn's fix task, once merged, reruns the turn with no tap of his, like Retry.
 - Retry on a review card is offered only when the orchestrator left the work to him, not after his own Accept failed: Accept again does that.
 - A repository that is not a Go module merges without his tap only on GitHub, once Actions checks have started and passed on its pull request. With no workflow, or off GitHub, it comes to him.
@@ -290,7 +307,7 @@ Claude made these. They are his to overrule.
 | 2 | The Claude Code docs say `--bare` "will become the default for `-p` in a future release", and bare mode never reads the subscription login. An upgrade of `claude` could stop every run from signing in. Read the headless docs before upgrading it on the `hq` machine. | Tyler |
 | 3 | Whether an always-on personal daemon is a permitted use of a Pro or Max subscription is unconfirmed. | Tyler |
 | 4 | `hq` pushes a worker's commits before its tests and the judge run, so CI on that repository runs unjudged code. | Tyler |
-| 5 | Nothing in code limits how many questions the orchestrator answers for one task. Only a project's budget stops a loop. | Claude |
+| 5 | Nothing in code limits how many questions the orchestrator answers for one task. Only a repository's share stops a loop. | Claude |
 | 6 | The live view reads transcript files Claude Code keeps for itself. A later version can move them. | Claude |
 | 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. `hq` there now merges pull requests itself, so the work copy keeps The Mandate only while the employer's branch protection requires a review it cannot give, and `hq` never merges as an administrator. A refused merge is his card, and he reviews and merges on GitHub. | Tyler |
 | 8 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |

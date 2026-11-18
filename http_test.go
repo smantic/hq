@@ -954,9 +954,9 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	branch, err := exec.Command("git", "-C", worker.dir, "branch", "--show-current").Output()
 	require.NoError(t, err)
 	assert.Equal(t, "hq/"+id+"\n", string(branch))
-	// The worker is kept to its worktree, runs in auto mode, and loads no MCP tool schemas.
+	// The worker is kept to its worktree, runs in auto mode, and loads no MCP tool schemas. Its stream says how much of the usage limits it used.
 	for _, flag := range []string{"-p\n", "--restricted\n", "--strict-mcp-config\n", "--permission-prompts\nnone\n", "--permission-mode\nauto\n",
-		"--tools\nRead,Edit,Write,Glob,Grep,Bash\n", "--settings\n{\"hooks\":{\"PermissionRequest\":", "--output-format\njson\n", "--json-schema\n"} {
+		"--tools\nRead,Edit,Write,Glob,Grep,Bash\n", "--settings\n{\"hooks\":{\"PermissionRequest\":", "--output-format\nstream-json\n", "--verbose\n", "--json-schema\n"} {
 		assert.Contains(t, worker.flags, flag)
 	}
 	// No list of commands is given: what a worker may run is auto mode's call.
@@ -1074,7 +1074,7 @@ func TestWorkerThatCannotGiveAResultRaisesAFailureCard(t *testing.T) {
 		triaged bool
 	}{
 		{name: "the run exits with an error", printed: "", wantErr: "exit status 22", triaged: true},
-		{name: "the run reports an error", printed: `{"is_error":true,"result":"Usage limit reached"}`, wantErr: "Usage limit reached"},
+		{name: "the run reports an error", printed: `{"is_error":true,"result":"The API returned an error"}`, wantErr: "The API returned an error"},
 		{name: "the run gives no typed result", printed: `{"is_error":false,"result":"Just prose"}`, wantErr: "claude gave no typed result: Just prose"},
 		{name: "the run prints something that is not JSON", printed: "Segmentation fault", wantErr: "read claude output"},
 		{name: "the typed result has the wrong shape", printed: typed(`{"status":7}`), wantErr: "read claude result"},
@@ -2406,53 +2406,65 @@ func TestWorkersCardsOfTheFirstRankedTaskLeadWhateverTheirKind(t *testing.T) {
 	assert.Less(t, strings.Index(queue, "Task: Second task"), strings.Index(queue, "Task: First task"))
 }
 
-func TestBudgetIsSetForAProjectOnTheTasksPage(t *testing.T) {
+func TestShareIsSetForEachRepositoryOnTheTasksPage(t *testing.T) {
 	turns := agents(t)
 	store, repo := t.TempDir(), repository(t)
 	started := start(t, store, t.TempDir())
 	cookie := pair(t, started)
 	begin(t, turns, assign(t, started, cookie, greeting, repo))
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<b>"+repo+"</b> <span>$0.00 spent, no budget</span>")
+	row := `<label><span>` + repo + `</span><input type="hidden" name="dir" value="` + repo + `"><input type="hidden" name="shown" value="%s"><input name="share" value="%s"`
+	assert.Contains(t, page(started, cookie, "/tasks").body, fmt.Sprintf(row, "", ""))
 
-	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "12.50").status)
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "12.5").status)
 
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<b>"+repo+"</b> <span>$0.00 spent of $12.50</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, fmt.Sprintf(row, "12.5", "12.5"))
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<span>budget</span> <span>device</span>")
-	assert.Contains(t, log, `<p class="answer">12.50</p>`)
+	assert.Contains(t, log, "<span>share</span> <span>device</span>")
+	assert.Contains(t, log, `<p class="answer">12.5</p>`)
 	// Setting it again replaces it.
-	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "20").status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$0.00 spent of $20.00</span>")
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "12.5", "20").status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, fmt.Sprintf(row, "20", "20"))
 	kept, err := os.ReadDir(filepath.Join(store, "asks"))
 	require.NoError(t, err)
 	assert.Len(t, kept, 1)
+	// A page that still shows the old share and sends it unchanged does not undo the change.
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "12.5", "12.5").status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, fmt.Sprintf(row, "20", "20"))
+	// Left empty, the repository has no share and its workers run with no cap.
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "20", "").status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, fmt.Sprintf(row, "", ""))
+	assert.Contains(t, page(started, cookie, "/log").body, "No share of the weekly limit for the workers in "+repo+": they run with no cap.")
 }
 
-func TestBudgetFormIsValidated(t *testing.T) {
+func TestShareFormIsValidated(t *testing.T) {
 	turns := agents(t)
-	repo := repository(t)
+	repo, other := repository(t), repository(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	begin(t, turns, assign(t, started, cookie, greeting, repo))
+	begin(t, turns, assign(t, started, cookie, "Second task", other))
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, other, "", "60").status)
 	for _, test := range []struct {
 		name    string
 		dir     string
-		dollars string
+		share   string
 		wantErr string
 	}{
-		{"ProjectNoTaskHasUsed", t.TempDir(), "5", "no task has used"},
-		{"Words", repo, "five", "is not an amount in dollars"},
-		{"Nothing", repo, " ", "is not an amount in dollars"},
-		{"Negative", repo, "-1", "is not an amount in dollars"},
-		{"NotANumber", repo, "NaN", "is not an amount in dollars"},
-		{"Infinite", repo, "Inf", "is not an amount in dollars"},
+		{"RepositoryNoTaskHasUsed", t.TempDir(), "5", "no task has used"},
+		{"Words", repo, "five", "is not a share of the weekly limit"},
+		{"Zero", repo, "0", "is not a share of the weekly limit"},
+		{"Negative", repo, "-1", "is not a share of the weekly limit"},
+		{"MoreThanTheWholeLimit", repo, "101", "is not a share of the weekly limit"},
+		{"NotANumber", repo, "NaN", "is not a share of the weekly limit"},
+		{"Infinite", repo, "Inf", "is not a share of the weekly limit"},
+		{"SharesAddUpToMoreThanTheLimit", repo, "50", "the shares add up to 110%, more than the whole weekly limit"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			refused := allot(started, cookie, test.dir, test.dollars)
+			refused := allot(started, cookie, test.dir, "", test.share)
 
 			assert.Equal(t, http.StatusBadRequest, refused.status)
 			assert.Contains(t, refused.body, test.wantErr)
-			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>$0.00 spent, no budget</span>")
+			assert.Contains(t, page(started, cookie, "/tasks").body, `<input type="hidden" name="dir" value="`+repo+`"><input type="hidden" name="shown" value=""><input name="share" value=""`)
 		})
 	}
 }
@@ -2597,25 +2609,23 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	}
 }
 
-func TestOneProjectsSpendDoesNotCountAgainstAnothers(t *testing.T) {
+func TestOneRepositorysUseDoesNotCountAgainstAnothers(t *testing.T) {
 	turns := agents(t)
-	spender, saver := repository(t), repository(t)
+	spender, saver, week := repository(t), repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	begin(t, turns, assign(t, started, cookie, "First task", spender)).print <- `{"is_error":false,"result":"","total_cost_usd":9,"structured_output":` + askResult + `}`
+	// The repository with no share has used 30 points of the week, at 20 cents a point.
+	begin(t, turns, assign(t, started, cookie, "First task", spender)).print <- limits(0.1, week) + "\n" + limits(0.4, week) + "\n" + costing(askResult, "6")
 	waitForCard(t, started, cookie, "Task: First task")
 	saved := begin(t, turns, assign(t, started, cookie, "Second task", saver))
-	require.Equal(t, http.StatusSeeOther, allot(started, cookie, saver, "5").status)
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, saver, "", "10").status)
 	saved.print <- typed(askResult)
 	asked := waitForCard(t, started, cookie, "Task: Second task")
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 
-	// The other project has spent more than this budget, and this project's worker still gets all of its own.
-	assert.Contains(t, next(t, turns).flags, "--max-budget-usd\n5.00\n")
-	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, "<b>"+spender+"</b> <span>$9.00 spent, no budget</span>")
-	assert.Contains(t, tasks, "<b>"+saver+"</b> <span>$0.00 spent of $5.00</span>")
+	// This repository's worker gets the whole of its own share.
+	assert.Contains(t, next(t, turns).flags, "--max-budget-usd\n2.00\n")
 }
 
 func TestWorkerRunsOnTheModelTheOrchestratorNamedForItsTask(t *testing.T) {

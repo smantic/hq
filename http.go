@@ -80,8 +80,8 @@ const (
 	outside     = "outside"
 	outsideID   = "ask-"
 	outsideNote = "An agent that is not one of hq's workers asks this. hq cannot check who it is."
-	// budgetID starts the id of the log entry that holds a repository's budget.
-	budgetID = "budget-"
+	// shareID starts the id of the log entry that holds a repository's share of the weekly limit.
+	shareID = "share-"
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
 	principle = "principle"
 	// evaluation is the kind of the log entry that holds a review of hq's own work, and proposal of a task that review proposes.
@@ -357,6 +357,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 			Kind:    permission,
 			Session: event.Session,
 			Dir:     task.Dir,
+			Repo:    task.Repo,
 			Created: now,
 			Subject: "Task: " + title + "\n\n" + describe(event.Tool, event.Input),
 		},
@@ -950,25 +951,24 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 			queued[task.ID] = "starts " + task.Start.Local().Format("Jan 2 15:04")
 		}
 	}
-	// project is one repository with what its workers have cost and may cost.
-	type project struct {
-		Dir          string
-		Spent, Limit float64
-	}
+	// project is one repository as the page names it, with its share of the weekly limit as the user typed it.
+	type project struct{ Dir, Name, Share string }
 	var projects []project
 	for _, dir := range dirs(tasks) {
-		limit, spent, err := s.budget(dir)
-		if err != nil {
+		s.mu.Lock()
+		set, err := load(s.asks, shareID+digest(dir))
+		s.mu.Unlock()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		projects = append(projects, project{dir, spent, limit})
+		projects = append(projects, project{dir, cmp.Or(named(tasks, dir), dir), set.Answer})
 	}
 	// The repositories hq was started with come first, then those of earlier tasks, each once.
-	offered := slices.Clone(s.repos)
-	for _, dir := range dirs(tasks) {
-		if !slices.Contains(offered, dir) {
-			offered = append(offered, dir)
+	var offered []project
+	for _, dir := range slices.Concat(s.repos, dirs(tasks)) {
+		if !slices.ContainsFunc(offered, func(known project) bool { return known.Dir == dir }) {
+			offered = append(offered, project{Dir: dir, Name: cmp.Or(named(tasks, dir), dir)})
 		}
 	}
 	// Then the user's own repositories on GitHub, less those already cloned here. One gh cannot list leaves the list as it was.
@@ -977,7 +977,8 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	stop()
 	var github []string
 	for _, name := range strings.Fields(listed) {
-		if err == nil && hosted.MatchString(name) && !slices.Contains(offered, filepath.Join(s.clones, name)) {
+		// One already listed, cloned here or named by its tasks, is not offered twice.
+		if err == nil && hosted.MatchString(name) && !slices.ContainsFunc(offered, func(known project) bool { return known.Dir == filepath.Join(s.clones, name) || known.Name == name }) {
 			github = append(github, name)
 		}
 	}
@@ -987,7 +988,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Closed   []entry
 		Waiting  map[string]bool
 		Queued   map[string]string
-		Dirs     []string
+		Dirs     []project
 		GitHub   []string
 		Machines []string
 		Remote   bool
@@ -1152,24 +1153,71 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if r.PostForm.Has("cancel") {
 		err = s.settle(r.PostForm.Get("cancel"), "cancel", device)
-	} else if r.PostForm.Has("budget") {
-		// Only this form sets a budget: no model stands between the user and the number.
-		dir, dollars := filepath.Clean(strings.TrimSpace(r.PostForm.Get("dir"))), strings.TrimSpace(r.PostForm.Get("budget"))
+	} else if r.PostForm.Has("share") {
+		// Only this form sets a share: no model stands between the user and the number. A row left as the page showed it is
+		// not written, so a page that is out of date does not undo a change made since on another device.
+		rows, shares, shown := r.PostForm["dir"], r.PostForm["share"], r.PostForm["shown"]
 		s.mu.Lock()
 		tasks, failed := answered(s.tasks)
-		amount, bad := strconv.ParseFloat(dollars, 64)
-		switch {
-		case failed != nil:
-			err = failed
-		case !slices.Contains(dirs(tasks), dir):
-			err = fmt.Errorf("no task has used %q yet", dir)
-		// NaN and the infinities parse as numbers and would pass every comparison made with them.
-		case bad != nil || math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0:
-			err = fmt.Errorf("%q is not an amount in dollars", dollars)
-		default:
-			err = write(s.asks, entry{ID: budgetID + digest(dir), Kind: "budget", Dir: dir, Created: time.Now().UTC(), Answered: time.Now().UTC(), By: device,
-				Answer: dollars, Subject: "Budget for the workers in " + dir + ", in dollars as Claude Code estimates them."})
+		stored := map[string]string{}
+		for _, dir := range dirs(tasks) {
+			set, _ := load(s.asks, shareID+digest(dir))
+			stored[dir] = set.Answer
 		}
+		s.mu.Unlock()
+		err = failed
+		if len(rows) != len(shares) || len(shown) != len(shares) {
+			err = errors.New("the form's rows do not match")
+		}
+		changed := map[string]string{}
+		for at, dir := range rows {
+			dir, typed := filepath.Clean(strings.TrimSpace(dir)), strings.TrimSpace(shares[at])
+			if err != nil || typed == strings.TrimSpace(shown[at]) {
+				continue
+			}
+			if _, known := stored[dir]; !known {
+				err = fmt.Errorf("no task has used %q yet", dir)
+			}
+			// NaN parses as a number and would pass every comparison made with it.
+			if percent, bad := strconv.ParseFloat(typed, 64); typed != "" && (bad != nil || math.IsNaN(percent) || percent <= 0 || percent > 100) {
+				err = fmt.Errorf("%q is not a share of the weekly limit: give a percent above 0 and up to 100, or leave it empty", typed)
+			}
+			changed[dir], stored[dir] = typed, typed
+		}
+		total := 0.0
+		for _, share := range stored {
+			percent, _ := strconv.ParseFloat(share, 64)
+			total += percent
+		}
+		if err == nil && total > 100 {
+			err = fmt.Errorf("the shares add up to %g%%, more than the whole weekly limit", total)
+		}
+		// A task that waits for its share to renew may start now. Its wait ends when the repository's week does.
+		ends := map[string]time.Time{}
+		for dir := range changed {
+			allowed, failed := s.budget(dir)
+			err, ends[dir] = errors.Join(err, failed), allowed.Ends
+		}
+		s.mu.Lock()
+		for dir, share := range changed {
+			if err != nil {
+				break
+			}
+			name := cmp.Or(named(tasks, dir), dir)
+			subject := share + "% of the weekly limit for the workers in " + name + "."
+			if share == "" {
+				subject = "No share of the weekly limit for the workers in " + name + ": they run with no cap."
+			}
+			err = write(s.asks, entry{ID: shareID + digest(dir), Kind: "share", Dir: dir, Repo: named(tasks, dir), Created: time.Now().UTC(), Answered: time.Now().UTC(), By: device, Answer: share, Subject: subject})
+			for _, task := range tasks {
+				if fresh, failed := load(s.tasks, task.ID); failed == nil && fresh.Dir == dir && fresh.Answered.IsZero() && !ends[dir].IsZero() && fresh.Start.Equal(ends[dir]) {
+					fresh.Start = time.Time{}
+					err = errors.Join(err, write(s.tasks, fresh))
+				}
+			}
+		}
+		s.hand()
+		s.touch()
 		s.mu.Unlock()
 	} else {
 		dir, machine := r.PostForm.Get("dir"), r.PostForm.Get("machine")
@@ -1215,27 +1263,40 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
 }
 
-// budget returns what the user has allotted to the workers of one repository and what its tasks have spent,
-// both in dollars as Claude Code estimates them. With no budget set the limit is negative.
-func (s *server) budget(dir string) (float64, float64, error) {
+// allowance is a repository's share of the weekly limit in points, zero for none, and the points its workers used in the week that ends at Ends.
+// Rate is what one point has cost in dollars over every task measured, or zero before any was.
+type allowance struct {
+	Share, Used, Rate float64
+	Ends              time.Time
+}
+
+// budget returns the allowance of the workers of one repository.
+func (s *server) budget(dir string) (allowance, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	limit := -1.0
-	set, err := load(s.asks, budgetID+digest(dir))
-	if err == nil {
-		limit, err = strconv.ParseFloat(set.Answer, 64)
+	var allowed allowance
+	set, err := load(s.asks, shareID+digest(dir))
+	if err == nil && set.Answer != "" {
+		allowed.Share, err = strconv.ParseFloat(set.Answer, 64)
 	} else if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
 	tasks, failed := answered(s.tasks)
-	spent := 0.0
+	dollars, points := 0.0, 0.0
 	for _, task := range tasks {
-		if task.Dir == dir {
-			spent += task.Spent
+		if task.Dir == dir && task.Week.After(time.Now()) {
+			allowed.Used, allowed.Ends = allowed.Used+task.Used, task.Week
+		}
+		// A task that began inside the week it measured spent all its dollars there, so the two can be set against each other.
+		if task.Used > 0 && task.Created.After(task.Week.Add(-weekly)) {
+			dollars, points = dollars+task.Spent, points+task.Used
 		}
 	}
-	// A budget or a task list that cannot be read stops the turn: running on would be running unbudgeted.
-	return limit, spent, errors.Join(err, failed)
+	if points > 0 {
+		allowed.Rate = dollars / points
+	}
+	// A share or a task list that cannot be read stops the turn: running on would be running unbudgeted.
+	return allowed, errors.Join(err, failed)
 }
 
 // add stores a task and starts its worker. The id comes from the form, so a resent form adds nothing.
@@ -1619,7 +1680,7 @@ func (s *server) evaluate(ctx context.Context) {
 	for _, task := range turn.Proposals {
 		// Only a directory a task has used may get one, as for the chat, and no more than a few.
 		if text := strings.TrimSpace(task.Text); err == nil && text != "" && len(proposed) < proposalLimit && slices.Contains(dirs(tasks), filepath.Clean(task.Dir)) {
-			proposed = append(proposed, entry{ID: uuid.New().String(), Kind: proposal, Session: done.ID, Dir: filepath.Clean(task.Dir), Created: done.Answered, By: orchestrator, Subject: text})
+			proposed = append(proposed, entry{ID: uuid.New().String(), Kind: proposal, Session: done.ID, Dir: filepath.Clean(task.Dir), Repo: named(tasks, filepath.Clean(task.Dir)), Created: done.Answered, By: orchestrator, Subject: text})
 			done.Subject += "\n\nProposed, in " + filepath.Clean(task.Dir) + ":\n" + text
 		}
 	}
@@ -1714,6 +1775,16 @@ func (s *server) cleared() (time.Time, error) {
 
 // loaded reports a principle put in the store as a file. It was never said in the chat, so it is no part of the conversation.
 func loaded(said entry) bool { return said.Kind == principle && said.Answer == "" }
+
+// named is the name on GitHub of the repository in dir, as its tasks recorded it, or empty when none did.
+func named(tasks []entry, dir string) string {
+	for _, task := range tasks {
+		if task.Dir == dir && task.Repo != "" {
+			return task.Repo
+		}
+	}
+	return ""
+}
 
 // dirs lists each repository a task has run in, once, in the order given.
 func dirs(tasks []entry) []string {
