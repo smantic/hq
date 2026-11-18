@@ -209,6 +209,8 @@ Every answer, every merge and every send-back it makes is on the Log page marked
 
 The judge is a Claude turn with no tools. It reads what you wrote, the task's checklist and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes, and it must mark each item of the checklist met; a verdict with one missing counts as no. Work with an item not met goes back to the worker with that item named, in the checklist's own words. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
 
+When the judge turns work down a second time and the diff has not changed since it last did, or the reason is the same, `hq` does not send it back again. It puts the work to you on a `review` card with the judge's reason. The same reason means the same checklist items not met or, with none, the judge's words exactly.
+
 The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, outside hidden directories such as `.github/`, `principles/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
@@ -306,6 +308,8 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 - When: the worker needs a call the orchestrator could not make for you.
 - Pictures and videos the worker saved in its worktree and listed in its result show on the card, and a video plays there.
 - Your answers: one of its options, or your own text. The worker carries on with it.
+- Your answer is added to the task's text under "Your answer to the worker's question:". The judge reads it as your own words, even for a task the orchestrator worded.
+- The orchestrator then writes the task's checklist again from your words with the answer in them, and the worker is given the new list with your answer.
 
 #### `review`
 
@@ -514,7 +518,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A question from another agent has no limit on how many may be asked: whoever holds the token can fill the queue and send pushes. A worker can read the token, so a worker can ask this way too, past the orchestrator. Its card still says it is from outside.
 - A question from an agent that has gone stays on the queue until you answer it or `hq` restarts.
 - The checklist is the orchestrator's reading of your words, which can be wrong. The judge still answers whether the change adds anything your own words do not ask for, so an item that widens the ask stops the merge rather than passing it.
-- A task added before the checklist was built, and one whose checklist turn failed, has none. Neither is written later.
+- A task added before the checklist was built, and one whose checklist turn failed, has none. Neither is written later unless you answer the worker's question.
 - The time a card waited counts from when it was last shown: a restart shows it anew, and the time before is lost.
 - The rules version is a digest of the rules' text, not `hq`'s commit. A change to the Go rules of a merge does not change it.
 - The review sees at most the 50 latest closed tasks and its own 20 latest proposals, and the first 300 characters of each entry's text. Its proposals are a model's reading of that history; nothing checks that a fix would help.

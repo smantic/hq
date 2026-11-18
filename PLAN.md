@@ -150,6 +150,7 @@ One line for each piece. A new piece is a new line at the end.
 - What each task took
 - A checklist per task
 - A review of `hq`'s own work, on a schedule or a tap, that proposes tasks on cards
+- His answers to a worker's questions are his words for the judge and the checklist, and work the judge turns down twice for what the worker did not change comes to him
 
 ### Tests
 
@@ -318,10 +319,11 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The work of a task the review proposed never merges without him, even when the tests and the judge pass. He asked that proposals need his approval; that the work does too is Claude's reading.
 - The review runs every 24 hours by default, counted from the last review that ran, and runs nothing when no task has closed since.
 - The review proposes at most three tasks at a time, and only in repositories a task has used. It is told not to propose a change to his principles.
-- The checklist is written once, by a turn of the orchestrator's model, before the worker's first turn, with two to six items. A task whose checklist turn fails has none.
+- The checklist is written by a turn of the orchestrator's model before the worker's first turn, and again each time he answers a worker's question, with two to six items. A task whose first checklist turn fails has none, and a later turn that fails or gives no items leaves the list there was.
 - A checklist item the judge gives no verdict on counts as not met, and sends the work back.
 - The rules version is a digest of the rules' text, not `hq`'s commit, so it can be recorded in tests and in a build with no git history.
 - The time a card waited is counted only while it is shown. A restart drops the time before.
+- The judge turns work down "for the same reason" when the same checklist items are not met or, with none unmet, when its words are the same exactly. A reworded reason with an unchanged diff still counts, since the diff is compared too.
 
 ## Risks
 
