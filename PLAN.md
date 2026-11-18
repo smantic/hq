@@ -1,6 +1,6 @@
 # hq: plan and status
 
-Brought up to date on 2026-11-18.
+Brought up to date on 2026-11-17, at commit `6aa1077`.
 
 `README.md` says how `hq` works today and lists its limits. This file says why `hq` exists, what Tyler decided, what is built, what is not, and what comes next.
 
@@ -177,16 +177,13 @@ Proven with the real `claude`, on toy Go repositories on the work workstation:
 - a worker's question left to Tyler with the reason shown;
 - an unattended merge, for a task from the form and for one the chat added;
 - a merge on his tap;
-- a dollar budget stopping a worker, before budgets became shares;
-- the stream `claude -p --output-format stream-json --verbose` prints, with the weekly and 5-hour figures in its `rate_limit_event` (one run, 2026-11-18);
+- a budget stopping a worker;
 - a worker's permission prompt answered by a tap;
 - auto mode in a headless run, outside `hq`: a blocked call reaches a `PermissionDenied` hook, and a `PreToolUse` hook that allows the call lets it run;
 - the live view following a worker through a task.
+- the stream `claude -p --output-format stream-json --verbose` prints, with the weekly and 5-hour figures in its `rate_limit_event` (one run, 2026-11-18).
 
 Not proven anywhere:
-
-- a share stopping a real worker, and a real turn waiting for a usage limit to reset: no refused run has been seen;
-- a worker's stream trimmed by a runner on another machine, since the Temporal tests could not run where it was built;
 
 - a real worker's blocked call allowed from the Queue and then run, end to end;
 - a blocked call's hook held open for hours;
@@ -195,6 +192,8 @@ Not proven anywhere:
 - the home machine, Tailscale and the systemd unit;
 - the orchestrator answering a real worker's question end to end;
 - any project that is not Go, and any real repository of his.
+- a share stopping a real worker, and a real turn waiting for a usage limit to reset: no refused run has been seen.
+- a worker's stream trimmed by a runner on a real second machine. Its test passed in CI, with the runner on the same machine.
 
 ## What was built differently from the first plan
 
@@ -287,9 +286,9 @@ Open before the runner is built:
 ### Smaller pieces
 
 - Tasks with no repository.
-- A pause before a usage limit is reached. Today a worker's turn waits only once a limit refuses it.
 - The task order kept across a restart.
 - Worktrees and branches removed after a task closes.
+- A pause before a usage limit is reached. Today a worker's turn waits only once a limit refuses it.
 
 ## Calls Tyler has not confirmed
 
@@ -297,13 +296,6 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 
 - The Tasks page lists only the GitHub repositories he owns, not those of organizations or others he can push to. A pick is cloned into `<store>/repos`, on `hq`'s own machine only, and a clone he made elsewhere is not matched to its entry in the list.
 
-- A repository's use of its share is how far the weekly limit moved while its worker ran. What else ran then, his own sessions included, counts too.
-- A worker run's cap is what is left of the share, in dollars at what a point has cost over every task that began inside the week it measured. Before any is measured, no run has a cap.
-- A share is a percent above 0 and up to 100, the shares add up to 100% at most, and an empty share means no cap.
-- A task whose repository has used its share waits for the week to reset, with no card, and starts at once if he raises the share.
-- A turn a usage limit refused, and the orchestrator's read of a new task, run again at the reset with no tap. The orchestrator's other turns still fail at a limit.
-- Budgets set in dollars are dropped, not turned into shares.
-- A repository whose origin is not on GitHub is still named by its folder.
 - A pull request is merged with a merge commit, not squashed.
 - On his Accept, a repository on GitHub with no checks on a pull request opened at the worker's report merges at once. The orchestrator needs a run that passed.
 - Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
@@ -340,6 +332,13 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The rules version is a digest of the rules' text, not `hq`'s commit, so it can be recorded in tests and in a build with no git history.
 - The time a card waited is counted only while it is shown. A restart drops the time before.
 - The judge turns work down "for the same reason" when the same checklist items are not met or, with none unmet, when its words are the same exactly. A reworded reason with an unchanged diff still counts, since the diff is compared too.
+- A repository's use of its share is how far the weekly limit moved while its worker ran. What else ran then, his own sessions included, counts too.
+- A worker run's cap is what is left of the share, in dollars at what a point has cost over every task that began inside the week it measured. Before any is measured, no run has a cap.
+- A share is a percent above 0 and up to 100, the shares add up to 100% at most, and an empty share means no cap.
+- A task whose repository has used its share waits for the week to reset, with no card, and starts at once if he raises the share.
+- A turn a usage limit refused, and the orchestrator's read of a new task, run again at the reset with no tap. The orchestrator's other turns still fail at a limit.
+- Budgets set in dollars are dropped, not turned into shares.
+- A repository whose origin is not on GitHub is still named by its folder.
 
 ## Risks
 
@@ -349,7 +348,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 | 2 | The Claude Code docs say `--bare` "will become the default for `-p` in a future release", and bare mode never reads the subscription login. An upgrade of `claude` could stop every run from signing in. Read the headless docs before upgrading it on the `hq` machine. | Tyler |
 | 3 | Whether an always-on personal daemon is a permitted use of a Pro or Max subscription is unconfirmed. | Tyler |
 | 4 | `hq` pushes a worker's commits before its tests and the judge run, so CI on that repository runs unjudged code. | Tyler |
-| 5 | Nothing in code limits how many questions the orchestrator answers for one task. Only a repository's share stops a loop. | Claude |
+| 5 | Nothing in code limits how many questions the orchestrator answers for one task. Only a project's budget stops a loop. | Claude |
 | 6 | The live view reads transcript files Claude Code keeps for itself. A later version can move them. | Claude |
 | 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. `hq` there now merges pull requests itself, so the work copy keeps The Mandate only while the employer's branch protection requires a review it cannot give, and `hq` never merges as an administrator. A refused merge is his card, and he reviews and merges on GitHub. | Tyler |
 | 8 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
