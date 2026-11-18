@@ -253,7 +253,7 @@ Claude made these. They are his to overrule.
 - Workers commit with the machine's git identity.
 - An Allow for a call auto mode blocked lets that exact call run once, and is dropped when the worker's turn ends.
 - A worker waiting on his permission card keeps its slot.
-- 44 of the 52 rules loaded from his rules file are in `principles/` as generic, beside the 4 he stated in chat. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
+- 44 of the 52 rules loaded from his rules file went into `principles/` as generic, beside the 4 he stated in chat. After his interview on them, rules that said the same thing were merged and the ones naming testify or `lo` were removed, leaving 30 files. The other 8 stayed in the work machine's store as employer-specific; one of them is the rule that plans live outside a repository, which this file contradicts.
 - The shared folder is linked into the store by hand, and `hq` commits and pushes nothing in it.
 - Editing a principle he stated in chat drops the orchestrator's reply to the old words.
 - The orchestrator's essay on the principles is written only on his tap and kept until a principle changes. One stale essay is shown with a note, not rewritten by itself.
