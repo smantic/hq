@@ -107,6 +107,7 @@ These are fixed. Do not reopen them.
 2026-11-18:
 
 - "build a way to start an evaluator review on demand". The Log page has a button that runs the scheduled review of `hq`'s own work now, on a paired device only. A tap while one runs starts no second.
+- On a Retry card for a killed `claude`: "I should not have to manually retry this class of failure". Every `claude` turn hq runs, the orchestrator's read of a task included, is run again when its process is killed, three times in all, two seconds apart. A worker whose session is lost and whose fresh session then fails starts again from the resume, three times in all. Only then is there a card, and it says how many were tried.
 
 ## Status
 
@@ -251,6 +252,7 @@ Claude made these. They are his to overrule.
 
 - The Tasks page lists only the GitHub repositories he owns, not those of organizations or others he can push to. A pick is cloned into `<store>/repos`, on `hq`'s own machine only, and a clone he made elsewhere is not matched to its entry in the list.
 
+- A killed `claude` is told from one that failed by `exit status 143` in what it left. A run hq itself stopped is never tried again. A lost session is told by Claude Code's "No conversation found with session ID". Other failures still make a card at once.
 - A budget is a standing total and does not renew. A weekly reset was cut because `hq` cannot read when his subscription week starts.
 - A pull request is merged with a merge commit, not squashed.
 - On his Accept, a repository on GitHub with no checks on a pull request opened at the worker's report merges at once. The orchestrator needs a run that passed.
