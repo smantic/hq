@@ -27,9 +27,9 @@
   .status { margin: -8px 8px 2px; color: var(--soft); font-size: 14px; }
   div[data-live] { display: grid; gap: 12px; }
   div[data-live]:empty { display: none; }
-  form[action="/log"] { grid-template-columns: minmax(0, 1fr) auto; }
-  form[action="/log"] button { width: auto; }
-  form[action="/log"] select { grid-column: 1 / -1; }
+  form[method=get][action="/log"] { grid-template-columns: minmax(0, 1fr) auto; }
+  form[method=get][action="/log"] button { width: auto; }
+  form[method=get][action="/log"] select { grid-column: 1 / -1; }
   .closed:not(:has(article)) { display: none; }
   article { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; box-shadow: 0 1px 2px rgb(20 22 27 / 4%); }
   article header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
@@ -229,6 +229,9 @@ document.getElementById('notify').onclick = async () => {
   <input type="search" name="q" value="{{.Query}}" aria-label="Search the log" placeholder="Search the log">
   <button>Search</button>
   {{if .Causes}}<select name="cause" aria-label="Cause"><option value="">Any cause</option>{{range .Causes}}<option{{if eq . $.Cause}} selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+</form>
+<form method="post" action="/log">
+  <button name="review" value="1">Review hq's work now<small>The orchestrator reviews the tasks closed since its last review. This takes a few minutes.</small></button>
 </form>
 {{if .Newer}}<a class="review" href="{{.Newer}}">Newer entries</a>{{end}}
 {{range .Entries}}

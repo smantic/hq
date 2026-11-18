@@ -151,6 +151,8 @@ const (
 )
 
 // errUsed answers a form whose id has already stored something else.
+var errNothingClosed = errors.New("no task has closed since the last review")
+
 var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
 
 // choice is the question on a worker's card and the options it offers, each its own submit button.
@@ -238,6 +240,8 @@ type server struct {
 	turn sync.Mutex
 	// essay is held while the orchestrator writes its essay on the principles, so a second tap does not start a second run.
 	essay sync.Mutex
+	// reviewing is held while the orchestrator reviews hq's own work, so the schedule and a tap never run two at once.
+	reviewing sync.Mutex
 }
 
 func (s *server) routes() http.Handler {
@@ -250,6 +254,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /tasks", s.assign)
 	mux.HandleFunc("POST /chat", s.talk)
 	mux.HandleFunc("POST /principles", s.revise)
+	mux.HandleFunc("POST /log", s.review)
 	mux.Handle("GET /sw.js", http.FileServerFS(static))
 	mux.Handle("GET /manifest.json", http.FileServerFS(static))
 	mux.HandleFunc("GET /pair", s.pair)
@@ -802,6 +807,29 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		Causes       []string
 		Newer, Older string
 	}{entries[from:min(from+logged, len(entries))], query, cause, causes, newer, older})
+}
+
+// review runs the review of hq's own work that the schedule runs, at the user's tap on the Log page.
+func (s *server) review(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	// A tap while a review runs, such as a form sent twice, finds that review in the log once it is done.
+	if !s.reviewing.TryLock() {
+		http.Redirect(w, r, "/log", http.StatusSeeOther)
+		return
+	}
+	defer s.reviewing.Unlock()
+	// The run goes on under hq's own context: a phone that drops the connection still finds the review in the log.
+	switch err := s.evaluate(s.ctx); {
+	case errors.Is(err, errNothingClosed):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	default:
+		http.Redirect(w, r, "/log", http.StatusSeeOther)
+	}
 }
 
 // principlePage lists every principle the user has stated, oldest first, below the orchestrator's essay on them.
@@ -1591,21 +1619,21 @@ func evaluated(logged []entry) time.Time {
 }
 
 // evaluate has the orchestrator review the tasks closed since its last review, logs what it found and puts the tasks it proposes on the Queue.
-// With no task closed since, it does nothing. A review that fails is logged, and its tasks are reviewed the next time.
-func (s *server) evaluate(ctx context.Context) {
+// The caller holds s.reviewing. A review that fails is logged, and its tasks are reviewed the next time.
+func (s *server) evaluate(ctx context.Context) error {
 	since := time.Now().UTC()
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
 	logged, failed := answered(s.asks)
 	s.mu.Unlock()
-	if errors.Join(err, failed) != nil {
-		return
+	if err = errors.Join(err, failed); err != nil {
+		return fmt.Errorf("read the store for a review: %w", err)
 	}
 	last := evaluated(logged)
 	// Newest close first, as the store lists them.
 	closed := slices.DeleteFunc(slices.Clone(tasks), func(task entry) bool { return task.Answered.IsZero() || !task.Answered.After(last) })
 	if len(closed) == 0 {
-		return
+		return errNothingClosed
 	}
 	cut := func(text string) string {
 		if line := []rune(flat(text)); len(line) > reviewedText {
@@ -1659,7 +1687,7 @@ func (s *server) evaluate(ctx context.Context) {
 	defer stop()
 	_, err = s.claude(limited, "", "", filepath.Dir(s.chat), prompt.String(), evaluationSchema, &turn, slices.Concat(silent, []string{evaluationRules})...)
 	if ctx.Err() != nil {
-		return
+		return ctx.Err()
 	}
 	done := entry{ID: evaluation + "-" + uuid.New().String(), Kind: evaluation, Dir: everywhere, Created: since, Answered: time.Now().UTC(), By: orchestrator,
 		Answer: strings.TrimSpace(turn.Report), Subject: fmt.Sprintf("Reviewed %d tasks closed since the last review.", len(closed))}
@@ -1684,6 +1712,7 @@ func (s *server) evaluate(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	s.propose(ctx)
+	return nil
 }
 
 // propose puts each proposal not yet answered on the Queue, and adds the task of each one the user takes. It is called at each start and after each review.
