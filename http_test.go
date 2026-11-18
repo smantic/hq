@@ -2927,7 +2927,7 @@ func evaluating(t *testing.T, turns <-chan turn, store, home, repo string) (site
 
 func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	turns := agents(t)
-	repo := module(t)
+	repo, _ := hub(t)
 	started, cookie, review := evaluating(t, turns, t.TempDir(), t.TempDir(), repo)
 
 	// The review is a turn with no tools. It is shown hq's rules, where it may propose, and each closed task with what it took.
