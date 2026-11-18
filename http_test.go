@@ -1880,6 +1880,8 @@ func TestOrchestratorsOrderDecidesWhichWaitingTaskGetsTheNextWorker(t *testing.T
 	assert.Less(t, strings.Index(tasks, "<pre>Third task</pre>"), strings.Index(tasks, "<pre>Fourth task</pre>"))
 	// The form for a new task leads the page, and the open tasks follow it.
 	assert.Less(t, strings.Index(tasks, `aria-label="New task"`), strings.Index(tasks, "<pre>"))
+	// Each task added beside an open one is held until an ordering turn lets it run. Those turns answer before the message is sent.
+	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/tasks").body, "waiting for a worker") == 2 }, patience, tick)
 
 	sent := say(started, cookie, uuid.New().String(), "The fourth task is urgent")
 	orchestrator := next(t, turns)
