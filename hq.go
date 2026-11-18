@@ -1608,6 +1608,10 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 			if err == nil {
 				err = started.Get(ctx, &done)
 				untaken = false
+				// The client can report ctx's deadline a moment before ctx itself is done.
+				if deadline, set := ctx.Deadline(); err != nil && set && !time.Now().Before(deadline) {
+					<-ctx.Done()
+				}
 				// When hq itself stops, a worker's turn is left running on its machine: the next hq joins it under its id.
 				if ctx.Err() != nil && (id == "" || s.ctx.Err() == nil) {
 					// The command is stopped on its machine too, and waited for: its worker must not write on after its task has gone.
