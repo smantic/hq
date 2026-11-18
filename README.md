@@ -291,14 +291,50 @@ Under Budgets on the Tasks page, set an amount in dollars for any repository tha
 
 A `decision` or `review` card starts with "In short:", two sentences that say what you are asked to decide and what each answer leads to. A Claude turn with no tools writes them. It reads what you wrote, the card's text and its options. For a review it also reads the worker's diff, unless the diff is over 100 KB. If that turn fails, the card shows without a summary.
 
-| Card | When | Your answers |
-|---|---|---|
-| `question` | Before the worker of a task from the Tasks page first starts, the orchestrator found the task unclear. A Claude turn with no tools reads the task, its repository and your principles. | One of its options, or your own text. It is added to the task's text under "hq asked:" and "You answered:", which the worker starts from and the judge reads. The orchestrator then reads the task again, and may ask again. |
-| `decision` | The worker needs a call the orchestrator could not make for you. Pictures and videos the worker saved in its worktree and listed in its result show on the card, and a video plays there. | One of its options, or your own text. The worker carries on with it. |
-| `review` | The worker says it is finished and the orchestrator did not merge it. The card shows the report, why it was not merged, and the files that would land once `hq` could list them. | Accept merges the work and closes the task. When the orchestrator left the work to you, Retry has it run its checks again, the judge and the pull request's checks, with no turn of the worker's: use it once you have fixed what stopped it, such as a token or a missing tool. Any other text goes back to the worker as feedback, and is added to the task's text under "Changes you asked for:". The judge reads it as your own words, even for a task the orchestrator worded, so reworked work that does what you and the task asked can merge without you. |
-| `permission` | Auto mode blocked a call a worker made, or Claude Code asks before running it. | Allow lets the worker run that call once. Deny leaves it blocked, and the worker carries on without it. |
-| `failure` | The run did not produce a usable result, the orchestrator could not read a new task, or the project's budget is used up. The card shows which, and any task the orchestrator added to put it right. | Retry runs the failed turn again, with the answer it carried. Your own text is sent instead. |
-| `proposal` | The review of `hq`'s work proposes a task. | Add task adds it in the repository the card names. Your own text adds it too, with your words under "Changes you asked for:". Dismiss adds nothing, and the next review is told you dismissed it. |
+Each card below has one line for each fact, so a new fact is a new line at the end of its card.
+
+#### `question`
+
+- When: before the worker of a task from the Tasks page first starts, the orchestrator found the task unclear.
+- A Claude turn with no tools reads the task, its repository and your principles.
+- Your answers: one of its options, or your own text.
+- It is added to the task's text under "hq asked:" and "You answered:", which the worker starts from and the judge reads.
+- The orchestrator then reads the task again, and may ask again.
+
+#### `decision`
+
+- When: the worker needs a call the orchestrator could not make for you.
+- Pictures and videos the worker saved in its worktree and listed in its result show on the card, and a video plays there.
+- Your answers: one of its options, or your own text. The worker carries on with it.
+
+#### `review`
+
+- When: the worker says it is finished and the orchestrator did not merge it.
+- The card shows the report, why it was not merged, and the files that would land once `hq` could list them.
+- Your answers: Accept merges the work and closes the task.
+- When the orchestrator left the work to you, Retry has it run its checks again, the judge and the pull request's checks, with no turn of the worker's: use it once you have fixed what stopped it, such as a token or a missing tool.
+- Any other text goes back to the worker as feedback, and is added to the task's text under "Changes you asked for:".
+- The judge reads it as your own words, even for a task the orchestrator worded, so reworked work that does what you and the task asked can merge without you.
+
+#### `permission`
+
+- When: auto mode blocked a call a worker made, or Claude Code asks before running it.
+- Your answers: Allow lets the worker run that call once. Deny leaves it blocked, and the worker carries on without it.
+
+#### `failure`
+
+- When: the run did not produce a usable result.
+- When: the orchestrator could not read a new task.
+- When: the project's budget is used up.
+- The card shows which, and any task the orchestrator added to put it right.
+- Your answers: Retry runs the failed turn again, with the answer it carried. Your own text is sent instead.
+
+#### `proposal`
+
+- When: the review of `hq`'s work proposes a task.
+- Your answers: Add task adds it in the repository the card names.
+- Your own text adds it too, with your words under "Changes you asked for:".
+- Dismiss adds nothing, and the next review is told you dismissed it.
 
 ### Review of hq's own work
 
