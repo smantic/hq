@@ -3190,11 +3190,13 @@ func TestWorkerIsGivenWhatIsLeftOfItsRepositorysShare(t *testing.T) {
 }
 
 func TestRepositoryWithItsShareUsedUpWaitsForItsWeekToEnd(t *testing.T) {
-	turns := agents(t)
+	turns, checks := readers(t)
 	repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
+	clear := typed(`{"question":"","options":[]}`)
 	id := assign(t, started, cookie, greetingTask, repo)
+	next(t, checks).print <- clear
 	begin(t, turns, id).print <- limits(0.1, week) + "\n" + limits(0.16, week) + "\n" + costing(greetingAsk, "3")
 	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "5").status)
@@ -3206,10 +3208,12 @@ func TestRepositoryWithItsShareUsedUpWaitsForItsWeekToEnd(t *testing.T) {
 	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, waits) }, patience, tick)
 	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 	assert.Empty(t, turns)
-	// The share is the repository's: another task there waits too.
+	// The share is the repository's: another task there waits too. The orchestrator read it once, before it was held back.
 	second := assign(t, started, cookie, "Second task", repo)
+	next(t, checks).print <- clear
 	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/tasks").body, waits) == 2 }, patience, tick)
 	assert.Empty(t, turns)
+	assert.Empty(t, checks)
 	// Raised, the turn that was held back runs with the answer it carried, and the second task starts.
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "5", "20").status)
 	var again turn

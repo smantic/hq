@@ -866,7 +866,8 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	// A place this hq does not know, such as one a later version named, is taken up again from the worker's turn.
 	if at.Phase != settling && at.Phase != waiting {
 		// A task typed on the Tasks page is read by the orchestrator before its worker first starts. One it finds unclear waits for the user's answer.
-		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); missing != nil && ctx.Err() == nil && task.Session == "" && task.Unblocks == "" {
+		// One that hq has held back for a limit was read before it was held: only hq gives such a task a start time.
+		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); missing != nil && ctx.Err() == nil && task.Session == "" && task.Unblocks == "" && task.Start.IsZero() {
 			s.mu.Lock()
 			exchanges, _ := answered(s.chat, s.principles)
 			s.mu.Unlock()
@@ -919,24 +920,42 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			Options []string `json:"options"`
 		}
 		// hold gives up the slot and keeps the task from a worker until when, which the Tasks page shows. The same turn runs then.
-		hold := func(when time.Time) (position, error) {
+		// A wait for the share is checked again under the lock a raise is written under, so a raise made meanwhile ends it.
+		hold := func(when time.Time, share bool) (position, error) {
 			s.free(task.ID)
 			if soonest := time.Now().UTC().Add(shortestWait); when.Before(soonest) {
 				when = soonest
 			}
-			s.amend(task.ID, func(stored *entry) { stored.Start = when })
-			s.later(when)
 			s.mu.Lock()
+			allowed, err := s.budget(task.Dir)
+			if !share || err == nil && allowed.Share > 0 && allowed.Used >= allowed.Share {
+				var stored entry
+				if stored, err = load(s.tasks, task.ID); err == nil {
+					stored.Start = when
+					err = write(s.tasks, stored)
+				}
+				s.later(when)
+			}
 			s.touch()
 			s.mu.Unlock()
+			// A wait the store could not keep is waited out here. Otherwise the task would be given its slot again at once.
+			if err != nil {
+				select {
+				case <-time.After(time.Until(when)):
+				case <-ctx.Done():
+					return at, ctx.Err()
+				}
+			}
 			return at, nil
 		}
 		// A repository with a share of the weekly limit gives its worker what is left of it, in dollars at what a point has cost,
 		// and Claude Code stops the run there. With none left, the task waits for the week to end.
 		flags := slices.Concat(workerFlags, []string{"--model", cmp.Or(task.Model, workerModel)})
+		s.mu.Lock()
 		allowed, err := s.budget(task.Dir)
+		s.mu.Unlock()
 		if err == nil && allowed.Share > 0 && allowed.Used >= allowed.Share {
-			return hold(allowed.Ends)
+			return hold(allowed.Ends, true)
 		}
 		// A cent is the least Claude Code takes. A run it stops there says when the week ends, which the task then waits for.
 		if err == nil && allowed.Share > 0 && allowed.Rate > 0 {
@@ -1014,9 +1033,9 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		// A run refused at a usage limit runs again once the limit resets, and one stopped at its share once the week ends.
 		switch {
 		case err != nil && !spent.Refused.IsZero():
-			return hold(spent.Refused)
+			return hold(spent.Refused, false)
 		case errors.Is(err, errBudget) && !spent.Week.IsZero():
-			return hold(spent.Week)
+			return hold(spent.Week, false)
 		}
 		s.free(task.ID)
 		kind, report, options, cause, own := review, result.Report, []string{accept}, "", ""

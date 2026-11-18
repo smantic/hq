@@ -1157,6 +1157,7 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		// Only this form sets a share: no model stands between the user and the number. A row left as the page showed it is
 		// not written, so a page that is out of date does not undo a change made since on another device.
 		rows, shares, shown := r.PostForm["dir"], r.PostForm["share"], r.PostForm["shown"]
+		// One lock for the whole save: two saves at once cannot both pass the total, and a task cannot start a wait the save ends.
 		s.mu.Lock()
 		tasks, failed := answered(s.tasks)
 		stored := map[string]string{}
@@ -1164,15 +1165,17 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 			set, _ := load(s.asks, shareID+digest(dir))
 			stored[dir] = set.Answer
 		}
-		s.mu.Unlock()
 		err = failed
 		if len(rows) != len(shares) || len(shown) != len(shares) {
 			err = errors.New("the form's rows do not match")
 		}
 		changed := map[string]string{}
 		for at, dir := range rows {
+			if err != nil {
+				break
+			}
 			dir, typed := filepath.Clean(strings.TrimSpace(dir)), strings.TrimSpace(shares[at])
-			if err != nil || typed == strings.TrimSpace(shown[at]) {
+			if typed == strings.TrimSpace(shown[at]) {
 				continue
 			}
 			if _, known := stored[dir]; !known {
@@ -1184,21 +1187,15 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 			}
 			changed[dir], stored[dir] = typed, typed
 		}
+		// Counted in hundredths of a point, so shares that make exactly the whole limit are not refused for a rounding.
 		total := 0.0
 		for _, share := range stored {
 			percent, _ := strconv.ParseFloat(share, 64)
-			total += percent
+			total += math.Round(percent * 100)
 		}
-		if err == nil && total > 100 {
-			err = fmt.Errorf("the shares add up to %g%%, more than the whole weekly limit", total)
+		if err == nil && total > 10000 {
+			err = fmt.Errorf("the shares add up to %g%%, more than the whole weekly limit", total/100)
 		}
-		// A task that waits for its share to renew may start now. Its wait ends when the repository's week does.
-		ends := map[string]time.Time{}
-		for dir := range changed {
-			allowed, failed := s.budget(dir)
-			err, ends[dir] = errors.Join(err, failed), allowed.Ends
-		}
-		s.mu.Lock()
 		for dir, share := range changed {
 			if err != nil {
 				break
@@ -1208,11 +1205,13 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 			if share == "" {
 				subject = "No share of the weekly limit for the workers in " + name + ": they run with no cap."
 			}
-			err = write(s.asks, entry{ID: shareID + digest(dir), Kind: "share", Dir: dir, Repo: named(tasks, dir), Created: time.Now().UTC(), Answered: time.Now().UTC(), By: device, Answer: share, Subject: subject})
+			// A task that waits for its share to renew may start now. Its wait ends when the repository's week does.
+			allowed, failed := s.budget(dir)
+			err = errors.Join(failed, write(s.asks, entry{ID: shareID + digest(dir), Kind: "share", Dir: dir, Repo: named(tasks, dir), Created: time.Now().UTC(), Answered: time.Now().UTC(), By: device, Answer: share, Subject: subject}))
 			for _, task := range tasks {
-				if fresh, failed := load(s.tasks, task.ID); failed == nil && fresh.Dir == dir && fresh.Answered.IsZero() && !ends[dir].IsZero() && fresh.Start.Equal(ends[dir]) {
-					fresh.Start = time.Time{}
-					err = errors.Join(err, write(s.tasks, fresh))
+				if task.Dir == dir && task.Answered.IsZero() && !allowed.Ends.IsZero() && task.Start.Equal(allowed.Ends) {
+					task.Start = time.Time{}
+					err = errors.Join(err, write(s.tasks, task))
 				}
 			}
 		}
@@ -1270,10 +1269,8 @@ type allowance struct {
 	Ends              time.Time
 }
 
-// budget returns the allowance of the workers of one repository.
+// budget returns the allowance of the workers of one repository. The caller holds the lock.
 func (s *server) budget(dir string) (allowance, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var allowed allowance
 	set, err := load(s.asks, shareID+digest(dir))
 	if err == nil && set.Answer != "" {

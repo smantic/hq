@@ -2444,23 +2444,24 @@ func TestShareFormIsValidated(t *testing.T) {
 	begin(t, turns, assign(t, started, cookie, greeting, repo))
 	begin(t, turns, assign(t, started, cookie, "Second task", other))
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, other, "", "60").status)
+	row := func(dir, share string) url.Values { return url.Values{"dir": {dir}, "shown": {""}, "share": {share}} }
 	for _, test := range []struct {
 		name    string
-		dir     string
-		share   string
+		form    url.Values
 		wantErr string
 	}{
-		{"RepositoryNoTaskHasUsed", t.TempDir(), "5", "no task has used"},
-		{"Words", repo, "five", "is not a share of the weekly limit"},
-		{"Zero", repo, "0", "is not a share of the weekly limit"},
-		{"Negative", repo, "-1", "is not a share of the weekly limit"},
-		{"MoreThanTheWholeLimit", repo, "101", "is not a share of the weekly limit"},
-		{"NotANumber", repo, "NaN", "is not a share of the weekly limit"},
-		{"Infinite", repo, "Inf", "is not a share of the weekly limit"},
-		{"SharesAddUpToMoreThanTheLimit", repo, "50", "the shares add up to 110%, more than the whole weekly limit"},
+		{"RepositoryNoTaskHasUsed", row(t.TempDir(), "5"), "no task has used"},
+		{"Words", row(repo, "five"), "is not a share of the weekly limit"},
+		{"Zero", row(repo, "0"), "is not a share of the weekly limit"},
+		{"Negative", row(repo, "-1"), "is not a share of the weekly limit"},
+		{"MoreThanTheWholeLimit", row(repo, "101"), "is not a share of the weekly limit"},
+		{"NotANumber", row(repo, "NaN"), "is not a share of the weekly limit"},
+		{"Infinite", row(repo, "Inf"), "is not a share of the weekly limit"},
+		{"SharesAddUpToMoreThanTheLimit", row(repo, "50"), "the shares add up to 110%, more than the whole weekly limit"},
+		{"RowsDoNotMatch", url.Values{"dir": {repo, other}, "shown": {""}, "share": {"5"}}, "the form's rows do not match"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			refused := allot(started, cookie, test.dir, "", test.share)
+			refused := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, test.form.Encode())
 
 			assert.Equal(t, http.StatusBadRequest, refused.status)
 			assert.Contains(t, refused.body, test.wantErr)
@@ -2607,6 +2608,23 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 			assert.Contains(t, workers, "Second task</p>\n    <p class=\"doing\">Thinking</p>")
 		})
 	}
+}
+
+func TestSharesThatMakeTheWholeWeeklyLimitAreTaken(t *testing.T) {
+	agents(t)
+	repos := []string{repository(t), repository(t), repository(t)}
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	for _, repo := range repos {
+		assign(t, started, cookie, "Task in "+filepath.Base(repo), repo)
+	}
+
+	// Added up as numbers with a binary fraction, these come to a hair over 100.
+	saved := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie,
+		url.Values{"dir": repos, "shown": {"", "", ""}, "share": {"0.2", "83.9", "15.9"}}.Encode())
+
+	require.Equal(t, http.StatusSeeOther, saved.status)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<input name="share" value="83.9"`)
 }
 
 func TestOneRepositorysUseDoesNotCountAgainstAnothers(t *testing.T) {
