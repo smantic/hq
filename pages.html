@@ -27,9 +27,9 @@
   .status { margin: -8px 8px 2px; color: var(--soft); font-size: 14px; }
   div[data-live] { display: grid; gap: 12px; }
   div[data-live]:empty { display: none; }
-  form[action="/log"] { grid-template-columns: minmax(0, 1fr) auto; }
-  form[action="/log"] button { width: auto; }
-  form[action="/log"] select { grid-column: 1 / -1; }
+  form[method=get][action="/log"] { grid-template-columns: minmax(0, 1fr) auto; }
+  form[method=get][action="/log"] button { width: auto; }
+  form[method=get][action="/log"] select { grid-column: 1 / -1; }
   .closed:not(:has(article)) { display: none; }
   article { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; box-shadow: 0 1px 2px rgb(20 22 27 / 4%); }
   article header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
@@ -46,6 +46,7 @@
   [data-kind=failure] > span:first-of-type { background: var(--red-back); color: var(--red); }
   pre { margin: 0 0 14px; padding: 12px; max-height: 40vh; overflow: auto; background: var(--paper); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
   [data-page=Tasks] article pre, [data-page=Principles] article pre { padding: 0; background: none; font: 15px/1.5 system-ui, sans-serif; }
+  .artifact { display: block; width: 100%; max-height: 60vh; margin: 0 0 14px; object-fit: contain; background: var(--paper); border-radius: 10px; }
   form { display: grid; gap: 8px; }
   fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
   legend { padding: 0 0 6px; font-size: 16px; font-weight: 600; line-height: 1.35; }
@@ -185,6 +186,8 @@ document.getElementById('notify').onclick = async () => {
 <article id="{{.ID}}">
   <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
   <pre>{{.Subject}}</pre>
+  {{$card := .ID}}{{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card}}/{{$i}}"></video>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card}}/{{$i}}">{{end}}
+  {{end}}
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
   <form method="post" action="/answer">
     <input type="hidden" name="id" value="{{.ID}}">
@@ -229,6 +232,9 @@ document.getElementById('notify').onclick = async () => {
   <input type="search" name="q" value="{{.Query}}" aria-label="Search the log" placeholder="Search the log">
   <button>Search</button>
   {{if .Causes}}<select name="cause" aria-label="Cause"><option value="">Any cause</option>{{range .Causes}}<option{{if eq . $.Cause}} selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+</form>
+<form method="post" action="/log">
+  <button name="review" value="1">Review hq's work now<small>The orchestrator reviews the tasks closed since its last review. This takes a few minutes.</small></button>
 </form>
 {{if .Newer}}<a class="review" href="{{.Newer}}">Newer entries</a>{{end}}
 {{range .Entries}}

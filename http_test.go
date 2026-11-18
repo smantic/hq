@@ -308,6 +308,8 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "principles without a cookie", method: http.MethodGet, path: "/principles", wantStatus: http.StatusUnauthorized},
 		{name: "principle change without a cookie", method: http.MethodPost, path: "/principles", body: "id=x&delete=1", wantStatus: http.StatusUnauthorized},
 		{name: "principle change with the session token", method: http.MethodPost, path: "/principles", header: "Authorization", value: "Bearer " + started.token, body: "id=x&delete=1", wantStatus: http.StatusUnauthorized},
+		{name: "review without a cookie", method: http.MethodPost, path: "/log", body: "review=1", wantStatus: http.StatusUnauthorized},
+		{name: "review with the session token", method: http.MethodPost, path: "/log", header: "Authorization", value: "Bearer " + started.token, body: "review=1", wantStatus: http.StatusUnauthorized},
 		{name: "answer without a cookie", method: http.MethodPost, path: "/answer", body: "id=x&answer=allow", wantStatus: http.StatusUnauthorized},
 		{name: "answer with the session token", method: http.MethodPost, path: "/answer", header: "Authorization", value: "Bearer " + started.token, body: "id=x&answer=allow", wantStatus: http.StatusUnauthorized},
 		{name: "pairing link used a second time", method: http.MethodGet, path: pairing, wantStatus: http.StatusForbidden},
@@ -1044,6 +1046,74 @@ func TestWorkersQuestionIsAnsweredFromThePhone(t *testing.T) {
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<span>decision</span>")
 	assert.Contains(t, log, `<p class="answer">Period</p>`)
+}
+
+func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	outside := filepath.Join(t.TempDir(), "secret.png")
+	require.NoError(t, os.WriteFile(outside, []byte("not the worker's"), 0o600))
+	worker := begin(t, turns, assign(t, started, cookie, greeting, repository(t)))
+	require.NoError(t, os.MkdirAll(filepath.Join(worker.dir, "shots"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "shots", "greeting.png"), []byte("picture bytes"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "demo.mp4"), []byte("video bytes"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "logo.svg"), []byte("<svg/>"), 0o600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(worker.dir, "link.png")))
+	result, err := json.Marshal(map[string]any{"status": "needs_decision", "report": "Which greeting looks right?", "options": []string{"First", "Second"},
+		"artifacts": []string{"shots/greeting.png", "demo.mp4", "logo.svg", "../secret.png", outside, "link.png"}})
+	require.NoError(t, err)
+	worker.print <- typed(string(result))
+	id := waitForCard(t, started, cookie, "Which greeting looks right?")
+
+	queue := page(started, cookie, "/").body
+
+	// The picture and the video are on the card itself. A file of another kind or outside the worktree is not offered.
+	assert.Contains(t, queue, `<img class="artifact" alt="Picture 0 from the worker" src="/artifact/`+id+`/0">`)
+	assert.Contains(t, queue, `<video class="artifact" controls playsinline preload="metadata" src="/artifact/`+id+`/1"></video>`)
+	assert.Contains(t, queue, `src="/artifact/`+id+`/2"`)
+	assert.NotContains(t, queue, `src="/artifact/`+id+`/3"`)
+	for _, test := range []struct {
+		name   string
+		path   string
+		cookie string
+		status int
+		kind   string
+		body   string
+	}{
+		{name: "picture", path: "/artifact/" + id + "/0", cookie: cookie, status: http.StatusOK, kind: "image/png", body: "picture bytes"},
+		{name: "video", path: "/artifact/" + id + "/1", cookie: cookie, status: http.StatusOK, kind: "video/mp4", body: "video bytes"},
+		{name: "link that leads out of the worktree", path: "/artifact/" + id + "/2", cookie: cookie, status: http.StatusNotFound},
+		{name: "index past the last", path: "/artifact/" + id + "/3", cookie: cookie, status: http.StatusNotFound},
+		{name: "card that is not open", path: "/artifact/" + uuid.New().String() + "/0", cookie: cookie, status: http.StatusNotFound},
+		{name: "device that is not paired", path: "/artifact/" + id + "/0", status: http.StatusUnauthorized},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := page(started, test.cookie, test.path)
+			assert.Equal(t, test.status, got.status)
+			if test.body != "" {
+				assert.Equal(t, test.kind, got.kind)
+				assert.Equal(t, test.body, got.body)
+			}
+		})
+	}
+	// A phone plays a video only when it can ask for part of it.
+	ranged, err := http.NewRequest(http.MethodGet, started.url+"/artifact/"+id+"/1", nil)
+	require.NoError(t, err)
+	ranged.Header.Set("Cookie", cookie)
+	ranged.Header.Set("Range", "bytes=0-4")
+	part, err := http.DefaultClient.Do(ranged)
+	require.NoError(t, err)
+	defer func() { _ = part.Body.Close() }()
+	played, err := io.ReadAll(part.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusPartialContent, part.StatusCode)
+	assert.Equal(t, "video", string(played))
+
+	// Once answered, the card's files are no longer served.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0": {"First"}}).status)
+	assert.Equal(t, "First", next(t, turns).stdin)
+	assert.Equal(t, http.StatusNotFound, page(started, cookie, "/artifact/"+id+"/0").status)
 }
 
 func TestWorkersOptionNamedAcceptDoesNotCloseTheTask(t *testing.T) {
@@ -2887,7 +2957,7 @@ func evaluating(t *testing.T, turns <-chan turn, store, home, repo string) (site
 
 func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	turns := agents(t)
-	repo := module(t)
+	repo, _ := hub(t)
 	started, cookie, review := evaluating(t, turns, t.TempDir(), t.TempDir(), repo)
 
 	// The review is a turn with no tools. It is shown hq's rules, where it may propose, and each closed task with what it took.
@@ -2898,7 +2968,8 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.Contains(t, review.stdin, "- To each worker: You are a worker for hq")
 	assert.Contains(t, review.stdin, "Directories you may propose a task in:\n- "+repo+"\n")
 	assert.Contains(t, review.stdin, "Your last report: none, this is the first review.")
-	assert.Regexp(t, "- In "+filepath.Base(repo)+", closed cancel by device, rules version [0-9a-f]{12}: 1 turns, sent back 0 times, cards waited 0s, \\$0.00. Task: "+greeting+"\n", review.stdin)
+	// A repository on GitHub is named by its owner and name.
+	assert.Regexp(t, "- In acme/greet, closed cancel by device, rules version [0-9a-f]{12}: 1 turns, sent back 0 times, cards waited 0s, \\$0.00. Task: "+greeting+"\n", review.stdin)
 	assert.True(t, strings.HasSuffix(review.stdin, "\nReview hq's recent work.\n"))
 	review.print <- typed(`{"report":"Tasks are canceled before their first turn ends.","proposals":[` +
 		`{"text":"Say in the worker rules that a task can be canceled","dir":"` + repo + `"},{"text":"Somewhere new","dir":"/elsewhere"},` +
@@ -2953,6 +3024,50 @@ func TestProposalIsOnTheQueueAgainAfterARestart(t *testing.T) {
 	_, err := os.Stat(filepath.Join(store, "tasks", old+".md"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Contains(t, page(again, cookie, "/log").body, `<p class="answer">Dismiss</p>`)
+	assert.Empty(t, turns)
+}
+
+// reviewNow taps the Log page's button that runs the review of hq's work.
+func reviewNow(started site, cookie string) <-chan reply {
+	sent := make(chan reply, 1)
+	go func() {
+		sent <- request(context.Background(), http.MethodPost, started.url+"/log", "Cookie", cookie, url.Values{"review": {"1"}}.Encode())
+	}()
+	return sent
+}
+
+func TestReviewRunsAtTheUsersTap(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	// With the schedule off, the review runs only at a tap.
+	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
+	cookie := pair(t, started)
+	assert.Contains(t, page(started, cookie, "/log").body, `<button name="review" value="1">Review hq's work now`)
+	nothing := await(t, reviewNow(started, cookie))
+	assert.Equal(t, http.StatusConflict, nothing.status)
+	assert.Contains(t, nothing.body, "no task has closed since the last review")
+
+	id := assign(t, started, cookie, greeting, repo)
+	begin(t, turns, id).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
+	waitForCard(t, started, cookie, "exit status 22")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+
+	sent := reviewNow(started, cookie)
+	review := next(t, turns)
+	assert.Contains(t, review.stdin, "closed cancel by device")
+	assert.True(t, strings.HasSuffix(review.stdin, "\nReview hq's recent work.\n"))
+	// A second tap while the first review runs starts no run of its own.
+	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+	review.print <- typed(`{"report":"One task, canceled.","proposals":[{"text":"Add a lint step","dir":"` + repo + `"}]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, "<b>all repositories</b> <span>evaluation</span> <span>orchestrator</span>")
+	assert.Contains(t, log, "One task, canceled.")
+	waitForCard(t, started, cookie, "Add a lint step")
+	// The task it reviewed is not reviewed again.
+	assert.Equal(t, http.StatusConflict, await(t, reviewNow(started, cookie)).status)
 	assert.Empty(t, turns)
 }
 

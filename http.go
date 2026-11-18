@@ -151,6 +151,8 @@ const (
 )
 
 // errUsed answers a form whose id has already stored something else.
+var errNothingClosed = errors.New("no task has closed since the last review")
+
 var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
 
 // choice is the question on a worker's card and the options it offers, each its own submit button.
@@ -172,10 +174,25 @@ type held struct {
 	tool    string
 	// input is the part of tool_input that is unchanged once the prompt is settled.
 	input any
+	// Artifacts are the pictures and videos a worker's question shows, each served on its own address.
+	Artifacts []artifact
 	// blocked marks a call auto mode refused. Its hook cannot allow it, so an Allow is kept for the worker's next try.
 	blocked bool
 	// done receives the reply when the phone answers and is closed when the ask is withdrawn.
 	done chan string
+}
+
+// artifact is one picture or video on a card, read from the worker's worktree each time it is shown.
+type artifact struct {
+	Video bool
+	tree  string
+	path  string
+}
+
+// media maps each kind of file a card shows to the type it is served as. SVG is left out: it can carry script.
+var media = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif",
+	".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".ogv": "video/ogg",
 }
 
 // subscriber is one device's push subscription and the origin it subscribed from, which signs each push.
@@ -223,6 +240,8 @@ type server struct {
 	turn sync.Mutex
 	// essay is held while the orchestrator writes its essay on the principles, so a second tap does not start a second run.
 	essay sync.Mutex
+	// reviewing is held while the orchestrator reviews hq's own work, so the schedule and a tap never run two at once.
+	reviewing sync.Mutex
 }
 
 func (s *server) routes() http.Handler {
@@ -235,6 +254,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /tasks", s.assign)
 	mux.HandleFunc("POST /chat", s.talk)
 	mux.HandleFunc("POST /principles", s.revise)
+	mux.HandleFunc("POST /log", s.review)
 	mux.Handle("GET /sw.js", http.FileServerFS(static))
 	mux.Handle("GET /manifest.json", http.FileServerFS(static))
 	mux.HandleFunc("GET /pair", s.pair)
@@ -244,6 +264,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /workers", s.workerPage)
 	mux.HandleFunc("GET /chat", s.chatPage)
 	mux.HandleFunc("GET /{$}", s.queue)
+	mux.HandleFunc("GET /artifact/{card}/{index}", s.artifact)
 	mux.HandleFunc("GET /events", s.events)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
 	return http.NewCrossOriginProtection().Handler(mux)
@@ -699,6 +720,41 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	}{cards, key, code, scan})
 }
 
+// artifact serves one picture or video of an open card to a paired device. A link the worktree holds may not lead out of it.
+func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	index, err := strconv.Atoi(r.PathValue("index"))
+	s.mu.Lock()
+	at := slices.IndexFunc(s.open, func(h *held) bool { return h.ID == r.PathValue("card") })
+	var shown artifact
+	if at >= 0 && err == nil && index >= 0 && index < len(s.open[at].Artifacts) {
+		shown = s.open[at].Artifacts[index]
+	}
+	s.mu.Unlock()
+	if shown.path == "" {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := os.OpenInRoot(shown.tree, shown.path)
+	if err != nil {
+		http.Error(w, "the worker's file cannot be read: "+err.Error(), http.StatusNotFound)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.Error(w, "the worker's file cannot be read", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", media[strings.ToLower(filepath.Ext(shown.path))])
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// Ranges let a video seek, and a phone play it at all.
+	http.ServeContent(w, r, "", info.ModTime(), file)
+}
+
 func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -752,6 +808,29 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		Causes       []string
 		Newer, Older string
 	}{entries[from:min(from+logged, len(entries))], query, cause, causes, newer, older})
+}
+
+// review runs the review of hq's own work that the schedule runs, at the user's tap on the Log page.
+func (s *server) review(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	// A tap while a review runs, such as a form sent twice, finds that review in the log once it is done.
+	if !s.reviewing.TryLock() {
+		http.Redirect(w, r, "/log", http.StatusSeeOther)
+		return
+	}
+	defer s.reviewing.Unlock()
+	// The run goes on under hq's own context: a phone that drops the connection still finds the review in the log.
+	switch err := s.evaluate(s.ctx); {
+	case errors.Is(err, errNothingClosed):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	default:
+		http.Redirect(w, r, "/log", http.StatusSeeOther)
+	}
 }
 
 // principlePage lists every principle the user has stated, oldest first, below the orchestrator's essay on them.
@@ -1598,21 +1677,21 @@ func evaluated(logged []entry) time.Time {
 }
 
 // evaluate has the orchestrator review the tasks closed since its last review, logs what it found and puts the tasks it proposes on the Queue.
-// With no task closed since, it does nothing. A review that fails is logged, and its tasks are reviewed the next time.
-func (s *server) evaluate(ctx context.Context) {
+// The caller holds s.reviewing. A review that fails is logged, and its tasks are reviewed the next time.
+func (s *server) evaluate(ctx context.Context) error {
 	since := time.Now().UTC()
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
 	logged, failed := answered(s.asks)
 	s.mu.Unlock()
-	if errors.Join(err, failed) != nil {
-		return
+	if err = errors.Join(err, failed); err != nil {
+		return fmt.Errorf("read the store for a review: %w", err)
 	}
 	last := evaluated(logged)
 	// Newest close first, as the store lists them.
 	closed := slices.DeleteFunc(slices.Clone(tasks), func(task entry) bool { return task.Answered.IsZero() || !task.Answered.After(last) })
 	if len(closed) == 0 {
-		return
+		return errNothingClosed
 	}
 	cut := func(text string) string {
 		if line := []rune(flat(text)); len(line) > reviewedText {
@@ -1666,7 +1745,7 @@ func (s *server) evaluate(ctx context.Context) {
 	defer stop()
 	_, err = s.claude(limited, "", "", filepath.Dir(s.chat), prompt.String(), evaluationSchema, &turn, slices.Concat(silent, []string{evaluationRules})...)
 	if ctx.Err() != nil {
-		return
+		return ctx.Err()
 	}
 	done := entry{ID: evaluation + "-" + uuid.New().String(), Kind: evaluation, Dir: everywhere, Created: since, Answered: time.Now().UTC(), By: orchestrator,
 		Answer: strings.TrimSpace(turn.Report), Subject: fmt.Sprintf("Reviewed %d tasks closed since the last review.", len(closed))}
@@ -1691,6 +1770,7 @@ func (s *server) evaluate(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	s.propose(ctx)
+	return nil
 }
 
 // propose puts each proposal not yet answered on the Queue, and adds the task of each one the user takes. It is called at each start and after each review.

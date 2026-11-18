@@ -102,9 +102,11 @@ These are fixed. Do not reopen them.
   3. The orchestrator writes a checklist for each task from his words. The worker is given it, and the judge marks each item; one not met sends the work back with that item named.
   4. On a schedule, 24 hours unless `-evaluate` says otherwise, the orchestrator reviews the tasks closed since its last review, logs what recurs and proposes up to three tasks, the rules `hq` gives its agents included. A proposal becomes a task only on his tap, and that task's work always comes to him for review.
 - "The chat should have an option to clear the previous conversation". A clear hides every exchange up to the latest shown, from the Chat page and from the orchestrator's prompt. The files stay, so a principle he stated in chat is still kept.
+- "We should be able to display videos and picture artifacts in the decision request view." A worker's result may list pictures and videos in its worktree, and its `decision` card shows them, the videos playable.
 
 2026-11-18:
 
+- "build a way to start an evaluator review on demand". The Log page has a button that runs the scheduled review of `hq`'s own work now, on a paired device only. A tap while one runs starts no second.
 - "I want per repo budgets that budget a percentage of my usage limit", then "I am ok with making the budget be the weekly limit, as long as the orchastrator handles scheduling tasks when the 5 hour limit resets". A repository's budget is now a share of his weekly limit, in percent, and renews when the week resets. A worker's turn that a usage limit refuses waits for it to reset and runs again, with no card. This overrules the call that a budget is a standing total that does not renew.
 - "The only information I care about is how each project is budgeted in terms of a configurable % of my weekly limit". The Budgets card on the Tasks page shows each repository with one box for its share and nothing else.
 - "change the repos to be githubname/repo instead of the path based one". A repository whose origin is on GitHub is named by its owner and name on every page and card.
@@ -119,9 +121,9 @@ These are fixed. Do not reopen them.
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
 | Added | Orchestrator chat with a clear, and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
-| Added | Causes in the log with a filter, what each task took, a checklist per task, and a scheduled review of `hq`'s own work that proposes tasks on cards | Built |
+| Added | Causes in the log with a filter, what each task took, a checklist per task, and a review of `hq`'s own work, on a schedule or a tap, that proposes tasks on cards | Built |
 | Added | Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, repositories named by their GitHub owner and name | Built |
-| 5 | Ready for real projects | Started: workers run in auto mode. Next |
+| 5 | Ready for real projects | Started: workers run in auto mode, and CI on GitHub is each project's tests. The worker boundary is next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
 | 3 | Sweep | Not started |
@@ -130,7 +132,7 @@ These are fixed. Do not reopen them.
 
 Phases 0 to 4 keep the numbers of the first plan. Phases 5 and 6 were added on 2026-11-14 and come before 2.
 
-204 tests. On 2026-11-18 all passed under the race detector here but 19, none for a cause in the code: the 16 that start Temporal's development server, which this container could not download, the two that make a file unwritable, which ran as root, and `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` under git 2.43. `golangci-lint` found nothing. `TestOnlyTwoWorkersRunAtOnce` failed once in three full runs that day and passed 25 times on its own. On 2026-11-17 all passed. In another container the Temporal tests could not download Temporal's server and the two tests that make a file unwritable ran as root. `TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound` failed once in five full runs on 2026-11-17: under load, the form's 15-second wait for a runner can end before Temporal's own 15 seconds do, so the error names the deadline instead of the missing runner. It passes on its own. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+205 tests. On 2026-11-18 all passed under the race detector here but 19, none for a cause in the code: the 16 that start Temporal's development server, which this container could not download, the two that make a file unwritable, which ran as root, and `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` under git 2.43. `golangci-lint` found nothing. `TestOnlyTwoWorkersRunAtOnce` failed once in three full runs that day and passed 25 times on its own. On 2026-11-17 all passed. In another container the Temporal tests could not download Temporal's server and the two tests that make a file unwritable ran as root. `TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound` failed once in five full runs on 2026-11-17: under load, the form's 15-second wait for a runner can end before Temporal's own 15 seconds do, so the error names the deadline instead of the missing runner. It passes on its own. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit. Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 
 ### Proven and not proven
 
@@ -161,7 +163,7 @@ Not proven anywhere:
 
 ## What was built differently from the first plan
 
-- **No project config.** A task names the full path of a clone, or a repository of his on GitHub, which `hq` clones into the store the first time. There is no `hq.yaml`, so no per-project test command, allowed commands or protected paths.
+- **No project config.** A task names the full path of a clone, or a repository of his on GitHub, which `hq` clones into the store the first time. There is no `hq.yaml`, so no allowed commands or protected paths. Each project's tests are its own CI on GitHub.
 - **Workers run as Tyler.** The plan had them run as a second Unix user. That boundary is not built.
 - **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards exist only for the review of `hq`'s own work.
 - **Models.** The orchestrator and the judge run on Fable 5.2. A worker runs on Opus 5.5, or on Sonnet 5.5 when the orchestrator names it for an easier task. No other model can be named, and the add form has no model field.
@@ -180,8 +182,8 @@ In order.
 
 ### 5. Ready for real projects
 
-- **Per-project tests.** Each project names the test command `hq` runs before an unattended merge. Today `hq` runs `go test ./...` for a Go module; any other repository merges without Tyler only on its GitHub Actions checks.
-- **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine. On 2026-11-15 a token for every repository went into the `hq` pod. The workers' pod holds none, but `hq` still runs `go test` on code a worker wrote in its own pod, where that token is.
+- **Per-project tests.** Done on 2026-11-17: each project's CI on GitHub is its tests, and `hq` runs none of its own.
+- **Worker boundary.** Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine. On 2026-11-15 a token for every repository went into the `hq` pod. The workers' pod holds none, and since 2026-11-17 `hq` runs no code a worker wrote, so the token stays out of a worker's reach in the pod. A worker on a machine with his GitHub login still has it.
 
 Projects stay one repository each. Tyler asked whether to use a monorepo; the advice was no, because `hq` treats the repository as the project: a worker's worktree is the whole repository, the budget is per repository, the tests run from its root, and every merge moves its one branch under the other open tasks.
 
@@ -265,7 +267,7 @@ Claude made these. They are his to overrule.
 - Budgets set in dollars are dropped, not turned into shares.
 - A repository whose origin is not on GitHub is still named by its folder.
 - A pull request is merged with a merge commit, not squashed.
-- A repository on GitHub with no checks on a pull request opened at the worker's report merges at once.
+- On his Accept, a repository on GitHub with no checks on a pull request opened at the worker's report merges at once. The orchestrator needs a run that passed.
 - Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
 - A task the chat adds starts with no confirming tap.
 - The orchestrator works out a start time from the time on `hq`'s machine, and is not told the time zone of his phone.
@@ -277,9 +279,10 @@ Claude made these. They are his to overrule.
 - Of a worker's failed turns, only those where git or `claude` exited with an error count as an infrastructure failure. A run stopped at its share waits for the week, and a turn that ran but gave no usable result carries the worker's own text.
 - A failed turn's fix task, once merged, reruns the turn with no tap of his, like Retry.
 - Retry on a review card is offered only when the orchestrator left the work to him, not after his own Accept failed: Accept again does that.
-- A repository that is not a Go module merges without his tap only on GitHub, once Actions checks have started and passed on its pull request. With no workflow, or off GitHub, it comes to him.
+- Work merges without his tap only on GitHub, once Actions checks have started and at least one run has passed on its pull request. With no workflow, or off GitHub, it comes to him. Checks from anything but Actions are not counted.
 - A program (an executable file) still comes to him, whatever its language, as do links and hidden files.
 - A judge's verdict with a part missing is no verdict and comes to him, rather than going back to the worker.
+- "We should rely on ci definition to make sure that the tests run sucessfullly, each project defines how its tests get run". `hq` no longer runs `go test` itself, for a Go module either. The orchestrator merges only work on GitHub whose pull request has at least one Actions run that passed and none that failed. Those runs are on the worker's commit, which `gh pr merge --match-head-commit` merges. A repository not on GitHub, or one with no run that passed, is his card.
 - Work that is wrong and risky goes back to the worker. After three send-backs he sees it, and the judge's risk finding with it.
 - The judge does not read his principles, or the answers a worker was given.
 - A notification's summary of what was asked is its first line, cut to 100 characters. No model writes it.
