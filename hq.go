@@ -564,7 +564,9 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool, his
 					return
 				case <-time.After(time.Until(next)):
 				}
-				site.evaluate(ctx)
+				site.reviewing.Lock()
+				_ = site.evaluate(ctx)
+				site.reviewing.Unlock()
 				next = time.Now().Add(every)
 			}
 		})

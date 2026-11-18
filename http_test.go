@@ -308,6 +308,8 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "principles without a cookie", method: http.MethodGet, path: "/principles", wantStatus: http.StatusUnauthorized},
 		{name: "principle change without a cookie", method: http.MethodPost, path: "/principles", body: "id=x&delete=1", wantStatus: http.StatusUnauthorized},
 		{name: "principle change with the session token", method: http.MethodPost, path: "/principles", header: "Authorization", value: "Bearer " + started.token, body: "id=x&delete=1", wantStatus: http.StatusUnauthorized},
+		{name: "review without a cookie", method: http.MethodPost, path: "/log", body: "review=1", wantStatus: http.StatusUnauthorized},
+		{name: "review with the session token", method: http.MethodPost, path: "/log", header: "Authorization", value: "Bearer " + started.token, body: "review=1", wantStatus: http.StatusUnauthorized},
 		{name: "answer without a cookie", method: http.MethodPost, path: "/answer", body: "id=x&answer=allow", wantStatus: http.StatusUnauthorized},
 		{name: "answer with the session token", method: http.MethodPost, path: "/answer", header: "Authorization", value: "Bearer " + started.token, body: "id=x&answer=allow", wantStatus: http.StatusUnauthorized},
 		{name: "pairing link used a second time", method: http.MethodGet, path: pairing, wantStatus: http.StatusForbidden},
@@ -2993,6 +2995,50 @@ func TestProposalIsOnTheQueueAgainAfterARestart(t *testing.T) {
 	_, err := os.Stat(filepath.Join(store, "tasks", old+".md"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Contains(t, page(again, cookie, "/log").body, `<p class="answer">Dismiss</p>`)
+	assert.Empty(t, turns)
+}
+
+// reviewNow taps the Log page's button that runs the review of hq's work.
+func reviewNow(started site, cookie string) <-chan reply {
+	sent := make(chan reply, 1)
+	go func() {
+		sent <- request(context.Background(), http.MethodPost, started.url+"/log", "Cookie", cookie, url.Values{"review": {"1"}}.Encode())
+	}()
+	return sent
+}
+
+func TestReviewRunsAtTheUsersTap(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	// With the schedule off, the review runs only at a tap.
+	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
+	cookie := pair(t, started)
+	assert.Contains(t, page(started, cookie, "/log").body, `<button name="review" value="1">Review hq's work now`)
+	nothing := await(t, reviewNow(started, cookie))
+	assert.Equal(t, http.StatusConflict, nothing.status)
+	assert.Contains(t, nothing.body, "no task has closed since the last review")
+
+	id := assign(t, started, cookie, greeting, repo)
+	begin(t, turns, id).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
+	waitForCard(t, started, cookie, "exit status 22")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+
+	sent := reviewNow(started, cookie)
+	review := next(t, turns)
+	assert.Contains(t, review.stdin, "closed cancel by device")
+	assert.True(t, strings.HasSuffix(review.stdin, "\nReview hq's recent work.\n"))
+	// A second tap while the first review runs starts no run of its own.
+	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+	review.print <- typed(`{"report":"One task, canceled.","proposals":[{"text":"Add a lint step","dir":"` + repo + `"}]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, "<b>all repositories</b> <span>evaluation</span> <span>orchestrator</span>")
+	assert.Contains(t, log, "One task, canceled.")
+	waitForCard(t, started, cookie, "Add a lint step")
+	// The task it reviewed is not reviewed again.
+	assert.Equal(t, http.StatusConflict, await(t, reviewNow(started, cookie)).status)
 	assert.Empty(t, turns)
 }
 

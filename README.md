@@ -304,6 +304,8 @@ A `decision` or `review` card starts with "In short:", two sentences that say wh
 
 Every 24 hours the orchestrator reviews the tasks that closed since its last review. Set how often with `-evaluate`, such as `-evaluate 12h`; `-evaluate 0` turns it off. The schedule runs from the last review that ran, so a restart neither skips one nor runs one early. With no task closed since, nothing runs.
 
+To run one now, tap Review hq's work now on the Log page. It is the same review over the same tasks, and it runs with `-evaluate 0` too. The page waits for it, a few minutes at most, and then shows its entry. With no task closed since the last review, it says so and runs nothing. A tap while a review runs, from the schedule or another tap, starts no second one.
+
 The review is a Claude turn with no tools. It is shown the rules `hq` gives its agents and their version, the repositories tasks have used, its last report, the tasks it proposed before and what you did with each, and each closed task: how it closed, its checklist, what it took, and each time `hq` sent its work back or put it to you, with why. Text from workers and tools is handed over between two marker lines made for that turn.
 
 It writes what it found on the Log page, as an `evaluation` entry, and proposes up to three tasks, each to fix a cause that recurs: a project's CLAUDE.md, tests or tooling, or the rules `hq` gives its agents, which are in `hq`'s own source. Each proposal is a card. Only a directory a task has used gets one, and only the first three are kept.

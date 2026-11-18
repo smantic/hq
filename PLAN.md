@@ -104,6 +104,10 @@ These are fixed. Do not reopen them.
 - "The chat should have an option to clear the previous conversation". A clear hides every exchange up to the latest shown, from the Chat page and from the orchestrator's prompt. The files stay, so a principle he stated in chat is still kept.
 - "We should be able to display videos and picture artifacts in the decision request view." A worker's result may list pictures and videos in its worktree, and its `decision` card shows them, the videos playable.
 
+2026-11-18:
+
+- "build a way to start an evaluator review on demand". The Log page has a button that runs the scheduled review of `hq`'s own work now, on a paired device only. A tap while one runs starts no second.
+
 ## Status
 
 | Phase | What | State |
@@ -114,7 +118,7 @@ These are fixed. Do not reopen them.
 | 1c | Tasks page, workers, review cards, merge on a tap | Built |
 | 1d | Autonomy: judge, unattended merge, the orchestrator's log entries | Built |
 | Added | Orchestrator chat with a clear, and principles, answers to workers, send-back, push for review, order, budgets, live view, a Principles page with edit and delete and the orchestrator's essay on them, a shared `principles/` folder, workers in auto mode with the calls it blocks on the Queue | Built |
-| Added | Causes in the log with a filter, what each task took, a checklist per task, and a scheduled review of `hq`'s own work that proposes tasks on cards | Built |
+| Added | Causes in the log with a filter, what each task took, a checklist per task, and a review of `hq`'s own work, on a schedule or a tap, that proposes tasks on cards | Built |
 | 5 | Ready for real projects | Started: workers run in auto mode. Next |
 | 6 | Home install | Not started |
 | 2 | Brain | Not started |
