@@ -209,6 +209,8 @@ Every answer, every merge and every send-back it makes is on the Log page marked
 
 The judge is a Claude turn with no tools. It reads what you wrote, the task's checklist and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes, and it must mark each item of the checklist met; a verdict with one missing counts as no. Work with an item not met goes back to the worker with that item named, in the checklist's own words. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
 
+When the judge turns work down a second time and the diff has not changed since it last did, or the reason is the same, `hq` does not send it back again. It puts the work to you on a `review` card with the judge's reason. The same reason means the same checklist items not met or, with none, the judge's words exactly.
+
 The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, outside hidden directories such as `.github/`, `principles/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
@@ -279,13 +281,14 @@ Then it says how many agents are working and how many of the two workers are fre
 
 ### Budgets
 
-Under Budgets on the Tasks page, set an amount in dollars for any repository that has had a task. Only that form sets a budget; the orchestrator cannot.
+Under Budgets on the Tasks page, give each repository that has had a task a share of your weekly limit, in percent, and tap Save. Leave a box empty for no cap. Only that form sets a share; the orchestrator cannot.
 
-- The dollars are Claude Code's own estimate of what a run would cost at API prices. On a subscription you are not billed them: they measure how much of your limit a project's workers use.
-- Each worker run in that repository starts with what is left as its cap, and Claude Code stops the run itself when it reaches the cap.
-- With less than a cent left no worker turn starts. The task raises a `failure` card that says so; raise the budget and tap Retry.
-- It is a total, not an allowance: it does not renew. `hq` cannot read your subscription's limit or when its week starts, so it cannot split the limit by share or reset on its own.
-- A repository with no budget runs without a cap, as before.
+- `hq` reads your weekly limit from what Claude Code prints as each worker runs: how much of the week is used, and when it resets. A repository's use is how far the weekly limit moved while its workers ran. It starts again from zero each week.
+- A point is one percent of the weekly limit. Each worker run in a repository with a share has what is left of it as its cap, in dollars at what a point has cost so far, and Claude Code stops the run there. Until a run has said how much of the week it used, no run has a cap.
+- When a repository has used its share, its tasks wait for the week to reset, and the Tasks page marks them "starts Nov 23 09:00". No card comes. Raise the share and they start at once.
+- When a usage limit refuses a worker's turn, the 5-hour one or the weekly one, the task waits for that limit to reset, then runs the same turn again, as Retry does. A task added meanwhile is read by the orchestrator once the limit resets. No card comes for either.
+- A share is a percent above 0 and up to 100. The shares can add up to 100% at most.
+- The page names a repository on GitHub by its owner and name, such as `acme/greet`, here and on every card and page. Any other is named by its folder.
 
 ### Cards
 
@@ -306,6 +309,8 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 - When: the worker needs a call the orchestrator could not make for you.
 - Pictures and videos the worker saved in its worktree and listed in its result show on the card, and a video plays there.
 - Your answers: one of its options, or your own text. The worker carries on with it.
+- Your answer is added to the task's text under "Your answer to the worker's question:". The judge reads it as your own words, even for a task the orchestrator worded.
+- The orchestrator then writes the task's checklist again from your words with the answer in them, and the worker is given the new list with your answer.
 
 #### `review`
 
@@ -325,7 +330,7 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 
 - When: the run did not produce a usable result.
 - When: the orchestrator could not read a new task.
-- When: the project's budget is used up.
+- When: a worker's run was stopped at its repository's share, and `hq` could not read when the week ends.
 - The card shows which, and any task the orchestrator added to put it right.
 - Your answers: Retry runs the failed turn again, with the answer it carried. Your own text is sent instead.
 - A `claude` that was killed (`exit status 143`) is run again first, three times in all and two seconds apart.
@@ -380,7 +385,7 @@ A merge, yours or the orchestrator's, has the same steps:
 
 When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch, the judge does not answer, or GitHub will not show the pull request's checks. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
 
-A worker's turn that fails because git or `claude` exited with an error is treated the same way. The orchestrator is shown your words and what the program said, and may add one task to put it right. Its `failure` card says what was added. Once that task merges, `hq` runs the worker's turn again, as Retry does. A used-up budget, and a turn that ran but gave no usable result, never get such a task.
+A worker's turn that fails because git or `claude` exited with an error is treated the same way. The orchestrator is shown your words and what the program said, and may add one task to put it right. Its `failure` card says what was added. Once that task merges, `hq` runs the worker's turn again, as Retry does. A run stopped at its share, and a turn that ran but gave no usable result, never get such a task.
 
 For a repository not on GitHub, the work lands in your checkout alone, with no push, when there is no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.
 
@@ -429,7 +434,7 @@ An entry for work `hq` sent back or left to you, and for a failure, names its ca
 | `push` | The work could not be pushed. |
 | `checks` | The pull request's checks failed or did not finish. |
 | `refused` | GitHub or `origin` refused the merge. |
-| `budget` | The project's budget is used up. |
+| `budget` | A worker's run was stopped at its repository's share, and `hq` could not read when the week ends. |
 | `failed` | The worker's run gave no usable result. |
 
 Queue order: cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads.
@@ -467,7 +472,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A principle is used to answer workers' questions and to order tasks. The judge does not read principles, so "always ask me before touching sign-in" does not stop a merge.
 - A worker can read `<store>/chat/`, so it can word a question to fit a principle. It still gets only one of its own options back.
 - Work is merged into whatever branch is checked out in the repository at that moment, which may not be the branch the task started from. The card's file list is made against that branch.
-- A task made to unblock work fixes the repository, not the `hq` that is running or the machine. A fix to `hq` itself takes effect only once it is deployed, so the blocked work may stop the same way again and come to you. A login that ran out, a usage limit or a full disk has no task that puts it right, so the orchestrator adds none and the card is yours.
+- A task made to unblock work fixes the repository, not the `hq` that is running or the machine. A fix to `hq` itself takes effect only once it is deployed, so the blocked work may stop the same way again and come to you. A login that ran out or a full disk has no task that puts it right, so the orchestrator adds none and the card is yours.
 - A task to unblock work is made only for work on `hq`'s own machine.
 - Only a failed worker's turn or a stopped merge gets such a task. A failed push, a push notification that does not send, or Temporal being down does not.
 - Which tasks would change the same code is the orchestrator's guess from their text. Two it lets run side by side can still clash, and the second to finish resolves the conflict.
@@ -478,13 +483,12 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A cancel that arrives while a merge is under way loses: the work lands and the task is recorded as accepted.
 - Two workers in one repository are each given the whole of what is left, so a project can overshoot its budget by that much.
 - Claude Code checks a run's cap between steps, so a run ends one step past it. In a real run a $0.03 cap ended at $0.06.
-- Only workers' runs count against a budget. The orchestrator's own turns (chat, answers, the judge, the summaries on cards) do not.
+- A repository's use is how far the weekly limit moved while its worker ran. Anything else that ran then counts too: your own sessions, the other worker, the orchestrator's turns. A run's first request is not counted, and the figures come in whole percents, so a short run can count as nothing.
 - A summary is a model's reading of the worker's text and diff, which a worker can word to mislead it. The card shows the worker's report and the files below it.
-- A budget cannot be removed from the page: set a large one, or delete its file in `<store>/asks/`.
 - A budget belongs to a path as typed. The same repository reached through a symlink or a subdirectory is another project with no budget.
-- After a restart, a task in a project whose budget is used up shows the used-up card in place of the card it had, since rebuilding a card takes a worker turn.
+- After a restart without `-temporal`, a task whose repository has used its share waits for the week to reset with no card, even one that had a card: rebuilding a card takes a worker turn.
 - A worker session that is lost and started again counts from zero, so the task shows the larger of the two totals.
-- Only the orchestrator sets a start time. The add form has none, and a start time cannot be changed once the task is added: cancel the task and ask again.
+- Only the orchestrator sets a start time, and `hq` when a task waits for a limit or its share. The add form has none, and a start time cannot be changed once the task is added: cancel the task and ask again.
 - The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
 - An Allow is for one call, written exactly as the card shows it. A worker that tries again with other words is blocked again, and you get a new card.
@@ -516,13 +520,18 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A question from another agent has no limit on how many may be asked: whoever holds the token can fill the queue and send pushes. A worker can read the token, so a worker can ask this way too, past the orchestrator. Its card still says it is from outside.
 - A question from an agent that has gone stays on the queue until you answer it or `hq` restarts.
 - The checklist is the orchestrator's reading of your words, which can be wrong. The judge still answers whether the change adds anything your own words do not ask for, so an item that widens the ask stops the merge rather than passing it.
-- A task added before the checklist was built, and one whose checklist turn failed, has none. Neither is written later.
+- A task added before the checklist was built, and one whose checklist turn failed, has none. Neither is written later unless you answer the worker's question.
 - The time a card waited counts from when it was last shown: a restart shows it anew, and the time before is lost.
 - The rules version is a digest of the rules' text, not `hq`'s commit. A change to the Go rules of a merge does not change it.
 - The review sees at most the 50 latest closed tasks and its own 20 latest proposals, and the first 300 characters of each entry's text. Its proposals are a model's reading of that history; nothing checks that a fix would help.
 - The review runs on its schedule only. It cannot be started from a page.
 - A proposal says what to change and why, in one text. The task it becomes has the same text.
 - The review's turn counts against no budget, like the orchestrator's other turns.
+- The cap is in dollars, at what a point has cost over the tasks measured. It is as rough as that figure.
+- Shares and the cap rely on the usage of each window in Claude Code's stream, which Claude Code marks as internal. If a later version drops it, no share binds and no run has a cap, and nothing says so.
+- The orchestrator's other turns, the chat, the order, the checklist, the judge, the summaries, the essay and the review, still fail at a usage limit as before. A checklist turn refused there leaves the task without a checklist.
+- The Tasks page shows each share, not how much of it is used. Each task's file in `<store>/tasks/` holds what its worker used this week.
+- Budgets set in dollars before shares are not read. Give each repository a share again.
 
 ## Test
 

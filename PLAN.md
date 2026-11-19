@@ -110,6 +110,9 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 - "build a way to start an evaluator review on demand". The Log page has a button that runs the scheduled review of `hq`'s own work now, on a paired device only. A tap while one runs starts no second.
 - On a Retry card for a killed `claude`: "I should not have to manually retry this class of failure". Every `claude` turn hq runs, the orchestrator's read of a task included, is run again when its process is killed, three times in all, two seconds apart. A worker whose session is lost and whose fresh session then fails starts again from the resume, three times in all. Only then is there a card, and it says how many were tried.
+- "I want per repo budgets that budget a percentage of my usage limit", then "I am ok with making the budget be the weekly limit, as long as the orchastrator handles scheduling tasks when the 5 hour limit resets". A repository's budget is now a share of his weekly limit, in percent, and renews when the week resets. A worker's turn that a usage limit refuses waits for it to reset and runs again, with no card. This overrules the call that a budget is a standing total that does not renew.
+- "The only information I care about is how each project is budgeted in terms of a configurable % of my weekly limit". The Budgets card on the Tasks page shows each repository with one box for its share and nothing else.
+- "change the repos to be githubname/repo instead of the path based one". A repository whose origin is on GitHub is named by its owner and name on every page and card.
 
 ## Status
 
@@ -151,6 +154,8 @@ One line for each piece. A new piece is a new line at the end.
 - What each task took
 - A checklist per task
 - A review of `hq`'s own work, on a schedule or a tap, that proposes tasks on cards
+- His answers to a worker's questions are his words for the judge and the checklist, and work the judge turns down twice for what the worker did not change comes to him
+- Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, and repositories named by their owner and name on GitHub
 
 ### Tests
 
@@ -162,6 +167,8 @@ The count below is the one taken on 2026-11-17. A task does not change it; `go t
 - `TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound` failed once in five full runs on 2026-11-17: under load, the form's 15-second wait for a runner can end before Temporal's own 15 seconds do, so the error names the deadline instead of the missing runner. It passes on its own.
 - `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit.
 - Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
+- On 2026-11-18, in a container that could not download Temporal's server, ran as root and had git 2.43, the tests that need those failed there and all others passed. In CI on GitHub all passed.
+- `TestOnlyTwoWorkersRunAtOnce` failed once in three full runs on 2026-11-18 and passed 25 times on its own.
 
 ### Proven and not proven
 
@@ -175,6 +182,7 @@ Proven with the real `claude`, on toy Go repositories on the work workstation:
 - a worker's permission prompt answered by a tap;
 - auto mode in a headless run, outside `hq`: a blocked call reaches a `PermissionDenied` hook, and a `PreToolUse` hook that allows the call lets it run;
 - the live view following a worker through a task.
+- the stream `claude -p --output-format stream-json --verbose` prints, with the weekly and 5-hour figures in its `rate_limit_event` (one run, 2026-11-18).
 
 Not proven anywhere:
 
@@ -185,6 +193,8 @@ Not proven anywhere:
 - the home machine, Tailscale and the systemd unit;
 - the orchestrator answering a real worker's question end to end;
 - any project that is not Go, and any real repository of his.
+- a share stopping a real worker, and a real turn waiting for a usage limit to reset: no refused run has been seen.
+- a worker's stream trimmed by a runner on a real second machine. Its test passed in CI, with the runner on the same machine.
 
 ## What was built differently from the first plan
 
@@ -277,9 +287,9 @@ Open before the runner is built:
 ### Smaller pieces
 
 - Tasks with no repository.
-- A pause when his Claude usage limit is hit.
 - The task order kept across a restart.
 - Worktrees and branches removed after a task closes.
+- A pause before a usage limit is reached. Today a worker's turn waits only once a limit refuses it.
 
 ## Calls Tyler has not confirmed
 
@@ -287,7 +297,6 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 
 - The Tasks page lists only the GitHub repositories he owns, not those of organizations or others he can push to. A pick is cloned into `<store>/repos`, on `hq`'s own machine only, and a clone he made elsewhere is not matched to its entry in the list.
 
-- A budget is a standing total and does not renew. A weekly reset was cut because `hq` cannot read when his subscription week starts.
 - A pull request is merged with a merge commit, not squashed.
 - On his Accept, a repository on GitHub with no checks on a pull request opened at the worker's report merges at once. The orchestrator needs a run that passed.
 - Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
@@ -298,7 +307,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The orchestrator names every held task each turn. One it leaves out runs beside the tasks ahead of it.
 - A task made to unblock a merge starts with no confirming tap, like a task the chat adds. Its merge follows the usual rules, so a `Dockerfile` or deploy fix still comes to him.
 - A failed push is not yet one of the stops that get such a task: `hq`'s error for it can carry file names a worker chose.
-- Of a worker's failed turns, only those where git or `claude` exited with an error count as an infrastructure failure. A used-up budget is his to raise, and a turn that ran but gave no usable result carries the worker's own text.
+- Of a worker's failed turns, only those where git or `claude` exited with an error count as an infrastructure failure. A run stopped at its share waits for the week, and a turn that ran but gave no usable result carries the worker's own text.
 - A failed turn's fix task, once merged, reruns the turn with no tap of his, like Retry.
 - Retry on a review card is offered only when the orchestrator left the work to him, not after his own Accept failed: Accept again does that.
 - Work merges without his tap only on GitHub, once Actions checks have started and at least one run has passed on its pull request. With no workflow, or off GitHub, it comes to him. Checks from anything but Actions are not counted.
@@ -319,11 +328,19 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The work of a task the review proposed never merges without him, even when the tests and the judge pass. He asked that proposals need his approval; that the work does too is Claude's reading.
 - The review runs every 24 hours by default, counted from the last review that ran, and runs nothing when no task has closed since.
 - The review proposes at most three tasks at a time, and only in repositories a task has used. It is told not to propose a change to his principles.
-- The checklist is written once, by a turn of the orchestrator's model, before the worker's first turn, with two to six items. A task whose checklist turn fails has none.
+- The checklist is written by a turn of the orchestrator's model before the worker's first turn, and again each time he answers a worker's question, with two to six items. A task whose first checklist turn fails has none, and a later turn that fails or gives no items leaves the list there was.
 - A checklist item the judge gives no verdict on counts as not met, and sends the work back.
 - The rules version is a digest of the rules' text, not `hq`'s commit, so it can be recorded in tests and in a build with no git history.
 - The time a card waited is counted only while it is shown. A restart drops the time before.
 - A killed `claude` is told from one that failed by `exit status 143` in what it left. A run hq itself stopped is never tried again. A lost session is told by Claude Code's "No conversation found with session ID". Other failures still make a card at once.
+- The judge turns work down "for the same reason" when the same checklist items are not met or, with none unmet, when its words are the same exactly. A reworded reason with an unchanged diff still counts, since the diff is compared too.
+- A repository's use of its share is how far the weekly limit moved while its worker ran. What else ran then, his own sessions included, counts too.
+- A worker run's cap is what is left of the share, in dollars at what a point has cost over every task that began inside the week it measured. Before any is measured, no run has a cap.
+- A share is a percent above 0 and up to 100, the shares add up to 100% at most, and an empty share means no cap.
+- A task whose repository has used its share waits for the week to reset, with no card, and starts at once if he raises the share.
+- A turn a usage limit refused, and the orchestrator's read of a new task, run again at the reset with no tap. The orchestrator's other turns still fail at a limit.
+- Budgets set in dollars are dropped, not turned into shares.
+- A repository whose origin is not on GitHub is still named by its folder.
 
 ## Risks
 

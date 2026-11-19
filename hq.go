@@ -15,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -71,6 +72,8 @@ const (
 	sentBack   = "hq checked your work and did not accept it. Put this right, then report again.\n\n"
 	// changesAsked heads what the user asked for on a review card, where it is added to the task's text.
 	changesAsked = "\n\nChanges you asked for:\n"
+	// decided heads the user's answer to a worker's question, where it is added to the task's text in the same way.
+	decided = "\n\nYour answer to the worker's question:\n"
 	// overBudget is how Claude Code names a run it stopped at --max-budget-usd.
 	overBudget = "error_max_budget_usd"
 	// No git step here takes longer on a healthy repository; one that does is waiting on something.
@@ -110,6 +113,10 @@ const (
 	sessionLost = "No conversation found with session ID"
 	// Temporal carries about two megabytes in one result. Less than the whole of what a command printed would be read as all of it.
 	carriedLimit = 1 << 20
+	// A wait for a usage limit lasts at least this long, so a reset time that has already passed cannot spin.
+	shortestWait = time.Second
+	// The weekly limit's window.
+	weekly = 7 * 24 * time.Hour
 
 	judgeRules = "You judge one finished change for hq, the user's task list. You are given what the user wrote and the diff a worker agent made for it. " +
 		"When the orchestrator worded the task you are given that wording too: judge the diff against it, and answer nothing_extra false if it asks for anything the user's own words do not. " +
@@ -131,7 +138,7 @@ const (
 
 	// criteriaAsk ends the prompt of the turn that writes a task's checklist, which is how that turn is told from the others.
 	criteriaAsk   = "Write the checklist for this task.\n"
-	criteriaRules = "You are the orchestrator of hq, the user's task list. A worker agent is about to start on a task. Write the checklist hq gives it and a judge holds its finished change to: " +
+	criteriaRules = "You are the orchestrator of hq, the user's task list. A worker agent is about to start on a task, or has just been given the user's answer to its question. Write the checklist hq gives it and a judge holds its finished change to: " +
 		"two to six short conditions, each one a reviewer can check by reading the change, and each one something the user's own words ask for. " +
 		"Add nothing they did not ask for, and leave out how the worker should go about it."
 	criteriaSchema = `{"type":"object","properties":{"criteria":{"type":"array","items":{"type":"string"}}},"required":["criteria"]}`
@@ -215,8 +222,15 @@ var models = []string{sonnet, opus}
 // errNoRunner is the start of the error for a command that no runner took while its caller waited.
 var errNoRunner = errors.New("no runner")
 
-// errBudget is a worker's run that Claude Code stopped at what was left of its project's budget.
-var errBudget = errors.New("the run was stopped: it reached what was left of the project's budget")
+// errBudget is a worker's run that Claude Code stopped at what was left of its repository's share of the weekly limit.
+var errBudget = errors.New("the run was stopped: it reached what was left of the repository's share of the weekly limit")
+
+// spend is what one run reported: its session's cost so far in dollars as Claude Code estimates them, the points of the weekly limit
+// that moved while it ran and when that week ends, and for a run refused at a usage limit, when that limit resets.
+type spend struct {
+	Dollars, Points float64
+	Week, Refused   time.Time
+}
 
 // rulesVersion names the rules hq gives its agents as they are in this build, so the review of hq's work can tell one version's tasks from another's.
 var rulesVersion = digest(workerRules + judgeRules + criteriaRules + answerRules + summaryRules + unblockRules + chatRules)[:12]
@@ -260,6 +274,8 @@ type position struct {
 	Own string
 	// Artifacts are the pictures and videos a worker's question shows, as paths inside its worktree.
 	Artifacts []string
+	// Rejected is the digest of the diff the judge last turned down, and Reason why: its unmet items, or else its words.
+	Rejected, Reason string
 }
 
 // Options carries the process streams, so a caller can drive Run without a terminal.
@@ -321,6 +337,17 @@ func Run(ctx context.Context, args []string, opts Options) int {
 			defer stop()
 			go beat(ctx)
 			printed, err := new(server).run(ctx, "", "", order.Dir, order.Input, order.Name, order.Args...)
+			// A worker's whole stream holds every file it read. hq reads only what it said of the usage limits, and the result on the last line.
+			if order.Name == "claude" {
+				lines := strings.Split(strings.TrimSpace(printed), "\n")
+				var kept []string
+				for _, line := range lines[:len(lines)-1] {
+					if strings.HasPrefix(line, `{"type":"rate_limit_event"`) {
+						kept = append(kept, line)
+					}
+				}
+				printed = strings.Join(append(kept, lines[len(lines)-1]), "\n")
+			}
 			switch {
 			case len(printed) > carriedLimit:
 				return outcome{Failure: fmt.Sprintf("%s printed more than hq can carry from another machine, %d bytes", order.Name, len(printed))}, nil
@@ -607,15 +634,7 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool, his
 func (s *server) start(task entry) {
 	s.order = append(s.order, task.ID)
 	// A task that starts later is given its slot when its time comes. A restart arms this again from the store.
-	if wait := time.Until(task.Start); wait > 0 {
-		timer := time.AfterFunc(wait, func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			s.hand()
-			s.touch()
-		})
-		context.AfterFunc(s.ctx, func() { timer.Stop() })
-	}
+	s.later(task.Start)
 	// With Temporal the task is a workflow, which outlives this hq and is joined by the next one. One that cannot be started waits for the next start.
 	if s.temporal != nil {
 		// A step of a workflow joined at a restart may already wait for a slot, which only a task in the order is given.
@@ -630,6 +649,19 @@ func (s *server) start(task entry) {
 	// Its place in line is taken here, under the lock, so tasks started together get their slots in that order.
 	s.line(task.ID)
 	s.workers.Go(func() { s.work(ctx, task) })
+}
+
+// later hands out the free slots again at when, for a task that gets none before then.
+func (s *server) later(when time.Time) {
+	if wait := time.Until(when); wait > 0 {
+		timer := time.AfterFunc(wait, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.hand()
+			s.touch()
+		})
+		context.AfterFunc(s.ctx, func() { timer.Stop() })
+	}
 }
 
 // line puts a task in line for a worker slot and returns a channel that is closed once it has one. The caller holds the lock.
@@ -740,6 +772,11 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			hosted = strings.TrimSuffix(path, ".git")
 		}
 	}
+	// The pages name a repository on GitHub by its owner and name.
+	if hosted != task.Repo {
+		s.amend(task.ID, func(stored *entry) { stored.Repo = hosted })
+		task.Repo = hosted
+	}
 	gh := func(ctx context.Context, limit time.Duration, input string, args ...string) (string, error) {
 		return limited(ctx, limit, task.Dir, input, "gh", slices.Concat(args, []string{"--repo", hosted})...)
 	}
@@ -823,15 +860,19 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		message, _ := load(s.chat, task.Session)
 		wrote, worded = message.Subject, "The task the orchestrator made from it:\n"+task.Subject
 	}
-	// What the user asked for on this task's review cards is in their own words too. Only a paired device writes those answers.
+	// What the user asked for on this task's review cards, and answered on its decision cards, is in their own words too. Only a paired device writes those answers.
 	if worded != "" {
 		s.mu.Lock()
 		logged, _ := answered(s.asks)
 		s.mu.Unlock()
 		slices.SortFunc(logged, func(a, b entry) int { return a.Answered.Compare(b.Answered) })
 		for _, past := range logged {
-			if past.Session == task.ID && past.Kind == review && past.By == device && past.Answer != accept && past.Answer != retry {
+			switch {
+			case past.Session != task.ID || past.By != device:
+			case past.Kind == review && past.Answer != accept && past.Answer != retry:
 				wrote += changesAsked + past.Answer
+			case past.Kind == decision:
+				wrote += decided + past.Answer
 			}
 		}
 	}
@@ -839,10 +880,34 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	if worded != "" {
 		brief += "\n" + worded + "\n"
 	}
+	// list writes the task's checklist from what the user wrote and says whether it did. A turn that fails or gives none leaves the one there was.
+	list := func() bool {
+		var written struct {
+			Criteria []string `json:"criteria"`
+		}
+		limited, stop := context.WithTimeout(ctx, chatTimeout)
+		defer stop()
+		if _, err := s.claude(limited, "", "", filepath.Dir(s.chat), brief+"\n"+criteriaAsk, criteriaSchema, &written, slices.Concat(silent, []string{criteriaRules})...); err != nil {
+			return false
+		}
+		criteria := []string{}
+		for _, item := range written.Criteria {
+			if item = flat(item); item != "" && len(criteria) < criteriaLimit {
+				criteria = append(criteria, item)
+			}
+		}
+		if len(criteria) == 0 {
+			return false
+		}
+		task.Criteria = criteria
+		s.amend(task.ID, func(stored *entry) { stored.Criteria = criteria })
+		return true
+	}
 	// A place this hq does not know, such as one a later version named, is taken up again from the worker's turn.
 	if at.Phase != settling && at.Phase != waiting {
 		// A task typed on the Tasks page is read by the orchestrator before its worker first starts. One it finds unclear waits for the user's answer.
-		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); missing != nil && ctx.Err() == nil && task.Session == "" && task.Unblocks == "" {
+		// One that hq has held back for a limit was read before it was held: only hq gives such a task a start time.
+		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); missing != nil && ctx.Err() == nil && task.Session == "" && task.Unblocks == "" && task.Start.IsZero() {
 			s.mu.Lock()
 			exchanges, _ := answered(s.chat, s.principles)
 			s.mu.Unlock()
@@ -851,12 +916,20 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				Options  []string `json:"options"`
 			}
 			limited, stop := context.WithTimeout(ctx, chatTimeout)
-			_, err := s.claude(limited, "", "", filepath.Dir(s.chat), "Principles the user has stated:\n"+principles(exchanges)+"\nThe directory: "+task.Where()+"\n\nThe task:\n"+task.Subject+"\n\n"+clarifyAsk,
+			read, err := s.claude(limited, "", "", filepath.Dir(s.chat), "Principles the user has stated:\n"+principles(exchanges)+"\nThe directory: "+task.Where()+"\n\nThe task:\n"+task.Subject+"\n\n"+clarifyAsk,
 				clarifySchema, &check, slices.Concat(silent, []string{clarifyRules})...)
 			stop()
 			switch {
 			case ctx.Err() != nil:
 				return at, ctx.Err()
+			// Refused at a usage limit, the task is read once the limit resets. Its worker would be refused as well.
+			case err != nil && !read.Refused.IsZero():
+				select {
+				case <-time.After(max(time.Until(read.Refused), shortestWait)):
+					return at, nil
+				case <-ctx.Done():
+					return at, ctx.Err()
+				}
 			case err != nil:
 				return position{Phase: waiting, By: device, Turn: at.Turn, Kind: failure, Report: "The orchestrator could not read the task before its worker started: " + err.Error(), Options: []string{retry}, Cause: toolFailed}, nil
 			case strings.TrimSpace(check.Question) != "":
@@ -887,14 +960,47 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			Options   []string `json:"options"`
 			Artifacts []string `json:"artifacts"`
 		}
-		// A project with a budget gives its worker what is left of it, and Claude Code stops the run there. With none left, nothing runs.
+		// hold gives up the slot and keeps the task from a worker until when, which the Tasks page shows. The same turn runs then.
+		// A wait for the share is checked again under the lock a raise is written under, so a raise made meanwhile ends it.
+		hold := func(when time.Time, share bool) (position, error) {
+			s.free(task.ID)
+			if soonest := time.Now().UTC().Add(shortestWait); when.Before(soonest) {
+				when = soonest
+			}
+			s.mu.Lock()
+			allowed, err := s.budget(task.Dir)
+			if !share || err == nil && allowed.Share > 0 && allowed.Used >= allowed.Share {
+				var stored entry
+				if stored, err = load(s.tasks, task.ID); err == nil {
+					stored.Start = when
+					err = write(s.tasks, stored)
+				}
+				s.later(when)
+			}
+			s.touch()
+			s.mu.Unlock()
+			// A wait the store could not keep is waited out here. Otherwise the task would be given its slot again at once.
+			if err != nil {
+				select {
+				case <-time.After(time.Until(when)):
+				case <-ctx.Done():
+					return at, ctx.Err()
+				}
+			}
+			return at, nil
+		}
+		// A repository with a share of the weekly limit gives its worker what is left of it, in dollars at what a point has cost,
+		// and Claude Code stops the run there. With none left, the task waits for the week to end.
 		flags := slices.Concat(workerFlags, []string{"--model", cmp.Or(task.Model, workerModel)})
-		limit, used, err := s.budget(task.Dir)
-		spent := err == nil && limit >= 0 && limit-used < 0.01
-		if spent {
-			err = fmt.Errorf("the budget for %s is used up: $%.2f spent of $%.2f. Raise it on the Tasks page, then tap Retry", task.Where(), used, limit)
-		} else if limit >= 0 {
-			flags = slices.Concat(flags, []string{"--max-budget-usd", strconv.FormatFloat(limit-used, 'f', 2, 64)})
+		s.mu.Lock()
+		allowed, err := s.budget(task.Dir)
+		s.mu.Unlock()
+		if err == nil && allowed.Share > 0 && allowed.Used >= allowed.Share {
+			return hold(allowed.Ends, true)
+		}
+		// A cent is the least Claude Code takes. A run it stops there says when the week ends, which the task then waits for.
+		if err == nil && allowed.Share > 0 && allowed.Rate > 0 {
+			flags = slices.Concat(flags, []string{"--max-budget-usd", strconv.FormatFloat(max((allowed.Share-allowed.Used)*allowed.Rate, 0.01), 'f', 2, 64)})
 		}
 		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); err == nil && missing != nil {
 			// Work for GitHub starts from its branch as origin has it now, which holds what earlier tasks merged there.
@@ -915,31 +1021,19 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					err = fmt.Errorf("git worktree: %w", err)
 				}
 			}
-			// The checklist is written once, before the first turn. A turn that fails leaves the task without one, judged as before.
+			// The checklist is written before the first turn, and again on the user's answer to a question. A first turn that fails leaves the task without one.
 			if err == nil && len(task.Criteria) == 0 {
-				var written struct {
-					Criteria []string `json:"criteria"`
-				}
-				limited, stop := context.WithTimeout(ctx, chatTimeout)
-				if _, failed := s.claude(limited, "", "", filepath.Dir(s.chat), brief+"\n"+criteriaAsk, criteriaSchema, &written, slices.Concat(silent, []string{criteriaRules})...); failed == nil {
-					for _, item := range written.Criteria {
-						if item = flat(item); item != "" && len(task.Criteria) < criteriaLimit {
-							task.Criteria = append(task.Criteria, item)
-						}
-					}
-					s.amend(task.ID, func(stored *entry) { stored.Criteria = task.Criteria })
-				}
-				stop()
+				list()
 			}
 		}
 		// fault is what ended the turn, leaving out a resume that found no session to resume.
 		var fault error
+		var spent spend
 		if err == nil {
-			var cost float64
 			// A session that does not exist cannot be resumed; the same id then starts one with the task, again from the resume if that fails.
-			// A resume that cost something found its session, so its failure is the turn's.
+			// A resume that cost something, or was refused at a usage limit, found its session, so its failure is the turn's.
 			for attempt := 1; ; attempt++ {
-				if cost, err = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, at.Turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err == nil || cost != 0 {
+				if spent, err = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, at.Turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err == nil || spent.Dollars != 0 || !spent.Refused.IsZero() {
 					break
 				}
 				var started error
@@ -947,12 +1041,12 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				if len(task.Criteria) > 0 {
 					first += checklist + strings.Join(task.Criteria, "\n- ")
 				}
-				if cost, started = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, first, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
+				if spent, started = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, first, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
 					err = nil
 					break
 				}
 				err, fault = errors.Join(err, started), started
-				if !strings.Contains(err.Error(), sessionLost) || errors.Is(started, errBudget) || killed(started) || !rest(ctx) {
+				if !strings.Contains(err.Error(), sessionLost) || errors.Is(started, errBudget) || !spent.Refused.IsZero() || killed(started) || !rest(ctx) {
 					break
 				}
 				if attempt == attempts {
@@ -960,10 +1054,27 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					break
 				}
 			}
-			// The cost is the session's running total, so the larger one is kept.
 			s.amend(task.ID, func(stored *entry) {
-				stored.Spent, stored.Turns = max(stored.Spent, cost), stored.Turns+1
+				// The cost is the session's running total, so the larger one is kept. A refused run did no turn's work.
+				stored.Spent = max(stored.Spent, spent.Dollars)
+				if spent.Refused.IsZero() {
+					stored.Turns++
+				}
+				// A run that said nothing of the weekly limit leaves what the task used as it was.
+				if !spent.Week.IsZero() {
+					if !spent.Week.Equal(stored.Week) {
+						stored.Used, stored.Week = 0, spent.Week
+					}
+					stored.Used += spent.Points
+				}
 			})
+		}
+		// A run refused at a usage limit runs again once the limit resets, and one stopped at its share once the week ends.
+		switch {
+		case err != nil && !spent.Refused.IsZero():
+			return hold(spent.Refused, false)
+		case errors.Is(err, errBudget) && !spent.Week.IsZero():
+			return hold(spent.Week, false)
 		}
 		s.free(task.ID)
 		kind, report, options, cause, own, artifacts := review, result.Report, []string{accept}, "", "", []string(nil)
@@ -971,8 +1082,8 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		switch {
 		case err != nil:
 			kind, report, options, cause = failure, err.Error(), []string{retry}, runFailed
-			// A program that exited badly, git or claude, is hq's own failure. A spent budget and what the worker returned are not.
-			if spent || errors.Is(err, errBudget) {
+			// A program that exited badly, git or claude, is hq's own failure. A spent share and what the worker returned are not.
+			if errors.Is(err, errBudget) {
 				cause = budgetSpent
 			} else if errors.As(cmp.Or(fault, err), &exit) {
 				own = "the worker's turn failed: " + report
@@ -999,7 +1110,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			}
 		}
 		// The orchestrator decides first. What it cannot settle from the user's words, or cannot merge, goes to the user.
-		return position{Phase: settling, By: orchestrator, Turn: at.Turn, Streak: at.Streak, Kind: kind, Report: report, Options: options, Shown: shown, Link: link, Unpushed: unpushed, Asked: uuid.New().String(), Cause: cause, Own: own, Artifacts: artifacts}, nil
+		return position{Phase: settling, By: orchestrator, Turn: at.Turn, Streak: at.Streak, Kind: kind, Report: report, Options: options, Shown: shown, Link: link, Unpushed: unpushed, Asked: uuid.New().String(), Cause: cause, Own: own, Artifacts: artifacts, Rejected: at.Rejected, Reason: at.Reason}, nil
 	}
 	kind, report, shown, note, link, unpushed, by, streak, cause := at.Kind, at.Report, at.Shown, at.Note, at.Link, at.Unpushed, at.By, at.Streak, at.Cause
 	// A settling that was cut off may have left that merge behind too, where it would pass for the worker's own commit.
@@ -1013,7 +1124,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		}
 		return strings.Join(slices.DeleteFunc(slices.Concat([]string{"Task: " + title, lead, report}, parts), func(part string) bool { return part == "" }), "\n\n")
 	}
-	asked, reply := entry{ID: at.Asked, Kind: kind, Session: task.ID, Dir: task.Dir, Machine: task.Machine, Created: time.Now().UTC(), Subject: subject(shown, link, unpushed, note), Cause: cause}, at.Reply
+	asked, reply := entry{ID: at.Asked, Kind: kind, Session: task.ID, Dir: task.Dir, Repo: task.Repo, Machine: task.Machine, Created: time.Now().UTC(), Subject: subject(shown, link, unpushed, note), Cause: cause}, at.Reply
 	if at.Phase == waiting {
 		options := make([]option, 0, len(at.Options))
 		for _, label := range at.Options {
@@ -1078,11 +1189,13 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					at.Phase, at.By, at.Reply, at.Streak = settling, orchestrator, "", 0
 					return at, nil
 				}
-				// Changes the user asks for on a review, and their answer to the orchestrator's question, become part of the task, which the judge and a fresh worker read.
+				// Changes the user asks for on a review, and their answers to the worker's and the orchestrator's questions, become part of the task, which the judge and a fresh worker read.
 				added := ""
 				switch {
 				case at.Kind == review && answer != accept:
 					added = changesAsked + answer
+				case at.Kind == decision:
+					added = decided + answer
 				case at.Kind == question:
 					added = "\n\nhq asked: " + at.Report + "\nYou answered: " + answer
 				}
@@ -1433,10 +1546,21 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					// Work that is wrong, does more than was asked or misses an item goes back to its worker, risky or not. Only right work that is risky is the user's to weigh.
 					back = !*verdict.Meets || !*verdict.Exact || unmet != ""
 					cause = judgedNo
+					found := "Not merged. The judge: " + verdict.Why
 					if unmet != "" {
-						unmet = "\nNot met:" + unmet
+						found += "\nNot met:" + unmet
 					}
-					return "Not merged. The judge: " + verdict.Why + unmet
+					if !back {
+						return found
+					}
+					// A second turn-down of the same diff, or for the same reason, is one the worker has not put right, so the user weighs it.
+					rejected, reason := digest(diff), cmp.Or(unmet, flat(verdict.Why))
+					if rejected == at.Rejected || reason != "" && reason == at.Reason {
+						back = false
+						found += "\n\nThe judge turned this work down before, with the same diff or for the same reason, so hq has not sent it back again."
+					}
+					at.Rejected, at.Reason = rejected, reason
+					return found
 				}
 				reason = "The judge: " + verdict.Why
 			}
@@ -1583,7 +1707,11 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	if kind != failure || reply != retry {
 		at.Turn = reply
 	}
-	return position{Turn: at.Turn, Streak: streak}, nil
+	// The user's answer to the worker's question is part of the task now, so the checklist is written again with it and given to the worker.
+	if kind == decision && by == device && list() {
+		at.Turn += checklist + strings.Join(task.Criteria, "\n- ")
+	}
+	return position{Turn: at.Turn, Streak: streak, Rejected: at.Rejected, Reason: at.Reason}, nil
 }
 
 // amend changes a task as it is stored now. A caller's own copy may be of a task that has since been closed or changed.
@@ -1682,14 +1810,53 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 	return string(printed), nil
 }
 
-// claude runs one headless Claude Code turn in dir, with the prompt on stdin, and decodes its typed result and the session's cost so far.
-// A claude that was killed is run again, up to attempts in all, and the error then says how many were tried.
-func (s *server) claude(ctx context.Context, machine, id, dir, prompt, schema string, result any, flags ...string) (float64, error) {
+// claude runs one headless Claude Code turn in dir, with the prompt on stdin, and decodes its typed result.
+// It also returns what the run used. A claude that was killed is run again, up to attempts in all, and the error then says how many were tried.
+func (s *server) claude(ctx context.Context, machine, id, dir, prompt, schema string, result any, flags ...string) (spend, error) {
 	for attempt := 1; ; attempt++ {
 		// Without --strict-mcp-config every turn would load the account's MCP tool schemas, hundreds of thousands of tokens.
 		printed, failed := s.run(ctx, machine, id, dir, prompt, "claude", slices.Concat([]string{
-			"-p", "--strict-mcp-config", "--permission-prompts", "none", "--output-format", "json", "--json-schema", schema,
+			"-p", "--strict-mcp-config", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose", "--json-schema", schema,
 		}, flags)...)
+		// The last line is the run's result. The lines before it hold what Claude Code said of the usage limits as the run went.
+		lines := strings.Split(strings.TrimSpace(printed), "\n")
+		var spent spend
+		var first, last float64
+		var refused time.Time
+		for _, line := range lines[:len(lines)-1] {
+			var event struct {
+				Type string `json:"type"`
+				Info struct {
+					Status  string `json:"status"`
+					Resets  int64  `json:"resetsAt"`
+					Windows struct {
+						Week *struct {
+							Used   float64 `json:"utilization"`
+							Resets int64   `json:"resetsAt"`
+						} `json:"seven_day"`
+					} `json:"unifiedWindows"`
+				} `json:"rate_limit_info"`
+			}
+			if json.Unmarshal([]byte(line), &event) != nil || event.Type != "rate_limit_event" {
+				continue
+			}
+			if event.Info.Status == "rejected" && event.Info.Resets > 0 {
+				refused = time.Unix(event.Info.Resets, 0).UTC()
+			}
+			if week := event.Info.Windows.Week; week != nil {
+				ends := time.Unix(week.Resets, 0).UTC()
+				switch {
+				case spent.Week.IsZero():
+					first = week.Used
+				// A week that reset during the run counts from zero.
+				case !ends.Equal(spent.Week):
+					first = 0
+				}
+				spent.Week, last = ends, week.Used
+			}
+		}
+		// The figures are fractions of the limit. A point is one percent of it.
+		spent.Points = max(0, math.Round((last-first)*10000)/100)
 		var turn struct {
 			Failed bool            `json:"is_error"`
 			Ended  string          `json:"subtype"`
@@ -1698,28 +1865,33 @@ func (s *server) claude(ctx context.Context, machine, id, dir, prompt, schema st
 			Typed  json.RawMessage `json:"structured_output"`
 		}
 		// The output is read before the exit status: a run stopped at its budget fails and still says what it spent.
-		err := json.Unmarshal([]byte(printed), &turn)
+		err := json.Unmarshal([]byte(lines[len(lines)-1]), &turn)
+		spent.Dollars = turn.Cost
+		// A refusal is the run's only when the run failed. One that went on past it was answered after all.
+		if failed != nil || err != nil || turn.Failed {
+			spent.Refused = refused
+		}
 		switch {
 		case failed != nil && err == nil && turn.Ended == overBudget:
-			return turn.Cost, errBudget
-		case !killed(failed) || ctx.Err() != nil:
+			return spent, errBudget
+		case !killed(failed) || !spent.Refused.IsZero() || ctx.Err() != nil:
 		case attempt == attempts:
-			return turn.Cost, fmt.Errorf("claude was killed each of the %d times it was tried: %w", attempts, failed)
+			return spent, fmt.Errorf("claude was killed each of the %d times it was tried: %w", attempts, failed)
 		case rest(ctx):
 			continue
 		}
 		switch {
 		case failed != nil:
-			return turn.Cost, failed
+			return spent, failed
 		case err != nil:
-			return 0, fmt.Errorf("read claude output: %w", err)
+			return spent, fmt.Errorf("read claude output: %w", err)
 		case turn.Failed || len(turn.Typed) == 0 || string(turn.Typed) == "null":
-			return turn.Cost, fmt.Errorf("claude gave no typed result: %s", turn.Text)
+			return spent, fmt.Errorf("claude gave no typed result: %s", turn.Text)
 		}
 		if err := json.Unmarshal(turn.Typed, result); err != nil {
-			return turn.Cost, fmt.Errorf("read claude result: %w", err)
+			return spent, fmt.Errorf("read claude result: %w", err)
 		}
-		return turn.Cost, nil
+		return spent, nil
 	}
 }
 
