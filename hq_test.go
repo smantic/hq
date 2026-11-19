@@ -321,12 +321,18 @@ func fakes(t *testing.T, ordering, summing, reading, listing bool) (<-chan turn,
 	bin := t.TempDir()
 	// The script hands the run to the test: its flags and directory as headers, the prompt as the body.
 	// Like the real one it has a child of its own, and it leaves a marker once it has been told to stop.
+	// What the test prints as exit:<status> on its first line ends the run with that status and the rest on stderr.
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"+
-		`trap 'touch "$0.stopped"; exit 143' TERM`+"\n"+
+		`out="$0.$$"`+"\n"+
+		`trap 'touch "$0.stopped"; rm -f "$out"; exit 143' TERM`+"\n"+
 		// A background command reads /dev/null unless it is handed the prompt on a descriptor saved beforehand.
 		"exec 3<&0\n"+
-		`curl -sS --fail-with-body --max-time 30 --data-binary @- -H "Dir: $(pwd)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
-		"wait $!\n"), 0o700))
+		`curl -sS --fail-with-body --max-time 30 -o "$out" --data-binary @- -H "Dir: $(pwd)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
+		"wait $!\n"+
+		"status=$?\n"+
+		`first=$(head -n 1 "$out" 2>/dev/null)`+"\n"+
+		`case "$first" in exit:*) tail -n +2 "$out" >&2; rm -f "$out"; exit "${first#exit:}";; esac`+"\n"+
+		`cat "$out" 2>/dev/null; rm -f "$out"; exit $status`+"\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return turns, orders, summaries, checks, lists
 }
@@ -1463,6 +1469,39 @@ func TestWorkHqCouldNotMergeIsLeftToTheUserWhenNoTaskWouldUnblockIt(t *testing.T
 	}
 }
 
+func TestWorkerWhoseSessionWasLostStartsAFreshOne(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repository(t))
+	lost := "exit:1\nNo conversation found with session ID: " + id
+	// Each fresh session that fails is followed by a resume, then a fresh session given the task again, three times in all.
+	for range 3 {
+		resumed := next(t, turns)
+		require.Contains(t, resumed.flags, "--resume\n"+id+"\n")
+		resumed.print <- lost
+		fresh := next(t, turns)
+		require.Contains(t, fresh.flags, "--session-id\n"+id+"\n")
+		assert.Equal(t, greetingTask, fresh.stdin)
+		fresh.print <- "exit:1"
+	}
+	asked := next(t, turns)
+	assert.Contains(t, asked.stdin, "\nthe worker's turn failed: the session was lost and a fresh one was tried 3 times: claude: exit status 1: No conversation found with session ID: "+id)
+	asked.print <- typed(`{"text":"","dir":""}`)
+	failed := waitForCard(t, started, cookie, "the session was lost and a fresh one was tried 3 times")
+	assert.Empty(t, turns)
+
+	// A fresh session that starts is the worker's turn, and its work is reviewed.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0": {"Retry"}}).status)
+	resumed := next(t, turns)
+	resumed.print <- lost
+	fresh := next(t, turns)
+	require.Contains(t, fresh.flags, "--session-id\n"+id+"\n")
+	commit(t, fresh.dir, "greeting.txt", "Hello!\n")
+	fresh.print <- typed(greetingDone)
+	waitForCard(t, started, cookie, "The greeting ends with an exclamation mark.")
+}
+
 func TestTurnHqCouldNotRunIsUnblockedByATaskTheOrchestratorAdds(t *testing.T) {
 	identity(t)
 	turns := agents(t)
@@ -1697,6 +1736,26 @@ func TestTaskTheOrchestratorCouldNotReadWaitsForRetry(t *testing.T) {
 	assert.Empty(t, turns)
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0": {"Retry"}}).status)
+	next(t, checks).print <- typed(`{"question":"","options":[]}`)
+	assert.Equal(t, greetingTask, begin(t, turns, id).stdin)
+}
+
+func TestTaskWhoseReaderWasKilledIsReadAgain(t *testing.T) {
+	turns, checks := readers(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repository(t))
+	// A reader killed every time is tried three times in all, and only then is the user shown a card.
+	for range 3 {
+		next(t, checks).print <- "exit:143"
+	}
+	failed := waitForCard(t, started, cookie, "The orchestrator could not read the task before its worker started: claude was killed each of the 3 times it was tried: claude: exit status 143")
+	assert.Empty(t, checks)
+	assert.Empty(t, turns)
+
+	// One killed once is read again by itself, and the worker starts.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0": {"Retry"}}).status)
+	next(t, checks).print <- "exit:143"
 	next(t, checks).print <- typed(`{"question":"","options":[]}`)
 	assert.Equal(t, greetingTask, begin(t, turns, id).stdin)
 }

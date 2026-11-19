@@ -333,6 +333,8 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 - When: a worker's run was stopped at its repository's share, and `hq` could not read when the week ends.
 - The card shows which, and any task the orchestrator added to put it right.
 - Your answers: Retry runs the failed turn again, with the answer it carried. Your own text is sent instead.
+- A `claude` that was killed (`exit status 143`) is run again first, three times in all and two seconds apart.
+- So is a worker whose session was lost and whose fresh session failed. The card comes only then, and says how many were tried.
 
 #### `proposal`
 

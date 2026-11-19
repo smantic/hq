@@ -109,6 +109,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 2026-11-18:
 
 - "build a way to start an evaluator review on demand". The Log page has a button that runs the scheduled review of `hq`'s own work now, on a paired device only. A tap while one runs starts no second.
+- On a Retry card for a killed `claude`: "I should not have to manually retry this class of failure". Every `claude` turn hq runs, the orchestrator's read of a task included, is run again when its process is killed, three times in all, two seconds apart. A worker whose session is lost and whose fresh session then fails starts again from the resume, three times in all. Only then is there a card, and it says how many were tried.
 - "I want per repo budgets that budget a percentage of my usage limit", then "I am ok with making the budget be the weekly limit, as long as the orchastrator handles scheduling tasks when the 5 hour limit resets". A repository's budget is now a share of his weekly limit, in percent, and renews when the week resets. A worker's turn that a usage limit refuses waits for it to reset and runs again, with no card. This overrules the call that a budget is a standing total that does not renew.
 - "The only information I care about is how each project is budgeted in terms of a configurable % of my weekly limit". The Budgets card on the Tasks page shows each repository with one box for its share and nothing else.
 - "change the repos to be githubname/repo instead of the path based one". A repository whose origin is on GitHub is named by its owner and name on every page and card.
@@ -331,6 +332,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - A checklist item the judge gives no verdict on counts as not met, and sends the work back.
 - The rules version is a digest of the rules' text, not `hq`'s commit, so it can be recorded in tests and in a build with no git history.
 - The time a card waited is counted only while it is shown. A restart drops the time before.
+- A killed `claude` is told from one that failed by `exit status 143` in what it left. A run hq itself stopped is never tried again. A lost session is told by Claude Code's "No conversation found with session ID". Other failures still make a card at once.
 - The judge turns work down "for the same reason" when the same checklist items are not met or, with none unmet, when its words are the same exactly. A reworded reason with an unchanged diff still counts, since the diff is compared too.
 - A repository's use of its share is how far the weekly limit moved while its worker ran. What else ran then, his own sessions included, counts too.
 - A worker run's cap is what is left of the share, in dollars at what a point has cost over every task that began inside the week it measured. Before any is measured, no run has a cap.
