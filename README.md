@@ -522,7 +522,6 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - The time a card waited counts from when it was last shown: a restart shows it anew, and the time before is lost.
 - The rules version is a digest of the rules' text, not `hq`'s commit. A change to the Go rules of a merge does not change it.
 - The review sees at most the 50 latest closed tasks and its own 20 latest proposals, and the first 300 characters of each entry's text. Its proposals are a model's reading of that history; nothing checks that a fix would help.
-- The review runs on its schedule only. It cannot be started from a page.
 - A proposal says what to change and why, in one text. The task it becomes has the same text.
 - The review's turn counts against no budget, like the orchestrator's other turns.
 - The cap is in dollars, at what a point has cost over the tasks measured. It is as rough as that figure.
