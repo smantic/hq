@@ -1,6 +1,7 @@
 package hq
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,13 +21,15 @@ type entry struct {
 	Kind    string `yaml:"kind"`
 	Session string `yaml:"session"`
 	Dir     string `yaml:"dir"`
+	// Repo is the repository's name on GitHub, owner/name, when its origin is there.
+	Repo string `yaml:"repo,omitempty"`
 	// Machine names the machine a task's repository is on, when it is not hq's own.
 	Machine string `yaml:"machine,omitempty"`
 	// Unblocks names the task whose work hq's own tools stopped, for a task the orchestrator made to put that right.
 	Unblocks string `yaml:"unblocks,omitempty"`
 	// Model is the one the orchestrator chose for a task's worker. Empty means the default.
 	Model string `yaml:"model,omitempty"`
-	// Start is when the orchestrator was told a task may begin. Until then it gets no worker.
+	// Start is when a task may next have a worker: the time the orchestrator was told, or when a usage limit it met resets.
 	Start    time.Time `yaml:"start,omitempty"`
 	Created  time.Time `yaml:"created"`
 	Answered time.Time `yaml:"answered"`
@@ -34,6 +37,9 @@ type entry struct {
 	Answer   string    `yaml:"answer"`
 	// Spent is what a task's worker has cost so far, in dollars as Claude Code estimates them.
 	Spent float64 `yaml:"spent,omitempty"`
+	// Used is how many points of the weekly limit moved while the task's worker ran, in the week that ends at Week.
+	Used float64   `yaml:"used,omitempty"`
+	Week time.Time `yaml:"week,omitempty"`
 	// What a task took: its worker's turns, the times hq sent its work back, and how long its cards waited on the user.
 	Turns  int           `yaml:"turns,omitempty"`
 	Sent   int           `yaml:"sent,omitempty"`
@@ -47,12 +53,13 @@ type entry struct {
 	Subject string `yaml:"-"`
 }
 
-// Where names the session by the last element of its working directory, and by its machine when that is not hq's own.
+// Where names the session by its repository on GitHub, else by the last element of its working directory, and by its machine when that is not hq's own.
 func (e entry) Where() string {
+	name := cmp.Or(e.Repo, filepath.Base(e.Dir))
 	if e.Machine != "" {
-		return filepath.Base(e.Dir) + " on " + e.Machine
+		return name + " on " + e.Machine
 	}
-	return filepath.Base(e.Dir)
+	return name
 }
 
 // Waiting is how long the ask has been open.

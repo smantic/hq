@@ -88,6 +88,9 @@
   .entry[open] .about { display: none; }
   .entry pre { margin: 10px 0 0; }
   .about { color: var(--soft); font-size: 14px; }
+  /* A share sits beside its repository's name, the number lined up on the right. */
+  .shares label { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto; gap: 8px; align-items: center; font-weight: 600; overflow-wrap: anywhere; }
+  .shares input { text-align: right; }
   .tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
   .tools details[open] { flex: 1 0 100%; }
   .tools summary { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 10px; color: var(--soft); list-style: none; cursor: pointer; }
@@ -310,7 +313,7 @@ document.getElementById('notify').onclick = async () => {
     <input type="hidden" name="id" value="{{.Fresh}}">
     <textarea name="text" required aria-label="New task" placeholder="New task, in your words"></textarea>
     {{if or .Dirs .GitHub}}
-    <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.}}">{{.}}</option>{{end}}{{with .GitHub}}<optgroup label="On GitHub">{{range .}}<option value="{{.}}">{{.}}</option>{{end}}</optgroup>{{end}}<option value="(another)">Another repository…</option></select>
+    <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.Dir}}">{{.Name}}</option>{{end}}{{with .GitHub}}<optgroup label="On GitHub">{{range .}}<option value="{{.}}">{{.}}</option>{{end}}</optgroup>{{end}}<option value="(another)">Another repository…</option></select>
     <input name="otherdir" aria-label="Another repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
     {{else}}
     <input name="dir" required aria-label="Repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
@@ -339,19 +342,17 @@ document.getElementById('notify').onclick = async () => {
 {{end}}
 </div>
 {{if .Projects}}
-<details>
-  <summary>Budgets</summary>
-  {{range .Projects}}
-  <article>
-    <header><b>{{.Dir}}</b> <span>{{printf "$%.2f" .Spent}} spent{{if ge .Limit 0.0}} of {{printf "$%.2f" .Limit}}{{else}}, no budget{{end}}</span></header>
-    <form method="post" action="/tasks">
-      <input type="hidden" name="dir" value="{{.Dir}}">
-      <input name="budget" required inputmode="decimal" aria-label="Budget in dollars for {{.Dir}}" placeholder="Budget in dollars">
-      <button class="quiet">Set budget</button>
-    </form>
-  </article>
-  {{end}}
-</details>
+<article>
+  <form method="post" action="/tasks" class="shares">
+    <fieldset>
+      <legend>Budgets<small>Each repository's share of your weekly limit. Leave it empty for no cap.</small></legend>
+      {{range .Projects}}
+      <label><span>{{.Name}}</span><input type="hidden" name="dir" value="{{.Dir}}"><input type="hidden" name="shown" value="{{.Share}}"><input name="share" value="{{.Share}}" inputmode="decimal" placeholder="None" aria-label="Share of the weekly limit for {{.Name}}, in percent"> %</label>
+      {{end}}
+    </fieldset>
+    <button>Save</button>
+  </form>
+</article>
 {{end}}
 <details class="closed">
   <summary>Closed tasks</summary>
