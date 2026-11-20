@@ -118,6 +118,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - From research into how others run coding agents, which gave thirty possible improvements, he took the first six: "Please have an opus sub agent implant 1-6" (he means implement). Built:
   1. A worker's rules tell it to ask, and leave the test as it is, when the task cannot be done as asked or a test looks wrong. The judge's rules count a test removed, skipped or made to check less, and a line of the repository's branch the diff undoes, as something extra, and a comment that says the code is right as no evidence.
   2. The judge also says whether the diff alone settles its answers. When it cannot tell, the work comes to him on a `review` card and is not sent back to its worker. Its rules no longer say that an unsure false sends the change to him, which stopped being true on 2026-11-17.
+  3. A check that fails on the worker's commit and also on the commit of the repository's branch merged into the work does not go back to the worker. It comes to him on a `review` card with cause `checks`.
 
 ## Status
 
@@ -163,6 +164,7 @@ One line for each piece. A new piece is a new line at the end.
 - Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, and repositories named by their owner and name on GitHub
 - Rules on tests and claims: a worker asks rather than change a test that looks wrong, and the judge counts a weakened test or an undone line of the branch as something extra
 - A judge that can say it cannot tell from the diff, which puts the work to him rather than sending it back
+- A failed check that fails on the repository's branch too comes to him rather than going back to the worker
 
 ### Tests
 
@@ -202,6 +204,7 @@ Not proven anywhere:
 - any project that is not Go, and any real repository of his.
 - a share stopping a real worker, and a real turn waiting for a usage limit to reset: no refused run has been seen.
 - a worker's stream trimmed by a runner on a real second machine. Its test passed in CI, with the runner on the same machine.
+- a failed check read against the same workflow's run on the repository's branch, on real GitHub. The tests use a fake `gh`, so `gh run list --workflow` with a workflow's id is untried there.
 
 ## What was built differently from the first plan
 
@@ -348,6 +351,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - Budgets set in dollars are dropped, not turned into shares.
 - A repository whose origin is not on GitHub is still named by its folder.
 - A judge that cannot tell from the diff sends the work to him even when it also finds the work wrong, so only a definite no goes back to the worker. This narrows how "Incorrect is never escalated unless it fails 3 times" is applied.
+- The run that counts for the repository's branch is the latest run of the same workflow, by its id, on the commit of `origin`'s branch that `hq` merged into the work, whatever event started it. One still going, none at all, or a `gh` that cannot answer leaves the failure to go back to the worker as before.
 
 ## Risks
 

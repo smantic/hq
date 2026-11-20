@@ -1608,7 +1608,8 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 						break
 					}
 					// A run that failed is the worker's to put right, with the log of the steps that failed.
-					if !slices.Contains([]string{"success", "skipped", "neutral"}, conclusion) {
+					green := []string{"success", "skipped", "neutral"}
+					if !slices.Contains(green, conclusion) {
 						failed, _ := gh(watching, gitTimeout, "", "run", "view", run, "--log-failed")
 						// A line is job, step and time, then the text. Past the first error come only cleanup steps, which would fill the limit.
 						var log strings.Builder
@@ -1620,9 +1621,17 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 								break
 							}
 						}
-						back, red = true, true
 						cause = checksFailed
-						return "Not merged: the checks on the pull request did not pass: run " + run + " ended " + conclusion + ".\n" + strings.ToValidUTF8(log.String()[max(0, log.Len()-outputLimit):], "")
+						found, tail := "Not merged: the checks on the pull request did not pass: run "+run+" ended "+conclusion+".\n", strings.ToValidUTF8(log.String()[max(0, log.Len()-outputLimit):], "")
+						// The same workflow failing on the commit of the repository's branch that went into the work is no fault of the worker's.
+						workflow, unread := gh(watching, gitTimeout, "", "run", "view", run, "--json", "workflowDatabaseId", "--jq", ".workflowDatabaseId")
+						if unread == nil && workflow != "" {
+							if base, err := gh(watching, gitTimeout, "", "run", "list", "--commit", head, "--workflow", workflow, "--limit", "1", "--json", "conclusion", "--jq", ".[].conclusion"); err == nil && base != "" && !slices.Contains(green, base) {
+								return found + "The same check fails on the repository's branch too, so hq has not sent this back to the worker.\n" + tail
+							}
+						}
+						back, red = true, true
+						return found + tail
 					}
 					passed = passed || conclusion == "success"
 				}

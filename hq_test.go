@@ -497,6 +497,7 @@ const pullRequest = "https://github.com/acme/greet/pull/1"
 // A test steers it with files in bare. The commit has one Actions run, 7, unless gh.runs lists others;
 // gh.conclusion is how it ended (success otherwise) and gh.log what --log-failed prints; gh.unreadable makes
 // run watch fail with what it holds, and gh.offline makes that many calls of it find GitHub out of reach; gh.refused makes pr merge fail. gh.state.<task id> is the state of that task's pull request, which a merge marks merged.
+// Every run is of workflow 11, and gh.base is how the latest run of it on another commit ended, with no run there unless it is given.
 func github(t *testing.T, bare string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -506,10 +507,10 @@ func github(t *testing.T, bare string) {
 		`case "$1 $2" in`+"\n"+
 		`"pr view") cat "$at.state.${3#hq/}" 2>/dev/null || { echo "no pull requests found" >&2; exit 1; } ;;`+"\n"+
 		`"pr create") cat > "$at.body"; echo "OPEN `+pullRequest+`" > "$at.state.${4#hq/}"; echo `+pullRequest+` ;;`+"\n"+
-		`"run list") cat "$at.runs" 2>/dev/null || echo 7 ;;`+"\n"+
+		`"run list") case "$*" in *--workflow*) cat "$at.base" 2>/dev/null ;; *) cat "$at.runs" 2>/dev/null || echo 7 ;; esac ;;`+"\n"+
 		`"run watch") if [ -s "$at.offline" ]; then n=$(cat "$at.offline"); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$at.offline"; printf "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n" >&2; exit 1; fi; fi`+"\n"+
 		`if [ -f "$at.unreadable" ]; then cat "$at.unreadable" >&2; exit 1; fi ;;`+"\n"+
-		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *) cat "$at.conclusion" 2>/dev/null || echo success ;; esac ;;`+"\n"+
+		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *workflowDatabaseId*) echo 11 ;; *) cat "$at.conclusion" 2>/dev/null || echo success ;; esac ;;`+"\n"+
 		`"pr merge") if [ -f "$at.refused" ]; then cat "$at.refused" >&2; exit 1; fi; echo "MERGED `+pullRequest+`" > "$at.state.${3#hq/}" ;;`+"\n"+
 		"esac\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -2911,6 +2912,58 @@ func TestFailedChecksGoBackToTheWorkerEvenFromTheUsersAccept(t *testing.T) {
 	assert.NotContains(t, again.stdin, "/usr/bin/git config")
 	assert.NotContains(t, calls(t, bare), "pr merge")
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+}
+
+func TestCheckThatFailsOnTheRepositorysBranchTooIsNotSentBack(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// base is how the same workflow's latest run on the repository's branch ended, or empty for no run there.
+		base string
+		back bool
+	}{
+		{"FailsThereToo", "failure", false},
+		{"PassesThere", "success", true},
+		{"NoRunThere", "", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo, bare := hub(t)
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.conclusion"), []byte("failure"), 0o600))
+			if test.base != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.base"), []byte(test.base), 0o600))
+			}
+			branch, err := exec.Command("git", "-C", repo, "rev-parse", "main").Output()
+			require.NoError(t, err)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greet.go", greetingCode)
+			worker.print <- typed(greetingDone)
+
+			next(t, turns).print <- typed(passed)
+
+			finding := "Not merged: the checks on the pull request did not pass: run 7 ended failure.\n"
+			if test.back {
+				again := next(t, turns)
+				assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+finding))
+				assert.NotContains(t, again.stdin, "The same check fails")
+			} else {
+				review := waitForCard(t, started, cookie, finding+"The same check fails on the repository&#39;s branch too, so hq has not sent this back to the worker.")
+				assert.Empty(t, turns)
+				// Retry runs the checks again with no turn of the worker's, and the card it answers is logged with its cause.
+				require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Retry"}}).status)
+				next(t, turns).print <- typed(passed)
+				require.Eventually(t, func() bool {
+					return strings.Contains(page(started, cookie, "/log").body, "<span>review</span> <span>device</span> <span>checks</span>")
+				}, patience, tick)
+				waitForCard(t, started, cookie, "The same check fails on the repository&#39;s branch too")
+				assert.Empty(t, turns)
+			}
+			assert.Contains(t, calls(t, bare), "run list --commit "+strings.TrimSpace(string(branch))+" --workflow 11 ")
+			assert.NotContains(t, calls(t, bare), "pr merge")
+		})
+	}
 }
 
 func TestChecksHqCannotReadComeToTheUser(t *testing.T) {
