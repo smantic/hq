@@ -113,6 +113,11 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "The only information I care about is how each project is budgeted in terms of a configurable % of my weekly limit". The Budgets card on the Tasks page shows each repository with one box for its share and nothing else.
 - "change the repos to be githubname/repo instead of the path based one". A repository whose origin is on GitHub is named by its owner and name on every page and card.
 
+2026-11-20:
+
+- From research into how others run coding agents, which gave thirty possible improvements, he took the first six: "Please have an opus sub agent implant 1-6" (he means implement). Built:
+  1. A worker's rules tell it to ask, and leave the test as it is, when the task cannot be done as asked or a test looks wrong. The judge's rules count a test removed, skipped or made to check less, and a line of the repository's branch the diff undoes, as something extra, and a comment that says the code is right as no evidence.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -155,6 +160,7 @@ One line for each piece. A new piece is a new line at the end.
 - A review of `hq`'s own work, on a schedule or a tap, that proposes tasks on cards
 - His answers to a worker's questions are his words for the judge and the checklist, and work the judge turns down twice for what the worker did not change comes to him
 - Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, and repositories named by their owner and name on GitHub
+- Rules on tests and claims: a worker asks rather than change a test that looks wrong, and the judge counts a weakened test or an undone line of the branch as something extra
 
 ### Tests
 

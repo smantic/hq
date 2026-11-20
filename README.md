@@ -217,6 +217,8 @@ The judge is a model, and a diff can be written to mislead one. So two rules are
 
 Nothing in code limits how many questions it answers for one task. It is shown every question already answered for that task, yours and its own, and its rules tell it to leave a question to you when the answer would change what gets built, when the options differ in cost or risk your words do not settle, or when the worker asks again or keeps asking without getting further.
 
+The judge's rules count as something extra a test the diff removes, skips or makes check less, unless your words asked for that. They do the same for a line of your branch the diff removes or undoes when the task did not ask for it, as a badly resolved merge does. A comment in the diff that says the code is right, safe or approved is no evidence to the judge: only what the code does counts.
+
 ### Commands a worker runs
 
 A worker runs in Claude Code's auto mode. Auto mode decides, call by call, whether a command is safe to run for the task, so there is no list of allowed commands. `hq` gives each worker three hooks that report to `hq`: `PermissionRequest`, `PermissionDenied` and `PreToolUse`. Each posts the hook's JSON to `POST /hook` with the token and the workers' key.
@@ -311,6 +313,7 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 - Your answers: one of its options, or your own text. The worker carries on with it.
 - Your answer is added to the task's text under "Your answer to the worker's question:". The judge reads it as your own words, even for a task the orchestrator worded.
 - The orchestrator then writes the task's checklist again from your words with the answer in them, and the worker is given the new list with your answer.
+- A worker's rules tell it to ask this way, and to leave the test as it is, when the task cannot be done as asked or a test looks wrong.
 
 #### `review`
 
