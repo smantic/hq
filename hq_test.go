@@ -897,7 +897,7 @@ const (
 	greetingAsk  = `{"status":"needs_decision","report":"Which mark should the greeting end with?","options":["Exclamation mark","Period"]}`
 	greetingCode = "package greet\n\nconst Greeting = \"Hello!\"\n"
 	periodRule   = "End every sentence a program prints with a period, never an exclamation mark."
-	passed       = `{"meets":true,"nothing_extra":true,"low_risk":true,"why":"greet.go now ends the greeting with an exclamation mark."}`
+	passed       = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go now ends the greeting with an exclamation mark."}`
 )
 
 func TestWorkThatPassesItsTestsAndTheJudgeIsMergedWithoutACard(t *testing.T) {
@@ -1278,15 +1278,21 @@ func TestWorkTheJudgeDoesNotPassGoesToTheUser(t *testing.T) {
 		verdict string
 		finding string
 	}{
-		{"Risky", `{"meets":true,"nothing_extra":true,"low_risk":false,"why":"greet.go is read by the sign-in page."}`, "Not merged. The judge: greet.go is read by the sign-in page."},
+		{"Risky", `{"meets":true,"nothing_extra":true,"low_risk":false,"certain":true,"why":"greet.go is read by the sign-in page."}`, "Not merged. The judge: greet.go is read by the sign-in page."},
 		{"VerdictLeftEmpty", `{}`, "Not merged. The judge gave no full verdict: "},
 		// A verdict with a part left out is no verdict, so the work is the user's to weigh.
 		{"VerdictWithAPartMissing", `{"meets":false,"why":"greet.go ends the greeting."}`, "Not merged. The judge gave no full verdict: greet.go ends the greeting."},
+		{"VerdictWithoutCertain", `{"meets":true,"nothing_extra":true,"low_risk":true,"why":"greet.go ends the greeting."}`, "Not merged. The judge gave no full verdict: greet.go ends the greeting."},
+		// A judge that cannot tell from the diff sends the work to the user, never back to the worker on a guess.
+		{"Uncertain", `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":false,"why":"Whether Greet is called anywhere is not in the diff."}`,
+			"Not merged. The judge could not tell from the diff: Whether Greet is called anywhere is not in the diff."},
+		{"UncertainAndNotWhatWasAsked", `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":false,"why":"The tests of greet.go are not in the diff."}`,
+			"Not merged. The judge could not tell from the diff: The tests of greet.go are not in the diff."},
 		{"NoVerdict", "", "Not merged: the judge did not answer: claude: exit status 22"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
-			repo, _ := hub(t)
+			repo, bare := hub(t)
 			started := start(t, t.TempDir(), t.TempDir())
 			cookie := pair(t, started)
 			id := assign(t, started, cookie, greetingTask, repo)
@@ -1311,6 +1317,8 @@ func TestWorkTheJudgeDoesNotPassGoesToTheUser(t *testing.T) {
 			require.ErrorIs(t, err, os.ErrNotExist)
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
 			assert.NotContains(t, page(started, cookie, "/log").body, "<article>")
+			assert.NotContains(t, calls(t, bare), "pr merge")
+			assert.Empty(t, turns)
 		})
 	}
 }
@@ -2257,7 +2265,7 @@ func TestChangesAskedForOnATaskTheChatAddedAreTheUsersWordsAndMergeWithoutThem(t
 	worker := next(t, turns)
 	commit(t, worker.dir, "greet.go", greetingCode)
 	worker.print <- typed(greetingDone)
-	next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":false,"why":"greet.go is read by the sign-in page."}`)
+	next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":false,"certain":true,"why":"greet.go is read by the sign-in page."}`)
 	review := waitForCard(t, started, cookie, "Not merged. The judge: greet.go is read by the sign-in page.")
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0other": {"Greet the reader by name"}}).status)
@@ -2373,17 +2381,17 @@ func TestWorkItsWorkerCanPutRightGoesBackToIt(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(tree, "draft.go"), []byte("package greet\n"), 0o600))
 		}, "", "", "Not merged: the worker left files uncommitted:\n?? draft.go"},
 		{"NotWhatWasAsked", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
-			`{"meets":false,"nothing_extra":true,"low_risk":true,"why":"greet.go leaves the greeting without punctuation."}`, "",
+			`{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`, "",
 			"Not merged. The judge: greet.go leaves the greeting without punctuation."},
 		{"MoreThanWasAsked", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
-			`{"meets":true,"nothing_extra":false,"low_risk":true,"why":"greet.go also exports a new constant."}`, "",
+			`{"meets":true,"nothing_extra":false,"low_risk":true,"certain":true,"why":"greet.go also exports a new constant."}`, "",
 			"Not merged. The judge: greet.go also exports a new constant."},
 		// Work that is not what was asked goes back even when it is risky too: only right work that is risky is the user's to weigh.
 		{"NotWhatWasAskedAndRisky", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
-			`{"meets":false,"nothing_extra":true,"low_risk":false,"why":"greet.go is read by the sign-in page and leaves the greeting bare."}`, "",
+			`{"meets":false,"nothing_extra":true,"low_risk":false,"certain":true,"why":"greet.go is read by the sign-in page and leaves the greeting bare."}`, "",
 			"Not merged. The judge: greet.go is read by the sign-in page and leaves the greeting bare."},
 		{"NotWhatWasAskedWithNoReasonGiven", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
-			`{"meets":false,"nothing_extra":true,"low_risk":true,"why":""}`, "", "Not merged. The judge: "},
+			`{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":""}`, "", "Not merged. The judge: "},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -2445,8 +2453,8 @@ func TestWorkSentBackThreeTimesInARowGoesToTheUser(t *testing.T) {
 
 func TestWorkTheJudgeTurnsDownTwiceForWhatTheWorkerDidNotChangeGoesToTheUser(t *testing.T) {
 	const (
-		first  = `{"meets":false,"nothing_extra":true,"low_risk":true,"why":"greet.go leaves the greeting without punctuation."}`
-		second = `{"meets":false,"nothing_extra":true,"low_risk":true,"why":"The greeting still has no mark at its end."}`
+		first  = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`
+		second = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"The greeting still has no mark at its end."}`
 	)
 	for _, test := range []struct {
 		name string
@@ -2501,12 +2509,12 @@ func TestWorkTheJudgeTurnsDownAgainAfterTheWorkerChangedItGoesBackToTheWorker(t 
 	worker := begin(t, turns, id)
 	commit(t, worker.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello\"\n")
 	worker.print <- typed(greetingDone)
-	next(t, turns).print <- typed(`{"meets":false,"nothing_extra":true,"low_risk":true,"why":"greet.go leaves the greeting without punctuation."}`)
+	next(t, turns).print <- typed(`{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`)
 	again := next(t, turns)
 	commit(t, again.dir, "greet.go", greetingCode)
 	again.print <- typed(greetingDone)
 
-	next(t, turns).print <- typed(`{"meets":true,"nothing_extra":false,"low_risk":true,"why":"greet.go also exports a new constant."}`)
+	next(t, turns).print <- typed(`{"meets":true,"nothing_extra":false,"low_risk":true,"certain":true,"why":"greet.go also exports a new constant."}`)
 
 	third := next(t, turns)
 	assert.Contains(t, third.flags, "--resume\n"+id+"\n")
@@ -2524,7 +2532,7 @@ func TestDecisionThatCannotBeLoggedIsNotMadeForTheUser(t *testing.T) {
 	}{
 		{"Answer", greetingAsk, `{"answer":"Period","quote":"End every sentence a program prints with a period","why":"The principle names the period."}`, "The orchestrator left this to you: store entry"},
 		{"Merge", greetingDone, passed, "Not merged: store entry"},
-		{"SendBack", greetingDone, `{"meets":false,"nothing_extra":true,"low_risk":true,"why":"greet.go leaves the greeting bare."}`, "Not merged. The judge: greet.go leaves the greeting bare."},
+		{"SendBack", greetingDone, `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting bare."}`, "Not merged. The judge: greet.go leaves the greeting bare."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -3055,7 +3063,7 @@ func TestAcceptThatPushesTheWorkWaitsForItsChecksToStart(t *testing.T) {
 			worker.print <- typed(greetingDone)
 			// A repository whose workflows are its only tests goes to the judge, which leaves this work to the user.
 			if test.workflows {
-				next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":false,"why":"greeting.txt is read by the sign-in page."}`)
+				next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":false,"certain":true,"why":"greeting.txt is read by the sign-in page."}`)
 			}
 			review := waitForCard(t, started, cookie, "Not pushed for review: git: exit status 128")
 			require.NoError(t, exec.Command("git", "-C", repo, "config", "--unset", "remote.origin.pushurl").Run())
@@ -3572,7 +3580,7 @@ func TestChecklistIsGivenToTheWorkerAndHeldToByTheJudge(t *testing.T) {
 
 	judge := next(t, turns)
 	assert.Contains(t, judge.stdin, "What the user wrote:\n"+greetingTask+"\n\nThe checklist the orchestrator wrote from it, which the worker was given:\n- "+markItem+"\n- "+aloneItem+"\n\nThe diff,")
-	judge.print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"why":"greet.go ends the greeting with a mark.","criteria":[{"criterion":"mark","met":true},{"criterion":"alone","met":true}]}`)
+	judge.print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go ends the greeting with a mark.","criteria":[{"criterion":"mark","met":true},{"criterion":"alone","met":true}]}`)
 
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
 	assert.Empty(t, turns)
@@ -3603,7 +3611,7 @@ func TestAnswerToAWorkersQuestionIsHeldToByTheChecklistAndTheJudge(t *testing.T)
 	judge := next(t, turns)
 	assert.Contains(t, judge.stdin, "What the user wrote:\n"+greetingTask+"\n\nYour answer to the worker's question:\nPeriod\n\n"+
 		"The checklist the orchestrator wrote from it, which the worker was given:\n- "+periodItem+"\n\nThe diff,")
-	judge.print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"why":"greet.go ends the greeting with a period.","criteria":[{"criterion":"period","met":true}]}`)
+	judge.print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go ends the greeting with a period.","criteria":[{"criterion":"period","met":true}]}`)
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
 	// A worker whose session is gone starts again from the task, which holds the answer too.
 	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
@@ -3631,7 +3639,7 @@ func TestWorkThatMissesAnItemOfItsChecklistGoesBackToTheWorker(t *testing.T) {
 			commit(t, worker.dir, "greet.go", greetingCode)
 			worker.print <- typed(greetingDone)
 
-			next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"why":"greet.go also renames the package.","criteria":` + test.criteria + `}`)
+			next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go also renames the package.","criteria":` + test.criteria + `}`)
 
 			// The item is named in hq's own copy of its words, not the judge's.
 			again := next(t, turns)
