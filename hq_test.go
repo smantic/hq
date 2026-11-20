@@ -227,6 +227,8 @@ type turn struct {
 	flags string // one per line
 	dir   string
 	stdin string
+	// tokens is every GitHub token the run could read from its environment, run together.
+	tokens string
 	// print takes what the run prints. An empty string makes it exit with an error instead.
 	print chan<- string
 	// gone is closed when hq stops the run.
@@ -277,7 +279,7 @@ func fakes(t *testing.T, ordering, summing, reading, listing bool) (<-chan turn,
 		prompt, _ := io.ReadAll(r.Body)
 		flags, _ := base64.StdEncoding.DecodeString(r.Header.Get("Flags"))
 		print := make(chan string, 1)
-		started := turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), print: print, gone: r.Context().Done()}
+		started := turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), tokens: r.Header.Get("Tokens"), print: print, gone: r.Context().Done()}
 		ordered, summarized := strings.HasSuffix(started.stdin, "Give the order of the open tasks.\n"), strings.HasSuffix(started.stdin, "Summarize this card for the user.\n")
 		read := strings.HasSuffix(started.stdin, "Is this task clear enough to start?\n")
 		listed := strings.HasSuffix(started.stdin, "Write the checklist for this task.\n")
@@ -325,7 +327,7 @@ func fakes(t *testing.T, ordering, summing, reading, listing bool) (<-chan turn,
 		`trap 'touch "$0.stopped"; exit 143' TERM`+"\n"+
 		// A background command reads /dev/null unless it is handed the prompt on a descriptor saved beforehand.
 		"exec 3<&0\n"+
-		`curl -sS --fail-with-body --max-time 30 --data-binary @- -H "Dir: $(pwd)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
+		`curl -sS --fail-with-body --max-time 30 --data-binary @- -H "Dir: $(pwd)" -H "Tokens: $GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
 		"wait $!\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return turns, orders, summaries, checks, lists
@@ -497,13 +499,14 @@ const pullRequest = "https://github.com/acme/greet/pull/1"
 // A test steers it with files in bare. The commit has one Actions run, 7, unless gh.runs lists others;
 // gh.conclusion is how it ended (success otherwise) and gh.log what --log-failed prints; gh.unreadable makes
 // run watch fail with what it holds, and gh.offline makes that many calls of it find GitHub out of reach; gh.refused makes pr merge fail. gh.state.<task id> is the state of that task's pull request, which a merge marks merged.
-// Every run is of workflow 11, and gh.base is how the latest run of it on another commit ended, with no run there unless it is given.
+// gh.token is the GH_TOKEN its last call was started with. Every run is of workflow 11, and gh.base is how the latest run of it on another commit ended, with no run there unless it is given.
 func github(t *testing.T, bare string) {
 	t.Helper()
 	bin := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
 		"at="+bare+"/gh\n"+
 		`echo "$*" >> "$at.calls"`+"\n"+
+		`echo "$GH_TOKEN" > "$at.token"`+"\n"+
 		`case "$1 $2" in`+"\n"+
 		`"pr view") cat "$at.state.${3#hq/}" 2>/dev/null || { echo "no pull requests found" >&2; exit 1; } ;;`+"\n"+
 		`"pr create") cat > "$at.body"; echo "OPEN `+pullRequest+`" > "$at.state.${4#hq/}"; echo `+pullRequest+` ;;`+"\n"+
@@ -900,6 +903,31 @@ const (
 	periodRule   = "End every sentence a program prints with a period, never an exclamation mark."
 	passed       = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go now ends the greeting with an exclamation mark."}`
 )
+
+func TestClaudeIsStartedWithoutTheGitHubToken(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
+		t.Setenv(name, "secret")
+	}
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	assert.Empty(t, worker.tokens)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	judge := next(t, turns)
+	assert.Empty(t, judge.tokens)
+
+	judge.print <- typed(passed)
+
+	// hq's own gh still has the token: it pushes, checks and merges with it.
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	token, err := os.ReadFile(filepath.Join(bare, "gh.token"))
+	require.NoError(t, err)
+	assert.Equal(t, "secret\n", string(token))
+}
 
 func TestWorkThatPassesItsTestsAndTheJudgeIsMergedWithoutACard(t *testing.T) {
 	turns := agents(t)

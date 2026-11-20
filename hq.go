@@ -1798,6 +1798,13 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 	}
 	command := exec.CommandContext(ctx, name, args...)
 	command.Dir, command.Stdin = dir, strings.NewReader(input)
+	// The GitHub token is for hq's own git and gh. A worker, and any tool it runs, is started without it.
+	if name == "claude" {
+		command.Env = slices.DeleteFunc(os.Environ(), func(variable string) bool {
+			key, _, _ := strings.Cut(variable, "=")
+			return slices.Contains([]string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}, key)
+		})
+	}
 	// The whole process group is stopped: a tool the command started would outlive it and hold the output pipe open.
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGTERM) }
