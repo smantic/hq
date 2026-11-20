@@ -2924,6 +2924,8 @@ func TestCheckThatFailsOnTheRepositorysBranchTooIsNotSentBack(t *testing.T) {
 		{"FailsThereToo", "failure", false},
 		{"PassesThere", "success", true},
 		{"NoRunThere", "", true},
+		// A run on the branch that a newer push cancelled says nothing of whether the check fails there.
+		{"CancelledThere", "cancelled", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
