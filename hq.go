@@ -196,8 +196,12 @@ func offline(err error) bool {
 // relay sends hq a worker's permission prompts, the calls auto mode blocks and each call it is about to make.
 // The Worker header carries the key hq makes at each start for its own workers: a session on another machine holds the token and not this.
 const (
-	post  = `[{"hooks":[{"type":"command","timeout":86400,"command":"curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 86400 -H \"Authorization: Bearer $(cat \"$HOME/.hq/token\")\" -H \"Worker: $(cat \"$HOME/.hq/worker\")\" --data-binary @- \"$(cat \"$HOME/.hq/url\")/hook\""}]}]`
-	relay = `{"hooks":{"PermissionRequest":` + post + `,"PermissionDenied":` + post + `,"PreToolUse":` + post + `}}`
+	post = `[{"hooks":[{"type":"command","timeout":86400,"command":"curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 86400 -H \"Authorization: Bearer $(cat \"$HOME/.hq/token\")\" -H \"Worker: $(cat \"$HOME/.hq/worker\")\" --data-binary @- \"$(cat \"$HOME/.hq/url\")/hook\""}]}]`
+	// A merge asks, and auto mode blocks a push to the default branch or a release, so each is the user's card and their Allow still runs it.
+	relay = `{"hooks":{"PermissionRequest":` + post + `,"PermissionDenied":` + post + `,"PreToolUse":` + post + `},` +
+		`"permissions":{"ask":["Bash(gh pr merge *)"]},` +
+		`"autoMode":{"soft_deny":["$defaults","Never push commits straight to the repository's default branch, such as main or master: work reaches it only through a pull request.",` +
+		`"Never deploy, publish or release anything, such as running a deploy or release target, publishing a package or an image, or creating a release or a tag."]}}`
 )
 
 // workerFlags keep a worker to its worktree and leave what it may run to auto mode. What auto mode blocks goes to hq through relay.

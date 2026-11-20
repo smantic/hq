@@ -963,6 +963,23 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	}
 	// No list of commands is given: what a worker may run is auto mode's call.
 	assert.NotContains(t, worker.flags, "--allowedTools")
+	// Beside its three hooks, a merge asks and auto mode blocks a push to the default branch and a release, each of which the user can still allow.
+	_, settings, _ := strings.Cut(worker.flags, "--settings\n")
+	settings, _, _ = strings.Cut(settings, "\n")
+	var given struct {
+		Hooks       map[string]json.RawMessage `json:"hooks"`
+		Permissions map[string][]string        `json:"permissions"`
+		AutoMode    map[string][]string        `json:"autoMode"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(settings), &given))
+	assert.Len(t, given.Hooks, 3)
+	for _, hook := range []string{"PermissionRequest", "PermissionDenied", "PreToolUse"} {
+		assert.Contains(t, given.Hooks, hook)
+	}
+	assert.Equal(t, map[string][]string{"ask": {"Bash(gh pr merge *)"}}, given.Permissions)
+	assert.Equal(t, map[string][]string{"soft_deny": {"$defaults",
+		"Never push commits straight to the repository's default branch, such as main or master: work reaches it only through a pull request.",
+		"Never deploy, publish or release anything, such as running a deploy or release target, publishing a package or an image, or creating a release or a tag."}}, given.AutoMode)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
 	assert.Contains(t, tasks, "<b>"+filepath.Base(repo)+"</b> <span>open</span>")

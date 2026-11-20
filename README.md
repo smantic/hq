@@ -232,6 +232,8 @@ When auto mode blocks a call, you get a `permission` card with Allow and Deny, w
 
 A call Claude Code asks permission for in place of blocking it, such as a write to a git or settings file, is a `permission` card as well. Allow runs it.
 
+`hq` also gives each worker rules on what asks and what auto mode blocks. A worker's push of its own branch, and a pull request from it, are left to auto mode. A merge of a pull request, `gh pr merge`, always asks. Auto mode blocks a push straight to the repository's default branch, and a deploy, publish or release, unless what you wrote for the task asks for that exact action. Each comes to you as a `permission` card, and Allow still runs the call.
+
 ### Principles
 
 State a standing rule on the Chat page, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`.
@@ -499,7 +501,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - An Allow the worker has not used when its turn ends is dropped, and so is one given before `hq` restarts.
 - Auto mode is a model. What it lets a worker run is its call, not a rule in `hq`.
 - Not measured: two requests from one worker at the same moment, and a card left open for hours.
-- A worker is told never to run a target that deploys, publishes, releases, pushes or deletes data. That is an instruction to a model, not a rule in code, so a Makefile with such a target needs its credentials kept away from the machine that runs workers.
+- A worker is told never to run a target that deploys, publishes, releases, pushes or deletes data, and auto mode is told to block a push straight to the default branch and a deploy, publish or release. Those are sentences a model reads, not rules in code, so a Makefile with such a target needs its credentials kept away from the machine that runs workers.
 - The first run of a new task begins with a resume that fails after about two seconds; that is how `hq` learns the session does not exist yet.
 - A review card shows the worker's report and the files changed, not the diff.
 - `hq` runs no tests itself. Work merges without your tap only on GitHub, once the pull request's Actions checks have started and at least one run has passed. Checks from anything but Actions do not count, and a repository elsewhere always comes to you. A workflow that never runs on a pull request leaves the work to you after 30 minutes.
@@ -536,6 +538,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - The Tasks page shows each share, not how much of it is used. Each task's file in `<store>/tasks/` holds what its worker used this week.
 - Budgets set in dollars before shares are not read. Give each repository a share again.
 - A check that fails on your branch too comes to you even when the work broke it as well. `hq` compares the latest run of each workflow, not the tests inside it, and a run on your branch that is still going counts as none.
+- The one rule that asks, `Bash(gh pr merge *)`, matches the command as written. A merge written another way, such as `gh -R owner/name pr merge` or through `gh api`, does not ask, and is auto mode's call.
 
 ## Test
 
