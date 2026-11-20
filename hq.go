@@ -109,6 +109,8 @@ const (
 	turnLimit = 24 * time.Hour
 	// Temporal carries about two megabytes in one result. Less than the whole of what a command printed would be read as all of it.
 	carriedLimit = 1 << 20
+	// Claude Code starts to warn this long before a stored sign-in ends, and so does hq.
+	signInNotice = 10 * 24 * time.Hour
 	// A wait for a usage limit lasts at least this long, so a reset time that has already passed cannot spin.
 	shortestWait = time.Second
 	// The weekly limit's window.
@@ -1876,9 +1878,23 @@ func (s *server) claude(ctx context.Context, machine, id, dir, prompt, schema st
 		Text   string          `json:"result"`
 		Cost   float64         `json:"total_cost_usd"`
 		Typed  json.RawMessage `json:"structured_output"`
+		Ends   string          `json:"credential_expires_at"`
 	}
 	// The output is read before the exit status: a run stopped at its budget fails and still says what it spent.
 	err := json.Unmarshal([]byte(lines[len(lines)-1]), &turn)
+	// The sign-in on hq's own machine ends on a date use does not move. The user hears of each date once, inside the notice.
+	if ends, unread := time.Parse(time.RFC3339, turn.Ends); unread == nil && machine == "" {
+		s.mu.Lock()
+		s.signIn = ends
+		warn := time.Until(ends) <= signInNotice && !ends.Equal(s.warned)
+		if warn {
+			s.warned = ends
+		}
+		s.mu.Unlock()
+		if warn {
+			s.push(ctx, entry{Repo: "hq", Kind: "sign-in"}, "The Claude sign-in ends "+ends.Local().Format("Jan 2 15:04")+". Sign in again on the machine hq runs on.")
+		}
+	}
 	spent.Dollars = turn.Cost
 	// A refusal is the run's only when the run failed. One that went on past it was answered after all.
 	if failed != nil || err != nil || turn.Failed {

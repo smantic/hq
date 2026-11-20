@@ -89,6 +89,8 @@ For a Linux machine that stays on. It needs Go 1.21 or newer (the build fetches 
 
 To update: `cd ~/hq && git pull && go build -o hq ./cmd/hq && systemctl --user restart hq`. Paired devices stay paired and open tasks carry on (see Limits).
 
+Run a version of `claude` that `hq` was measured on, as the `Dockerfile` does: install it with `curl -fsSL https://claude.ai/install.sh | bash -s 2.1.325`, and add `Environment=DISABLE_AUTOUPDATER=1` under `[Service]` in the unit above so it does not update itself. Read the headless docs before you move to a newer one.
+
 ## Run in a container
 
 The `Dockerfile` builds an image with `hq`, `claude`, `git`, `gh`, Go and `golangci-lint`. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
@@ -129,6 +131,8 @@ Devices are not named, so one cannot be removed alone. To unpair them all, stop 
 Tap "Turn on notifications" on the Queue page. `hq` then sends a push the moment a worker's card arrives: nobody sits at a worker's terminal.
 
 A push names the task's repository and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, or the card's summary, or the worker's report when there is no summary. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
+
+The Claude sign-in on the machine `hq` runs on ends on a set date, and using it does not move that date. Each run of `claude` there says when it ends. From ten days before, the Queue page says at the top when it ends and that you should sign in again on that machine, and `hq` sends one push, "hq · sign-in", for that date. `hq` keeps the date only in memory and learns it again at the next run after a restart.
 
 ## Models
 
@@ -542,6 +546,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A check that fails on your branch too comes to you even when the work broke it as well. `hq` compares the latest run of each workflow, not the tests inside it, and a run on your branch that is still going counts as none.
 - A worker has no GitHub token in its environment, so its own `gh` cannot read an issue or a run with it, and a build that fetches private modules with that token fails. A `gh` login kept on disk still works for it.
 - The one rule that asks, `Bash(gh pr merge *)`, matches the command as written. A merge written another way, such as `gh -R owner/name pr merge` or through `gh api`, does not ask, and is auto mode's call.
+- The sign-in can end up to three days before the date the Queue page shows. Only runs on `hq`'s own machine are read: a runner's machine has a sign-in of its own, and nothing warns before it ends. A restart can send the push for a date again. Claude Code before 2.1.318 gives no date, and then nothing shows.
 
 ## Test
 

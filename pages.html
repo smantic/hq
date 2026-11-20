@@ -168,6 +168,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 {{define "queue"}}{{template "head" "Queue"}}
 <main>
+{{with .SignIn}}<p class="status">The Claude sign-in ends {{.}}. Sign in again on the machine hq runs on before then: after it, no agent can run.</p>{{end}}
 <div id="summary" data-live>{{with .Cards}}<p class="status">{{len .}} waiting on you</p>{{end}}</div>
 {{if .Key}}
 <button id="notify" class="quiet">Turn on notifications</button>
