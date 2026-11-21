@@ -756,6 +756,66 @@ func TestPushCarriesTheFirstLineOfWhatWasAsked(t *testing.T) {
 	}
 }
 
+func TestQueueWarnsOnceBeforeTheClaudeSignInEnds(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// ends is when the run says the sign-in ends, or zero when it says nothing of it.
+		ends time.Time
+		warn bool
+	}{
+		{"FiveDaysAhead", time.Now().Add(5 * 24 * time.Hour).Truncate(time.Second), true},
+		{"ThirtyDaysAhead", time.Now().Add(30 * 24 * time.Hour).Truncate(time.Second), false},
+		{"NoDate", time.Time{}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			device := newPhone(t, http.StatusCreated)
+			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+			// The date is on the run's result line, which Claude Code prints last.
+			result := func(report string) string {
+				printed := needs(t, report, "Yes")
+				if test.ends.IsZero() {
+					return printed
+				}
+				return strings.TrimSuffix(printed, "}") + `,"credential_expires_at":"` + test.ends.UTC().Format(time.RFC3339) + `"}`
+			}
+			signIns := func() int {
+				count := 0
+				for _, sent := range device.received() {
+					if device.open(t, sent.body)["title"] == "hq · sign-in" {
+						count++
+					}
+				}
+				return count
+			}
+			begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- result("Blog draft ready.")
+			first := waitForCard(t, started, cookie, "Blog draft ready.")
+			require.Eventually(t, func() bool { return len(device.received()) >= 2 || !test.warn && len(device.received()) == 1 }, patience, tick)
+
+			// A second run that gives the same date sends no second push.
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {first}, "q0": {"Yes"}}).status)
+			next(t, turns).print <- result("Second draft ready.")
+			waitForCard(t, started, cookie, "Second draft ready.")
+			require.Eventually(t, func() bool { return len(device.received()) >= 3 || !test.warn && len(device.received()) == 2 }, patience, tick)
+
+			queue := page(started, cookie, "/").body
+			line := "The Claude sign-in ends " + test.ends.Local().Format("Jan 2 15:04") + ". Sign in again on the machine hq runs on"
+			if test.warn {
+				assert.Contains(t, queue, line)
+				assert.Equal(t, 1, signIns())
+				assert.Len(t, device.received(), 3)
+			} else {
+				assert.NotContains(t, queue, "The Claude sign-in ends")
+				assert.Zero(t, signIns())
+				assert.Len(t, device.received(), 2)
+			}
+		})
+	}
+}
+
 func TestSubscriptionThePushServiceDroppedBringsTheButtonBack(t *testing.T) {
 	for _, test := range []struct {
 		name       string
@@ -963,6 +1023,23 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	}
 	// No list of commands is given: what a worker may run is auto mode's call.
 	assert.NotContains(t, worker.flags, "--allowedTools")
+	// Beside its three hooks, a merge asks and auto mode blocks a push to the default branch and a release, each of which the user can still allow.
+	_, settings, _ := strings.Cut(worker.flags, "--settings\n")
+	settings, _, _ = strings.Cut(settings, "\n")
+	var given struct {
+		Hooks       map[string]json.RawMessage `json:"hooks"`
+		Permissions map[string][]string        `json:"permissions"`
+		AutoMode    map[string][]string        `json:"autoMode"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(settings), &given))
+	assert.Len(t, given.Hooks, 3)
+	for _, hook := range []string{"PermissionRequest", "PermissionDenied", "PreToolUse"} {
+		assert.Contains(t, given.Hooks, hook)
+	}
+	assert.Equal(t, map[string][]string{"ask": {"Bash(gh pr merge *)"}}, given.Permissions)
+	assert.Equal(t, map[string][]string{"soft_deny": {"$defaults",
+		"Never push commits straight to the repository's default branch, such as main or master: work reaches it only through a pull request.",
+		"Never deploy, publish or release anything, such as running a deploy or release target, publishing a package or an image, or creating a release or a tag."}}, given.AutoMode)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
 	assert.Contains(t, tasks, "<b>"+filepath.Base(repo)+"</b> <span>open</span>")

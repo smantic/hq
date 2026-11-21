@@ -114,6 +114,17 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "The only information I care about is how each project is budgeted in terms of a configurable % of my weekly limit". The Budgets card on the Tasks page shows each repository with one box for its share and nothing else.
 - "change the repos to be githubname/repo instead of the path based one". A repository whose origin is on GitHub is named by its owner and name on every page and card.
 
+2026-11-20:
+
+- From research into how others run coding agents, which gave thirty possible improvements, he took the first six: "Please have an opus sub agent implant 1-6" (he means implement). Built:
+  1. A worker's rules tell it to ask, and leave the test as it is, when the task cannot be done as asked or a test looks wrong. The judge's rules count a test removed, skipped or made to check less, and a line of the repository's branch the diff undoes, as something extra, and a comment that says the code is right as no evidence.
+  2. The judge also says whether the diff alone settles its answers. When it cannot tell, the work comes to him on a `review` card and is not sent back to its worker. Its rules no longer say that an unsure false sends the change to him, which stopped being true on 2026-11-17.
+  3. A check that fails on the worker's commit and also on the commit of the repository's branch merged into the work does not go back to the worker. It comes to him on a `review` card with cause `checks`.
+  4. The settings a worker starts with make a merge of a pull request ask, and tell auto mode to block a push straight to the default branch and a deploy, publish or release. Each is a `permission` card, and his Allow still runs it.
+  5. `hq` starts `claude` without `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`, so a worker cannot read the token from its environment. `git` and `gh` keep it.
+  6. When a run of `claude` on `hq`'s machine says its sign-in ends within ten days, the Queue page says so with the date and one push goes out for that date. The home-install steps pin `claude` and turn its updater off, as the `Dockerfile` does.
+- "I want workers to be able to push up a pull request, so change #6". Nothing in a worker's settings asks about or blocks a push of the branch its task is on, or a pull request from it. Only `gh pr merge` asks, since merging stays `hq`'s, after its judge and the checks.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -156,6 +167,12 @@ One line for each piece. A new piece is a new line at the end.
 - A review of `hq`'s own work, on a schedule or a tap, that proposes tasks on cards
 - His answers to a worker's questions are his words for the judge and the checklist, and work the judge turns down twice for what the worker did not change comes to him
 - Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, and repositories named by their owner and name on GitHub
+- Rules on tests and claims: a worker asks rather than change a test that looks wrong, and the judge counts a weakened test or an undone line of the branch as something extra
+- A judge that can say it cannot tell from the diff, which puts the work to him rather than sending it back
+- A failed check that fails on the repository's branch too comes to him rather than going back to the worker
+- Rules in a worker's settings: a merge of a pull request asks, and auto mode blocks a push straight to the default branch and a deploy, publish or release
+- Workers and the orchestrator's turns started without the GitHub token in their environment
+- A warning on the Queue and one push before the Claude sign-in ends
 
 ### Tests
 
@@ -195,6 +212,10 @@ Not proven anywhere:
 - any project that is not Go, and any real repository of his.
 - a share stopping a real worker, and a real turn waiting for a usage limit to reset: no refused run has been seen.
 - a worker's stream trimmed by a runner on a real second machine. Its test passed in CI, with the runner on the same machine.
+- a failed check read against the same workflow's run on the repository's branch, on real GitHub. The tests use a fake `gh`, so `gh run list --workflow` with a workflow's id is untried there.
+- the rules in a worker's settings in a real run: that `gh pr merge` reaches the `PermissionRequest` hook in `claude -p`, and that auto mode blocks a push straight to the default branch or a release and lets a push of the task's branch and its pull request through.
+- a real worker started without the GitHub token: that nothing it needs breaks, on the home machine or on a runner.
+- `credential_expires_at` on a real `claude -p` result line, and the warning and push it gives. No real run with that field has been seen.
 
 ## What was built differently from the first plan
 
@@ -341,12 +362,18 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - A turn a usage limit refused, and the orchestrator's read of a new task, run again at the reset with no tap. The orchestrator's other turns still fail at a limit.
 - Budgets set in dollars are dropped, not turned into shares.
 - A repository whose origin is not on GitHub is still named by its folder.
+- A judge that cannot tell from the diff sends the work to him even when it also finds the work wrong, so only a definite no goes back to the worker. This narrows how "Incorrect is never escalated unless it fails 3 times" is applied.
+- The run that counts for the repository's branch is the latest run of the same workflow, by its id, on the commit of `origin`'s branch that `hq` merged into the work, whatever event started it. It counts as failing only when it ended `failure`, `timed_out` or `startup_failure`. One that was cancelled or is still going, none at all, or a `gh` that cannot answer leaves the failure to go back to the worker as before.
+- "I want workers to be able to push up a pull request" is read as: nothing in `hq`'s settings stands in the way of a pull request going up. A worker is still told not to push, and `hq` still pushes its branch and opens the pull request. If he means the worker itself is to push, three things change: the worker's rules; a token within its reach, which `hq` keeps out of a worker's environment and the workers' pod does not hold; and `hq`'s hold on a push that touches a hidden file, which works only because `hq` is the one that pushes.
+- The one rule that asks is `Bash(gh pr merge *)`. The two auto mode sentences are worded by Claude: one blocks a push straight to the default branch, such as `main` or `master`, the other a deploy, publish or release, a tag included.
+- Every run of `claude` loses the four GitHub token variables, the orchestrator's turns with no tools included, and no other variable. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is not set: on Linux it runs a worker's shell in its own PID namespace, which nobody has tried in his pod, so it could stop every worker.
+- The warning before the sign-in ends starts ten days ahead, as Claude Code's own does. Only runs on `hq`'s machine count, its turns with no tools included, not a runner's on another machine. The date is kept in memory only, so a restart inside those days sends the push again. `hq` does not print the version of `claude` at start.
 
 ## Risks
 
 | # | Risk | Owner |
 |---|---|---|
-| 1 | Workers run as Tyler with no sandbox, and `go test` and `make` run code a worker wrote. A misled worker has his file access and whatever GitHub access git has on that machine, and it can add a line to `~/.hq/device`. It can also read `GH_TOKEN` from the environment, and with it push to or merge any of his repositories the token reaches. A ruleset on each default branch that requires a pull request and its checks, with no bypass, is what keeps a worker from landing work around `hq`. Until phase 5, run tasks only in repositories whose content he trusts. | Tyler |
+| 1 | Workers run as Tyler with no sandbox, and `go test` and `make` run code a worker wrote. A misled worker has his file access and whatever GitHub access git has on that machine, and it can add a line to `~/.hq/device`. `hq` starts `claude` without `GH_TOKEN` and the other GitHub token variables, but a `gh` login kept on disk is still readable, and with it a worker can push to or merge any of his repositories that login reaches. A ruleset on each default branch that requires a pull request and its checks, with no bypass, is what keeps a worker from landing work around `hq`. Until phase 5, run tasks only in repositories whose content he trusts. | Tyler |
 | 2 | The Claude Code docs say `--bare` "will become the default for `-p` in a future release", and bare mode never reads the subscription login. An upgrade of `claude` could stop every run from signing in. Read the headless docs before upgrading it on the `hq` machine. | Tyler |
 | 3 | Whether an always-on personal daemon is a permitted use of a Pro or Max subscription is unconfirmed. | Tyler |
 | 4 | `hq` pushes a worker's commits before its tests and the judge run, so CI on that repository runs unjudged code. | Tyler |

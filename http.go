@@ -235,6 +235,8 @@ type server struct {
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
 	held    map[string]bool               // open tasks that wait for those ahead of them in their repository to close
 	changed chan struct{}                 // closed, and replaced, whenever the cards or the tasks may have changed
+	signIn  time.Time                     // when the Claude sign-in on hq's machine ends, as its latest run said; zero until one says
+	warned  time.Time                     // the end of the sign-in a push has gone out for
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
 	turn sync.Mutex
@@ -688,6 +690,10 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	if s.devices[hash] != "" {
 		key = ""
 	}
+	ends := ""
+	if !s.signIn.IsZero() && time.Until(s.signIn) <= signInNotice {
+		ends = s.signIn.Local().Format("Jan 2 15:04")
+	}
 	s.mu.Unlock()
 	// Cards follow the order of their tasks, the first-ranked task's card leading whatever its kind.
 	slices.SortStableFunc(cards, func(a, b *held) int {
@@ -713,11 +719,12 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		scan = template.HTML(fmt.Sprintf(`<svg id="qr" role="img" aria-label="Pairing QR code" viewBox="0 0 %d %d" width="240" height="240" shape-rendering="crispEdges"><rect width="100%%" height="100%%" fill="#fff"/><path d="%s" fill="#000"/></svg>`, len(bitmap), len(bitmap), path.String())) //nolint:gosec // built here from the bitmap alone
 	}
 	render(w, http.StatusOK, "queue", struct {
-		Cards []*held
-		Key   string
-		Code  string
-		QR    template.HTML
-	}{cards, key, code, scan})
+		Cards  []*held
+		Key    string
+		Code   string
+		QR     template.HTML
+		SignIn string
+	}{cards, key, code, scan, ends})
 }
 
 // artifact serves one picture or video of an open card to a paired device. A link the worktree holds may not lead out of it.
