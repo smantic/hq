@@ -111,7 +111,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "build a way to start an evaluator review on demand". The Log page has a button that runs the scheduled review of `hq`'s own work now, on a paired device only. A tap while one runs starts no second.
 - On a Retry card for a killed `claude`: "I should not have to manually retry this class of failure". Every `claude` turn hq runs, the orchestrator's read of a task included, is run again when its process is killed, three times in all, two seconds apart. A worker whose session is lost and whose fresh session then fails starts again from the resume, three times in all. Only then is there a card, and it says how many were tried.
 - "I want per repo budgets that budget a percentage of my usage limit", then "I am ok with making the budget be the weekly limit, as long as the orchastrator handles scheduling tasks when the 5 hour limit resets". A repository's budget is now a share of his weekly limit, in percent, and renews when the week resets. A worker's turn that a usage limit refuses waits for it to reset and runs again, with no card. This overrules the call that a budget is a standing total that does not renew.
-- "The only information I care about is how each project is budgeted in terms of a configurable % of my weekly limit". The Budgets card on the Tasks page shows each repository with one box for its share and nothing else.
+- "The only information I care about is how each project is budgeted in terms of a configurable % of my weekly limit". The Budgets card on the Workers page shows each repository with one box for its share and nothing else.
 - "change the repos to be githubname/repo instead of the path based one". A repository whose origin is on GitHub is named by its owner and name on every page and card.
 
 2026-11-20:
@@ -173,6 +173,7 @@ One line for each piece. A new piece is a new line at the end.
 - Rules in a worker's settings: a merge of a pull request asks, and auto mode blocks a push straight to the default branch and a deploy, publish or release
 - Workers and the orchestrator's turns started without the GitHub token in their environment
 - A warning on the Queue and one push before the Claude sign-in ends
+- The Budgets form on the Workers page, beside the workers it caps
 
 ### Tests
 

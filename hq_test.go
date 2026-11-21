@@ -356,9 +356,9 @@ func costing(result, dollars string) string {
 	return `{"is_error":false,"result":"","total_cost_usd":` + dollars + `,"structured_output":` + result + `}`
 }
 
-// allot sets a repository's share of the weekly limit on the Tasks page, from the share the page showed for it.
+// allot sets a repository's share of the weekly limit on the Workers page, from the share the page showed for it.
 func allot(started site, cookie, dir, shown, share string) reply {
-	return request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"dir": {dir}, "shown": {shown}, "share": {share}}.Encode())
+	return request(context.Background(), http.MethodPost, started.url+"/workers", "Cookie", cookie, url.Values{"dir": {dir}, "shown": {shown}, "share": {share}}.Encode())
 }
 
 // limits is the line Claude Code prints as a run goes, with the fraction of the weekly limit used and when that week ends.
@@ -3501,7 +3501,7 @@ func TestTaskOnGitHubIsNamedByItsOwnerAndRepository(t *testing.T) {
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "<b>acme/greet</b>")
 	assert.Contains(t, tasks, `<option value="`+repo+`">acme/greet</option><optgroup label="On GitHub"><option value="acme/shop">acme/shop</option></optgroup>`)
-	assert.Contains(t, tasks, "<label><span>acme/greet</span>")
+	assert.Contains(t, page(started, cookie, "/workers").body, "<label><span>acme/greet</span>")
 }
 
 func TestRunnerCarriesAWorkersUsageAndResultHowEverMuchItPrinted(t *testing.T) {
