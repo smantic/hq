@@ -107,6 +107,11 @@ const (
 	// A stop from hq reaches a runner in the reply to its heartbeat, so this is how long a canceled worker can outlive its task.
 	heartbeat = 2 * time.Second
 	turnLimit = 24 * time.Hour
+	// A claude that was killed, or a session that was lost, is tried this many times in all, this far apart.
+	attempts = 3
+	pause    = 2 * time.Second
+	// What claude says when it is asked to resume a session it has no transcript of.
+	sessionLost = "No conversation found with session ID"
 	// Temporal carries about two megabytes in one result. Less than the whole of what a command printed would be read as all of it.
 	carriedLimit = 1 << 20
 	// Claude Code starts to warn this long before a stored sign-in ends, and so does hq.
@@ -1037,9 +1042,12 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		var fault error
 		var spent spend
 		if err == nil {
-			// A session that does not exist cannot be resumed; the same id then starts one, with the task itself.
+			// A session that does not exist cannot be resumed; the same id then starts one with the task, again from the resume if that fails.
 			// A resume that cost something, or was refused at a usage limit, found its session, so its failure is the turn's.
-			if spent, err = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, at.Turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err != nil && spent.Dollars == 0 && spent.Refused.IsZero() {
+			for attempt := 1; ; attempt++ {
+				if spent, err = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, at.Turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err == nil || spent.Dollars != 0 || !spent.Refused.IsZero() {
+					break
+				}
 				var started error
 				first := task.Subject
 				if len(task.Criteria) > 0 {
@@ -1047,8 +1055,15 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				}
 				if spent, started = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, first, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
 					err = nil
-				} else {
-					err, fault = errors.Join(err, started), started
+					break
+				}
+				err, fault = errors.Join(err, started), started
+				if !strings.Contains(err.Error(), sessionLost) || errors.Is(started, errBudget) || !spent.Refused.IsZero() || killed(started) || !rest(ctx) {
+					break
+				}
+				if attempt == attempts {
+					err = fmt.Errorf("the session was lost and a fresh one was tried %d times: %w", attempts, err)
+					break
 				}
 			}
 			s.amend(task.ID, func(stored *entry) {
@@ -1760,6 +1775,7 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 			started, err := s.temporal.SignalWithStartWorkflow(ctx, cmp.Or(id, uuid.New().String()), joined, nil, client.StartWorkflowOptions{TaskQueue: hub},
 				carried, machine, command{Dir: dir, Input: input, Name: name, Args: args})
 			var done outcome
+			var late *temporal.TimeoutError
 			if err == nil {
 				err = started.Get(ctx, &done)
 				untaken = false
@@ -1776,11 +1792,13 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 						untaken = len(pending) == 1 && pending[0].GetState() == enums.PENDING_ACTIVITY_STATE_SCHEDULED
 					}
 					_ = s.temporal.CancelWorkflow(grace, started.GetID(), "")
-					_ = started.Get(grace, nil)
+					// A wait for a runner that ran out just before ctx did leaves no activity pending, and was untaken too.
+					if waited := started.Get(grace, nil); errors.As(waited, &late) && late.TimeoutType() == enums.TIMEOUT_TYPE_SCHEDULE_TO_START {
+						untaken = true
+					}
 					release()
 				}
 			}
-			var late *temporal.TimeoutError
 			if errors.As(err, &late) && late.TimeoutType() == enums.TIMEOUT_TYPE_SCHEDULE_TO_START {
 				untaken = true
 				if ctx.Err() == nil && s.ctx.Err() == nil {
@@ -1827,93 +1845,120 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 }
 
 // claude runs one headless Claude Code turn in dir, with the prompt on stdin, and decodes its typed result.
-// It also returns what the run used, which a failed run reports too.
+// It also returns what the run used. A claude that was killed is run again, up to attempts in all, and the error then says how many were tried.
 func (s *server) claude(ctx context.Context, machine, id, dir, prompt, schema string, result any, flags ...string) (spend, error) {
-	// Without --strict-mcp-config every turn would load the account's MCP tool schemas, hundreds of thousands of tokens.
-	printed, failed := s.run(ctx, machine, id, dir, prompt, "claude", slices.Concat([]string{
-		"-p", "--strict-mcp-config", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose", "--json-schema", schema,
-	}, flags)...)
-	// The last line is the run's result. The lines before it hold what Claude Code said of the usage limits as the run went.
-	lines := strings.Split(strings.TrimSpace(printed), "\n")
-	var spent spend
-	var first, last float64
-	var refused time.Time
-	for _, line := range lines[:len(lines)-1] {
-		var event struct {
-			Type string `json:"type"`
-			Info struct {
-				Status  string `json:"status"`
-				Resets  int64  `json:"resetsAt"`
-				Windows struct {
-					Week *struct {
-						Used   float64 `json:"utilization"`
-						Resets int64   `json:"resetsAt"`
-					} `json:"seven_day"`
-				} `json:"unifiedWindows"`
-			} `json:"rate_limit_info"`
+	for attempt := 1; ; attempt++ {
+		// Without --strict-mcp-config every turn would load the account's MCP tool schemas, hundreds of thousands of tokens.
+		printed, failed := s.run(ctx, machine, id, dir, prompt, "claude", slices.Concat([]string{
+			"-p", "--strict-mcp-config", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose", "--json-schema", schema,
+		}, flags)...)
+		// The last line is the run's result. The lines before it hold what Claude Code said of the usage limits as the run went.
+		lines := strings.Split(strings.TrimSpace(printed), "\n")
+		var spent spend
+		var first, last float64
+		var refused time.Time
+		for _, line := range lines[:len(lines)-1] {
+			var event struct {
+				Type string `json:"type"`
+				Info struct {
+					Status  string `json:"status"`
+					Resets  int64  `json:"resetsAt"`
+					Windows struct {
+						Week *struct {
+							Used   float64 `json:"utilization"`
+							Resets int64   `json:"resetsAt"`
+						} `json:"seven_day"`
+					} `json:"unifiedWindows"`
+				} `json:"rate_limit_info"`
+			}
+			if json.Unmarshal([]byte(line), &event) != nil || event.Type != "rate_limit_event" {
+				continue
+			}
+			if event.Info.Status == "rejected" && event.Info.Resets > 0 {
+				refused = time.Unix(event.Info.Resets, 0).UTC()
+			}
+			if week := event.Info.Windows.Week; week != nil {
+				ends := time.Unix(week.Resets, 0).UTC()
+				switch {
+				case spent.Week.IsZero():
+					first = week.Used
+				// A week that reset during the run counts from zero.
+				case !ends.Equal(spent.Week):
+					first = 0
+				}
+				spent.Week, last = ends, week.Used
+			}
 		}
-		if json.Unmarshal([]byte(line), &event) != nil || event.Type != "rate_limit_event" {
+		// The figures are fractions of the limit. A point is one percent of it.
+		spent.Points = max(0, math.Round((last-first)*10000)/100)
+		var turn struct {
+			Failed bool            `json:"is_error"`
+			Ended  string          `json:"subtype"`
+			Text   string          `json:"result"`
+			Cost   float64         `json:"total_cost_usd"`
+			Typed  json.RawMessage `json:"structured_output"`
+			Ends   string          `json:"credential_expires_at"`
+		}
+		// The output is read before the exit status: a run stopped at its budget fails and still says what it spent.
+		err := json.Unmarshal([]byte(lines[len(lines)-1]), &turn)
+		// The sign-in on hq's own machine ends on a date use does not move. The user hears of each date once, inside the notice.
+		if ends, unread := time.Parse(time.RFC3339, turn.Ends); unread == nil && machine == "" {
+			s.mu.Lock()
+			s.signIn = ends
+			warn := time.Until(ends) <= signInNotice && !ends.Equal(s.warned)
+			if warn {
+				s.warned = ends
+			}
+			s.mu.Unlock()
+			if warn {
+				s.push(ctx, entry{Repo: "hq", Kind: "sign-in"}, "The Claude sign-in ends "+ends.Local().Format("Jan 2 15:04")+". Sign in again on the machine hq runs on.")
+			}
+		}
+		spent.Dollars = turn.Cost
+		// A refusal is the run's only when the run failed. One that went on past it was answered after all.
+		if failed != nil || err != nil || turn.Failed {
+			spent.Refused = refused
+		}
+		switch {
+		case failed != nil && err == nil && turn.Ended == overBudget:
+			return spent, errBudget
+		case !killed(failed) || !spent.Refused.IsZero() || ctx.Err() != nil:
+		case attempt == attempts:
+			return spent, fmt.Errorf("claude was killed each of the %d times it was tried: %w", attempts, failed)
+		case rest(ctx):
 			continue
 		}
-		if event.Info.Status == "rejected" && event.Info.Resets > 0 {
-			refused = time.Unix(event.Info.Resets, 0).UTC()
+		switch {
+		case failed != nil:
+			return spent, failed
+		case err != nil:
+			return spent, fmt.Errorf("read claude output: %w", err)
+		case turn.Failed || len(turn.Typed) == 0 || string(turn.Typed) == "null":
+			return spent, fmt.Errorf("claude gave no typed result: %s", turn.Text)
 		}
-		if week := event.Info.Windows.Week; week != nil {
-			ends := time.Unix(week.Resets, 0).UTC()
-			switch {
-			case spent.Week.IsZero():
-				first = week.Used
-			// A week that reset during the run counts from zero.
-			case !ends.Equal(spent.Week):
-				first = 0
-			}
-			spent.Week, last = ends, week.Used
+		if err := json.Unmarshal(turn.Typed, result); err != nil {
+			return spent, fmt.Errorf("read claude result: %w", err)
 		}
+		return spent, nil
 	}
-	// The figures are fractions of the limit. A point is one percent of it.
-	spent.Points = max(0, math.Round((last-first)*10000)/100)
-	var turn struct {
-		Failed bool            `json:"is_error"`
-		Ended  string          `json:"subtype"`
-		Text   string          `json:"result"`
-		Cost   float64         `json:"total_cost_usd"`
-		Typed  json.RawMessage `json:"structured_output"`
-		Ends   string          `json:"credential_expires_at"`
+}
+
+// killed tells whether err is that of a claude stopped by a signal rather than one that failed of itself.
+func killed(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "exit status 143")
+}
+
+// rest waits the pause between two attempts, and tells whether ctx is still live to make the next one.
+func rest(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
 	}
-	// The output is read before the exit status: a run stopped at its budget fails and still says what it spent.
-	err := json.Unmarshal([]byte(lines[len(lines)-1]), &turn)
-	// The sign-in on hq's own machine ends on a date use does not move. The user hears of each date once, inside the notice.
-	if ends, unread := time.Parse(time.RFC3339, turn.Ends); unread == nil && machine == "" {
-		s.mu.Lock()
-		s.signIn = ends
-		warn := time.Until(ends) <= signInNotice && !ends.Equal(s.warned)
-		if warn {
-			s.warned = ends
-		}
-		s.mu.Unlock()
-		if warn {
-			s.push(ctx, entry{Repo: "hq", Kind: "sign-in"}, "The Claude sign-in ends "+ends.Local().Format("Jan 2 15:04")+". Sign in again on the machine hq runs on.")
-		}
+	select {
+	case <-time.After(pause):
+		return true
+	case <-ctx.Done():
+		return false
 	}
-	spent.Dollars = turn.Cost
-	// A refusal is the run's only when the run failed. One that went on past it was answered after all.
-	if failed != nil || err != nil || turn.Failed {
-		spent.Refused = refused
-	}
-	switch {
-	case failed != nil && err == nil && turn.Ended == overBudget:
-		return spent, errBudget
-	case failed != nil:
-		return spent, failed
-	case err != nil:
-		return spent, fmt.Errorf("read claude output: %w", err)
-	case turn.Failed || len(turn.Typed) == 0 || string(turn.Typed) == "null":
-		return spent, fmt.Errorf("claude gave no typed result: %s", turn.Text)
-	}
-	if err := json.Unmarshal(turn.Typed, result); err != nil {
-		return spent, fmt.Errorf("read claude result: %w", err)
-	}
-	return spent, nil
 }
 
 // secret reads the secret at path, creating it on first use.
