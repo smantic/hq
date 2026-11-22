@@ -130,6 +130,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - From the same research, he took four more: "Have an opus sub agent implement 7, 10, 11, 14". Built:
   - 14: Just before the merge, `hq` reads `origin`'s branch again. If it moved, the merge steps run again at once on top of it, three passes at most, and on GitHub the pull request gets `hq`'s merge of the branch, so its checks run on what would land. Off GitHub, a push or fast-forward refused because the branch moved runs the steps again too.
   - 11: When the judge looks again at work it turned down, it is shown its reason then and what the worker changed since, and its rules tell it to answer no, or mark an item of the checklist not met, only when that reason still holds or the lines changed since are wrong.
+  - 7: Each proposal of the review says what should stop recurring once its task is done, with the count the review saw. Its card shows it, the next review is shown it with how the proposal's task stands and says whether it stopped, and the review's rules prefer a fix a machine checks, such as a new test or lint rule, and let a proposal take out a line of a `CLAUDE.md` or of `hq`'s rules that did not help.
 
 ## Status
 
@@ -181,6 +182,7 @@ One line for each piece. A new piece is a new line at the end.
 - A warning on the Queue and one push before the Claude sign-in ends
 - The merge steps run again when the repository's branch moved while the work was checked
 - A judge shown its earlier reason and what changed since, when it looks at work again
+- A review that says whether its earlier proposals stopped what they were to stop
 
 ### Tests
 
@@ -382,6 +384,8 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - A later pass asks the judge again only when its diff differs, byte for byte, from the one it passed earlier in the same step. The rules in code and the check of what would land against his Accept run on every pass.
 - At most three passes, the same count as send-backs. Off GitHub, a fast-forward of the checkout refused after the push reached `origin` is not run again, since `origin` already holds the work.
 - The earlier reason the judge is shown is the one `hq` keeps for its same-reason check: the checklist items not met, or else its words. What changed since is the diff from the worker's commit it judged to its commit now, a merge of the branch the worker made meanwhile included. Work it found only risky keeps no reason, and is not shown one.
+- A proposal's prediction is kept in its file in `<store>/asks/`, not in the text of the task it becomes, so the worker never reads it. The card and the review's log entry show it; the push does not.
+- Tasks open across a change of the rules are not left out of the review: `hq` does not record which version a task's judge ran under.
 
 ## Risks
 

@@ -187,6 +187,7 @@ document.getElementById('notify').onclick = async () => {
 <article id="{{.ID}}">
   <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
   <pre>{{.Subject}}</pre>
+  {{with .Stops}}<p class="about">When it is done, this should stop: {{.}}</p>{{end}}
   {{$card := .ID}}{{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card}}/{{$i}}"></video>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card}}/{{$i}}">{{end}}
   {{end}}
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}

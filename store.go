@@ -48,6 +48,8 @@ type entry struct {
 	Rules string `yaml:"rules,omitempty"`
 	// Criteria is the checklist the orchestrator wrote from the user's words, which the worker is given and the judge holds it to.
 	Criteria []string `yaml:"criteria,omitempty"`
+	// Stops is what a proposal of the review says should stop recurring once its task is done. It is kept out of the task's text.
+	Stops string `yaml:"stops,omitempty"`
 	// Cause is why hq sent work back or left it to the user, in one word that the Log page filters by.
 	Cause   string `yaml:"cause,omitempty"`
 	Subject string `yaml:"-"`

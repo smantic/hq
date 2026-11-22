@@ -3051,7 +3051,7 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.Regexp(t, "- In acme/greet, closed cancel by device, rules version [0-9a-f]{12}: 1 turns, sent back 0 times, cards waited 0s, \\$0.00. Task: "+greeting+"\n", review.stdin)
 	assert.True(t, strings.HasSuffix(review.stdin, "\nReview hq's recent work.\n"))
 	review.print <- typed(`{"report":"Tasks are canceled before their first turn ends.","proposals":[` +
-		`{"text":"Say in the worker rules that a task can be canceled","dir":"` + repo + `"},{"text":"Somewhere new","dir":"/elsewhere"},` +
+		`{"text":"Say in the worker rules that a task can be canceled","dir":"` + repo + `","stops":"Tasks canceled before their first turn ends, 1 of 1"},{"text":"Somewhere new","dir":"/elsewhere"},` +
 		`{"text":"  ","dir":"` + repo + `"},{"text":"Second","dir":"` + repo + `"},{"text":"Third","dir":"` + repo + `"},{"text":"Fourth","dir":"` + repo + `"}]}`)
 
 	// Only a directory a task has used gets a proposal, and only the first three are kept.
@@ -3067,6 +3067,9 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.Contains(t, log, "<b>all repositories</b> <span>evaluation</span> <span>orchestrator</span>")
 	assert.Contains(t, log, "Tasks are canceled before their first turn ends.")
 	assert.Equal(t, 1, strings.Count(log, "<article>"))
+	// What the proposal says should stop shows on its card and in the review's entry, and is no part of the task's text.
+	assert.Contains(t, queue, `<p class="about">When it is done, this should stop: Tasks canceled before their first turn ends, 1 of 1</p>`)
+	assert.Contains(t, log, "Say in the worker rules that a task can be canceled\nWhen it is done, this should stop: Tasks canceled before their first turn ends, 1 of 1")
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {proposed}, "q0": {"Add task"}}).status)
 
@@ -3077,6 +3080,36 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	worker.print <- typed(doneResult)
 	waitForCard(t, started, cookie, "Not merged: hq&#39;s review of its own work proposed this task, so its work merges only with you.")
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>proposal</span> <span>device</span>")
+	assert.Empty(t, turns)
+}
+
+func TestNextReviewIsShownWhatEachProposalWasToStop(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repo)
+	begin(t, turns, id).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
+	waitForCard(t, started, cookie, "exit status 22")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	sent := reviewNow(started, cookie)
+	next(t, turns).print <- typed(`{"report":"One task, canceled.","proposals":[{"text":"Add a lint step","dir":"` + repo + `","stops":"Work sent back for lint, 1 of 1 tasks"},{"text":"Drop the old script","dir":"` + repo + `","stops":""}]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	lint, old := waitForCard(t, started, cookie, "Add a lint step"), waitForCard(t, started, cookie, "Drop the old script")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {old}, "q0": {"Dismiss"}}).status)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {lint}, "q0": {"Add task"}}).status)
+	begin(t, turns, lint)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, lint).status)
+
+	sent = reviewNow(started, cookie)
+	review := next(t, turns)
+
+	// Each earlier proposal is shown with what it was to stop and how its task stands.
+	assert.Contains(t, review.stdin, "- the user answered Add task, in "+repo+": Add a lint step\n  It was to stop: Work sent back for lint, 1 of 1 tasks. Its task closed with cancel by device.\n")
+	assert.Contains(t, review.stdin, "- the user answered Dismiss, in "+repo+": Drop the old script\n")
+	review.print <- typed(`{"report":"Lint still fails.","proposals":[]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 	assert.Empty(t, turns)
 }
 

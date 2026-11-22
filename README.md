@@ -372,6 +372,8 @@ It writes what it found on the Log page, as an `evaluation` entry, and proposes 
 - A proposal waits in `<store>/asks/` until you answer it, so it is on the Queue again after a restart. Answered, it is on the Log page.
 - A review that fails is logged with the cause `tools`, and its tasks are reviewed the next time.
 - It does not propose a change to your principles. It can say in its report that one would help.
+- Each proposal says what should stop recurring once its task is done, with the count the review saw. Its card shows it under the task, and so does the review's entry on the Log page. The task's text does not carry it.
+- The next review is shown it beside each earlier proposal, with whether its task is open or how it closed, and says in its report whether what it was to stop has stopped. Its rules prefer a fix a machine checks, such as a new test or lint rule, to a line of text, and let a proposal take out a line of a CLAUDE.md or of `hq`'s rules that did not help.
 
 ### A question from another agent
 
@@ -539,8 +541,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A task added before the checklist was built, and one whose checklist turn failed, has none. Neither is written later unless you answer the worker's question.
 - The time a card waited counts from when it was last shown: a restart shows it anew, and the time before is lost.
 - The rules version is a digest of the rules' text, not `hq`'s commit. A change to the Go rules of a merge does not change it.
-- The review sees at most the 50 latest closed tasks and its own 20 latest proposals, and the first 300 characters of each entry's text. Its proposals are a model's reading of that history; nothing checks that a fix would help.
-- The review runs on its schedule only. It cannot be started from a page.
+- The review sees at most the 50 latest closed tasks and its own 20 latest proposals, and the first 300 characters of each entry's text. Its proposals are a model's reading of that history, and so is the next review's word on whether a fix helped: the tasks differ, so a count before and after is no experiment.
 - A proposal says what to change and why, in one text. The task it becomes has the same text.
 - The review's turn counts against no budget, like the orchestrator's other turns.
 - The cap is in dollars, at what a point has cost over the tasks measured. It is as rough as that figure.
@@ -555,6 +556,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - Checks that ran against an older state of the repository's branch, because the work waited on a card for hours, are not seen: `hq` cannot tell which state of the branch a run was made against. The branch is read again only for moves while the merge steps run.
 - A short gap remains between the last read of the repository's branch and GitHub's merge. A merge that lands in it is not checked with the work.
 - On a second look the judge holds to what changed since it last turned the work down. Something it missed before, in lines the worker has not changed since, stays missed. CI and the rules in code still hold.
+- A task that was open while the rules changed counts under the version it was added with, though its judge may have run under the next one.
 
 ## Test
 
