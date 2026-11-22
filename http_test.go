@@ -1017,7 +1017,7 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "hq/"+id+"\n", string(branch))
 	// The worker is kept to its worktree, runs in auto mode, and loads no MCP tool schemas. Its stream says how much of the usage limits it used.
-	for _, flag := range []string{"-p\n", "--restricted\n", "--strict-mcp-config\n", "--permission-prompts\nnone\n", "--permission-mode\nauto\n",
+	for _, flag := range []string{"-p\n", "--restricted\n", "--strict-mcp-config\n", "--permission-prompts\nnone\n", "--permission-mode\nauto\n", "--max-turns\n1000\n",
 		"--tools\nRead,Edit,Write,Glob,Grep,Bash\n", "--settings\n{\"hooks\":{\"PermissionRequest\":", "--output-format\nstream-json\n", "--verbose\n", "--json-schema\n"} {
 		assert.Contains(t, worker.flags, flag)
 	}

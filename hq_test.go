@@ -3695,6 +3695,49 @@ func TestRepositoryWithItsShareUsedUpWaitsForItsWeekToEnd(t *testing.T) {
 	assert.NotContains(t, page(started, cookie, "/tasks").body, waits)
 }
 
+func TestWorkerStoppedAtItsTurnCapRaisesACardWithRetry(t *testing.T) {
+	const capped = `stopped:{"is_error":true,"subtype":"error_max_turns","result":"","total_cost_usd":0.5}`
+	for _, test := range []struct {
+		name string
+		// run returns the run that reaches the cap: the one that starts the session, or a later turn of it.
+		run func(t *testing.T, turns <-chan turn, started site, cookie, id string) turn
+	}{
+		// The resume finds no session, as Claude Code says it, and the run that starts one reaches the cap. It is not started afresh again.
+		{"FirstRun", func(t *testing.T, turns <-chan turn, _ site, _, id string) turn {
+			next(t, turns).print <- "exit:1\nNo conversation found with session ID: " + id
+			created := next(t, turns)
+			require.Contains(t, created.flags, "--session-id\n"+id+"\n")
+			return created
+		}},
+		{"LaterTurn", func(t *testing.T, turns <-chan turn, started site, cookie, id string) turn {
+			begin(t, turns, id).print <- typed(`{"status":"needs_decision","report":"Which mark?","options":["!","."]}`)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Which mark?")}, "q0": {"!"}}).status)
+			return next(t, turns)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repository(t))
+			run := test.run(t, turns, started, cookie, id)
+			assert.Contains(t, run.flags, "--max-turns\n1000\n")
+
+			run.print <- capped
+
+			// The worker's own run went on that long: no task is added to put hq right, and Retry runs the same turn on.
+			failed := waitForCard(t, started, cookie, "the run was stopped: it reached 1000 turns, the most hq gives one run of a worker")
+			assert.Empty(t, turns)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0": {"Retry"}}).status)
+			again := next(t, turns)
+			assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+			if test.name == "LaterTurn" {
+				assert.Equal(t, run.stdin, again.stdin)
+			}
+		})
+	}
+}
+
 func TestWorkerStoppedAtItsShareWaitsForItsWeekToEnd(t *testing.T) {
 	turns := agents(t)
 	repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()

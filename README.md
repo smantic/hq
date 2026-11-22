@@ -350,6 +350,7 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 - Your answers: Retry runs the failed turn again, with the answer it carried. Your own text is sent instead.
 - A `claude` that was killed (`exit status 143`) is run again first, three times in all and two seconds apart.
 - So is a worker whose session was lost and whose fresh session failed. The card comes only then, and says how many were tried.
+- When: the worker's run reached 1000 turns, the most `hq` gives one run. Retry runs the same turn again in the same session.
 
 #### `proposal`
 
@@ -404,6 +405,8 @@ A merge, yours or the orchestrator's, has the same steps:
 When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch, the judge does not answer, or GitHub will not show the pull request's checks. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
 
 A worker's turn that fails because git or `claude` exited with an error is treated the same way. The orchestrator is shown your words and what the program said, and may add one task to put it right. Its `failure` card says what was added. Once that task merges, `hq` runs the worker's turn again, as Retry does. A run stopped at its share, and a turn that ran but gave no usable result, never get such a task.
+
+A worker's run stopped at its turn limit never gets such a task either.
 
 For a repository not on GitHub, the work lands in your checkout alone, with no push, when there is no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.
 
@@ -557,6 +560,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A short gap remains between the last read of the repository's branch and GitHub's merge. A merge that lands in it is not checked with the work.
 - On a second look the judge holds to what changed since it last turned the work down. Something it missed before, in lines the worker has not changed since, stays missed. CI and the rules in code still hold.
 - A task that was open while the rules changed counts under the version it was added with, though its judge may have run under the next one.
+- A worker's run is stopped at 1000 turns, whatever it was doing.
 
 ## Test
 

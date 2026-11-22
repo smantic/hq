@@ -132,6 +132,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   - 11: When the judge looks again at work it turned down, it is shown its reason then and what the worker changed since, and its rules tell it to answer no, or mark an item of the checklist not met, only when that reason still holds or the lines changed since are wrong.
   - 7: Each proposal of the review says what should stop recurring once its task is done, with the count the review saw. Its card shows it, the next review is shown it with how the proposal's task stands and says whether it stopped, and the review's rules prefer a fix a machine checks, such as a new test or lint rule, and let a proposal take out a line of a `CLAUDE.md` or of `hq`'s rules that did not help.
   - 10, the Workers page: each agent's last call comes from the hook it sends `hq` before each call, in place of Claude Code's transcripts.
+  - 10, the turn cap: a worker's run stops at 1000 turns, and its task gets a `failure` card with Retry.
 
 ## Status
 
@@ -185,6 +186,7 @@ One line for each piece. A new piece is a new line at the end.
 - A judge shown its earlier reason and what changed since, when it looks at work again
 - A review that says whether its earlier proposals stopped what they were to stop
 - The Workers page from the hooks workers already send
+- A cap of 1000 turns on a worker's run
 
 ### Tests
 
@@ -229,6 +231,7 @@ Not proven anywhere:
 - `credential_expires_at` on a real `claude -p` result line, and the warning and push it gives. No real run with that field has been seen.
 - the checks of a pull request whose head `hq` moved to its own merge commit after the branch moved, on real GitHub, and `gh run list --commit` finding those runs.
 - the Workers page fed by a real worker's `PreToolUse` events, a call to `StructuredOutput` included.
+- `--max-turns` on a real worker: that a resumed run counts from zero, that its typed result counts inside the cap, and what a run that reaches it prints and exits with.
 
 ## What was built differently from the first plan
 
@@ -388,6 +391,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The earlier reason the judge is shown is the one `hq` keeps for its same-reason check: the checklist items not met, or else its words. What changed since is the diff from the worker's commit it judged to its commit now, a merge of the branch the worker made meanwhile included. Work it found only risky keeps no reason, and is not shown one.
 - A proposal's prediction is kept in its file in `<store>/asks/`, not in the text of the task it becomes, so the worker never reads it. The card and the review's log entry show it; the push does not.
 - Tasks open across a change of the rules are not left out of the review: `hq` does not record which version a task's judge ran under.
+- A worker's run stops at 1000 turns. The number is a guess, set high so that only a run going round in circles reaches it. Such a run is his `failure` card with Retry, and gets no task to unblock it.
 
 ## Risks
 

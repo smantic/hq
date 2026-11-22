@@ -77,6 +77,10 @@ const (
 	decided = "\n\nYour answer to the worker's question:\n"
 	// overBudget is how Claude Code names a run it stopped at --max-budget-usd.
 	overBudget = "error_max_budget_usd"
+	// overTurns is how Claude Code names a run it stopped at --max-turns.
+	overTurns = "error_max_turns"
+	// A worker's run that takes more turns than this is going round in circles.
+	turnCap = 1000
 	// No git step here takes longer on a healthy repository; one that does is waiting on something.
 	gitTimeout = 2 * time.Minute
 	// A repository's CI on a pull request takes minutes. One still running after this is stuck, and the user hears of it.
@@ -216,7 +220,7 @@ const (
 // It still runs as the user, so they guard against slips, not attacks.
 var workerFlags = []string{
 	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "auto", "--settings", relay,
-	"--append-system-prompt", workerRules,
+	"--append-system-prompt", workerRules, "--max-turns", strconv.Itoa(turnCap),
 }
 
 const (
@@ -237,6 +241,9 @@ var errNoRunner = errors.New("no runner")
 
 // errBudget is a worker's run that Claude Code stopped at what was left of its repository's share of the weekly limit.
 var errBudget = errors.New("the run was stopped: it reached what was left of the repository's share of the weekly limit")
+
+// errTurns is a worker's run that Claude Code stopped at the most turns hq gives one run.
+var errTurns = errors.New("the run was stopped: it reached " + strconv.Itoa(turnCap) + " turns, the most hq gives one run of a worker")
 
 // spend is what one run reported: its session's cost so far in dollars as Claude Code estimates them, the points of the weekly limit
 // that moved while it ran and when that week ends, and for a run refused at a usage limit, when that limit resets.
@@ -1060,7 +1067,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					break
 				}
 				err, fault = errors.Join(err, started), started
-				if !strings.Contains(err.Error(), sessionLost) || errors.Is(started, errBudget) || !spent.Refused.IsZero() || killed(started) || !rest(ctx) {
+				if !strings.Contains(err.Error(), sessionLost) || errors.Is(started, errBudget) || errors.Is(started, errTurns) || !spent.Refused.IsZero() || killed(started) || !rest(ctx) {
 					break
 				}
 				if attempt == attempts {
@@ -1965,6 +1972,9 @@ func (s *server) claude(ctx context.Context, machine, id, dir, prompt, schema st
 		switch {
 		case failed != nil && err == nil && turn.Ended == overBudget:
 			return spent, errBudget
+		// A run cut at its turn limit has no result, whatever its exit status.
+		case err == nil && turn.Ended == overTurns:
+			return spent, errTurns
 		case !killed(failed) || !spent.Refused.IsZero() || ctx.Err() != nil:
 		case attempt == attempts:
 			return spent, fmt.Errorf("claude was killed each of the %d times it was tried: %w", attempts, failed)
