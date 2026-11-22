@@ -505,9 +505,8 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool, his
 		ctx:          ctx,
 		waiting:      map[string]chan struct{}{},
 		held:         map[string]bool{},
-		doing:        map[string]time.Time{},
+		doing:        map[string]slot{},
 		changed:      make(chan struct{}),
-		sessions:     filepath.Join(home, ".claude", "projects"),
 		cancels:      map[string]context.CancelFunc{},
 		token:        token,
 		key:          key,
@@ -702,7 +701,7 @@ func (s *server) hand() {
 		task, err := load(s.tasks, id)
 		if wake, waits := s.waiting[id]; waits && len(s.doing) < workers && s.ahead(id) == "" && (err != nil || !task.Start.After(time.Now())) {
 			delete(s.waiting, id)
-			s.doing[id] = time.Now()
+			s.doing[id] = slot{}
 			close(wake)
 		}
 	}

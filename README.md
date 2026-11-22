@@ -192,7 +192,7 @@ What is different for such a task:
 
 - It merges only on your tap. The orchestrator's rule reads the principles folder on `hq`'s own disk.
 - Its worker cannot ask for a command. A prompt it raises is denied, since the worker key is not on that machine.
-- On the Workers page its agent always shows as "Thinking", since its transcript is on that machine. The orchestrator's chat cannot add such a task.
+- On the Workers page its agent always shows as "Thinking": its worker holds no worker key, so its calls do not reach `hq`. The orchestrator's chat cannot add such a task.
 - A budget is per path, so the same path on two machines shares one.
 - If the machine is off, its task waits. `hq` offers each command to the machine again every 15 seconds, and the task goes on once a runner is up. The task shows no sign that it is waiting. A task you add for a machine with no runner is refused after 15 seconds.
 - A worker's turn there is a Temporal workflow of its own, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn while it is still running and reads its result. A turn that had already finished is run again.
@@ -290,7 +290,7 @@ The Workers page first lists the machines that run workers. The machine `hq` run
 Then it says how many agents are working and how many of the two workers are free, and for each agent its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes itself while an agent works, every four seconds, so the blurbs stay current. The Queue's cards and the Tasks page's open and closed tasks refresh too, as soon as a card arrives or goes or a task is added, ordered or closed. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
 
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
-- `hq` reads this from the transcript Claude Code keeps for each session under `~/.claude/projects/`, as the run appends to it. Nothing extra is asked of a model.
+- `hq` takes this from the hook each worker already sends it before every call. Nothing extra is asked of a model.
 - An agent that has not called a tool yet in this run shows as "Thinking".
 
 ### Budgets
@@ -529,7 +529,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
 - The Queue's cards, the Workers page's list and the Tasks page's open and closed tasks refresh themselves. `hq` keeps a stream open at `/events` for each page, and sends a line when a card arrives or goes, when a task is added, ordered or closed, and every four seconds while an agent works. A page out of view skips those lines and refreshes as it comes back into view. A stream that drops is opened again by the browser, and the page refreshes then. The chat, the budgets, the Log and the Principles show what was true when the page loaded.
 - A task's slot changing hands, such as a worker that stops before the orchestrator judges its work, shows within four seconds, not at once.
-- What an agent is doing comes from files Claude Code keeps for itself. If a later version moves or reshapes them, or `CLAUDE_CONFIG_DIR` points elsewhere, every agent shows as "Thinking"; the count and the numbers stay right.
+- What an agent is doing is the last call its hook sent `hq`, which may have ended: an agent thinking after a call still shows that call. A worker on another machine always shows as "Thinking".
 - A blurb can show part of a command line, and so anything a worker put on one.
 - `hq` testing or judging finished work is not shown as an agent working.
 - A notification cannot be answered from the lock screen and is not withdrawn when its card is settled.

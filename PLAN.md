@@ -131,6 +131,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   - 14: Just before the merge, `hq` reads `origin`'s branch again. If it moved, the merge steps run again at once on top of it, three passes at most, and on GitHub the pull request gets `hq`'s merge of the branch, so its checks run on what would land. Off GitHub, a push or fast-forward refused because the branch moved runs the steps again too.
   - 11: When the judge looks again at work it turned down, it is shown its reason then and what the worker changed since, and its rules tell it to answer no, or mark an item of the checklist not met, only when that reason still holds or the lines changed since are wrong.
   - 7: Each proposal of the review says what should stop recurring once its task is done, with the count the review saw. Its card shows it, the next review is shown it with how the proposal's task stands and says whether it stopped, and the review's rules prefer a fix a machine checks, such as a new test or lint rule, and let a proposal take out a line of a `CLAUDE.md` or of `hq`'s rules that did not help.
+  - 10, the Workers page: each agent's last call comes from the hook it sends `hq` before each call, in place of Claude Code's transcripts.
 
 ## Status
 
@@ -183,6 +184,7 @@ One line for each piece. A new piece is a new line at the end.
 - The merge steps run again when the repository's branch moved while the work was checked
 - A judge shown its earlier reason and what changed since, when it looks at work again
 - A review that says whether its earlier proposals stopped what they were to stop
+- The Workers page from the hooks workers already send
 
 ### Tests
 
@@ -208,7 +210,6 @@ Proven with the real `claude`, on toy Go repositories on the work workstation:
 - a budget stopping a worker;
 - a worker's permission prompt answered by a tap;
 - auto mode in a headless run, outside `hq`: a blocked call reaches a `PermissionDenied` hook, and a `PreToolUse` hook that allows the call lets it run;
-- the live view following a worker through a task.
 - the stream `claude -p --output-format stream-json --verbose` prints, with the weekly and 5-hour figures in its `rate_limit_event` (one run, 2026-11-18).
 
 Not proven anywhere:
@@ -227,6 +228,7 @@ Not proven anywhere:
 - a real worker started without the GitHub token: that nothing it needs breaks, on the home machine or on a runner.
 - `credential_expires_at` on a real `claude -p` result line, and the warning and push it gives. No real run with that field has been seen.
 - the checks of a pull request whose head `hq` moved to its own merge commit after the branch moved, on real GitHub, and `gh run list --commit` finding those runs.
+- the Workers page fed by a real worker's `PreToolUse` events, a call to `StructuredOutput` included.
 
 ## What was built differently from the first plan
 
@@ -309,7 +311,7 @@ Open before the runner is built:
 - **The workstation.** It is his work machine, and it gets a runner by his word. A task there sends its prompt, report and diff to the home store and to Temporal's history. Not yet installed.
 - **The principles check.** The merge rule finds the store's principles folder by comparing folders on disk. With the store in a pod and the repository on another machine, there is nothing to compare. This check still reads the disk directly.
 - **A held prompt.** A worker's permission prompt is one request that waits up to a day. Across the tailnet it can drop, so the hook must send it again and find the same card.
-- **The live view** reads Claude Code's transcripts under `~/.claude` on the machine `hq` runs on. A remote worker's are elsewhere.
+- **The live view** comes from the hooks a worker sends `hq`. A worker on another machine holds no worker key, so its calls do not reach `hq` and it shows as "Thinking".
 - **Two runs of one turn.** An `hq` that dies joins a turn still running on another machine; one that had finished unread is run again. A runner cut off for more than ten minutes can still double a worker, if Retry is tapped before it is back.
 - **The loop in the workflow is replayed.** It is "run the next step until done" and holds no rule, so a deploy changes only the steps. A change to that loop itself, or a renamed field of the position, needs care while tasks are open.
 - **A workflow's history grows with each step.** Nothing starts it afresh yet; hundreds of turns fit.
@@ -396,7 +398,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 | 3 | Whether an always-on personal daemon is a permitted use of a Pro or Max subscription is unconfirmed. | Tyler |
 | 4 | `hq` pushes a worker's commits before its tests and the judge run, so CI on that repository runs unjudged code. | Tyler |
 | 5 | Nothing in code limits how many questions the orchestrator answers for one task. Only a project's budget stops a loop. | Claude |
-| 6 | The live view reads transcript files Claude Code keeps for itself. A later version can move them. | Claude |
+| 6 | The live view rests on the `PreToolUse` hook Claude Code runs before each call. A version that stops running it for some calls shows a working agent as "Thinking". | Claude |
 | 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. `hq` there now merges pull requests itself, so the work copy keeps The Mandate only while the employer's branch protection requires a review it cannot give, and `hq` never merges as an administrator. A refused merge is his card, and he reviews and merges on GitHub. | Tyler |
 | 8 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
 

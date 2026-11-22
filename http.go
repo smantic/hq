@@ -72,8 +72,6 @@ const (
 	failure    = "failure"
 	// question is the kind of a card on which the orchestrator asks what a task means before its worker starts.
 	question = "question"
-	// A transcript line can be tens of kilobytes; this much of the file's end holds the last few tool calls.
-	transcriptTail = 1 << 20
 	// A blurb is one short line on a phone.
 	blurbLength = 60
 	// outside stands where a card's repository would: the card is from an agent that is not one of hq's workers.
@@ -207,6 +205,12 @@ type subscriber struct {
 	Origin string `json:"origin"`
 }
 
+// slot is a worker slot a task holds: when its worker's hook last reached hq, and what that call was, for the Workers page.
+type slot struct {
+	called time.Time
+	doing  string
+}
+
 type server struct {
 	asks         string
 	tasks        string
@@ -215,7 +219,6 @@ type server struct {
 	trees        string   // one git worktree per task
 	repos        []string // the repositories hq was started with, offered on the Tasks page before any task names them
 	clones       string   // where a repository picked from GitHub on the Tasks page is cloned, as <owner>/<name>
-	sessions     string   // where Claude Code keeps each session's transcript, in a directory per project
 	ctx          context.Context
 	workers      sync.WaitGroup
 	token        string
@@ -234,7 +237,7 @@ type server struct {
 	code    string                        // one-time pairing code; empty means pairing is closed
 	cancels map[string]context.CancelFunc // stops the worker of each open task, by task id
 	order   []string                      // open task ids; the first gets the next free worker slot
-	doing   map[string]time.Time          // when each task's worker got the slot it holds, at most workers of them
+	doing   map[string]slot               // the slot each task's worker holds, at most workers of them
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
 	held    map[string]bool               // open tasks that wait for those ahead of them in their repository to close
 	changed chan struct{}                 // closed, and replaced, whenever the cards or the tasks may have changed
@@ -350,6 +353,33 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this session is a task's worker", http.StatusBadRequest)
 		return
 	}
+	// Each call the worker makes is what the Workers page says it is doing, in a few words.
+	var call struct {
+		Path    string `json:"file_path"`
+		Command string `json:"command"`
+		About   string `json:"description"`
+		Pattern string `json:"pattern"`
+	}
+	_ = json.Unmarshal(event.Input, &call)
+	doing := event.Tool
+	switch event.Tool {
+	case "Read":
+		doing = "Reading " + filepath.Base(call.Path)
+	case "Edit", "Write":
+		doing = "Editing " + filepath.Base(call.Path)
+	case "Glob", "Grep":
+		doing = "Searching for " + call.Pattern
+	case "Bash":
+		doing = cmp.Or(call.About, call.Command)
+	case "StructuredOutput":
+		doing = "Writing its report"
+	}
+	s.mu.Lock()
+	// The slot may have been given up since it was checked above; a call does not take it back.
+	if _, working := s.doing[event.Session]; working {
+		s.doing[event.Session] = slot{called: time.Now(), doing: doing}
+	}
+	s.mu.Unlock()
 	input := stable(event.Input)
 	if event.Name == "PreToolUse" {
 		// A call the user allowed after auto mode blocked it runs once. Every other call is left to auto mode.
@@ -1087,7 +1117,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, github, machines(tasks), s.temporal != nil, projects, number, s.history})
 }
 
-// workerPage shows the machines that run workers, then each agent that holds a slot: its task, and the last thing its run is known to have started.
+// workerPage shows the machines that run workers, then each agent that holds a slot: its task, and the last call its hook sent hq.
 func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -1116,71 +1146,14 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Doing  string
 	}
 	var working []agent
-	for id, since := range doing {
-		blurb := "Thinking"
-		// Claude Code appends each tool call to the session's transcript as it is made. Only the end of the file is read.
-		paths, _ := filepath.Glob(filepath.Join(s.sessions, "*", id+".jsonl"))
-		for _, path := range paths {
-			transcript, err := os.Open(path)
-			if err != nil {
-				continue
-			}
-			if size, _ := transcript.Seek(0, io.SeekEnd); size > transcriptTail {
-				_, _ = transcript.Seek(-transcriptTail, io.SeekEnd)
-			} else {
-				_, _ = transcript.Seek(0, io.SeekStart)
-			}
-			tail, _ := io.ReadAll(transcript)
-			_ = transcript.Close()
-			for line := range bytes.SplitSeq(tail, []byte("\n")) {
-				var record struct {
-					Type    string    `json:"type"`
-					At      time.Time `json:"timestamp"`
-					Message struct {
-						Content []struct {
-							Type  string `json:"type"`
-							Name  string `json:"name"`
-							Input struct {
-								Path    string `json:"file_path"`
-								Command string `json:"command"`
-								About   string `json:"description"`
-								Pattern string `json:"pattern"`
-							} `json:"input"`
-						} `json:"content"`
-					} `json:"message"`
-				}
-				// A line cut in half by the seek, or of another kind, or from before this slot, says nothing of the run now going.
-				if json.Unmarshal(line, &record) != nil || record.Type != "assistant" || !record.At.After(since) {
-					continue
-				}
-				for _, block := range record.Message.Content {
-					if block.Type != "tool_use" {
-						continue
-					}
-					switch block.Name {
-					case "Read":
-						blurb = "Reading " + filepath.Base(block.Input.Path)
-					case "Edit", "Write":
-						blurb = "Editing " + filepath.Base(block.Input.Path)
-					case "Glob", "Grep":
-						blurb = "Searching for " + block.Input.Pattern
-					case "Bash":
-						blurb = cmp.Or(block.Input.About, block.Input.Command)
-					case "StructuredOutput":
-						blurb = "Writing its report"
-					default:
-						blurb = block.Name
-					}
-				}
-			}
-		}
+	for id, taken := range doing {
 		// The text is the worker's own choice of words: it is kept short, and anything that does not print is dropped.
 		shown := []rune(strings.Map(func(r rune) rune {
 			if unicode.IsPrint(r) {
 				return r
 			}
 			return -1
-		}, blurb))
+		}, cmp.Or(taken.doing, "Thinking")))
 		working = append(working, agent{id, number[id], byID[id].Where(), flat(byID[id].Subject), string(shown[:min(len(shown), blurbLength)])})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })

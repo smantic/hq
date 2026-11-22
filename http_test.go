@@ -2710,10 +2710,10 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	started := start(t, t.TempDir(), home)
 	cookie := pair(t, started)
 	first := assign(t, started, cookie, "First task", repo)
-	begin(t, turns, first)
+	worker := begin(t, turns, first)
 	second := assign(t, started, cookie, "Second task", repo)
 	begin(t, turns, second)
-	assign(t, started, cookie, "Third task", repo)
+	third := assign(t, started, cookie, "Third task", repo)
 	// The Workers page lists the two tasks that hold a worker, with their text. The third waits.
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, "<b>2</b> agents working")
@@ -2724,32 +2724,33 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<span>#3</span> <b>"+filepath.Base(repo)+"</b> <span>waiting for a worker</span>")
 	}, patience, tick)
 
-	// Claude Code appends each tool call to the session's transcript. The newest one made in this run is what the agent is doing.
-	sessions := filepath.Join(home, ".claude", "projects", "-some-project")
-	require.NoError(t, os.MkdirAll(sessions, 0o700))
-	call := func(at time.Time, tool, input string) string {
-		return `{"type":"assistant","timestamp":"` + at.UTC().Format(time.RFC3339Nano) + `","message":{"content":[{"type":"text","text":"On it."},{"type":"tool_use","name":"` + tool + `","input":` + input + `}]}}` + "\n"
+	// A worker's hook tells hq of each call before it runs. The newest one is what the agent is doing.
+	call := func(tool, input string) {
+		got := await(t, hold(context.Background(), t, started, `{"hook_event_name":"PreToolUse","session_id":"`+first+`","cwd":"`+repo+`","tool_name":"`+tool+`","tool_input":`+input+`}`))
+		require.Equal(t, http.StatusNoContent, got.status)
 	}
 	for _, test := range []struct {
 		name  string
-		lines string
+		calls func()
 		doing string
 	}{
-		{"CallFromAnEarlierRun", call(time.Now().Add(-time.Hour), "Edit", `{"file_path":"/work/old.go"}`), "Thinking"},
-		{"ReadingAFile", call(time.Now(), "Read", `{"file_path":"/work/hq/greet.go"}`), "Reading greet.go"},
-		{"EditingAFile", call(time.Now(), "Edit", `{"file_path":"/work/hq/greet.go"}`), "Editing greet.go"},
-		{"WritingAFile", call(time.Now(), "Write", `{"file_path":"/work/hq/greet_test.go"}`), "Editing greet_test.go"},
-		{"CommandWithItsOwnDescription", call(time.Now(), "Bash", `{"command":"go test ./...","description":"Run all Go tests"}`), "Run all Go tests"},
-		{"CommandWithNone", call(time.Now(), "Bash", `{"command":"go vet ./..."}`), "go vet ./..."},
-		{"Searching", call(time.Now(), "Grep", `{"pattern":"Greeting"}`), "Searching for Greeting"},
-		{"Reporting", call(time.Now(), "StructuredOutput", `{"status":"done"}`), "Writing its report"},
-		{"TheNewestCallWins", call(time.Now(), "Read", `{"file_path":"/work/a.go"}`) + `{"type":"user","timestamp":"2026-01-01T00:00:00Z"}` + "\n" + "not json\n" + call(time.Now(), "Edit", `{"file_path":"/work/b.go"}`), "Editing b.go"},
-		{"TheNewestCallWinsWhateverItsKind", call(time.Now(), "Edit", `{"file_path":"/work/a.go"}`) + call(time.Now(), "Read", `{"file_path":"/work/b.go"}`), "Reading b.go"},
+		{"ReadingAFile", func() { call("Read", `{"file_path":"/work/hq/greet.go"}`) }, "Reading greet.go"},
+		{"EditingAFile", func() { call("Edit", `{"file_path":"/work/hq/greet.go"}`) }, "Editing greet.go"},
+		{"WritingAFile", func() { call("Write", `{"file_path":"/work/hq/greet_test.go","content":"package greet"}`) }, "Editing greet_test.go"},
+		{"CommandWithItsOwnDescription", func() { call("Bash", `{"command":"go test ./...","description":"Run all Go tests"}`) }, "Run all Go tests"},
+		{"CommandWithNone", func() { call("Bash", `{"command":"go vet ./..."}`) }, "go vet ./..."},
+		{"Searching", func() { call("Grep", `{"pattern":"Greeting"}`) }, "Searching for Greeting"},
+		{"Reporting", func() { call("StructuredOutput", `{"status":"done"}`) }, "Writing its report"},
+		{"AnotherTool", func() { call("WebFetch", `{"url":"https://example.com"}`) }, "WebFetch"},
+		{"TheNewestCallWins", func() {
+			call("Edit", `{"file_path":"/work/a.go"}`)
+			call("Read", `{"file_path":"/work/b.go"}`)
+		}, "Reading b.go"},
 		// The text is the worker's: it is cut to a line and anything that does not print, such as a direction override, is dropped.
-		{"LongCommandWithHiddenCharacters", call(time.Now(), "Bash", `{"command":"echo \u202e`+strings.Repeat("x", 100)+`"}`), "echo " + strings.Repeat("x", 55)},
+		{"LongCommandWithHiddenCharacters", func() { call("Bash", `{"command":"echo \u202e`+strings.Repeat("x", 100)+`"}`) }, "echo " + strings.Repeat("x", 55)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			require.NoError(t, os.WriteFile(filepath.Join(sessions, first+".jsonl"), []byte(test.lines), 0o600))
+			test.calls()
 
 			workers := page(started, cookie, "/workers").body
 
@@ -2757,6 +2758,14 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 			assert.Contains(t, workers, "Second task</p>\n    <p class=\"doing\">Thinking</p>")
 		})
 	}
+
+	// A call from an earlier turn says nothing of the turn now going.
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, third).status)
+	worker.print <- typed(doneResult)
+	review := waitForCard(t, started, cookie, "go test passes")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0other": {"Use a period instead"}}).status)
+	next(t, turns)
+	assert.Contains(t, page(started, cookie, "/workers").body, "Use a period instead</p>\n    <p class=\"doing\">Thinking</p>")
 }
 
 func TestSharesThatMakeTheWholeWeeklyLimitAreTaken(t *testing.T) {
