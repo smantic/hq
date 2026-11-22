@@ -125,6 +125,11 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   6. When a run of `claude` on `hq`'s machine says its sign-in ends within ten days, the Queue page says so with the date and one push goes out for that date. The home-install steps pin `claude` and turn its updater off, as the `Dockerfile` does.
 - "I want workers to be able to push up a pull request, so change #6". Nothing in a worker's settings asks about or blocks a push of the branch its task is on, or a pull request from it. Only `gh pr merge` asks, since merging stays `hq`'s, after its judge and the checks.
 
+2026-11-21:
+
+- From the same research, he took four more: "Have an opus sub agent implement 7, 10, 11, 14". Built:
+  - 14: Just before the merge, `hq` reads `origin`'s branch again. If it moved, the merge steps run again at once on top of it, three passes at most, and on GitHub the pull request gets `hq`'s merge of the branch, so its checks run on what would land. Off GitHub, a push or fast-forward refused because the branch moved runs the steps again too.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -173,6 +178,7 @@ One line for each piece. A new piece is a new line at the end.
 - Rules in a worker's settings: a merge of a pull request asks, and auto mode blocks a push straight to the default branch and a deploy, publish or release
 - Workers and the orchestrator's turns started without the GitHub token in their environment
 - A warning on the Queue and one push before the Claude sign-in ends
+- The merge steps run again when the repository's branch moved while the work was checked
 
 ### Tests
 
@@ -216,6 +222,7 @@ Not proven anywhere:
 - the rules in a worker's settings in a real run: that `gh pr merge` reaches the `PermissionRequest` hook in `claude -p`, and that auto mode blocks a push straight to the default branch or a release and lets a push of the task's branch and its pull request through.
 - a real worker started without the GitHub token: that nothing it needs breaks, on the home machine or on a runner.
 - `credential_expires_at` on a real `claude -p` result line, and the warning and push it gives. No real run with that field has been seen.
+- the checks of a pull request whose head `hq` moved to its own merge commit after the branch moved, on real GitHub, and `gh run list --commit` finding those runs.
 
 ## What was built differently from the first plan
 
@@ -334,7 +341,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - Work merges without his tap only on GitHub, once Actions checks have started and at least one run has passed on its pull request. With no workflow, or off GitHub, it comes to him. Checks from anything but Actions are not counted.
 - A program (an executable file) still comes to him, whatever its language, as do links and hidden files.
 - A judge's verdict with a part missing is no verdict and comes to him, rather than going back to the worker.
-- "We should rely on ci definition to make sure that the tests run sucessfullly, each project defines how its tests get run". `hq` no longer runs `go test` itself, for a Go module either. The orchestrator merges only work on GitHub whose pull request has at least one Actions run that passed and none that failed. Those runs are on the worker's commit, which `gh pr merge --match-head-commit` merges. A repository not on GitHub, or one with no run that passed, is his card.
+- "We should rely on ci definition to make sure that the tests run sucessfullly, each project defines how its tests get run". `hq` no longer runs `go test` itself, for a Go module either. The orchestrator merges only work on GitHub whose pull request has at least one Actions run that passed and none that failed. Those runs are on the worker's commit, or on `hq`'s merge of the branch into it when the branch moved while the work was checked, and `gh pr merge --match-head-commit` names that commit. A repository not on GitHub, or one with no run that passed, is his card.
 - Work that is wrong and risky goes back to the worker. After three send-backs he sees it, and the judge's risk finding with it.
 - The judge does not read his principles, or the answers a worker was given.
 - A notification's summary of what was asked is its first line, cut to 100 characters. No model writes it.
@@ -368,6 +375,10 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The one rule that asks is `Bash(gh pr merge *)`. The two auto mode sentences are worded by Claude: one blocks a push straight to the default branch, such as `main` or `master`, the other a deploy, publish or release, a tag included.
 - Every run of `claude` loses the four GitHub token variables, the orchestrator's turns with no tools included, and no other variable. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is not set: on Linux it runs a worker's shell in its own PID namespace, which nobody has tried in his pod, so it could stop every worker.
 - The warning before the sign-in ends starts ten days ahead, as Claude Code's own does. Only runs on `hq`'s machine count, its turns with no tools included, not a runner's on another machine. The date is kept in memory only, so a restart inside those days sends the push again. `hq` does not print the version of `claude` at start.
+- Before the merge, `origin`'s branch is read with `git ls-remote`. A read that fails lets the merge go on, as it did before that read was added.
+- On a pass after the branch moved, the pull request holds `hq`'s merge of the branch into the work, so GitHub's merge of it makes two merge commits in a row. The first pass still puts the worker's commit up alone.
+- A later pass asks the judge again only when its diff differs, byte for byte, from the one it passed earlier in the same step. The rules in code and the check of what would land against his Accept run on every pass.
+- At most three passes, the same count as send-backs. Off GitHub, a fast-forward of the checkout refused after the push reached `origin` is not run again, since `origin` already holds the work.
 
 ## Risks
 

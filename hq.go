@@ -1361,356 +1361,388 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		// the pull request's checks or a conflict, which go back to the worker even from the user's own tap.
 		// own is set when one of hq's own tools stopped the merge: what hq wrote of it and what the tool said, never the worker's text.
 		back, red, own := false, false, ""
-		at.Waits, cause = "", ""
-		note = func() string {
-			// A step given out again after its merge finds the work on GitHub's branch already. Merging it again would find nothing.
-			if hosted != "" && strings.HasPrefix(pull(ctx), "MERGED ") {
-				return ""
-			}
-			// Work left uncommitted would stay behind.
-			dirty, err := git(ctx, tree, "status", "--porcelain")
-			if err == nil && dirty != "" {
-				err, back = errors.New("the worker left files uncommitted:\n"+dirty), true
-			}
-			// A checkout that is on no branch, as in the middle of a rebase, has nowhere for the work to go.
-			branch, detached := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
-			if detached != nil {
-				detached = errors.New("the repository is not on a branch")
-			}
-			// Work for a repository with an origin lands there too, so the checkout is first brought level with origin's branch.
-			// One that holds more lands the work in the checkout alone: commits the user has not pushed are theirs to publish.
-			target, pushing := "", false
-			if err == nil && detached == nil && hosted == "" {
-				target, _ = git(ctx, task.Dir, "remote", "get-url", "--push", "origin")
-				if _, unread := git(ctx, task.Dir, "fetch", target, branch); target != "" && unread == nil {
-					theirs, _ := git(ctx, task.Dir, "rev-parse", "FETCH_HEAD")
-					_, _ = git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", theirs)
-					level, _ := git(ctx, task.Dir, "rev-parse", "HEAD")
-					pushing = level == theirs
+		// moved is set when the repository's branch moved while a pass checked the work; judged is the digest of the diff the judge passed.
+		moved, judged, reason := false, "", ""
+		at.Waits = ""
+		for pass := 1; ; pass++ {
+			moved, cause = false, ""
+			note = func() string {
+				// A step given out again after its merge finds the work on GitHub's branch already. Merging it again would find nothing.
+				if hosted != "" && strings.HasPrefix(pull(ctx), "MERGED ") {
+					return ""
 				}
-			}
-			head, lost := git(ctx, task.Dir, "rev-parse", "HEAD")
-			// Work for GitHub lands on origin's branch, so that is what goes into it, as origin has it now.
-			if hosted != "" && detached == nil {
-				_, unfetched := git(ctx, task.Dir, "fetch", "-q", "origin")
-				head, lost = git(ctx, task.Dir, "rev-parse", "refs/remotes/origin/"+strings.TrimPrefix(branch, "refs/heads/"))
-				lost = errors.Join(unfetched, lost)
-			}
-			before, gone := git(ctx, tree, "rev-parse", "HEAD")
-			if err = errors.Join(err, detached, lost, gone); err != nil {
-				// Only git failing to read a branch is hq's own. Files the worker left, or a checkout on no branch, are not.
-				if reading := errors.Join(lost, gone); reading != nil && detached == nil {
-					own = "hq could not read the repository's branch: " + reading.Error()
+				again := "Not merged: the repository's branch moved each of the " + strconv.Itoa(unattended) + " times hq checked this work, as other work merged there."
+				// Work left uncommitted would stay behind.
+				dirty, err := git(ctx, tree, "status", "--porcelain")
+				if err == nil && dirty != "" {
+					err, back = errors.New("the worker left files uncommitted:\n"+dirty), true
 				}
-				switch {
-				case dirty != "":
-					cause = leftUncommitted
-				case own != "":
-					cause = toolFailed
-				default:
-					cause = movedOn
+				// A checkout that is on no branch, as in the middle of a rebase, has nowhere for the work to go.
+				branch, detached := git(ctx, task.Dir, "symbolic-ref", "-q", "HEAD")
+				if detached != nil {
+					detached = errors.New("the repository is not on a branch")
 				}
-				return "Not merged: " + err.Error()
-			}
-			// The repository's branch goes into the work first, so what is listed, tested and judged is what lands.
-			// Unless it lands or stops on a conflict, the task's branch is put back to the worker's own commits.
-			keep := false
-			defer func() {
-				if !keep {
-					_, _ = git(context.WithoutCancel(ctx), tree, "reset", "--hard", before)
+				// Work for a repository with an origin lands there too, so the checkout is first brought level with origin's branch.
+				// One that holds more lands the work in the checkout alone: commits the user has not pushed are theirs to publish.
+				target, pushing := "", false
+				if err == nil && detached == nil && hosted == "" {
+					target, _ = git(ctx, task.Dir, "remote", "get-url", "--push", "origin")
+					if _, unread := git(ctx, task.Dir, "fetch", target, branch); target != "" && unread == nil {
+						theirs, _ := git(ctx, task.Dir, "rev-parse", "FETCH_HEAD")
+						_, _ = git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", theirs)
+						level, _ := git(ctx, task.Dir, "rev-parse", "HEAD")
+						pushing = level == theirs
+					}
 				}
-			}()
-			if printed, err := git(context.WithoutCancel(ctx), tree, "merge", "--no-edit", head); err != nil {
-				// A conflict is left open for the worker, which knows what its change is for. Its commit ends the merge.
-				if clashing, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U"); clashing != "" {
-					keep, back, red = true, true, true
+				head, lost := git(ctx, task.Dir, "rev-parse", "HEAD")
+				// Work for GitHub lands on origin's branch, so that is what goes into it, as origin has it now.
+				if hosted != "" && detached == nil {
+					_, unfetched := git(ctx, task.Dir, "fetch", "-q", "origin")
+					head, lost = git(ctx, task.Dir, "rev-parse", "refs/remotes/origin/"+strings.TrimPrefix(branch, "refs/heads/"))
+					lost = errors.Join(unfetched, lost)
+				}
+				before, gone := git(ctx, tree, "rev-parse", "HEAD")
+				if err = errors.Join(err, detached, lost, gone); err != nil {
+					// Only git failing to read a branch is hq's own. Files the worker left, or a checkout on no branch, are not.
+					if reading := errors.Join(lost, gone); reading != nil && detached == nil {
+						own = "hq could not read the repository's branch: " + reading.Error()
+					}
+					switch {
+					case dirty != "":
+						cause = leftUncommitted
+					case own != "":
+						cause = toolFailed
+					default:
+						cause = movedOn
+					}
+					return "Not merged: " + err.Error()
+				}
+				// The repository's branch goes into the work first, so what is listed, tested and judged is what lands.
+				// Unless it lands or stops on a conflict, the task's branch is put back to the worker's own commits.
+				keep := false
+				defer func() {
+					if !keep {
+						_, _ = git(context.WithoutCancel(ctx), tree, "reset", "--hard", before)
+					}
+				}()
+				if printed, err := git(context.WithoutCancel(ctx), tree, "merge", "--no-edit", head); err != nil {
+					// A conflict is left open for the worker, which knows what its change is for. Its commit ends the merge.
+					if clashing, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U"); clashing != "" {
+						keep, back, red = true, true, true
+						cause = conflicted
+						return "Not merged: the repository's branch changed the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\n" + clashing +
+							"\nThe worker resolves each one so that both changes hold, then adds the files and commits, which ends the merge."
+					}
 					cause = conflicted
-					return "Not merged: the repository's branch changed the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\n" + clashing +
-						"\nThe worker resolves each one so that both changes hold, then adds the files and commits, which ends the merge."
+					return "Not merged: the repository's branch does not merge into the work.\n" + printed + "\n" + err.Error()
 				}
-				cause = conflicted
-				return "Not merged: the repository's branch does not merge into the work.\n" + printed + "\n" + err.Error()
-			}
-			tip, err := git(ctx, tree, "rev-parse", "HEAD")
-			stat, failed := git(ctx, tree, "diff", "--stat", head, tip)
-			if err = errors.Join(err, failed); err != nil {
-				cause = toolFailed
-				return "Not merged: " + err.Error()
-			}
-			// The user accepted a list of files. When the repository has moved since, they are shown the new list first.
-			if by == device && stat != shown {
+				tip, err := git(ctx, tree, "rev-parse", "HEAD")
+				stat, failed := git(ctx, tree, "diff", "--stat", head, tip)
+				if err = errors.Join(err, failed); err != nil {
+					cause = toolFailed
+					return "Not merged: " + err.Error()
+				}
+				// The user accepted a list of files. When the repository has moved since, they are shown the new list first.
+				if by == device && stat != shown {
+					shown = stat
+					cause = movedOn
+					return "Not merged: what would land has changed since this card was made. Accept again if the list above is right."
+				}
 				shown = stat
-				cause = movedOn
-				return "Not merged: what would land has changed since this card was made. Accept again if the list above is right."
-			}
-			shown = stat
-			reason := ""
-			if by == orchestrator {
-				// The rule below reads the principles folder on hq's own disk, which says nothing of a repository elsewhere.
-				if task.Machine != "" {
-					cause = heldByRule
-					return "Not merged: this work is on " + task.Machine + ", where hq cannot yet check a change against your principles folder, so it merges only with you."
-				}
-				if wrote == "" {
-					cause = heldByRule
-					return "Not merged: the message this task was made from is gone, so nothing shows what you asked for."
-				}
-				// A task the review of hq's work proposed is the user's only by a tap, so its work is theirs to read too.
-				if proposed, err := load(s.asks, task.ID); err == nil && proposed.Kind == proposal {
-					cause = heldByRule
-					return "Not merged: hq's review of its own work proposed this task, so its work merges only with you."
-				}
-				// Only tests are evidence, the worker's report is a claim. Each project's tests are its own checks on GitHub.
-				if workflows, _ := git(ctx, tree, "ls-tree", "--name-only", before, ".github/workflows/"); hosted == "" || workflows == "" {
-					cause = heldByRule
-					return "Not merged: no GitHub Actions workflow checks this work, and nothing merges untested without you."
-				}
-				// A model's word alone never merges a link, a program, a hidden file such as a CI workflow, or the user's principles.
-				raw, err := git(ctx, tree, "diff", "--raw", "--no-renames", "-z", head, tip)
-				if err != nil {
-					cause = toolFailed
-					return "Not merged: " + err.Error()
-				}
-				if raw == "" {
-					cause = heldByRule
-					return "Not merged: the worker committed nothing."
-				}
-				// The folder the store's principles are linked to holds the user's words whatever it is named, so it is found on disk.
-				top, err := git(ctx, task.Dir, "rev-parse", "--show-toplevel")
-				shared, lost := os.Stat(s.principles)
-				if err = errors.Join(err, lost); err != nil {
-					cause = toolFailed
-					return "Not merged: the folder your principles are kept in cannot be found, so nothing shows this change leaves them alone: " + err.Error()
-				}
-				// Each change is two fields: the old and new file modes with the kind of change, then the path as it is on disk.
-				changed := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
-				for at := 0; at < len(changed); at += 2 {
-					// Each folder above the file is asked of the disk, which knows two spellings of one folder where a comparison of names does not.
-					for dir := filepath.Dir(filepath.Join(top, changed[min(at+1, len(changed)-1)])); ; dir = filepath.Dir(dir) {
-						above, err := os.Stat(dir)
-						if err == nil && os.SameFile(above, shared) || err != nil && !errors.Is(err, os.ErrNotExist) {
-							cause = heldByRule
-							return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is in the folder your principles are kept in, and they change only with you."
-						}
-						// The walk goes to the root: the repository may itself sit inside that folder.
-						if dir == filepath.Dir(dir) {
-							break
-						}
-					}
-					modes, path := strings.Fields(changed[at]), changed[min(at+1, len(changed)-1)]
-					// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
-					ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") && (modes[1] == "100644" || modes[1] == "000000")
-					if !ordinary || slices.ContainsFunc(strings.Split(strings.ToLower(path), "/"), func(part string) bool {
-						return strings.HasPrefix(part, ".") || part == "principles"
-					}) {
+				if by == orchestrator {
+					// The rule below reads the principles folder on hq's own disk, which says nothing of a repository elsewhere.
+					if task.Machine != "" {
 						cause = heldByRule
-						return "Not merged: " + path + " is a link, a program, a hidden file or in a principles folder, and those merge only with you."
+						return "Not merged: this work is on " + task.Machine + ", where hq cannot yet check a change against your principles folder, so it merges only with you."
 					}
-				}
-				// As text and with no outside driver: the judge must be shown the bytes that land, whatever git is set to display.
-				diff, err := git(ctx, tree, "diff", "--text", "--no-ext-diff", "--no-textconv", head, tip)
-				if err != nil {
-					cause = toolFailed
-					return "Not merged: " + err.Error()
-				}
-				if len(diff) > diffLimit {
-					cause = heldByRule
-					return "Not merged: the diff is too large to judge."
-				}
-				// The diff is another agent's text. A marker it cannot guess keeps it from passing for the end of the diff.
-				fence := rand.Text()
-				// Every answer must be true to merge, so a verdict with a part missing sends the work to the user.
-				var verdict struct {
-					Meets    *bool  `json:"meets"`
-					Exact    *bool  `json:"nothing_extra"`
-					Safe     *bool  `json:"low_risk"`
-					Certain  *bool  `json:"certain"`
-					Why      string `json:"why"`
-					Criteria []struct {
-						Met bool `json:"met"`
-					} `json:"criteria"`
-				}
-				prompt := brief
-				if len(task.Criteria) > 0 {
-					prompt += "\nThe checklist the orchestrator wrote from it, which the worker was given:\n- " + strings.Join(task.Criteria, "\n- ") + "\n"
-				}
-				limited, stop := context.WithTimeout(ctx, chatTimeout)
-				// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
-				_, err = s.claude(limited, "", "", filepath.Dir(s.chat), prompt+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n", judgeSchema, &verdict, slices.Concat(silent, []string{judgeRules})...)
-				stop()
-				if err != nil {
-					own = "the judge did not answer: " + err.Error()
-					cause = toolFailed
-					return "Not merged: the judge did not answer: " + err.Error()
-				}
-				// A verdict with a part missing is no verdict, and the user weighs the work.
-				if verdict.Meets == nil || verdict.Exact == nil || verdict.Safe == nil || verdict.Certain == nil {
-					cause = judgedNo
-					return "Not merged. The judge gave no full verdict: " + verdict.Why
-				}
-				// A judge that cannot tell from the diff gives the worker no reason it could put right, so the user weighs the work.
-				if !*verdict.Certain {
-					cause = judgedNo
-					return "Not merged. The judge could not tell from the diff: " + verdict.Why
-				}
-				// Each item is matched to its verdict by place, and named in hq's own copy of its words. One with no verdict is not met.
-				unmet := ""
-				for at, item := range task.Criteria {
-					if at >= len(verdict.Criteria) || !verdict.Criteria[at].Met {
-						unmet += "\n- " + item
+					if wrote == "" {
+						cause = heldByRule
+						return "Not merged: the message this task was made from is gone, so nothing shows what you asked for."
 					}
-				}
-				if !*verdict.Meets || !*verdict.Exact || !*verdict.Safe || unmet != "" {
-					// Work that is wrong, does more than was asked or misses an item goes back to its worker, risky or not. Only right work that is risky is the user's to weigh.
-					back = !*verdict.Meets || !*verdict.Exact || unmet != ""
-					cause = judgedNo
-					found := "Not merged. The judge: " + verdict.Why
-					if unmet != "" {
-						found += "\nNot met:" + unmet
+					// A task the review of hq's work proposed is the user's only by a tap, so its work is theirs to read too.
+					if proposed, err := load(s.asks, task.ID); err == nil && proposed.Kind == proposal {
+						cause = heldByRule
+						return "Not merged: hq's review of its own work proposed this task, so its work merges only with you."
 					}
-					if !back {
-						return found
+					// Only tests are evidence, the worker's report is a claim. Each project's tests are its own checks on GitHub.
+					if workflows, _ := git(ctx, tree, "ls-tree", "--name-only", before, ".github/workflows/"); hosted == "" || workflows == "" {
+						cause = heldByRule
+						return "Not merged: no GitHub Actions workflow checks this work, and nothing merges untested without you."
 					}
-					// A second turn-down of the same diff, or for the same reason, is one the worker has not put right, so the user weighs it.
-					rejected, reason := digest(diff), cmp.Or(unmet, flat(verdict.Why))
-					if rejected == at.Rejected || reason != "" && reason == at.Reason {
-						back = false
-						found += "\n\nThe judge turned this work down before, with the same diff or for the same reason, so hq has not sent it back again."
+					// A model's word alone never merges a link, a program, a hidden file such as a CI workflow, or the user's principles.
+					raw, err := git(ctx, tree, "diff", "--raw", "--no-renames", "-z", head, tip)
+					if err != nil {
+						cause = toolFailed
+						return "Not merged: " + err.Error()
 					}
-					at.Rejected, at.Reason = rejected, reason
-					return found
-				}
-				reason = "The judge: " + verdict.Why
-			}
-			if hosted != "" {
-				// What the pull request holds is the worker's commit, which its checks run on. The merge of origin's branch was only for hq's own.
-				if _, link, err = publish(ctx, before, by == device); err != nil {
-					cause = pushFailed
-					return "Not merged: " + err.Error()
-				}
-				// A fine-grained token cannot read GitHub's check runs, so hq watches the Actions runs on the worker's commit instead.
-				watching, stop := context.WithTimeout(ctx, checksTimeout)
-				defer stop()
-				// GitHub out of reach is waited for as long as the checks are: a network that drops is no reason to stop a merge.
-				read := func(limit time.Duration, args ...string) (string, error) {
-					for {
-						printed, err := gh(watching, limit, "", args...)
-						if err == nil || !offline(err) {
-							return printed, err
-						}
-						select {
-						case <-watching.Done():
-							return printed, err
-						case <-time.After(startPoll):
-						}
+					if raw == "" {
+						cause = heldByRule
+						return "Not merged: the worker committed nothing."
 					}
-				}
-				list := []string{"run", "list", "--commit", before, "--json", "databaseId", "--jq", ".[].databaseId"}
-				runs, err := read(gitTimeout, list...)
-				// Work pushed only now may not have its runs started yet, nor may work the orchestrator accepts moments after
-				// its push, so hq waits for them unless the repository has no workflows.
-				if err == nil && runs == "" && (unpushed != "" || by == orchestrator) {
-					for workflows, unread := git(ctx, tree, "ls-tree", "--name-only", before, ".github/workflows/"); (workflows != "" || unread != nil) && err == nil && runs == ""; {
-						select {
-						case <-watching.Done():
-							err = watching.Err()
-						case <-time.After(startPoll):
-							runs, err = read(gitTimeout, list...)
-						}
+					// The folder the store's principles are linked to holds the user's words whatever it is named, so it is found on disk.
+					top, err := git(ctx, task.Dir, "rev-parse", "--show-toplevel")
+					shared, lost := os.Stat(s.principles)
+					if err = errors.Join(err, lost); err != nil {
+						cause = toolFailed
+						return "Not merged: the folder your principles are kept in cannot be found, so nothing shows this change leaves them alone: " + err.Error()
 					}
-				}
-				passed := false
-				for _, run := range strings.Fields(runs) {
-					if _, err = read(checksTimeout, "run", "watch", run); err != nil {
-						break
-					}
-					var conclusion string
-					if conclusion, err = read(gitTimeout, "run", "view", run, "--json", "conclusion", "--jq", ".conclusion"); err != nil {
-						break
-					}
-					// A run that failed is the worker's to put right, with the log of the steps that failed.
-					if !slices.Contains([]string{"success", "skipped", "neutral"}, conclusion) {
-						failed, _ := gh(watching, gitTimeout, "", "run", "view", run, "--log-failed")
-						// A line is job, step and time, then the text. Past the first error come only cleanup steps, which would fill the limit.
-						var log strings.Builder
-						for line := range strings.Lines(failed) {
-							columns := strings.SplitN(line, "\t", 3)
-							_, text, _ := strings.Cut(columns[len(columns)-1], " ")
-							log.WriteString(text)
-							if strings.HasPrefix(text, "##[error]") {
+					// Each change is two fields: the old and new file modes with the kind of change, then the path as it is on disk.
+					changed := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
+					for at := 0; at < len(changed); at += 2 {
+						// Each folder above the file is asked of the disk, which knows two spellings of one folder where a comparison of names does not.
+						for dir := filepath.Dir(filepath.Join(top, changed[min(at+1, len(changed)-1)])); ; dir = filepath.Dir(dir) {
+							above, err := os.Stat(dir)
+							if err == nil && os.SameFile(above, shared) || err != nil && !errors.Is(err, os.ErrNotExist) {
+								cause = heldByRule
+								return "Not merged: " + changed[min(at+1, len(changed)-1)] + " is in the folder your principles are kept in, and they change only with you."
+							}
+							// The walk goes to the root: the repository may itself sit inside that folder.
+							if dir == filepath.Dir(dir) {
 								break
 							}
 						}
-						cause = checksFailed
-						found, tail := "Not merged: the checks on the pull request did not pass: run "+run+" ended "+conclusion+".\n", strings.ToValidUTF8(log.String()[max(0, log.Len()-outputLimit):], "")
-						// The same workflow failing on the commit of the repository's branch that went into the work is no fault of the worker's.
-						// A run there that was cancelled or waits on someone says nothing either way.
-						workflow, unread := gh(watching, gitTimeout, "", "run", "view", run, "--json", "workflowDatabaseId", "--jq", ".workflowDatabaseId")
-						if unread == nil && workflow != "" {
-							if base, err := gh(watching, gitTimeout, "", "run", "list", "--commit", head, "--workflow", workflow, "--limit", "1", "--json", "conclusion", "--jq", ".[].conclusion"); err == nil && slices.Contains([]string{"failure", "timed_out", "startup_failure"}, base) {
-								return found + "The same check fails on the repository's branch too, so hq has not sent this back to the worker.\n" + tail
+						modes, path := strings.Fields(changed[at]), changed[min(at+1, len(changed)-1)]
+						// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
+						ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") && (modes[1] == "100644" || modes[1] == "000000")
+						if !ordinary || slices.ContainsFunc(strings.Split(strings.ToLower(path), "/"), func(part string) bool {
+							return strings.HasPrefix(part, ".") || part == "principles"
+						}) {
+							cause = heldByRule
+							return "Not merged: " + path + " is a link, a program, a hidden file or in a principles folder, and those merge only with you."
+						}
+					}
+					// As text and with no outside driver: the judge must be shown the bytes that land, whatever git is set to display.
+					diff, err := git(ctx, tree, "diff", "--text", "--no-ext-diff", "--no-textconv", head, tip)
+					if err != nil {
+						cause = toolFailed
+						return "Not merged: " + err.Error()
+					}
+					if len(diff) > diffLimit {
+						cause = heldByRule
+						return "Not merged: the diff is too large to judge."
+					}
+					// A later pass whose diff is byte for byte the one the judge passed keeps that verdict: a second one could only flip by chance.
+					if digest(diff) != judged {
+						// The diff is another agent's text. A marker it cannot guess keeps it from passing for the end of the diff.
+						fence := rand.Text()
+						// Every answer must be true to merge, so a verdict with a part missing sends the work to the user.
+						var verdict struct {
+							Meets    *bool  `json:"meets"`
+							Exact    *bool  `json:"nothing_extra"`
+							Safe     *bool  `json:"low_risk"`
+							Certain  *bool  `json:"certain"`
+							Why      string `json:"why"`
+							Criteria []struct {
+								Met bool `json:"met"`
+							} `json:"criteria"`
+						}
+						prompt := brief
+						if len(task.Criteria) > 0 {
+							prompt += "\nThe checklist the orchestrator wrote from it, which the worker was given:\n- " + strings.Join(task.Criteria, "\n- ") + "\n"
+						}
+						limited, stop := context.WithTimeout(ctx, chatTimeout)
+						// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
+						_, err = s.claude(limited, "", "", filepath.Dir(s.chat), prompt+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n", judgeSchema, &verdict, slices.Concat(silent, []string{judgeRules})...)
+						stop()
+						if err != nil {
+							own = "the judge did not answer: " + err.Error()
+							cause = toolFailed
+							return "Not merged: the judge did not answer: " + err.Error()
+						}
+						// A verdict with a part missing is no verdict, and the user weighs the work.
+						if verdict.Meets == nil || verdict.Exact == nil || verdict.Safe == nil || verdict.Certain == nil {
+							cause = judgedNo
+							return "Not merged. The judge gave no full verdict: " + verdict.Why
+						}
+						// A judge that cannot tell from the diff gives the worker no reason it could put right, so the user weighs the work.
+						if !*verdict.Certain {
+							cause = judgedNo
+							return "Not merged. The judge could not tell from the diff: " + verdict.Why
+						}
+						// Each item is matched to its verdict by place, and named in hq's own copy of its words. One with no verdict is not met.
+						unmet := ""
+						for at, item := range task.Criteria {
+							if at >= len(verdict.Criteria) || !verdict.Criteria[at].Met {
+								unmet += "\n- " + item
 							}
 						}
-						back, red = true, true
-						return found + tail
+						if !*verdict.Meets || !*verdict.Exact || !*verdict.Safe || unmet != "" {
+							// Work that is wrong, does more than was asked or misses an item goes back to its worker, risky or not. Only right work that is risky is the user's to weigh.
+							back = !*verdict.Meets || !*verdict.Exact || unmet != ""
+							cause = judgedNo
+							found := "Not merged. The judge: " + verdict.Why
+							if unmet != "" {
+								found += "\nNot met:" + unmet
+							}
+							if !back {
+								return found
+							}
+							// A second turn-down of the same diff, or for the same reason, is one the worker has not put right, so the user weighs it.
+							rejected, reason := digest(diff), cmp.Or(unmet, flat(verdict.Why))
+							if rejected == at.Rejected || reason != "" && reason == at.Reason {
+								back = false
+								found += "\n\nThe judge turned this work down before, with the same diff or for the same reason, so hq has not sent it back again."
+							}
+							at.Rejected, at.Reason = rejected, reason
+							return found
+						}
+						reason, judged = "The judge: "+verdict.Why, digest(diff)
 					}
-					passed = passed || conclusion == "success"
 				}
-				switch {
-				case errors.Is(err, context.DeadlineExceeded):
-					cause = checksFailed
-					return "Not merged: the checks on the pull request did not finish in " + checksTimeout.String() + ". See them at " + link
-				// What hq could not read is no fault of the worker's, so it is the user's card, and nothing merges unchecked.
-				case err != nil:
-					own = "GitHub would not show the checks on the pull request: " + err.Error()
-					cause = toolFailed
-					// Only a refusal is the token's fault. A host that could not be reached or answered with an error of its own is not.
-					if strings.Contains(err.Error(), "HTTP 403") || strings.Contains(err.Error(), "Resource not accessible") {
-						return "Not merged: GitHub would not show the checks on the pull request. hq's token needs read access to the repository's Actions.\n" + err.Error()
+				// What the pull request holds is the worker's commit, which its checks run on. Once the branch has moved, it is hq's merge of it, so the checks run on what would land.
+				pushed := before
+				if pass > 1 {
+					pushed = tip
+				}
+				if hosted != "" {
+					if _, link, err = publish(ctx, pushed, by == device); err != nil {
+						cause = pushFailed
+						return "Not merged: " + err.Error()
 					}
-					return "Not merged: GitHub would not show the checks on the pull request.\n" + err.Error()
-				// A run that was skipped or neutral tested nothing, and nothing merges untested without the user.
-				case by == orchestrator && !passed:
-					cause = heldByRule
-					return "Not merged: no check on the pull request passed, and nothing merges untested without you."
+					// A fine-grained token cannot read GitHub's check runs, so hq watches the Actions runs on the worker's commit instead.
+					watching, stop := context.WithTimeout(ctx, checksTimeout)
+					defer stop()
+					// GitHub out of reach is waited for as long as the checks are: a network that drops is no reason to stop a merge.
+					read := func(limit time.Duration, args ...string) (string, error) {
+						for {
+							printed, err := gh(watching, limit, "", args...)
+							if err == nil || !offline(err) {
+								return printed, err
+							}
+							select {
+							case <-watching.Done():
+								return printed, err
+							case <-time.After(startPoll):
+							}
+						}
+					}
+					list := []string{"run", "list", "--commit", pushed, "--json", "databaseId", "--jq", ".[].databaseId"}
+					runs, err := read(gitTimeout, list...)
+					// Work pushed only now may not have its runs started yet, nor may work the orchestrator accepts moments after
+					// its push, so hq waits for them unless the repository has no workflows.
+					if err == nil && runs == "" && (unpushed != "" || by == orchestrator || pushed != before) {
+						for workflows, unread := git(ctx, tree, "ls-tree", "--name-only", pushed, ".github/workflows/"); (workflows != "" || unread != nil) && err == nil && runs == ""; {
+							select {
+							case <-watching.Done():
+								err = watching.Err()
+							case <-time.After(startPoll):
+								runs, err = read(gitTimeout, list...)
+							}
+						}
+					}
+					passed := false
+					for _, run := range strings.Fields(runs) {
+						if _, err = read(checksTimeout, "run", "watch", run); err != nil {
+							break
+						}
+						var conclusion string
+						if conclusion, err = read(gitTimeout, "run", "view", run, "--json", "conclusion", "--jq", ".conclusion"); err != nil {
+							break
+						}
+						// A run that failed is the worker's to put right, with the log of the steps that failed.
+						if !slices.Contains([]string{"success", "skipped", "neutral"}, conclusion) {
+							failed, _ := gh(watching, gitTimeout, "", "run", "view", run, "--log-failed")
+							// A line is job, step and time, then the text. Past the first error come only cleanup steps, which would fill the limit.
+							var log strings.Builder
+							for line := range strings.Lines(failed) {
+								columns := strings.SplitN(line, "\t", 3)
+								_, text, _ := strings.Cut(columns[len(columns)-1], " ")
+								log.WriteString(text)
+								if strings.HasPrefix(text, "##[error]") {
+									break
+								}
+							}
+							cause = checksFailed
+							found, tail := "Not merged: the checks on the pull request did not pass: run "+run+" ended "+conclusion+".\n", strings.ToValidUTF8(log.String()[max(0, log.Len()-outputLimit):], "")
+							// The same workflow failing on the commit of the repository's branch that went into the work is no fault of the worker's.
+							// A run there that was cancelled or waits on someone says nothing either way.
+							workflow, unread := gh(watching, gitTimeout, "", "run", "view", run, "--json", "workflowDatabaseId", "--jq", ".workflowDatabaseId")
+							if unread == nil && workflow != "" {
+								if base, err := gh(watching, gitTimeout, "", "run", "list", "--commit", head, "--workflow", workflow, "--limit", "1", "--json", "conclusion", "--jq", ".[].conclusion"); err == nil && slices.Contains([]string{"failure", "timed_out", "startup_failure"}, base) {
+									return found + "The same check fails on the repository's branch too, so hq has not sent this back to the worker.\n" + tail
+								}
+							}
+							back, red = true, true
+							return found + tail
+						}
+						passed = passed || conclusion == "success"
+					}
+					switch {
+					case errors.Is(err, context.DeadlineExceeded):
+						cause = checksFailed
+						return "Not merged: the checks on the pull request did not finish in " + checksTimeout.String() + ". See them at " + link
+					// What hq could not read is no fault of the worker's, so it is the user's card, and nothing merges unchecked.
+					case err != nil:
+						own = "GitHub would not show the checks on the pull request: " + err.Error()
+						cause = toolFailed
+						// Only a refusal is the token's fault. A host that could not be reached or answered with an error of its own is not.
+						if strings.Contains(err.Error(), "HTTP 403") || strings.Contains(err.Error(), "Resource not accessible") {
+							return "Not merged: GitHub would not show the checks on the pull request. hq's token needs read access to the repository's Actions.\n" + err.Error()
+						}
+						return "Not merged: GitHub would not show the checks on the pull request.\n" + err.Error()
+					// A run that was skipped or neutral tested nothing, and nothing merges untested without the user.
+					case by == orchestrator && !passed:
+						cause = heldByRule
+						return "Not merged: no check on the pull request passed, and nothing merges untested without you."
+					}
+					// The merge lands on origin's branch as it is then. One that moved since the work was merged with it has not been checked with the work.
+					if listed, err := git(ctx, task.Dir, "ls-remote", "origin", branch); err == nil && !strings.HasPrefix(listed, head+"\t") {
+						moved, cause = true, movedOn
+						return again
+					}
 				}
-			}
-			if by == orchestrator {
-				asked.Subject, asked.Answer, asked.Answered, asked.By = subject(shown, link, unpushed, reason), accept, time.Now().UTC(), orchestrator
-				// A merge that cannot be logged is not made: every decision made for the user must be one they can read.
-				if err := write(s.asks, asked); err != nil {
-					cause = toolFailed
-					return "Not merged: " + err.Error()
+				if by == orchestrator {
+					asked.Subject, asked.Answer, asked.Answered, asked.By = subject(shown, link, unpushed, reason), accept, time.Now().UTC(), orchestrator
+					// A merge that cannot be logged is not made: every decision made for the user must be one they can read.
+					if err := write(s.asks, asked); err != nil {
+						cause = toolFailed
+						return "Not merged: " + err.Error()
+					}
 				}
-			}
-			// The merge names the commit the checks passed on, so one the worker pushed since is not merged unchecked. It is never cut off by a cancel.
-			if hosted != "" {
-				if printed, err := gh(context.WithoutCancel(ctx), gitTimeout, "", "pr", "merge", "hq/"+task.ID, "--merge", "--match-head-commit", before); err != nil && !strings.HasPrefix(pull(ctx), "MERGED ") {
-					if by == orchestrator {
-						_ = os.Remove(filepath.Join(s.asks, asked.ID+".md"))
+				// The merge names the commit the checks passed on, so one the worker pushed since is not merged unchecked. It is never cut off by a cancel.
+				if hosted != "" {
+					if printed, err := gh(context.WithoutCancel(ctx), gitTimeout, "", "pr", "merge", "hq/"+task.ID, "--merge", "--match-head-commit", pushed); err != nil && !strings.HasPrefix(pull(ctx), "MERGED ") {
+						if by == orchestrator {
+							_ = os.Remove(filepath.Join(s.asks, asked.ID+".md"))
+						}
+						cause = mergeRefused
+						return "Not merged: GitHub refused to merge the pull request.\n" + err.Error() + "\n" + printed
+					}
+					return ""
+				}
+				// Origin takes the commit that was checked, and only as a step on from the one the checks were made against.
+				// This is the user's own checkout: only a fast-forward, never cut off by a cancel, and no file of theirs replaced.
+				refused, printed, err := "origin refused the push", "", error(nil)
+				if pushing {
+					_, err = git(context.WithoutCancel(ctx), task.Dir, "push", "--no-follow-tags", target, tip+":"+branch)
+				}
+				if err == nil {
+					refused = "the repository refused the merge"
+					printed, err = git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", tip)
+				}
+				if err != nil {
+					// A push origin refused, or a fast-forward refused before any push, runs again when the branch it went onto moved.
+					// Once the push has gone through, origin holds the work, and a second pass would land it twice.
+					now, _ := git(ctx, task.Dir, "rev-parse", "HEAD")
+					if pushing {
+						listed, _ := git(ctx, task.Dir, "ls-remote", target, branch)
+						now, _, _ = strings.Cut(listed, "\t")
+					}
+					if now != head && (!pushing || refused == "origin refused the push") {
+						moved, cause = true, movedOn
+						return again
 					}
 					cause = mergeRefused
-					return "Not merged: GitHub refused to merge the pull request.\n" + err.Error() + "\n" + printed
+					return "Not merged: " + refused + ".\n" + err.Error() + "\n" + printed
 				}
+				keep = true
 				return ""
+			}()
+			// Another merge that landed while this work was checked is no fault of the work's: it is checked again on top of it.
+			if !moved || pass == unattended {
+				break
 			}
-			// Origin takes the commit that was checked, and only as a step on from the one the checks were made against.
-			// This is the user's own checkout: only a fast-forward, never cut off by a cancel, and no file of theirs replaced.
-			refused, printed, err := "origin refused the push", "", error(nil)
-			if pushing {
-				_, err = git(context.WithoutCancel(ctx), task.Dir, "push", "--no-follow-tags", target, tip+":"+branch)
-			}
-			if err == nil {
-				refused = "the repository refused the merge"
-				printed, err = git(context.WithoutCancel(ctx), task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", tip)
-			}
-			if err != nil {
-				cause = mergeRefused
-				return "Not merged: " + refused + ".\n" + err.Error() + "\n" + printed
-			}
-			keep = true
-			return ""
-		}()
+		}
 		if note == "" {
 			// A close that cannot be stored leaves the task open; its worker is asked again at the next start.
 			_ = s.settle(task.ID, accept, by)

@@ -506,6 +506,7 @@ const pullRequest = "https://github.com/acme/greet/pull/1"
 // gh.conclusion is how it ended (success otherwise) and gh.log what --log-failed prints; gh.unreadable makes
 // run watch fail with what it holds, and gh.offline makes that many calls of it find GitHub out of reach; gh.refused makes pr merge fail. gh.state.<task id> is the state of that task's pull request, which a merge marks merged.
 // gh.token is the GH_TOKEN its last call was started with. Every run is of workflow 11, and gh.base is how the latest run of it on another commit ended, with no run there unless it is given.
+// gh.moves lists commits already in bare, one a line: each run watch points main at the next, as another merge would, and one marked unstarted empties gh.runs too.
 func github(t *testing.T, bare string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -517,7 +518,8 @@ func github(t *testing.T, bare string) {
 		`"pr view") cat "$at.state.${3#hq/}" 2>/dev/null || { echo "no pull requests found" >&2; exit 1; } ;;`+"\n"+
 		`"pr create") cat > "$at.body"; echo "OPEN `+pullRequest+`" > "$at.state.${4#hq/}"; echo `+pullRequest+` ;;`+"\n"+
 		`"run list") case "$*" in *--workflow*) cat "$at.base" 2>/dev/null ;; *) cat "$at.runs" 2>/dev/null || echo 7 ;; esac ;;`+"\n"+
-		`"run watch") if [ -s "$at.offline" ]; then n=$(cat "$at.offline"); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$at.offline"; printf "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n" >&2; exit 1; fi; fi`+"\n"+
+		`"run watch") if [ -s "$at.moves" ]; then line=$(head -n 1 "$at.moves"); git --git-dir="`+bare+`" update-ref refs/heads/main "${line%% *}"; tail -n +2 "$at.moves" > "$at.moves.next"; mv "$at.moves.next" "$at.moves"; case "$line" in *" unstarted") : > "$at.runs" ;; esac; fi`+"\n"+
+		`if [ -s "$at.offline" ]; then n=$(cat "$at.offline"); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$at.offline"; printf "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n" >&2; exit 1; fi; fi`+"\n"+
 		`if [ -f "$at.unreadable" ]; then cat "$at.unreadable" >&2; exit 1; fi ;;`+"\n"+
 		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *workflowDatabaseId*) echo 11 ;; *) cat "$at.conclusion" 2>/dev/null || echo success ;; esac ;;`+"\n"+
 		`"pr merge") if [ -f "$at.refused" ]; then cat "$at.refused" >&2; exit 1; fi; echo "MERGED `+pullRequest+`" > "$at.state.${3#hq/}" ;;`+"\n"+
@@ -1870,6 +1872,204 @@ func TestWorkIsMergedAfterTheRepositoryMovedOn(t *testing.T) {
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "greet.go | 3 ")
 	assert.NotContains(t, log, "notes.txt")
+}
+
+// ahead returns a function that commits a file on top of origin's main in a clone of its own and puts the commit in bare under a branch
+// of its own, so a test can move main to it later. Each commit builds on the one before.
+func ahead(t *testing.T, bare string) func(name, content string) string {
+	t.Helper()
+	clone := t.TempDir()
+	require.NoError(t, exec.Command("git", "clone", "-q", "-b", "main", bare, clone).Run())
+	return func(name, content string) string {
+		commit(t, clone, name, content)
+		made, err := exec.Command("git", "-C", clone, "rev-parse", "HEAD").Output()
+		require.NoError(t, err)
+		require.NoError(t, exec.Command("git", "-C", clone, "push", "-q", "origin", "HEAD:refs/heads/later-"+strings.TrimSpace(string(made))).Run())
+		return strings.TrimSpace(string(made))
+	}
+}
+
+// pushedMerge waits for the task's branch on bare to hold a merge of the repository's branch into the work, and returns it.
+func pushedMerge(t *testing.T, bare, id string) string {
+	t.Helper()
+	var tip string
+	require.Eventually(t, func() bool {
+		merged, err := exec.Command("git", "--git-dir="+bare, "rev-parse", "--verify", "-q", "hq/"+id+"^2").Output()
+		if err != nil {
+			return false
+		}
+		made, err := exec.Command("git", "--git-dir="+bare, "rev-parse", "hq/"+id).Output()
+		tip = strings.TrimSpace(string(made))
+		return err == nil && len(merged) > 0
+	}, patience, tick)
+	return tip
+}
+
+func TestWorkIsCheckedAgainWhenTheBranchMovesBeforeTheMerge(t *testing.T) {
+	const lines = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n"
+	for _, test := range []struct {
+		name string
+		// work is what the worker commits, and moves what main moves to while the checks run, one commit a pass.
+		work  func(t *testing.T, tree string)
+		moves func(t *testing.T, later func(name, content string) string) []string
+		// judgedAgain is whether the second pass's diff differs from the first, so the judge is asked again.
+		judgedAgain bool
+	}{
+		{"OtherFiles", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
+			func(t *testing.T, later func(name, content string) string) []string {
+				return []string{later("notes.txt", "Merged while the checks ran.\n")}
+			}, false},
+		// The work and the move change the same file far apart: the merge is clean, and the diff the judge reads is not the one it passed.
+		{"SameFile", func(t *testing.T, tree string) { commit(t, tree, "lines.txt", strings.Replace(lines, "one", "ONE", 1)) },
+			func(t *testing.T, later func(name, content string) string) []string {
+				return []string{later("lines.txt", strings.Replace(lines, "ten", "TEN", 1))}
+			}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns := agents(t)
+			repo, bare := hub(t)
+			commit(t, repo, "lines.txt", lines)
+			require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+			moves := test.moves(t, ahead(t, bare))
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.moves"), []byte(strings.Join(moves, "\n")+"\n"), 0o600))
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			test.work(t, worker.dir)
+			worker.print <- typed(greetingDone)
+
+			first := next(t, turns)
+			first.print <- typed(passed)
+			if test.judgedAgain {
+				second := next(t, turns)
+				assert.NotEqual(t, first.stdin, second.stdin)
+				second.print <- typed(passed)
+			}
+
+			// The pull request now holds hq's merge of the moved branch, and its checks and the merge are on that commit.
+			tip := pushedMerge(t, bare, id)
+			require.Eventually(t, func() bool {
+				stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+				return err == nil && strings.Contains(string(stored), "by: orchestrator\nanswer: Accept\n")
+			}, patience, tick)
+			asked := calls(t, bare)
+			assert.Contains(t, asked, "run list --commit "+tip+" --json databaseId --jq .[].databaseId --repo acme/greet\n")
+			assert.Contains(t, asked, "pr merge hq/"+id+" --merge --match-head-commit "+tip+" --repo acme/greet\n")
+			assert.Equal(t, 1, strings.Count(asked, "pr merge"))
+			parent, err := exec.Command("git", "--git-dir="+bare, "rev-parse", "hq/"+id+"^2").Output()
+			require.NoError(t, err)
+			assert.Equal(t, moves[0], strings.TrimSpace(string(parent)))
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			assert.Empty(t, turns)
+		})
+	}
+}
+
+func TestWorkWhoseBranchMovesOnEveryPassGoesToTheUser(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	later := ahead(t, bare)
+	moves := []string{later("one.txt", "1\n"), later("two.txt", "2\n"), later("three.txt", "3\n")}
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.moves"), []byte(strings.Join(moves, "\n")+"\n"), 0o600))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+
+	next(t, turns).print <- typed(passed)
+
+	waitForCard(t, started, cookie, "Not merged: the repository&#39;s branch moved each of the 3 times hq checked this work, as other work merged there.")
+	asked := calls(t, bare)
+	assert.Equal(t, 3, strings.Count(asked, "run watch 7"))
+	assert.NotContains(t, asked, "pr merge")
+	assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Retry">`)
+	assert.Empty(t, turns)
+}
+
+func TestAcceptWaitsForTheChecksOnTheMergeHqPushedAfterTheBranchMoved(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":false,"certain":true,"why":"greet.go is read by the sign-in page."}`)
+	review := waitForCard(t, started, cookie, "greet.go is read by the sign-in page.")
+	// While the checks run, the branch moves, and GitHub has started no run yet on the commit hq pushes next.
+	moved := ahead(t, bare)("notes.txt", "Merged while the checks ran.\n")
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.moves"), []byte(moved+" unstarted\n"), 0o600))
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+	tip := pushedMerge(t, bare, id)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "run list --commit "+tip) }, patience, tick)
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), []byte("7\n"), 0o600))
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+	}, patience, tick)
+	asked := calls(t, bare)
+	// The merge waited for a run on the new commit and watched it.
+	assert.Equal(t, 2, strings.Count(asked, "run watch 7"))
+	assert.Contains(t, asked, "pr merge hq/"+id+" --merge --match-head-commit "+tip+" --repo acme/greet\n")
+	assert.Empty(t, turns)
+}
+
+func TestMergeOffGitHubIsRunAgainWhenTheBranchMoved(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// hook is the git hook that moves the branch once, at the moment named, and what it runs.
+		hook func(t *testing.T, repo string) (string, string)
+	}{
+		// With no origin, the checkout gains a commit between hq's merge in the worktree and the fast-forward.
+		{"CheckoutMoved", func(t *testing.T, repo string) (string, string) {
+			return "post-merge", "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C " + repo + " -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m moved\n"
+		}},
+		// origin's branch moves just before hq's push, which origin then refuses.
+		{"OriginMoved", func(t *testing.T, repo string) (string, string) {
+			bare := origin(t, repo, "https://git.example/acme/greet.git")
+			moved := ahead(t, bare)("notes.txt", "Pushed elsewhere.\n")
+			return "pre-push", "git --git-dir=" + bare + " update-ref refs/heads/main " + moved + "\n"
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns := agents(t)
+			repo := repository(t)
+			name, run := test.hook(t, repo)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greet.go", greetingCode)
+			worker.print <- typed(greetingDone)
+			review := waitForCard(t, started, cookie, "go test passes")
+			require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "hooks", name), []byte("#!/bin/sh\nrm -f \"$0\"\n"+run), 0o700))
+
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+			}, patience, tick)
+			_, err := os.Stat(filepath.Join(repo, ".git", "hooks", name))
+			require.ErrorIs(t, err, os.ErrNotExist)
+			landed, err := os.ReadFile(filepath.Join(repo, "greet.go"))
+			require.NoError(t, err)
+			assert.Equal(t, greetingCode, string(landed))
+			history, err := exec.Command("git", "-C", repo, "log", "--format=%s").Output()
+			require.NoError(t, err)
+			assert.Regexp(t, "moved|notes.txt", string(history))
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			assert.Empty(t, turns)
+		})
+	}
 }
 
 func TestCancelOrStopWhileTheWorkIsJudgedMergesNothing(t *testing.T) {
