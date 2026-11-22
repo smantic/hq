@@ -38,6 +38,8 @@ The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orc
 
 `hq` refuses to start while `ANTHROPIC_API_KEY` is set: workers would bill that API account instead of the Claude account `claude` is signed in to.
 
+`-quiet` sets how long a worker may hold its slot without making a call before you get a card about it, 30 minutes unless you say: `./hq -quiet 1h ~/hq-store`. `-quiet 0` turns that card off. See the `failure` card below.
+
 ## Install on a home machine
 
 For a Linux machine that stays on. It needs Go 1.21 or newer (the build fetches the version `go.mod` names), `curl`, `git`, Tailscale, and Claude Code signed in.
@@ -351,6 +353,8 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 - A `claude` that was killed (`exit status 143`) is run again first, three times in all and two seconds apart.
 - So is a worker whose session was lost and whose fresh session failed. The card comes only then, and says how many were tried.
 - When: the worker's run reached 1000 turns, the most `hq` gives one run. Retry runs the same turn again in the same session.
+- When: a worker on `hq`'s machine, or on the workers' runner, held its slot and made no call for the time `-quiet` sets, while no card of its task was open. The card names its last call.
+- On that card, Retry stops the worker and runs the same turn again. Your own text stops it too, and is sent in place of that turn. The card goes by itself when the worker makes a call or its turn ends. `hq` never stops a worker without your tap.
 
 #### `proposal`
 
@@ -457,6 +461,7 @@ An entry for work `hq` sent back or left to you, and for a failure, names its ca
 | `refused` | GitHub or `origin` refused the merge. |
 | `budget` | A worker's run was stopped at its repository's share, and `hq` could not read when the week ends. |
 | `failed` | The worker's run gave no usable result. |
+| `quiet` | The worker made no call for the time `-quiet` sets. |
 
 Queue order: cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads.
 
@@ -523,7 +528,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - `hq` runs no tests itself. Work merges without your tap only on GitHub, once the pull request's Actions checks have started and at least one run has passed. Checks from anything but Actions do not count, and a repository elsewhere always comes to you. A workflow that never runs on a pull request leaves the work to you after 30 minutes.
 - A file the worker leaves uncommitted stops the merge. A file git ignores does not: it is never pushed, so CI never reads it.
 - A `decision` card shows a worker's pictures and videos only for a task on `hq`'s own machine, or on the runner that shares its disk: a worktree on another machine is not there to read. It shows PNG, JPEG, GIF, WebP, AVIF, MP4, WebM, QuickTime and Ogg video files, and no SVG, which can carry script. The files are read from the worktree while the card is open, so the log keeps only the question, and a question from another agent through `/ask` shows none.
-- A worker's turn has no time limit. One that hangs holds one of the two slots until you cancel its task.
+- A worker's turn has no time limit. One that makes no call for 30 minutes gets a card, and keeps its slot until you tap Retry or cancel its task. A worker on another machine gets no such card.
 - If `hq` is killed with SIGKILL outside systemd, its workers keep running. Stop them before the next start, or two workers share one worktree. Ctrl-C, SIGTERM and a closed terminal stop them.
 - An answer tapped in the second `hq` takes to stop can be logged without reaching the worker, which then asks again after the restart.
 - Worktrees and `hq/<task id>` branches are never removed, merged ones included. Prune them with `git worktree remove` and `git branch -d`. Until then the branch is the record of what a merge brought in.
@@ -561,6 +566,8 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - On a second look the judge holds to what changed since it last turned the work down. Something it missed before, in lines the worker has not changed since, stays missed. CI and the rules in code still hold.
 - A task that was open while the rules changed counts under the version it was added with, though its judge may have run under the next one.
 - A worker's run is stopped at 1000 turns, whatever it was doing.
+- `hq` hears when a call starts, not when it ends. Claude Code stops a command at 10 minutes unless its settings allow longer, so at 30 minutes a single command does not raise the card. A `-quiet` shorter than the longest command a worker may run raises it for a command that is still running. The card names that call.
+- A turn waiting for the workers' container to come back gets the card too. Retry then waits again.
 
 ## Test
 

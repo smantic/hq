@@ -133,6 +133,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   - 7: Each proposal of the review says what should stop recurring once its task is done, with the count the review saw. Its card shows it, the next review is shown it with how the proposal's task stands and says whether it stopped, and the review's rules prefer a fix a machine checks, such as a new test or lint rule, and let a proposal take out a line of a `CLAUDE.md` or of `hq`'s rules that did not help.
   - 10, the Workers page: each agent's last call comes from the hook it sends `hq` before each call, in place of Claude Code's transcripts.
   - 10, the turn cap: a worker's run stops at 1000 turns, and its task gets a `failure` card with Retry.
+  - 10, the quiet card: a worker on `hq`'s machine or the workers' runner that makes no call for 30 minutes, with no card of its task open, gets a `failure` card whose Retry stops it and runs the same turn again. `-quiet` sets the time, and the card goes when the worker makes a call.
 
 ## Status
 
@@ -187,6 +188,7 @@ One line for each piece. A new piece is a new line at the end.
 - A review that says whether its earlier proposals stopped what they were to stop
 - The Workers page from the hooks workers already send
 - A cap of 1000 turns on a worker's run
+- A card for a worker that has gone quiet, whose Retry stops it and runs the turn again
 
 ### Tests
 
@@ -232,6 +234,7 @@ Not proven anywhere:
 - the checks of a pull request whose head `hq` moved to its own merge commit after the branch moved, on real GitHub, and `gh run list --commit` finding those runs.
 - the Workers page fed by a real worker's `PreToolUse` events, a call to `StructuredOutput` included.
 - `--max-turns` on a real worker: that a resumed run counts from zero, that its typed result counts inside the cap, and what a run that reaches it prints and exits with.
+- the card for a quiet worker with a real worker: how long real gaps between calls are, and Retry stopping a real `claude` on the workers' runner. Its test runs the runner on the same machine.
 
 ## What was built differently from the first plan
 
@@ -392,6 +395,9 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - A proposal's prediction is kept in its file in `<store>/asks/`, not in the text of the task it becomes, so the worker never reads it. The card and the review's log entry show it; the push does not.
 - Tasks open across a change of the rules are not left out of the review: `hq` does not record which version a task's judge ran under.
 - A worker's run stops at 1000 turns. The number is a guess, set high so that only a run going round in circles reaches it. Such a run is his `failure` card with Retry, and gets no task to unblock it.
+- `-quiet` is 30 minutes unless he says. The number is a guess until a real worker's gaps between calls are measured.
+- The clock for a quiet worker runs from the latest of the turn's start, its last call that reached `hq`, and the last moment a card of its task was open. Any of the three hooks counts as a call.
+- Text typed on the quiet card stops the worker and is sent as its turn in place of the one stopped.
 
 ## Risks
 

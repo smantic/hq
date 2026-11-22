@@ -573,7 +573,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 	_, closed, err := net.SplitHostPort(freed.Addr().String())
 	require.NoError(t, err)
 	require.NoError(t, freed.Close())
-	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-evaluate 24h] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	for _, test := range []struct {
 		name     string
@@ -585,6 +585,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 		{name: "two stores", args: []string{"one", "two"}, wantCode: 2, wantErr: usage},
 		{name: "unknown flag", args: []string{"-nope", "store"}, wantCode: 2, wantErr: "flag provided but not defined"},
 		{name: "evaluate not a duration", args: []string{"-evaluate", "daily", t.TempDir()}, wantCode: 2, wantErr: `invalid value "daily" for flag -evaluate`},
+		{name: "quiet not a duration", args: []string{"-quiet", "long", t.TempDir()}, wantCode: 2, wantErr: `invalid value "long" for flag -quiet`},
 		{name: "store under a file", args: []string{file}, wantCode: 1, wantErr: "create store"},
 		{name: "repository not cloned", args: []string{"-repo", t.TempDir(), t.TempDir()}, wantCode: 1, wantErr: "is not the full path of a git repository on this machine"},
 		{name: "repository not a full path", args: []string{"-repo", "project", t.TempDir()}, wantCode: 1, wantErr: "is not the full path of a git repository on this machine"},
@@ -1200,6 +1201,27 @@ func TestWorkerOnTheWorkersRunnerOutlivesHqAndIsJoinedByTheNext(t *testing.T) {
 	waitForCard(t, again, cookie, "Not merged: no GitHub Actions workflow checks this work, and nothing merges untested without you.")
 	assert.Contains(t, page(again, cookie, "/").body, "greeting.txt | 1 ")
 	assert.Empty(t, turns)
+}
+
+func TestQuietWorkerOnTheWorkersRunnerIsStoppedByRetry(t *testing.T) {
+	turns := agents(t)
+	repo, address := repository(t), temporal(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address, "-workers", "pool", "-quiet", "300ms")
+	runner(t, address, "pool")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	quiet := waitForCard(t, started, cookie, "The worker has made no call for 300ms.")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {quiet}, "q0": {"Retry"}}).status)
+
+	// The runner stops the worker the way a cancel does, and the same turn runs again there.
+	stopped(t, worker)
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+	commit(t, again.dir, "greeting.txt", "Hello!\n")
+	again.print <- typed(greetingDone)
+	waitForCard(t, started, cookie, "greeting.txt | 1 ")
 }
 
 func TestRunnerToldToStopFinishesTheTurnInHand(t *testing.T) {

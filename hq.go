@@ -39,7 +39,7 @@ import (
 )
 
 const (
-	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-evaluate 24h] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 	// More workers at once would spend the Claude account's limits faster than one person can review their work.
 	workers = 2
 
@@ -171,6 +171,7 @@ const (
 	mergeRefused    = "refused"
 	budgetSpent     = "budget"
 	runFailed       = "failed"
+	wentQuiet       = "quiet"
 
 	// summaryAsk ends the prompt of the turn that summarizes a card, which is how that turn is told from the others.
 	summaryAsk   = "Summarize this card for the user.\n"
@@ -326,6 +327,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		return nil
 	})
 	every := flags.Duration("evaluate", 24*time.Hour, "how often the orchestrator reviews the tasks closed since its last review and proposes fixes; 0 turns it off")
+	quiet := flags.Duration("quiet", 30*time.Minute, "how long a worker may hold its slot without a call before the user gets a card about it; 0 turns it off")
 	var repos []string
 	flags.Func("repo", "a repository on this machine to offer on the Tasks page; repeat for more", func(dir string) error {
 		repos = append(repos, filepath.Clean(dir))
@@ -345,7 +347,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	case os.Getenv("ANTHROPIC_API_KEY") != "":
 		err = errors.New("ANTHROPIC_API_KEY is set: unset it, so workers use the signed-in Claude account")
 	case *machine == "":
-		err = serve(ctx, flags.Arg(0), *listen, *port, *carrier, *pool, history, repos, *every, opts.Stdout)
+		err = serve(ctx, flags.Arg(0), *listen, *port, *carrier, *pool, history, repos, *every, *quiet, opts.Stdout)
 	default:
 		var reached client.Client
 		if reached, err = dial(*carrier); err != nil {
@@ -417,7 +419,7 @@ func dial(address string) (client.Client, error) {
 	return reached, nil
 }
 
-func serve(ctx context.Context, store, host string, port int, carrier, pool, history string, repos []string, every time.Duration, out io.Writer) error {
+func serve(ctx context.Context, store, host string, port int, carrier, pool, history string, repos []string, every, quiet time.Duration, out io.Writer) error {
 	// Every way out of serve ends this context, which is what stops the workers and the held requests.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -502,6 +504,7 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool, his
 		temporal:     reached,
 		pool:         pool,
 		history:      history,
+		quiet:        quiet,
 		asks:         asks,
 		tasks:        tasks,
 		chat:         chat,
@@ -1050,11 +1053,76 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		// fault is what ended the turn, leaving out a resume that found no session to resume.
 		var fault error
 		var spent spend
+		// told is the user's answer on the card for a worker that has gone quiet, which stopped its run.
+		told := ""
 		if err == nil {
+			// turn ends with the worker's run, or sooner on the user's answer on the card for a worker that has gone quiet.
+			turn, end := context.WithCancel(ctx)
+			watched := make(chan struct{})
+			go func() {
+				defer close(watched)
+				// A worker on another machine sends hq no calls, so its silence says nothing.
+				if s.quiet <= 0 || task.Machine != "" {
+					return
+				}
+				began, open := time.Now(), false
+				var card *held
+				for {
+					s.mu.Lock()
+					changed, last := s.changed, s.doing[task.ID]
+					// A card of its task restarts the clock while it is up and as it goes: the worker was waiting on the user.
+					other := slices.ContainsFunc(s.open, func(h *held) bool { return h.Session == task.ID && h != card })
+					if other || open {
+						began = time.Now()
+					}
+					open = other
+					since := began
+					if last.called.After(since) {
+						since = last.called
+					}
+					// Decided and raised under the lock a call is recorded under, so a call and a card never cross.
+					raise := card == nil && !other && time.Since(since) >= s.quiet
+					if raise {
+						card = &held{entry: entry{ID: uuid.New().String(), Kind: failure, Session: task.ID, Dir: task.Dir, Repo: task.Repo, Created: time.Now().UTC(), Cause: wentQuiet,
+							Subject: "Task: " + title + "\n\nThe worker has made no call for " + s.quiet.String() + ". Its last call: " + cmp.Or(last.doing, "none in this turn") +
+								"\n\nRetry stops it and runs the same turn again. This card goes by itself when it makes a call."},
+							Choices: []choice{{Question: "Reply to the worker", Options: []option{{Label: retry}}}}, done: make(chan string, 1)}
+						s.open = append(s.open, card)
+					}
+					s.mu.Unlock()
+					if raise {
+						s.push(ctx, card.entry, "The worker has made no call for "+s.quiet.String()+".")
+					}
+					var timer <-chan time.Time
+					var answer <-chan string
+					if card == nil {
+						timer = time.After(time.Until(since.Add(s.quiet)))
+					} else {
+						answer = card.done
+					}
+					select {
+					case <-turn.Done():
+						if card != nil {
+							s.release(func(h *held) bool { return h == card })
+						}
+						return
+					case <-changed:
+					case <-timer:
+					case reply, answered := <-answer:
+						// hq stops a worker only on the user's tap. A card withdrawn unanswered went with a call the worker made, or with its task.
+						if answered {
+							told = reply
+							end()
+							return
+						}
+						card = nil
+					}
+				}
+			}()
 			// A session that does not exist cannot be resumed; the same id then starts one with the task, again from the resume if that fails.
 			// A resume that cost something, or was refused at a usage limit, found its session, so its failure is the turn's.
 			for attempt := 1; ; attempt++ {
-				if spent, err = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, at.Turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err == nil || spent.Dollars != 0 || !spent.Refused.IsZero() {
+				if spent, err = s.claude(turn, cmp.Or(task.Machine, s.pool), task.ID, tree, at.Turn, workerSchema, &result, slices.Concat(flags, []string{"--resume", task.ID})...); err == nil || spent.Dollars != 0 || !spent.Refused.IsZero() || turn.Err() != nil {
 					break
 				}
 				var started error
@@ -1062,12 +1130,12 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				if len(task.Criteria) > 0 {
 					first += checklist + strings.Join(task.Criteria, "\n- ")
 				}
-				if spent, started = s.claude(ctx, cmp.Or(task.Machine, s.pool), task.ID, tree, first, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
+				if spent, started = s.claude(turn, cmp.Or(task.Machine, s.pool), task.ID, tree, first, workerSchema, &result, slices.Concat(flags, []string{"--session-id", task.ID})...); started == nil {
 					err = nil
 					break
 				}
 				err, fault = errors.Join(err, started), started
-				if !strings.Contains(err.Error(), sessionLost) || errors.Is(started, errBudget) || errors.Is(started, errTurns) || !spent.Refused.IsZero() || killed(started) || !rest(ctx) {
+				if !strings.Contains(err.Error(), sessionLost) || errors.Is(started, errBudget) || errors.Is(started, errTurns) || !spent.Refused.IsZero() || killed(started) || !rest(turn) {
 					break
 				}
 				if attempt == attempts {
@@ -1075,6 +1143,8 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					break
 				}
 			}
+			end()
+			<-watched
 			s.amend(task.ID, func(stored *entry) {
 				// The cost is the session's running total, so the larger one is kept. A refused run did no turn's work.
 				stored.Spent = max(stored.Spent, spent.Dollars)
@@ -1089,6 +1159,14 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					stored.Used += spent.Points
 				}
 			})
+		}
+		// The user's answer on the quiet card stopped the run. The slot is kept and the same turn runs again, or their own words in its place.
+		// A run that ended of itself as they tapped keeps its result.
+		if err != nil && told != "" && ctx.Err() == nil {
+			if told != retry {
+				at.Turn = told
+			}
+			return at, nil
 		}
 		// A run refused at a usage limit runs again once the limit resets, and one stopped at its share once the week ends.
 		switch {

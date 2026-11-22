@@ -225,6 +225,7 @@ type server struct {
 	temporal     client.Client // carries commands to the runners on other machines; nil when hq was started without one
 	pool         string        // the machine whose runner runs the workers of tasks that name none; it shares hq's disk
 	history      string        // the Temporal UI's address of a task's workflow, less the task id; empty without -temporal-ui
+	quiet        time.Duration // how long a worker may hold its slot with no call before the user gets a card; 0 for never
 	key          string        // made at each start and given to hq's own workers, which send it with a permission prompt
 	device       string
 	vapidPublic  string
@@ -374,10 +375,21 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	case "StructuredOutput":
 		doing = "Writing its report"
 	}
+	// The text is the worker's own choice of words: it is kept short, and anything that does not print is dropped.
+	shown := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, doing))
 	s.mu.Lock()
 	// The slot may have been given up since it was checked above; a call does not take it back.
 	if _, working := s.doing[event.Session]; working {
-		s.doing[event.Session] = slot{called: time.Now(), doing: doing}
+		s.doing[event.Session] = slot{called: time.Now(), doing: string(shown[:min(len(shown), blurbLength)])}
+		// A worker that makes a call has not gone quiet. Its card goes, and only a card that is there wakes the pages.
+		if quiet := func(h *held) bool { return h.Session == event.Session && h.Cause == wentQuiet }; slices.ContainsFunc(s.open, quiet) {
+			s.withdraw(quiet)
+		}
 	}
 	s.mu.Unlock()
 	input := stable(event.Input)
@@ -1147,14 +1159,7 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 	}
 	var working []agent
 	for id, taken := range doing {
-		// The text is the worker's own choice of words: it is kept short, and anything that does not print is dropped.
-		shown := []rune(strings.Map(func(r rune) rune {
-			if unicode.IsPrint(r) {
-				return r
-			}
-			return -1
-		}, cmp.Or(taken.doing, "Thinking")))
-		working = append(working, agent{id, number[id], byID[id].Where(), flat(byID[id].Subject), string(shown[:min(len(shown), blurbLength)])})
+		working = append(working, agent{id, number[id], byID[id].Where(), flat(byID[id].Subject), cmp.Or(taken.doing, "Thinking")})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
 	// The other machines are the one -workers names and those tasks have named. Temporal says which runners poll each one's queue.

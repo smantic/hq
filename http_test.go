@@ -1285,6 +1285,92 @@ func TestRetryAfterAFailedTurnSendsTheAnswerAgain(t *testing.T) {
 	assert.Equal(t, "Stop and report what you have", next(t, turns).stdin)
 }
 
+// called posts a call a task's worker is about to make, the way its PreToolUse hook does.
+func called(t *testing.T, started site, id, tool, input string) {
+	t.Helper()
+	got := await(t, hold(context.Background(), t, started, `{"hook_event_name":"PreToolUse","session_id":"`+id+`","cwd":"/work","tool_name":"`+tool+`","tool_input":`+input+`}`))
+	require.Equal(t, http.StatusNoContent, got.status)
+}
+
+const quietNote = "The worker has made no call for "
+
+func TestWorkerThatGoesQuietGetsACardWhoseAnswerRunsItsTurnAgain(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// form is the answer on the quiet card, and next the turn the worker is then given.
+		form url.Values
+		next string
+	}{
+		{"Retry", url.Values{"q0": {"Retry"}}, "Period"},
+		{"OwnText", url.Values{"q0other": {"Report what you have"}}, "Report what you have"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			started := start(t, t.TempDir(), t.TempDir(), "-quiet", "300ms")
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greeting, repository(t))
+			// The worker asks first, so the turn that goes quiet is one whose words are known.
+			begin(t, turns, id).print <- typed(askResult)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Which mark should the greeting end with?")}, "q0": {"Period"}}).status)
+			run := next(t, turns)
+			called(t, started, id, "Read", `{"file_path":"/work/greet.go"}`)
+			waitForCard(t, started, cookie, quietNote+"300ms. Its last call: Reading greet.go")
+			// A call means it is at work: the card goes, and comes back once it is quiet again.
+			called(t, started, id, "Bash", `{"command":"go test ./...","description":"Run the tests"}`)
+			require.Eventually(t, func() bool { return card(page(started, cookie, "/").body, "Its last call: Reading greet.go") == "" }, patience, tick)
+			quiet := waitForCard(t, started, cookie, quietNote+"300ms. Its last call: Run the tests")
+			assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Retry">`)
+
+			test.form.Set("id", quiet)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.form).status)
+
+			stopped(t, run)
+			again := next(t, turns)
+			assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+			assert.Equal(t, test.next, again.stdin)
+			assert.Contains(t, page(started, cookie, "/log").body, "<span>failure</span> <span>device</span> <span>quiet</span>")
+			again.print <- typed(doneResult)
+			waitForCard(t, started, cookie, "go test passes")
+		})
+	}
+}
+
+func TestQuietCardGoesWhenTheTurnEnds(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-quiet", "100ms")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	run := begin(t, turns, id)
+	waitForCard(t, started, cookie, quietNote+"100ms. Its last call: none in this turn")
+
+	run.print <- typed(doneResult)
+
+	waitForCard(t, started, cookie, "go test passes")
+	assert.Empty(t, card(page(started, cookie, "/").body, quietNote))
+}
+
+func TestWorkerWaitingOnACardGetsNoQuietCard(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-quiet", "500ms")
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, "First task", repo)
+	begin(t, turns, first)
+	asked := hold(context.Background(), t, started, wants(first, "/work", "Bash", push))
+	prompt := waitForCard(t, started, cookie, "git push origin main")
+	// The second worker starts after the first asked, so the second's card cannot come before the first's would.
+	second := assign(t, started, cookie, "Second task", repo)
+	begin(t, turns, second)
+
+	waitForCard(t, started, cookie, "Task: Second task\n\n"+quietNote)
+
+	assert.Empty(t, card(page(started, cookie, "/").body, "Task: First task\n\n"+quietNote))
+	// The clock starts again from the answer.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {"allow"}}).status)
+	await(t, asked)
+	waitForCard(t, started, cookie, "Task: First task\n\n"+quietNote)
+}
+
 func TestTaskInARepositoryThatCannotBranchRaisesAFailureCard(t *testing.T) {
 	turns := agents(t)
 	// A repository with no commit has nothing for a worktree to branch from.
