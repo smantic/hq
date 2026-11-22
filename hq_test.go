@@ -2025,25 +2025,29 @@ func TestAcceptWaitsForTheChecksOnTheMergeHqPushedAfterTheBranchMoved(t *testing
 func TestMergeOffGitHubIsRunAgainWhenTheBranchMoved(t *testing.T) {
 	for _, test := range []struct {
 		name string
-		// hook is the git hook that moves the branch once, at the moment named, and what it runs.
-		hook func(t *testing.T, repo string) (string, string)
+		// remote gives the repository its origin, if it has one, and returns the bare repository behind it.
+		remote func(t *testing.T, repo string) string
+		// hook is the git hook that moves the branch once, and what it runs. It is put in place once the work is on its card.
+		hook func(t *testing.T, repo, bare string) (string, string)
+		// subject names the commit that moved the branch, which the second pass merges in under the work.
+		subject string
 	}{
-		// With no origin, the checkout gains a commit between hq's merge in the worktree and the fast-forward.
-		{"CheckoutMoved", func(t *testing.T, repo string) (string, string) {
+		// With no origin, the checkout gains a commit while hq merges it into the work, before the fast-forward.
+		{"CheckoutMoved", func(*testing.T, string) string { return "" }, func(t *testing.T, repo, _ string) (string, string) {
+			// The checkout is ahead of the work's start, so hq's merge in the worktree is a real one and runs the hook.
+			commit(t, repo, "notes.txt", "Written in the checkout.\n")
 			return "post-merge", "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C " + repo + " -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m moved\n"
-		}},
+		}, "moved"},
 		// origin's branch moves just before hq's push, which origin then refuses.
-		{"OriginMoved", func(t *testing.T, repo string) (string, string) {
-			bare := origin(t, repo, "https://git.example/acme/greet.git")
-			moved := ahead(t, bare)("notes.txt", "Pushed elsewhere.\n")
-			return "pre-push", "git --git-dir=" + bare + " update-ref refs/heads/main " + moved + "\n"
-		}},
+		{"OriginMoved", func(t *testing.T, repo string) string { return origin(t, repo, "https://git.example/acme/greet.git") }, func(t *testing.T, _, bare string) (string, string) {
+			return "pre-push", "git --git-dir=" + bare + " update-ref refs/heads/main " + ahead(t, bare)("notes.txt", "Pushed elsewhere.\n") + "\n"
+		}, "notes.txt"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			identity(t)
 			turns := agents(t)
 			repo := repository(t)
-			name, run := test.hook(t, repo)
+			bare := test.remote(t, repo)
 			started := start(t, t.TempDir(), t.TempDir())
 			cookie := pair(t, started)
 			id := assign(t, started, cookie, greetingTask, repo)
@@ -2051,6 +2055,7 @@ func TestMergeOffGitHubIsRunAgainWhenTheBranchMoved(t *testing.T) {
 			commit(t, worker.dir, "greet.go", greetingCode)
 			worker.print <- typed(greetingDone)
 			review := waitForCard(t, started, cookie, "go test passes")
+			name, run := test.hook(t, repo, bare)
 			require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "hooks", name), []byte("#!/bin/sh\nrm -f \"$0\"\n"+run), 0o700))
 
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
@@ -2063,13 +2068,40 @@ func TestMergeOffGitHubIsRunAgainWhenTheBranchMoved(t *testing.T) {
 			landed, err := os.ReadFile(filepath.Join(repo, "greet.go"))
 			require.NoError(t, err)
 			assert.Equal(t, greetingCode, string(landed))
-			history, err := exec.Command("git", "-C", repo, "log", "--format=%s").Output()
+			// Only a second pass merges the commit that moved the branch into the work: it is under what landed, not on top of it.
+			moved, err := exec.Command("git", "-C", repo, "log", "--format=%H", "-n", "1", "--grep=^"+test.subject+"$").Output()
 			require.NoError(t, err)
-			assert.Regexp(t, "moved|notes.txt", string(history))
+			tip, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+			require.NoError(t, err)
+			require.NotEmpty(t, strings.TrimSpace(string(moved)))
+			assert.NotEqual(t, strings.TrimSpace(string(moved)), strings.TrimSpace(string(tip)))
+			require.NoError(t, exec.Command("git", "-C", repo, "merge-base", "--is-ancestor", strings.TrimSpace(string(moved)), "HEAD").Run())
 			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 			assert.Empty(t, turns)
 		})
 	}
+}
+
+func TestPushOriginRefusesAndCannotListIsNotTakenForAMove(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo := repository(t)
+	bare := origin(t, repo, "https://git.example/acme/greet.git")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	review := waitForCard(t, started, cookie, "go test passes")
+	// hq's push is refused, and origin goes away with it, so no read of origin's branch can say whether it moved.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "hooks", "pre-push"), []byte("#!/bin/sh\nrm -f \"$0\"\nmv "+bare+" "+bare+".gone\nexit 1\n"), 0o700))
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+	waitForCard(t, started, cookie, "Not merged: origin refused the push.")
+	assert.NotContains(t, page(started, cookie, "/").body, "moved each of the")
+	assert.Empty(t, turns)
 }
 
 func TestCancelOrStopWhileTheWorkIsJudgedMergesNothing(t *testing.T) {

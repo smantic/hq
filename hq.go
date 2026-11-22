@@ -1733,12 +1733,14 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				if err != nil {
 					// A push origin refused, or a fast-forward refused before any push, runs again when the branch it went onto moved.
 					// Once the push has gone through, origin holds the work, and a second pass would land it twice.
-					now, _ := git(ctx, task.Dir, "rev-parse", "HEAD")
+					// A branch that cannot be read is no sign that it moved: the refusal stands.
+					now, unread := git(ctx, task.Dir, "rev-parse", "HEAD")
 					if pushing {
-						listed, _ := git(ctx, task.Dir, "ls-remote", target, branch)
+						var listed string
+						listed, unread = git(ctx, task.Dir, "ls-remote", target, branch)
 						now, _, _ = strings.Cut(listed, "\t")
 					}
-					if now != head && (!pushing || refused == "origin refused the push") {
+					if unread == nil && now != head && (!pushing || refused == "origin refused the push") {
 						moved, cause = true, movedOn
 						return again
 					}
