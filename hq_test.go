@@ -2810,6 +2810,58 @@ func TestWorkTheJudgeTurnsDownAgainAfterTheWorkerChangedItGoesBackToTheWorker(t 
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
 
+func TestJudgeLookingAgainIsShownItsEarlierReasonAndWhatChanged(t *testing.T) {
+	const turnedDown = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`
+	large := func(letter string) string { return strings.Repeat(strings.Repeat(letter, 59)+"\n", 1000) }
+	for _, test := range []struct {
+		name string
+		// first is what the worker commits before the judge turns it down, and then what it commits after, if anything.
+		first, then string
+		// change is the part of what changed since that the judge is shown, or "" when it is shown none.
+		change string
+	}{
+		{"ChangedSince", "package greet\n\nconst Greeting = \"Hello\"\n", greetingCode, "-const Greeting = \"Hello\"\n+const Greeting = \"Hello!\"\n"},
+		{"NothingChangedSince", "package greet\n\nconst Greeting = \"Hello\"\n", "", ""},
+		// The diff alone fits the judge's prompt, but not with the change since beside it.
+		{"TooLargeToShow", large("a"), large("b"), ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo, _ := hub(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greet.go", test.first)
+			worker.print <- typed(greetingDone)
+			first := next(t, turns)
+			assert.NotContains(t, first.stdin, "You turned this work down before.")
+			first.print <- typed(turnedDown)
+			again := next(t, turns)
+			if test.then != "" {
+				commit(t, again.dir, "greet.go", test.then)
+			}
+			again.print <- typed(greetingDone)
+
+			judge := next(t, turns)
+
+			// The whole diff is still there, after what the judge said before and what changed since, each between the turn's markers.
+			_, rest, found := strings.Cut(judge.stdin, "\n\nThe diff, between two lines that read ")
+			require.True(t, found)
+			fence, _, _ := strings.Cut(rest, ":\n")
+			if test.change == "" {
+				assert.NotContains(t, judge.stdin, "You turned this work down before.")
+				return
+			}
+			assert.Contains(t, judge.stdin, "\nYou turned this work down before. Your reason then, between two lines that read "+fence+":\n"+fence+"\ngreet.go leaves the greeting without punctuation.\n"+fence+"\n")
+			_, since, found := strings.Cut(judge.stdin, "\nWhat the worker changed since, between two lines that read "+fence+":\n"+fence+"\n")
+			require.True(t, found)
+			change, _, _ := strings.Cut(since, fence)
+			assert.Contains(t, change, test.change)
+		})
+	}
+}
+
 func TestDecisionThatCannotBeLoggedIsNotMadeForTheUser(t *testing.T) {
 	for _, test := range []struct {
 		name string
