@@ -932,9 +932,11 @@ func TestClaudeIsStartedWithoutTheGitHubToken(t *testing.T) {
 
 	// hq's own gh still has the token: it pushes, checks and merges with it.
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
-	token, err := os.ReadFile(filepath.Join(bare, "gh.token"))
-	require.NoError(t, err)
-	assert.Equal(t, "secret\n", string(token))
+	// The fake writes the token just after the call, so a read in between finds the file empty.
+	require.Eventually(t, func() bool {
+		token, err := os.ReadFile(filepath.Join(bare, "gh.token"))
+		return err == nil && string(token) == "secret\n"
+	}, patience, tick)
 }
 
 func TestWorkThatPassesItsTestsAndTheJudgeIsMergedWithoutACard(t *testing.T) {
