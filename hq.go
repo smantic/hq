@@ -1081,7 +1081,8 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 						since = last.called
 					}
 					// Decided and raised under the lock a call is recorded under, so a call and a card never cross.
-					raise := card == nil && !other && time.Since(since) >= s.quiet
+					// Checked under the lock that settle holds too, so a canceled task, whose card settle just withdrew, never gains another.
+					raise := card == nil && !other && turn.Err() == nil && time.Since(since) >= s.quiet
 					if raise {
 						card = &held{entry: entry{ID: uuid.New().String(), Kind: failure, Session: task.ID, Dir: task.Dir, Repo: task.Repo, Created: time.Now().UTC(), Cause: wentQuiet,
 							Subject: "Task: " + title + "\n\nThe worker has made no call for " + s.quiet.String() + ". Its last call: " + cmp.Or(last.doing, "none in this turn") +
