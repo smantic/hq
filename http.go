@@ -615,9 +615,12 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value, previous := rand.Text()+rand.Text(), maps.Clone(s.devices)
-	// A browser that pairs again replaces its old entry, so it is not notified twice.
+	// A browser that pairs again replaces its old entry, so it is not notified twice. So does a device known by its Tailscale node.
 	if sent, err := r.Cookie(cookieName); err == nil {
 		delete(s.devices, digest(sent.Value))
+	}
+	if node, ok := r.Context().Value(owned{}).(string); ok {
+		delete(s.devices, node)
 	}
 	s.devices[digest(value)] = ""
 	if err := s.save(); err != nil {

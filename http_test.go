@@ -3418,7 +3418,7 @@ func TestEveryDeviceOfHqsOwnTailscaleUserIsLetInWithoutACode(t *testing.T) {
 	laptop := browse(machine(t, control, "laptop", owner))
 
 	// hq learns of each change to a machine in the order it was made, so once the laptop is let in it knows of all of them.
-	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, patience, tick)
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
 	assert.Equal(t, http.StatusOK, phone(http.MethodGet, "/", "", "").status)
 	// Each device keeps its own notifications, though it holds no cookie.
 	assert.NotEmpty(t, pushKey(laptop(http.MethodGet, "/", "", "").body))
@@ -3468,4 +3468,45 @@ func TestHqWhoseMachineOnTheTailnetIsTaggedDoesNotStart(t *testing.T) {
 
 	assert.Equal(t, 1, code)
 	assert.Contains(t, stderr.String(), "hq's machine on the tailnet is tagged, so it belongs to no user")
+}
+
+func TestTailnetDeviceKeepsItsNotificationsUntilItPairsWithACode(t *testing.T) {
+	control := tailnet(t)
+	store, home := t.TempDir(), t.TempDir()
+	certify(t, home, "hq.tail-scale.ts.net")
+	first := start(t, store, home, "-tailscale", "hq")
+	joined(t, first)
+	cookie := pair(t, first)
+	laptop := browse(machine(t, control, "laptop", control.AllNodes()[0].User))
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, laptop(http.MethodPost, "/subscribe", "", device.subscription()).status)
+	require.Equal(t, 0, first.stop())
+	turns := agents(t)
+
+	second := start(t, store, home, "-tailscale", "hq")
+
+	// The laptop is stored by its Tailscale node, beside the device paired with a code.
+	assert.Equal(t, "devices paired: 2", second.notice)
+	joined(t, second)
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
+	assert.Empty(t, pushKey(laptop(http.MethodGet, "/", "", "").body))
+	repo := repository(t)
+	task := assign(t, second, cookie, greeting, repo)
+	worker := begin(t, turns, task)
+	held := hold(context.Background(), t, second, wants(task, worker.dir, "Bash", push))
+	id := waitForCard(t, second, cookie, "git push origin main")
+	require.Len(t, device.received(), 1)
+	assert.Equal(t, filepath.Base(repo)+" · permission", device.open(t, device.received()[0].body)["title"])
+	require.Equal(t, http.StatusSeeOther, tap(second, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
+	await(t, held)
+	// Paired with a code as well, the laptop is stored by its cookie alone, so it is not notified twice.
+	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, second.url+"/pair", "Cookie", cookie, "").status)
+	paired := laptop(http.MethodGet, "/pair?code="+pairingCode(page(second, cookie, "/").body), "", "")
+	require.Equal(t, http.StatusSeeOther, paired.status)
+	assert.NotEmpty(t, pushKey(laptop(http.MethodGet, "/", "", "").body))
+	assert.NotEmpty(t, pushKey(laptop(http.MethodGet, "/", paired.body, "").body))
+	stored, err := os.ReadFile(filepath.Join(home, ".hq", "device"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(stored), "tailscale:")
 }

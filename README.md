@@ -149,6 +149,8 @@ A container needs no `tailscale serve` and no proxy beside it for this: keep `~/
 
 Each device on the tailnet keeps one notification subscription. A second browser on the same device that turns on notifications takes them from the first.
 
+A device on the tailnet is stored in `~/.hq/device` by its Tailscale node, as `tailscale:<node>`, once it turns on notifications, so they reach it after a restart. If it also pairs with a code, it is stored by its cookie alone from then on, so it is not notified twice; it turns on notifications again there.
+
 ## Notifications
 
 Tap "Turn on notifications" on the Queue page. `hq` then sends a push the moment a worker's card arrives: nobody sits at a worker's terminal.
