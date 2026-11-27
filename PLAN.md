@@ -138,6 +138,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 2026-11-27:
 
 - "Build authentication for hq through tailscale so the code pairing isn't necessary and set up can be done remotely". Asked who should be let in over Tailscale without a pairing code, he chose: "Only my own Tailscale user, on any of my devices". `hq -tailscale <name>` joins the tailnet itself, and lets in every untagged device of the user its machine belongs to. Everyone else still needs a code.
+- "Agents should be able to create tasks on my behalf." Asked whether such a task needs his approval first, he chose: "Create it without asking, but wait for my approval before a worker starts it". An agent with the token posts the Tasks page's form to `/tasks`. The task is on the Tasks page at once, and an `approval` card asks him to start it. No worker starts it, and the orchestrator does not read it, until his Approve.
 
 ## Status
 
@@ -196,6 +197,7 @@ One line for each piece. A new piece is a new line at the end.
 - The Budgets form on the Workers page, beside the workers it caps
 - Sign-in with Tailscale: `-tailscale` puts `hq` on the tailnet with its own HTTPS address, where every device of his own Tailscale user is let in without a pairing code, so the setup needs nothing at the machine
 - `hq-tui`, a terminal UI of its own that browses and answers the queue and adds tasks, live, through `hq`'s address as a paired device, its cookie locked by a passphrase. `GET /` and `GET /tasks` give it their cards and repositories as JSON when asked with `Accept: application/json`
+- Tasks an agent adds with the token, listed at once and started only on his Approve on their `approval` card
 
 ### Tests
 
@@ -398,6 +400,8 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - Before the merge, `origin`'s branch is read with `git ls-remote`. A read that fails lets the merge go on, as it did before that read was added.
 - On a pass after the branch moved, the pull request holds `hq`'s merge of the branch into the work, so GitHub's merge of it makes two merge commits in a row. The first pass still puts the worker's commit up alone.
 - A later pass asks the judge again only when its diff differs, byte for byte, from the one it passed earlier in the same step. The rules in code and the check of what would land against his Accept run on every pass.
+- A task an agent added is read by the orchestrator only once he approves it, as a task from the Tasks page is. Approved, its work follows the usual rules and may merge without him, unlike a task the review proposed. The judge takes its text, with changes he typed on the card, as his words.
+- An agent may add a task in any repository the Tasks page takes, a GitHub repository of his included, which `hq` clones when the task is added. It may not cancel a task. A worker holds the token too, so a worker may add a task, which waits for his Approve like any other.
 - At most three passes, the same count as send-backs. Off GitHub, a fast-forward of the checkout refused after the push reached `origin` is not run again, since `origin` already holds the work.
 - The earlier reason the judge is shown is the one `hq` keeps for its same-reason check: the checklist items not met, or else its words. What changed since is the diff from the worker's commit it judged to its commit now, a merge of the branch the worker made meanwhile included. Work it found only risky keeps no reason, and is not shown one.
 - A proposal's prediction is kept in its file in `<store>/asks/`, not in the text of the task it becomes, so the worker never reads it. The card and the review's log entry show it; the push does not.
