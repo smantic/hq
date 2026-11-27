@@ -240,7 +240,7 @@ type server struct {
 	code    string                        // one-time pairing code; empty means pairing is closed
 	cancels map[string]context.CancelFunc // stops the worker of each open task, by task id
 	order   []string                      // open task ids; the first gets the next free worker slot
-	doing   map[string]slot               // the slot each task's worker holds, at most workers of them
+	doing   map[string]slot               // the slot each task's worker holds
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
 	held    map[string]bool               // open tasks that wait for those ahead of them in their repository to close
 	changed chan struct{}                 // closed, and replaced, whenever the cards or the tasks may have changed
@@ -1084,7 +1084,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	for _, card := range s.open {
 		waiting[card.Session] = true
 	}
-	// A task in line for a worker says what it waits for: a free slot, or a task ahead of it in its repository.
+	// A task in line for a worker says what it waits for: a task ahead of it in its repository, or its start time.
 	queued := map[string]string{}
 	for id := range s.waiting {
 		queued[id] = s.ahead(id)
@@ -1107,7 +1107,6 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		number[task.ID] = at + 1
 	}
 	for id, ahead := range queued {
-		queued[id] = "waiting for a worker"
 		if ahead != "" {
 			queued[id] = "waiting for #" + strconv.Itoa(number[ahead]) + " to close"
 		}
@@ -1117,6 +1116,8 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 			queued[task.ID] = "starts " + task.Start.Local().Format("Jan 2 15:04")
 		}
 	}
+	// With no cap on workers, a task that waits on neither has its worker already, or within the instant.
+	maps.DeleteFunc(queued, func(_, label string) bool { return label == "" })
 	// project is one repository as the page names it.
 	type project struct{ Dir, Name string }
 	// The repositories hq was started with come first, then those of earlier tasks, each once.
@@ -1239,15 +1240,14 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 	}
 	host, _ := os.Hostname()
 	render(w, http.StatusOK, "workers", struct {
-		Host        string
-		Slots, Free int
-		Remote      bool
-		Machines    []machine
-		Unreached   error
-		Working     []agent
-		Projects    []project
-		Workflow    string
-	}{cmp.Or(host, "this machine"), workers, workers - len(doing), s.temporal != nil, others, unreached, working, projects, s.history})
+		Host      string
+		Remote    bool
+		Machines  []machine
+		Unreached error
+		Working   []agent
+		Projects  []project
+		Workflow  string
+	}{cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, projects, s.history})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.

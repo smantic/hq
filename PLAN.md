@@ -138,6 +138,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 2026-11-27:
 
 - "Build authentication for hq through tailscale so the code pairing isn't necessary and set up can be done remotely". Asked who should be let in over Tailscale without a pairing code, he chose: "Only my own Tailscale user, on any of my devices". `hq -tailscale <name>` joins the tailnet itself, and lets in every untagged device of the user its machine belongs to. Everyone else still needs a code.
+- "Remove the 2 worker limit. I don't have a 5 hour limit. The whole point of this project is let agents work on implementation while they queue decisions for me to make so I can spend my attention effectively. I have a lot of CPU to spend." `hq` no longer caps how many workers run at once: every open task that is not held behind another in its repository or waiting for its start time has its worker. A task whose own turn a usage limit refused still waits for that limit to reset, and holds back no other task.
 
 ## Status
 
@@ -196,6 +197,7 @@ One line for each piece. A new piece is a new line at the end.
 - The Budgets form on the Workers page, beside the workers it caps
 - Sign-in with Tailscale: `-tailscale` puts `hq` on the tailnet with its own HTTPS address, where every device of his own Tailscale user is let in without a pairing code, so the setup needs nothing at the machine
 - `hq-tui`, a terminal UI of its own that browses and answers the queue and adds tasks, live, through `hq`'s address as a paired device, its cookie locked by a passphrase. `GET /` and `GET /tasks` give it their cards and repositories as JSON when asked with `Accept: application/json`
+- No cap on how many workers run at once, in place of two
 
 ### Tests
 
@@ -208,7 +210,6 @@ The count below is the one taken on 2026-11-17. A task does not change it; `go t
 - `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit.
 - Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 - On 2026-11-18, in a container that could not download Temporal's server, ran as root and had git 2.43, the tests that need those failed there and all others passed. In CI on GitHub all passed.
-- `TestOnlyTwoWorkersRunAtOnce` failed once in three full runs on 2026-11-18 and passed 25 times on its own.
 
 ### Proven and not proven
 
