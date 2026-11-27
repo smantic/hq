@@ -36,10 +36,11 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+	"tailscale.com/tsnet"
 )
 
 const (
-	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-evaluate 24h] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 	// More workers at once would spend the Claude account's limits faster than one person can review their work.
 	workers = 2
 
@@ -308,6 +309,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	listen := flags.String("listen", "127.0.0.1", "address to listen on")
 	carrier := flags.String("temporal", "", "address of the Temporal server that carries commands to other machines")
 	machine := flags.String("runner", "", "run commands for hq on the machine of this name, and serve nothing")
+	tailnet := flags.String("tailscale", "", "join the tailnet as the machine of this name and serve over HTTPS there, letting in the devices of the user who signed it in")
 	pool := flags.String("workers", "", "run the workers of tasks that name no machine on the runner of this name, which shares hq's disk")
 	var history string
 	flags.Func("temporal-ui", "address of the Temporal UI, which the Tasks and Workers pages link each task's workflow to", func(address string) error {
@@ -327,7 +329,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		return 2
 	}
 	// A runner has no store, and nothing to do without the server its commands arrive through.
-	if *machine == "" && flags.NArg() != 1 || *machine != "" && (flags.NArg() != 0 || *carrier == "") || *pool != "" && (*carrier == "" || *machine != "") || len(repos) > 0 && *machine != "" || history != "" && (*carrier == "" || *machine != "") {
+	if *machine == "" && flags.NArg() != 1 || *machine != "" && (flags.NArg() != 0 || *carrier == "") || *pool != "" && (*carrier == "" || *machine != "") || len(repos) > 0 && *machine != "" || history != "" && (*carrier == "" || *machine != "") || *tailnet != "" && *machine != "" {
 		flags.Usage()
 		return 2
 	}
@@ -337,7 +339,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	case os.Getenv("ANTHROPIC_API_KEY") != "":
 		err = errors.New("ANTHROPIC_API_KEY is set: unset it, so workers use the signed-in Claude account")
 	case *machine == "":
-		err = serve(ctx, flags.Arg(0), *listen, *port, *carrier, *pool, history, repos, *every, opts.Stdout)
+		err = serve(ctx, flags.Arg(0), *listen, *port, *tailnet, *carrier, *pool, history, repos, *every, opts.Stdout)
 	default:
 		var reached client.Client
 		if reached, err = dial(*carrier); err != nil {
@@ -409,7 +411,7 @@ func dial(address string) (client.Client, error) {
 	return reached, nil
 }
 
-func serve(ctx context.Context, store, host string, port int, carrier, pool, history string, repos []string, every time.Duration, out io.Writer) error {
+func serve(ctx context.Context, store, host string, port int, tailnet, carrier, pool, history string, repos []string, every time.Duration, out io.Writer) error {
 	// Every way out of serve ends this context, which is what stops the workers and the held requests.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -622,14 +624,67 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool, his
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	// Over the tailnet a device is known by the user Tailscale says it belongs to, so the user's own devices need no pairing code.
+	remote := &http.Server{Handler: web.Handler, BaseContext: web.BaseContext, ReadHeaderTimeout: web.ReadHeaderTimeout}
+	joined := make(chan error, 1)
+	if tailnet == "" {
+		joined <- http.ErrServerClosed
+	} else {
+		node := &tsnet.Server{
+			Dir:      filepath.Join(config, "tailscale"),
+			Hostname: tailnet,
+			// The sign-in link is among these lines, for a first start without TS_AUTHKEY.
+			UserLogf: func(format string, args ...any) { _, _ = fmt.Fprintf(out, "tailscale: "+format+"\n", args...) },
+		}
+		defer func() { _ = node.Close() }()
+		go func() {
+			err := func() error {
+				status, err := node.Up(ctx)
+				if err != nil {
+					return fmt.Errorf("join the tailnet: %w", err)
+				}
+				local, err := node.LocalClient()
+				if err != nil {
+					return fmt.Errorf("join the tailnet: %w", err)
+				}
+				secure, err := node.ListenTLS("tcp", ":443")
+				if err != nil {
+					return fmt.Errorf("listen on the tailnet: %w", err)
+				}
+				remote.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
+					// hq's own machine is read again each time: tagged since, it belongs to no user, and no one is let in by it.
+					self, err := local.StatusWithoutPeers(ctx)
+					if err != nil || self.Self.Tags != nil && self.Self.Tags.Len() > 0 {
+						return ctx
+					}
+					who, err := local.WhoIs(ctx, conn.RemoteAddr().String())
+					if err != nil || who.Node.IsTagged() || who.Node.User != self.Self.UserID {
+						return ctx
+					}
+					// Not a cookie's hash, which is hex, so no cookie can be taken for this device.
+					return context.WithValue(ctx, owned{}, "tailscale:"+string(who.Node.StableID))
+				}
+				_, _ = fmt.Fprintf(out, "on the tailnet at https://%s\n", status.CertDomains[0])
+				return remote.Serve(secure)
+			}()
+			// An error after hq was told to stop is the stop itself. Before, hq does not go on without the address it was told to serve on.
+			if ctx.Err() != nil {
+				err = http.ErrServerClosed
+			}
+			cancel()
+			joined <- err
+		}()
+	}
 	stopped := make(chan struct{})
 	go func() {
 		<-ctx.Done()
 		// Held requests end with ctx. One still open a second later, such as a stalled upload, is cut off.
 		grace, release := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer release()
-		if web.Shutdown(grace) != nil {
-			_ = web.Close()
+		for _, each := range []*http.Server{web, remote} {
+			if each.Shutdown(grace) != nil {
+				_ = each.Close()
+			}
 		}
 		close(stopped)
 	}()
@@ -640,6 +695,9 @@ func serve(ctx context.Context, store, host string, port int, carrier, pool, his
 	site.workers.Wait()
 	if !errors.Is(failed, http.ErrServerClosed) {
 		return fmt.Errorf("serve: %w", failed)
+	}
+	if err := <-joined; !errors.Is(err, http.ErrServerClosed) {
+		return err
 	}
 	return nil
 }

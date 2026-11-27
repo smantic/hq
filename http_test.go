@@ -7,14 +7,20 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"html"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -31,6 +37,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
+	"tailscale.com/tailcfg"
+	"tailscale.com/tsnet"
+	"tailscale.com/tstest/integration"
+	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/logger"
 )
 
 const bashPrompt = `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`
@@ -3299,4 +3310,196 @@ func TestAskRejectsWhatItCannotRaise(t *testing.T) {
 	}
 
 	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+}
+
+// tailnet starts a test tailnet's coordination server and relay. hq joins it through TS_CONTROL_URL.
+func tailnet(t *testing.T) *testcontrol.Server {
+	t.Helper()
+	control := &testcontrol.Server{
+		DERPMap:        integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"),
+		DNSConfig:      &tailcfg.DNSConfig{Proxied: true},
+		MagicDNSDomain: "tail-scale.ts.net",
+		Logf:           logger.Discard,
+	}
+	control.HTTPTestServer = httptest.NewServer(control)
+	t.Cleanup(control.HTTPTestServer.Close)
+	t.Setenv("TS_CONTROL_URL", control.HTTPTestServer.URL)
+	return control
+}
+
+// machine joins the test tailnet as a device of the given name, owned by owner unless that is zero, and carrying tags.
+func machine(t *testing.T, control *testcontrol.Server, name string, owner tailcfg.UserID, tags ...string) *tsnet.Server {
+	t.Helper()
+	device := &tsnet.Server{Dir: t.TempDir(), Hostname: name, ControlURL: control.HTTPTestServer.URL, UserLogf: logger.Discard}
+	t.Cleanup(func() { _ = device.Close() })
+	status, err := device.Up(context.Background())
+	require.NoError(t, err)
+	if owner != 0 {
+		node := control.Node(status.Self.PublicKey).Clone()
+		node.User, node.Tags = owner, tags
+		control.UpdateNode(node)
+	}
+	return device
+}
+
+// browse is a browser on device, reaching hq at its name on the tailnet. Each request is a new connection.
+func browse(device *tsnet.Server) func(method, path, cookie, body string) reply {
+	roots := x509.NewCertPool()
+	roots.AddCert(authority.Leaf)
+	browser := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport:     &http.Transport{DialContext: device.Dial, TLSClientConfig: &tls.Config{RootCAs: roots}, DisableKeepAlives: true},
+	}
+	return func(method, path, cookie, body string) reply {
+		call, err := http.NewRequest(method, "https://hq.tail-scale.ts.net"+path, strings.NewReader(body))
+		if err != nil {
+			return reply{err: err}
+		}
+		call.Header.Set("Cookie", cookie)
+		response, err := browser.Do(call)
+		if err != nil {
+			return reply{err: err}
+		}
+		defer func() { _ = response.Body.Close() }()
+		text, err := io.ReadAll(response.Body)
+		if len(response.Cookies()) == 1 {
+			return reply{status: response.StatusCode, body: response.Cookies()[0].Name + "=" + response.Cookies()[0].Value, err: err}
+		}
+		return reply{status: response.StatusCode, body: string(text), err: err}
+	}
+}
+
+// joined waits for hq to say it serves on the test tailnet.
+func joined(t *testing.T, started site) {
+	t.Helper()
+	for {
+		select {
+		case line := <-started.later:
+			if line == "on the tailnet at https://hq.tail-scale.ts.net" {
+				return
+			}
+		case <-time.After(time.Minute):
+			require.FailNow(t, "hq did not join the tailnet")
+		}
+	}
+}
+
+// certify stores a certificate for name where hq's machine on the tailnet keeps the one Tailscale fetched for it.
+func certify(t *testing.T, home, name string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(2), DNSNames: []string{name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(80 * 24 * time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	signed, err := x509.CreateCertificate(rand.Reader, template, authority.Leaf, &key.PublicKey, authority.PrivateKey)
+	require.NoError(t, err)
+	private, err := x509.MarshalECPrivateKey(key)
+	require.NoError(t, err)
+	certs := filepath.Join(home, ".hq", "tailscale", "certs")
+	require.NoError(t, os.MkdirAll(certs, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(certs, name+".crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signed}), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(certs, name+".key"), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: private}), 0o600))
+}
+
+func TestEveryDeviceOfHqsOwnTailscaleUserIsLetInWithoutACode(t *testing.T) {
+	control := tailnet(t)
+	home := t.TempDir()
+	certify(t, home, "hq.tail-scale.ts.net")
+	started := start(t, t.TempDir(), home, "-tailscale", "hq")
+	joined(t, started)
+	// Every machine on the test tailnet starts with a user of its own. hq's is the user it was signed in as.
+	nodes := control.AllNodes()
+	require.Len(t, nodes, 1)
+	owner := nodes[0].User
+	stranger := browse(machine(t, control, "stranger", 0))
+	tagged := browse(machine(t, control, "server", owner, "tag:server"))
+	phone := browse(machine(t, control, "phone", owner))
+	laptop := browse(machine(t, control, "laptop", owner))
+
+	// hq learns of each change to a machine in the order it was made, so once the laptop is let in it knows of all of them.
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
+	assert.Equal(t, http.StatusOK, phone(http.MethodGet, "/", "", "").status)
+	// Each device keeps its own notifications, though it holds no cookie.
+	assert.NotEmpty(t, pushKey(laptop(http.MethodGet, "/", "", "").body))
+	require.Equal(t, http.StatusNoContent, laptop(http.MethodPost, "/subscribe", "", newPhone(t, http.StatusCreated).subscription()).status)
+	assert.Empty(t, pushKey(laptop(http.MethodGet, "/", "", "").body))
+	assert.NotEmpty(t, pushKey(phone(http.MethodGet, "/", "", "").body))
+	for _, test := range []struct {
+		name    string
+		browser func(method, path, cookie, body string) reply
+	}{
+		{"another user", stranger},
+		{"a tagged machine of the same user", tagged},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			shown := test.browser(http.MethodGet, "/", "", "")
+			require.NoError(t, shown.err)
+			assert.Equal(t, http.StatusUnauthorized, shown.status)
+			assert.Contains(t, shown.body, `<form method="get" action="/pair">`)
+		})
+	}
+	// The pairing code still lets a device in over the tailnet.
+	cookie := stranger(http.MethodGet, strings.TrimPrefix(started.notice, pairPrefix), "", "")
+	require.Equal(t, http.StatusSeeOther, cookie.status)
+	assert.Equal(t, http.StatusOK, stranger(http.MethodGet, "/", cookie.body, "").status)
+	// A request to hq's own port is not from the tailnet, so it is not let in by it.
+	assert.Equal(t, http.StatusUnauthorized, page(started, "", "/").status)
+}
+
+func TestNoOneIsLetInByTailscaleOnceHqsMachineIsTagged(t *testing.T) {
+	control := tailnet(t)
+	home := t.TempDir()
+	certify(t, home, "hq.tail-scale.ts.net")
+	started := start(t, t.TempDir(), home, "-tailscale", "hq")
+	joined(t, started)
+	node := control.AllNodes()[0].Clone()
+	laptop := browse(machine(t, control, "laptop", node.User))
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
+
+	node.Tags = []string{"tag:server"}
+	control.UpdateNode(node)
+
+	// A tagged machine belongs to no user, so the laptop of the user who signed it in is shown the pairing form.
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusUnauthorized }, time.Minute, tick)
+	assert.Contains(t, laptop(http.MethodGet, "/", "", "").body, `<form method="get" action="/pair">`)
+}
+
+func TestTailnetDeviceKeepsItsNotificationsUntilItPairsWithACode(t *testing.T) {
+	control := tailnet(t)
+	store, home := t.TempDir(), t.TempDir()
+	certify(t, home, "hq.tail-scale.ts.net")
+	first := start(t, store, home, "-tailscale", "hq")
+	joined(t, first)
+	cookie := pair(t, first)
+	laptop := browse(machine(t, control, "laptop", control.AllNodes()[0].User))
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, laptop(http.MethodPost, "/subscribe", "", device.subscription()).status)
+	require.Equal(t, 0, first.stop())
+	turns := agents(t)
+
+	second := start(t, store, home, "-tailscale", "hq")
+
+	// The laptop is stored by its Tailscale node, beside the device paired with a code.
+	assert.Equal(t, "devices paired: 2", second.notice)
+	joined(t, second)
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
+	assert.Empty(t, pushKey(laptop(http.MethodGet, "/", "", "").body))
+	repo := repository(t)
+	task := assign(t, second, cookie, greeting, repo)
+	worker := begin(t, turns, task)
+	held := hold(context.Background(), t, second, wants(task, worker.dir, "Bash", push))
+	id := waitForCard(t, second, cookie, "git push origin main")
+	require.Len(t, device.received(), 1)
+	assert.Equal(t, filepath.Base(repo)+" · permission", device.open(t, device.received()[0].body)["title"])
+	require.Equal(t, http.StatusSeeOther, tap(second, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
+	await(t, held)
+	// Paired with a code as well, the laptop is stored by its cookie alone, so it is not notified twice.
+	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, second.url+"/pair", "Cookie", cookie, "").status)
+	paired := laptop(http.MethodGet, "/pair?code="+pairingCode(page(second, cookie, "/").body), "", "")
+	require.Equal(t, http.StatusSeeOther, paired.status)
+	assert.NotEmpty(t, pushKey(laptop(http.MethodGet, "/", "", "").body))
+	assert.NotEmpty(t, pushKey(laptop(http.MethodGet, "/", paired.body, "").body))
+	stored, err := os.ReadFile(filepath.Join(home, ".hq", "device"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(stored), "tailscale:")
 }

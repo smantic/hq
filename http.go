@@ -617,9 +617,12 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value, previous := rand.Text()+rand.Text(), maps.Clone(s.devices)
-	// A browser that pairs again replaces its old entry, so it is not notified twice.
+	// A browser that pairs again replaces its old entry, so it is not notified twice. So does a device known by its Tailscale node.
 	if sent, err := r.Cookie(cookieName); err == nil {
 		delete(s.devices, digest(sent.Value))
+	}
+	if node, ok := r.Context().Value(owned{}).(string); ok {
+		delete(s.devices, node)
 	}
 	s.devices[digest(value)] = ""
 	if err := s.save(); err != nil {
@@ -1968,17 +1971,22 @@ func machines(tasks []entry) []string {
 	return known
 }
 
-// paired returns the hash the calling device is stored under, and whether it is paired.
+// owned keys the device that reached hq over the tailnet from a machine of hq's own user, by its Tailscale node.
+type owned struct{}
+
+// paired returns the key the calling device is stored under, and whether it is paired or one of the user's own on the tailnet.
 func (s *server) paired(r *http.Request) (string, bool) {
-	sent, err := r.Cookie(cookieName)
-	if err != nil {
-		return "", false
+	if sent, err := r.Cookie(cookieName); err == nil {
+		hash := digest(sent.Value)
+		s.mu.Lock()
+		_, ok := s.devices[hash]
+		s.mu.Unlock()
+		if ok {
+			return hash, true
+		}
 	}
-	hash := digest(sent.Value)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, ok := s.devices[hash]
-	return hash, ok
+	node, ok := r.Context().Value(owned{}).(string)
+	return node, ok
 }
 
 // reply validates the phone's form for this ask and builds what the waiting hook receives.
