@@ -3501,6 +3501,32 @@ func TestAskRejectsWhatItCannotRaise(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 }
 
+func TestGitHubWebhookRejectsWhatItCannotTrust(t *testing.T) {
+	home := t.TempDir()
+	started := start(t, t.TempDir(), home)
+
+	for _, test := range []struct {
+		name       string
+		event      string
+		body       string
+		key        string
+		wantStatus int
+		wantErr    string
+	}{
+		{"WrongSecret", "push", pushedTo, "wrong", http.StatusUnauthorized, "bad signature"},
+		{"NoSecret", "push", pushedTo, "", http.StatusUnauthorized, "bad signature"},
+		{"NotJSON", "push", `{"ref":`, signing(t, home), http.StatusBadRequest, "unreadable push"},
+		{"OtherEvent", "ping", `{"zen":"Keep it logically awesome."}`, signing(t, home), http.StatusNoContent, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := deliver(started, test.event, test.body, test.key)
+			require.NoError(t, got.err)
+			assert.Equal(t, test.wantStatus, got.status)
+			assert.Contains(t, got.body, test.wantErr)
+		})
+	}
+}
+
 // tailnet starts a test tailnet's coordination server and relay. hq joins it through TS_CONTROL_URL.
 func tailnet(t *testing.T) *testcontrol.Server {
 	t.Helper()

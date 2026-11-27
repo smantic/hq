@@ -6,11 +6,14 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -2450,6 +2453,107 @@ func TestConflictFoundOnTheUsersAcceptGoesBackToTheWorker(t *testing.T) {
 	kept, err = os.ReadFile(filepath.Join(repo, "greeting.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "Good day!\n", string(kept))
+}
+
+// pushedTo is the body of GitHub's push event for acme/greet's main branch.
+const pushedTo = `{"ref":"refs/heads/main","repository":{"full_name":"acme/greet"}}`
+
+// deliver posts a GitHub webhook delivery of event to hq, signed with key as GitHub signs it.
+func deliver(started site, event, body, key string) reply {
+	call, err := http.NewRequest(http.MethodPost, started.url+"/github", strings.NewReader(body))
+	if err != nil {
+		return reply{err: err}
+	}
+	signer := hmac.New(sha256.New, []byte(key))
+	signer.Write([]byte(body))
+	call.Header.Set("X-GitHub-Event", event)
+	call.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(signer.Sum(nil)))
+	response, err := client.Do(call)
+	if err != nil {
+		return reply{err: err}
+	}
+	defer func() { _ = response.Body.Close() }()
+	text, err := io.ReadAll(response.Body)
+	return reply{status: response.StatusCode, body: string(text), err: err}
+}
+
+// signing is the secret hq keeps under home for GitHub to sign its webhook deliveries with.
+func signing(t *testing.T, home string) string {
+	t.Helper()
+	key, err := os.ReadFile(filepath.Join(home, ".hq", "github"))
+	require.NoError(t, err)
+	return strings.TrimSpace(string(key))
+}
+
+// waiting runs a task until its finished work waits on a review card that names where, and returns its worktree and the card.
+func waiting(t *testing.T, turns <-chan turn, started site, cookie, repo, where string) (string, string) {
+	t.Helper()
+	worker := begin(t, turns, assign(t, started, cookie, greetingTask, repo))
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	return worker.dir, waitForCard(t, started, cookie, "<b>"+where+"</b>")
+}
+
+func TestPushThatConflictsWithWorkOnACardSendsItBackToItsWorker(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo := repository(t)
+	commit(t, repo, "greeting.txt", "Hello\n")
+	origin(t, repo, "git@github.com:acme/greet.git")
+	home := t.TempDir()
+	started := start(t, t.TempDir(), home)
+	cookie := pair(t, started)
+	other := repository(t)
+	commit(t, other, "greeting.txt", "Hello\n")
+	waiting(t, turns, started, cookie, other, filepath.Base(other))
+	tree, _ := waiting(t, turns, started, cookie, repo, "acme/greet")
+	commit(t, repo, "greeting.txt", "Good day\n")
+	require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+
+	assert.Equal(t, http.StatusNoContent, deliver(started, "push", pushedTo, signing(t, home)).status)
+
+	// Only the worker whose work clashes is told, with the merge left open in its worktree. Its card goes, and the send-back is logged.
+	told := next(t, turns)
+	assert.Equal(t, tree, told.dir)
+	assert.True(t, strings.HasPrefix(told.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
+		"Not merged: GitHub says the repository's branch moved, and it now changes the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\ngreeting.txt\n"))
+	clash, err := os.ReadFile(filepath.Join(tree, "greeting.txt"))
+	require.NoError(t, err)
+	assert.Contains(t, string(clash), "<<<<<<< HEAD\nHello!\n=======\nGood day\n>>>>>>> ")
+	queue := page(started, cookie, "/").body
+	assert.Equal(t, 1, strings.Count(queue, "<article "))
+	assert.NotContains(t, queue, "acme/greet")
+	assert.Contains(t, page(started, cookie, "/log").body, `<p class="answer">Sent back to the worker. Not merged: GitHub says the repository&#39;s branch moved`)
+}
+
+func TestPushThatMergesCleanlyLeavesTheWorkOnItsCard(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo := repository(t)
+	origin(t, repo, "git@github.com:acme/greet.git")
+	home := t.TempDir()
+	started := start(t, t.TempDir(), home)
+	cookie := pair(t, started)
+	tree, review := waiting(t, turns, started, cookie, repo, "acme/greet")
+	worked, err := exec.Command("git", "-C", tree, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	commit(t, repo, "notes.txt", "Written while the work waited.\n")
+	require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+	moved, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusNoContent, deliver(started, "push", pushedTo, signing(t, home)).status)
+
+	// hq merged the branch as it is now to look for a conflict, found none and put the work back as it was.
+	require.Eventually(t, func() bool {
+		last, err := exec.Command("git", "-C", tree, "reflog", "-2", "--format=%gs").Output()
+		return err == nil && strings.HasPrefix(string(last), "reset: moving to ") && strings.Contains(string(last), "\nmerge "+strings.TrimSpace(string(moved))+": ")
+	}, patience, tick)
+	now, err := exec.Command("git", "-C", tree, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(worked), string(now))
+	assert.Equal(t, review, card(page(started, cookie, "/").body, "<b>acme/greet</b>"))
+	assert.Empty(t, turns)
 }
 
 func TestMergeTheRepositoryRefusesIsTheNextCard(t *testing.T) {

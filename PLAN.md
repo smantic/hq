@@ -203,6 +203,7 @@ One line for each piece. A new piece is a new line at the end.
 - Tasks an agent adds with the token, listed at once and started only on his Approve on their `approval` card
 - No cap on how many workers run at once, in place of two
 - A task's worktree removed once the task is marked done, its branch kept
+- A GitHub webhook, signed with `~/.hq/github`, that on a push to a branch merges it into the finished work waiting on a card for that branch, and sends a conflict back to that task's worker
 - A server error from any form on the pages shows as a red toast above the tabs and leaves the page as it was, instead of a bare text page
 
 ### Tests
