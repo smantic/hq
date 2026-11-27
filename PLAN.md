@@ -199,10 +199,10 @@ One line for each piece. A new piece is a new line at the end.
 - The Budgets form on the Workers page, beside the workers it caps
 - Sign-in with Tailscale: `-tailscale` puts `hq` on the tailnet with its own HTTPS address, where every device of his own Tailscale user is let in without a pairing code, so the setup needs nothing at the machine
 - `hq-tui`, a terminal UI of its own that browses and answers the queue and adds tasks, live, through `hq`'s address as a paired device, its cookie locked by a passphrase. `GET /` and `GET /tasks` give it their cards and repositories as JSON when asked with `Accept: application/json`
-- A server error from any form on the pages shows as a red toast above the tabs and leaves the page as it was, instead of a bare text page
 - Tasks an agent adds with the token, listed at once and started only on his Approve on their `approval` card
 - No cap on how many workers run at once, in place of two
 - A task's worktree removed once the task is marked done, its branch kept
+- A server error from any form on the pages shows as a red toast above the tabs and leaves the page as it was, instead of a bare text page
 
 ### Tests
 
