@@ -71,6 +71,7 @@ Use `golangci-lint` with its standard config. Commit titles start with `hq: `.
 
 - Do not stop or restart an `hq` Tyler is running. For your own checks use a separate `HOME`, store and port.
 - `go build -o hq ./cmd/hq` writes the binary to `./hq`, which git ignores.
+- `go build -o hq-tui ./cmd/hq-tui` writes the terminal UI to `./hq-tui`, which git also ignores.
 
 ## Writing
 

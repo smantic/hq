@@ -24,13 +24,19 @@ pair a device at /pair?code=…
 
 Once a device is paired the second line is `devices paired: 1` instead, and no code is printed again. A count you do not recognise means something added a device to `~/.hq/device`.
 
+A device let in through Tailscale is counted once it turns on notifications.
+
 `-repo` names a repository on this machine for the Tasks page to offer before any task has used it: `./hq -repo /home/you/project -repo /home/you/other ~/hq-store`. Give it once for each repository. `hq` does not start if one is not the full path of a git repository. The orchestrator's chat still adds tasks only in repositories an earlier task used.
 
 `-evaluate` sets how often the orchestrator reviews `hq`'s own work, 24 hours unless you say: `./hq -evaluate 12h ~/hq-store`. `-evaluate 0` turns the review off. See "Review of hq's own work" below.
 
 `-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` names the address `hq` listens on, or `127.0.0.1` when it listens on every address.
 
+`-tailscale` puts `hq` on your tailnet as a machine of its own, with no proxy: `./hq -tailscale hq ~/hq-store`. It serves HTTPS at `https://hq.<tailnet>.ts.net`, and every device signed in to Tailscale as you is let in there without a pairing code. See [Sign in with Tailscale](#sign-in-with-tailscale).
+
 It keeps five files in `~/.hq/`: `url`, the address its workers post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and its workers agree whatever `XDG_CONFIG_HOME` says.
+
+With `-tailscale`, `~/.hq/tailscale/` holds the state and HTTPS certificate of `hq`'s machine on the tailnet. Delete it to sign that machine out.
 
 The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (principles kept as files of their own), `essay` (the orchestrator's essay on them) and `work/` (one git worktree per task).
 
@@ -127,6 +133,25 @@ On an iPhone, add the page to the home screen first and pair inside the installe
 Pairing closes when the first device pairs. To add another (a desktop browser, a Chromebox), tap "Pair another device" at the bottom of the Queue page on a paired device, then scan the QR code that page now shows and tap "Pair this device" on the form it opens with the code filled in, or open `hq`'s address on the new device and enter the code under it. The code works once and is never printed, so a session that can read `hq`'s terminal cannot pair itself. It stays on the Queue page until it is used or `hq` restarts. Each device answers the same queue and turns on its own notifications.
 
 Devices are not named, so one cannot be removed alone. To unpair them all, stop `hq`, delete `~/.hq/device` and start it again.
+
+A device let in through Tailscale is let in for as long as Tailscale says it is yours. To shut it out, remove it from the tailnet.
+
+## Sign in with Tailscale
+
+With `-tailscale <name>`, `hq` joins your tailnet as a machine of that name. On its HTTPS address, Tailscale tells it which user each device belongs to. A device of the user who signed `hq`'s machine in is let in at once, with no code and no cookie. That is every phone, laptop or Chromebox signed in to Tailscale as you. Any other user's device, a tagged machine or a shared one gets the pairing form, and only a code lets it in. The port `hq` listens on still lets in a paired device only.
+
+So the whole setup can be done from another machine, over SSH or `kubectl`:
+
+1. Turn on MagicDNS and HTTPS certificates for the tailnet, in Tailscale's admin console.
+2. Make an auth key in the admin console while signed in as yourself, with no tags. A tagged machine belongs to no user, so while `hq`'s machine is tagged, Tailscale lets no one in.
+3. Start `hq` with `TS_AUTHKEY` set to that key, for example from a Kubernetes secret: `TS_AUTHKEY=tskey-… ./hq -tailscale hq ~/hq-store`. Without a key, `hq` prints a `tailscale:` line with a link; open it on any device and sign in as yourself. The key is needed only once: the machine stays signed in through `~/.hq/tailscale/`.
+4. `hq` prints `on the tailnet at https://hq.<tailnet>.ts.net`. Open that address on your phone. The Queue page opens, and you can turn on notifications.
+
+A container needs no `tailscale serve` and no proxy beside it for this: keep `~/.hq` on the home volume, as before. A machine name already taken on the tailnet, for example by an earlier proxy named `hq`, gets a number added, and the printed address says so.
+
+Each device on the tailnet keeps one notification subscription. A second browser on the same device that turns on notifications takes them from the first.
+
+A device on the tailnet is stored in `~/.hq/device` by its Tailscale node, as `tailscale:<node>`, once it turns on notifications, so they reach it after a restart. If it also pairs with a code, it is stored by its cookie alone from then on, so it is not notified twice; it turns on notifications again there.
 
 ## Notifications
 
@@ -396,6 +421,30 @@ If the call is cut off, or `hq` restarts, send the very same body again. While t
 
 The orchestrator never answers these, and no summary is written for them.
 
+### The terminal UI
+
+`hq-tui` answers the queue from a terminal on another machine: the cards waiting on you on the left, the chosen one in full beside them. It talks to the running `hq` over its address, as a paired device, and follows the same updates the Queue page does, so a card shows the moment it arrives and leaves once it is answered, here or on any device.
+
+```sh
+go build -o hq-tui ./cmd/hq-tui
+./hq-tui -pair <code> https://<machine>.<tailnet>.ts.net   # once: the code from "Pair another device" on the Queue page
+./hq-tui https://<machine>.<tailnet>.ts.net
+```
+
+Pairing asks you to choose a passphrase, and each start asks for it again, without showing what you type. A worker runs as you and can read your files, so the device cookie is kept only locked by that passphrase: a key made from it locks the cookie in `hq-tui` in your config folder, one line for each `hq`. A worker that reads the file cannot answer your prompts with it. Making the key takes about half a second and 64 MB on purpose, so guessing a passphrase of a few random words is too slow to work.
+
+After three wrong passphrases `hq-tui` stops. If you have forgotten it, pair again with a new code: the old device stays in `~/.hq/device` (see "Pair a device"). While `hq-tui` runs, the cookie is open in its memory. Linux keeps a worker from reading another program's memory when `/proc/sys/kernel/yama/ptrace_scope` is 1 or more, which is Ubuntu's default.
+
+Tailscale cannot stand in for the passphrase: it tells `hq` which machine and person a request comes from, and a worker on the same machine looks the same.
+
+- ↑ and ↓ choose a card. Enter opens its answers: Allow and Deny for a permission, else the card's options and a box for your own text. Enter sends, Esc goes back.
+- n adds a task: what you want, then its repository. The box starts on the first repository the Tasks page offers, and Tab completes another from that list. It takes a full path or `owner/name` on GitHub, as the Tasks page does.
+- Page Up and Page Down scroll a long card. r reloads. q quits.
+
+A card's pictures and videos are not shown in the terminal: it says how many there are, and the Queue page shows them. A task added here cannot name a machine. A link to review on GitHub is shown as text.
+
+What a proposal of the review says should stop is not shown in the terminal either. The Queue page shows it.
+
 ### Merging
 
 A merge, yours or the orchestrator's, has the same steps:
@@ -476,6 +525,8 @@ A permission card shows the whole tool input: a shell command first, then every 
 A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is also its worker's Claude session id, so a worker is resumed by task id alone. Open means it has no `answered` time; closing writes `answer: Accept` or `answer: cancel`, and `by: device` or `by: orchestrator`. Each turn of a worker is one `claude -p --restricted` run that returns a typed result; the orchestrator settles that result or `hq` turns it into a card. A message to the orchestrator is a file in `<store>/chat/`, of kind `chat` or `principle`.
 
 Only a paired device can add or cancel a task or message the orchestrator. A session cannot answer a worker's card, and cannot ask in a worker's name: a worker's prompt carries a key that `hq` makes at each start and gives only to its own workers. A session on another machine holds the token and not that key. The key is in `~/.hq/worker`, which only you can read, and never on a command line. A process running as you on the same machine can read that file, as it can read everything else of yours. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task, its checklist and the diff, and on a second look its own earlier reason and what changed since, so an answer the orchestrator gave cannot widen what merges. The checklist is written from the task's text alone. The review of `hq`'s work does read workers' text, between marker lines, and what it writes becomes a task only on your tap, with work that comes to you.
+
+Over the tailnet, a device of `hq`'s own Tailscale user counts as paired. Tailscale, not a header, says whose it is, so a request to `hq`'s own port cannot claim it. A process that reaches `hq` through the tailnet from a machine signed in as you counts as you, as any of your devices does. Tag a machine that runs workers, a runner or other people's code, so that it is not you on the tailnet.
 
 A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: a worker's own `go test` runs code it wrote, `make` runs whatever a Makefile the worker can edit says, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
 
@@ -568,6 +619,9 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A worker's run is stopped at 1000 turns, whatever it was doing.
 - `hq` hears when a call starts, not when it ends. Claude Code stops a command at 10 minutes unless its settings allow longer, so at 30 minutes a single command does not raise the card. A `-quiet` shorter than the longest command a worker may run raises it for a command that is still running. The card names that call.
 - A turn waiting for the workers' container to come back gets the card too. Retry then waits again.
+- A device keeps who Tailscale said it was for as long as its connection stays open. A device you remove from the tailnet keeps a page it has open until that connection closes.
+- `hq` on the tailnet uploads its Tailscale logs to Tailscale, as any Tailscale client does.
+- Sign-in with Tailscale is tested against Tailscale's own test coordination server only. No real tailnet, phone or Let's Encrypt certificate has been tried.
 
 ## Test
 

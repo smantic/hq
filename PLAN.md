@@ -135,6 +135,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   - 10, the turn cap: a worker's run stops at 1000 turns, and its task gets a `failure` card with Retry.
   - 10, the quiet card: a worker on `hq`'s machine or the workers' runner that makes no call for 30 minutes, with no card of its task open, gets a `failure` card whose Retry stops it and runs the same turn again. `-quiet` sets the time, and the card goes when the worker makes a call.
 
+2026-11-27:
+
+- "Build authentication for hq through tailscale so the code pairing isn't necessary and set up can be done remotely". Asked who should be let in over Tailscale without a pairing code, he chose: "Only my own Tailscale user, on any of my devices". `hq -tailscale <name>` joins the tailnet itself, and lets in every untagged device of the user its machine belongs to. Everyone else still needs a code.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -190,6 +194,8 @@ One line for each piece. A new piece is a new line at the end.
 - A cap of 1000 turns on a worker's run
 - A card for a worker that has gone quiet, whose Retry stops it and runs the turn again
 - The Budgets form on the Workers page, beside the workers it caps
+- Sign-in with Tailscale: `-tailscale` puts `hq` on the tailnet with its own HTTPS address, where every device of his own Tailscale user is let in without a pairing code, so the setup needs nothing at the machine
+- `hq-tui`, a terminal UI of its own that browses and answers the queue and adds tasks, live, through `hq`'s address as a paired device, its cookie locked by a passphrase. `GET /` and `GET /tasks` give it their cards and repositories as JSON when asked with `Accept: application/json`
 
 ### Tests
 
@@ -236,6 +242,7 @@ Not proven anywhere:
 - the Workers page fed by a real worker's `PreToolUse` events, a call to `StructuredOutput` included.
 - `--max-turns` on a real worker: that a resumed run counts from zero, that its typed result counts inside the cap, and what a run that reaches it prints and exits with.
 - the card for a quiet worker with a real worker: how long real gaps between calls are, and Retry stopping a real `claude` on the workers' runner. Its test runs the runner on the same machine.
+- `-tailscale` on a real tailnet: the sign-in, the Let's Encrypt certificate, a real phone let in by its Tailscale user, and the pod joining with an auth key.
 
 ## What was built differently from the first plan
 
@@ -412,5 +419,6 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 | 6 | The live view rests on the `PreToolUse` hook Claude Code runs before each call. A version that stops running it for some calls shows a working agent as "Thinking". | Claude |
 | 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. `hq` there now merges pull requests itself, so the work copy keeps The Mandate only while the employer's branch protection requires a review it cannot give, and `hq` never merges as an administrator. A refused merge is his card, and he reviews and merges on GitHub. | Tyler |
 | 8 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
+| 9 | `-tailscale` lets in whatever Tailscale says is his, so a machine signed in to the tailnet as him that runs a worker or someone else's code counts as him there. It also adds `tailscale.com`, a large dependency, held at v1.104.0 because newer ones need a newer Go than the image's. A smaller design was not safe: `tailscale serve` names the user in a header, and any process on `hq`'s machine can send that header to `hq`'s port. | Tyler |
 
 The Mandate is the rule at Tyler's work that even a compromised backend must not lose customer funds. All work on `hq` must respect The Mandate: the work copy must never become a way around the reviews that protect it.

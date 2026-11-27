@@ -50,7 +50,9 @@ var static embed.FS
 
 const (
 	cookieName = "hq"
-	asked      = "AskUserQuestion"
+	// jsonType is what the terminal UI sends as Accept, to read a page as data.
+	jsonType = "application/json"
+	asked    = "AskUserQuestion"
 	// A tool input can carry a whole file.
 	hookLimit = 64 << 20
 	formLimit = 1 << 20
@@ -660,9 +662,12 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value, previous := rand.Text()+rand.Text(), maps.Clone(s.devices)
-	// A browser that pairs again replaces its old entry, so it is not notified twice.
+	// A browser that pairs again replaces its old entry, so it is not notified twice. So does a device known by its Tailscale node.
 	if sent, err := r.Cookie(cookieName); err == nil {
 		delete(s.devices, digest(sent.Value))
+	}
+	if node, ok := r.Context().Value(owned{}).(string); ok {
+		delete(s.devices, node)
 	}
 	s.devices[digest(value)] = ""
 	if err := s.save(); err != nil {
@@ -745,6 +750,35 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	slices.SortStableFunc(cards, func(a, b *held) int {
 		return slices.Index(order, a.Session) - slices.Index(order, b.Session)
 	})
+	// The terminal UI reads the same cards as data. A choice's other answer is typed, as on the page.
+	if r.Header.Get("Accept") == jsonType {
+		type shown struct {
+			ID        string     `json:"id"`
+			Kind      string     `json:"kind"`
+			Where     string     `json:"where"`
+			Subject   string     `json:"subject"`
+			Created   time.Time  `json:"created"`
+			Link      string     `json:"link,omitempty"`
+			Questions []string   `json:"questions,omitempty"`
+			Options   [][]string `json:"options,omitempty"`
+			Artifacts int        `json:"artifacts,omitempty"`
+		}
+		list := []shown{}
+		for _, card := range cards {
+			listed := shown{card.ID, card.Kind, card.Where(), card.Subject, card.Created, card.Link, nil, nil, len(card.Artifacts)}
+			for _, asked := range card.Choices {
+				labels := []string{}
+				for _, offered := range asked.Options {
+					labels = append(labels, offered.Label)
+				}
+				listed.Questions, listed.Options = append(listed.Questions, asked.Question), append(listed.Options, labels)
+			}
+			list = append(list, listed)
+		}
+		w.Header().Set("Content-Type", jsonType)
+		_ = json.NewEncoder(w).Encode(map[string]any{"cards": list, "signIn": ends})
+		return
+	}
 	// The QR code opens the pairing form with the code filled in, so a camera spares typing it.
 	var scan template.HTML
 	if code != "" {
@@ -1102,6 +1136,16 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		if err == nil && hosted.MatchString(name) && !slices.ContainsFunc(offered, func(known project) bool { return known.Dir == filepath.Join(s.clones, name) || known.Name == name }) {
 			github = append(github, name)
 		}
+	}
+	// The terminal UI offers the same repositories when it adds a task.
+	if r.Header.Get("Accept") == jsonType {
+		repositories := []string{}
+		for _, known := range offered {
+			repositories = append(repositories, known.Dir)
+		}
+		w.Header().Set("Content-Type", jsonType)
+		_ = json.NewEncoder(w).Encode(map[string]any{"repositories": slices.Concat(repositories, github)})
+		return
 	}
 	render(w, http.StatusOK, "tasks", struct {
 		Fresh    string
@@ -1926,17 +1970,22 @@ func machines(tasks []entry) []string {
 	return known
 }
 
-// paired returns the hash the calling device is stored under, and whether it is paired.
+// owned keys the device that reached hq over the tailnet from a machine of hq's own user, by its Tailscale node.
+type owned struct{}
+
+// paired returns the key the calling device is stored under, and whether it is paired or one of the user's own on the tailnet.
 func (s *server) paired(r *http.Request) (string, bool) {
-	sent, err := r.Cookie(cookieName)
-	if err != nil {
-		return "", false
+	if sent, err := r.Cookie(cookieName); err == nil {
+		hash := digest(sent.Value)
+		s.mu.Lock()
+		_, ok := s.devices[hash]
+		s.mu.Unlock()
+		if ok {
+			return hash, true
+		}
 	}
-	hash := digest(sent.Value)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, ok := s.devices[hash]
-	return hash, ok
+	node, ok := r.Context().Value(owned{}).(string)
+	return node, ok
 }
 
 // reply validates the phone's form for this ask and builds what the waiting hook receives.
