@@ -98,6 +98,8 @@
   .tools details[open] summary { margin-bottom: 8px; background: var(--paper); color: var(--ink); }
   .tools button[name=delete] { background: var(--stop); border-color: var(--stop); }
   #qr { display: block; margin: 12px auto; }
+  /* A server's refusal shows above the tabs, in the failure colour, and leaves the page as it was. */
+  .toast { position: fixed; z-index: 2; left: 12px; right: 12px; bottom: calc(var(--bar) + 12px); max-width: 40rem; margin: 0 auto; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; box-shadow: 0 4px 12px rgb(20 22 27 / 12%); cursor: pointer; }
   /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
   [data-page=Chat] main > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
   [data-page=Chat] article .answer { justify-self: end; max-width: 82%; margin: 0; padding: 10px 14px; border-radius: 18px 18px 6px 18px; background: var(--go); color: #fff; font-weight: 500; }
@@ -158,10 +160,50 @@ async function refresh() {
     }
   }
 }
-document.addEventListener('visibilitychange', refresh);
+document.onvisibilitychange = refresh;
+// A form is sent from here, so an error the server returns shows as a toast over the page instead of replacing it.
+function showError(text) {
+  document.querySelector('.toast')?.remove();
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.setAttribute('role', 'alert');
+  toast.textContent = text;
+  toast.onclick = () => toast.remove();
+  document.body.append(toast);
+  setTimeout(() => toast.remove(), 8000);
+}
+async function send(url, options) {
+  const response = await fetch(url, options).catch(() => null);
+  if (!response) showError('hq could not be reached. Check the connection and try again.');
+  else if (!response.ok) showError((await response.text()).trim() || response.statusText);
+  return response && response.ok ? response : null;
+}
+// Handlers are assigned, not added, so a page written over this one replaces them instead of doubling them.
+document.onsubmit = async event => {
+  const form = event.target;
+  event.preventDefault();
+  const fields = new URLSearchParams(new FormData(form, event.submitter));
+  const get = form.getAttribute('method') !== 'post';
+  const action = form.getAttribute('action');
+  const url = get ? action + '?' + fields : action;
+  const response = await send(url, get ? {} : {method: 'POST', body: fields});
+  if (!response) return;
+  // The reply is the page the server sent the form on to, so it is shown as it is rather than loaded again.
+  const page = await response.text();
+  history[response.url === location.href ? 'replaceState' : 'pushState'](null, '', response.url);
+  window.events?.close();
+  document.open();
+  document.write(page);
+  document.close();
+};
+// A page put in place by a form has no copy of its own in history, so going back or forward loads it.
+onpopstate = () => location.reload();
 // This script runs before the page's lists are parsed, so the stream opens once they are.
 document.addEventListener('DOMContentLoaded', () => {
-  if (document.querySelector('[data-live]')) new EventSource('/events').onmessage = refresh;
+  window.events?.close();
+  if (!document.querySelector('[data-live]')) return;
+  window.events = new EventSource('/events');
+  window.events.onmessage = refresh;
 });
 </script>
 {{end}}
@@ -177,8 +219,7 @@ document.getElementById('notify').onclick = async () => {
   await navigator.serviceWorker.register('/sw.js');
   const worker = await navigator.serviceWorker.ready;
   const subscription = await worker.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: {{.Key}}});
-  await fetch('/subscribe', {method: 'POST', body: JSON.stringify({...subscription.toJSON(), origin: location.origin})});
-  location.reload();
+  if (await send('/subscribe', {method: 'POST', body: JSON.stringify({...subscription.toJSON(), origin: location.origin})})) location.reload();
 };
 </script>
 {{end}}

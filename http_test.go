@@ -2085,10 +2085,33 @@ func TestTasksPageOffersTheUsersGitHubRepositoriesAndClonesOneWhenPicked(t *test
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(string(made), "repo clone acme/greet "+clone+"\n"))
 
-	// hq clones only on its own machine.
-	elsewhere := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Third task"}, "dir": {"acme/shop"}, "machine": {"lime"}}.Encode())
-	assert.Equal(t, http.StatusBadRequest, elsewhere.status)
-	assert.Contains(t, elsewhere.body, "Clone acme/shop on lime")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
+}
+
+func TestTasksPageClonesAGitHubRepositoryOnceInTheHomeOfAnotherMachine(t *testing.T) {
+	turns := agents(t)
+	source, bin, store, home, address := repository(t), t.TempDir(), t.TempDir(), t.TempDir(), temporal(t)
+	// The fake gh clones any repository from source, writing each call's arguments to gh.calls.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+		`echo "$*" >> "$0.calls"`+"\n"+
+		`case "$1 $2" in`+"\n"+
+		`"repo clone") git clone -q `+source+` "$4" ;;`+"\n"+
+		"esac\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, store, home, "-temporal", address)
+	runner(t, address, "lime")
+	cookie := pair(t, started)
+
+	clone := filepath.Join(home, "acme", "shop")
+	first := delegate(t, started, cookie, "First task", "acme/shop", "lime")
+	assert.Equal(t, filepath.Join(clone+".hq", first), begin(t, turns, first).dir)
+	// hq's own clone of the repository names it too, and the clone on lime is used again.
+	second := delegate(t, started, cookie, "Second task", filepath.Join(store, "repos", "acme", "shop"), "lime")
+	assert.Equal(t, filepath.Join(clone+".hq", second), begin(t, turns, second).dir)
+	made, err := os.ReadFile(filepath.Join(bin, "gh.calls"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(made), "repo clone acme/shop acme/shop\n"))
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
 }
