@@ -1,0 +1,227 @@
+package hq_test
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"hq"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	enter = "\r"
+	down  = "\x1b[B"
+)
+
+// screen is what the terminal UI has drawn so far, safe to read while it draws.
+type screen struct {
+	mu   sync.Mutex
+	seen bytes.Buffer
+}
+
+func (s *screen) Write(drawn []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seen.Write(drawn)
+}
+
+func (s *screen) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seen.String()
+}
+
+// shows waits until the terminal UI has drawn want, after the last time it drew since, when since is given.
+func (s *screen) shows(t *testing.T, want string, since ...string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		drawn := s.String()
+		for _, earlier := range since {
+			drawn = drawn[strings.LastIndex(drawn, earlier)+1:]
+		}
+		return strings.Contains(drawn, want)
+	}, patience, tick)
+}
+
+// console is a terminal UI that runs against hq: keys typed into it, what it draws, and the cookie of the phone paired beside it.
+type console struct {
+	keys   io.Writer
+	screen *screen
+	cookie string
+	home   string
+	// exit waits for the UI to stop and returns its exit code.
+	exit func() int
+}
+
+const phrase = "correct horse battery staple"
+
+// terminal pairs a phone with the started hq, has it open pairing for one more device, and pairs a terminal UI with that code.
+// The UI runs from a home that holds hq's token, as on a machine where workers run.
+func terminal(t *testing.T, started site) console {
+	t.Helper()
+	cookie := pair(t, started)
+	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, started.url+"/pair", "Cookie", cookie, "").status)
+	home := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".hq"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".hq", "token"), []byte(started.token+"\n"), 0o600))
+	console := run(t, home, []string{"-pair", pairingCode(page(started, cookie, "/").body), started.url}, phrase, phrase)
+	console.cookie = cookie
+	console.screen.shows(t, "waiting on you")
+	return console
+}
+
+// run starts a terminal UI from home with args, and types each line given before any key.
+func run(t *testing.T, home string, args []string, lines ...string) console {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	// Handed over as a file, the pipe would be polled by a reader that races its own close when the UI quits.
+	input, keys, err := os.Pipe()
+	require.NoError(t, err)
+	drawn := &screen{}
+	ctx, cancel := context.WithCancel(context.Background())
+	exit := make(chan int, 1)
+	go func() {
+		exit <- hq.Terminal(ctx, args, hq.Options{Stdin: struct{ io.Reader }{input}, Stdout: drawn, Stderr: drawn})
+	}()
+	var once sync.Once
+	code := 0
+	stop := func() int {
+		once.Do(func() { code = <-exit })
+		return code
+	}
+	t.Cleanup(func() {
+		cancel()
+		stop()
+		_ = keys.Close()
+	})
+	for _, line := range lines {
+		_, err := io.WriteString(keys, line+"\n")
+		require.NoError(t, err)
+	}
+	return console{keys: keys, screen: drawn, home: home, exit: stop}
+}
+
+func (c console) press(t *testing.T, keys ...string) {
+	t.Helper()
+	for _, key := range keys {
+		_, err := io.WriteString(c.keys, key)
+		require.NoError(t, err)
+	}
+}
+
+func TestTerminalRejectsBadArguments(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, started.url+"/pair", "Cookie", cookie, "").status)
+
+	for _, test := range []struct {
+		name    string
+		args    []string
+		typed   string
+		wantErr string
+	}{
+		{name: "no address", args: nil, wantErr: "usage: hq-tui"},
+		{name: "two addresses", args: []string{started.url, started.url}, wantErr: "usage: hq-tui"},
+		{name: "never paired", args: []string{started.url}, wantErr: "this terminal is not paired with " + started.url},
+		{name: "a wrong pairing code", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\n" + phrase + "\n", wantErr: "pairing failed: this pairing link is not valid"},
+		{name: "passphrases that differ", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\nsomething else\n", wantErr: "the two did not match"},
+		{name: "an empty passphrase", args: []string{"-pair", "WRONG", started.url}, typed: "\n\n", wantErr: "the passphrase was empty"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("XDG_CONFIG_HOME", "")
+			var errors bytes.Buffer
+			code := hq.Terminal(context.Background(), test.args, hq.Options{Stdin: strings.NewReader(test.typed), Stdout: io.Discard, Stderr: &errors})
+			assert.NotEqual(t, 0, code)
+			assert.Contains(t, errors.String(), test.wantErr)
+		})
+	}
+	// A mistake in the passphrase leaves the pairing code unspent.
+	assert.NotEmpty(t, pairingCode(page(started, cookie, "/").body))
+}
+
+func TestTerminalOpensItsCookieOnlyWithThePassphrase(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	paired := terminal(t, started)
+	paired.press(t, "q")
+	require.Equal(t, 0, paired.exit())
+	// Nothing in the file passes for the device cookie: it is only there locked.
+	stored, err := os.ReadFile(filepath.Join(paired.home, ".config", "hq-tui"))
+	require.NoError(t, err)
+	for _, field := range strings.Fields(string(stored)) {
+		assert.Equal(t, http.StatusUnauthorized, page(started, "hq="+field, "/").status)
+	}
+
+	refused := run(t, paired.home, []string{started.url}, "wrong", "also wrong", "still wrong")
+	assert.Equal(t, 1, refused.exit())
+	assert.Contains(t, refused.screen.String(), "no passphrase opened the device cookie")
+
+	opened := run(t, paired.home, []string{started.url}, "wrong", phrase)
+	opened.screen.shows(t, "Nothing is waiting on you.")
+	assert.Contains(t, opened.screen.String(), "That passphrase does not open the device cookie.")
+}
+
+func TestTerminalAnswersACard(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		keys []string
+		want string
+	}{
+		{name: "an option", keys: []string{enter, down, enter}, want: "<i>Leave</i> it"},
+		{name: "a typed answer", keys: []string{enter, down, down, "Ask me next week", enter}, want: "Ask me next week"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			started := start(t, t.TempDir(), t.TempDir())
+			held := ask(started, outsideAsk)
+			console := terminal(t, started)
+			console.screen.shows(t, "Move the media stack to lime?")
+
+			console.press(t, test.keys...)
+
+			answered := await(t, held)
+			require.NoError(t, answered.err)
+			assert.Equal(t, test.want, answered.body)
+			console.screen.shows(t, "Answered.")
+		})
+	}
+}
+
+func TestTerminalFollowsTheQueueLive(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	console := terminal(t, started)
+	console.screen.shows(t, "Nothing is waiting on you.")
+
+	held := ask(started, outsideAsk)
+	console.screen.shows(t, "Move the media stack to lime?")
+
+	// Answered on another device, the card leaves the terminal's list too.
+	id := waitForCard(t, started, console.cookie, "Move the media stack to lime?")
+	require.Equal(t, http.StatusSeeOther, tap(started, console.cookie, map[string][]string{"id": {id}, "q0": {"Move it"}}).status)
+	assert.Equal(t, "Move it", await(t, held).body)
+	console.screen.shows(t, "Nothing is waiting on you.", "Move the media stack to lime?")
+}
+
+func TestTerminalAddsATask(t *testing.T) {
+	agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
+	console := terminal(t, started)
+
+	// The repository box starts on the first repository the Tasks page offers.
+	console.press(t, "n")
+	console.screen.shows(t, repo)
+	console.press(t, "Say hello from the terminal", enter, enter)
+
+	console.screen.shows(t, "Task added.")
+	assert.Contains(t, page(started, console.cookie, "/tasks").body, "Say hello from the terminal")
+}

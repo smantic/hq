@@ -50,7 +50,9 @@ var static embed.FS
 
 const (
 	cookieName = "hq"
-	asked      = "AskUserQuestion"
+	// jsonType is what the terminal UI sends as Accept, to read a page as data.
+	jsonType = "application/json"
+	asked    = "AskUserQuestion"
 	// A tool input can carry a whole file.
 	hookLimit = 64 << 20
 	formLimit = 1 << 20
@@ -703,6 +705,35 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	slices.SortStableFunc(cards, func(a, b *held) int {
 		return slices.Index(order, a.Session) - slices.Index(order, b.Session)
 	})
+	// The terminal UI reads the same cards as data. A choice's other answer is typed, as on the page.
+	if r.Header.Get("Accept") == jsonType {
+		type shown struct {
+			ID        string     `json:"id"`
+			Kind      string     `json:"kind"`
+			Where     string     `json:"where"`
+			Subject   string     `json:"subject"`
+			Created   time.Time  `json:"created"`
+			Link      string     `json:"link,omitempty"`
+			Questions []string   `json:"questions,omitempty"`
+			Options   [][]string `json:"options,omitempty"`
+			Artifacts int        `json:"artifacts,omitempty"`
+		}
+		list := []shown{}
+		for _, card := range cards {
+			listed := shown{card.ID, card.Kind, card.Where(), card.Subject, card.Created, card.Link, nil, nil, len(card.Artifacts)}
+			for _, asked := range card.Choices {
+				labels := []string{}
+				for _, offered := range asked.Options {
+					labels = append(labels, offered.Label)
+				}
+				listed.Questions, listed.Options = append(listed.Questions, asked.Question), append(listed.Options, labels)
+			}
+			list = append(list, listed)
+		}
+		w.Header().Set("Content-Type", jsonType)
+		_ = json.NewEncoder(w).Encode(map[string]any{"cards": list, "signIn": ends})
+		return
+	}
 	// The QR code opens the pairing form with the code filled in, so a camera spares typing it.
 	var scan template.HTML
 	if code != "" {
@@ -1060,6 +1091,16 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		if err == nil && hosted.MatchString(name) && !slices.ContainsFunc(offered, func(known project) bool { return known.Dir == filepath.Join(s.clones, name) || known.Name == name }) {
 			github = append(github, name)
 		}
+	}
+	// The terminal UI offers the same repositories when it adds a task.
+	if r.Header.Get("Accept") == jsonType {
+		repositories := []string{}
+		for _, known := range offered {
+			repositories = append(repositories, known.Dir)
+		}
+		w.Header().Set("Content-Type", jsonType)
+		_ = json.NewEncoder(w).Encode(map[string]any{"repositories": slices.Concat(repositories, github)})
+		return
 	}
 	render(w, http.StatusOK, "tasks", struct {
 		Fresh    string
