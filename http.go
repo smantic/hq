@@ -1289,19 +1289,26 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		if machine == another {
 			machine = r.PostForm.Get("othermachine")
 		}
-		// A repository picked from GitHub is cloned on this machine the first time, then used from there.
+		// hq's own clone of a GitHub repository stands for that repository on another machine.
+		if name, unrelated := filepath.Rel(s.clones, dir); strings.TrimSpace(machine) != "" && unrelated == nil && hosted.MatchString(name) {
+			dir = name
+		}
+		// A repository picked from GitHub is cloned on the task's machine the first time, then used from there.
+		// On another machine the one clone is <home>/<owner>/<name>, and each task's worktree is made from it.
 		if hosted.MatchString(dir) {
-			clone := filepath.Join(s.clones, dir)
-			_, missing := os.Stat(clone)
-			switch {
-			case strings.TrimSpace(machine) != "":
-				err = fmt.Errorf("hq clones a repository from GitHub only on the machine it runs on. Clone %s on %s, then give that folder", dir, machine)
-			case errors.Is(missing, fs.ErrNotExist):
-				cloning, stop := context.WithTimeout(r.Context(), gitTimeout)
-				_, err = s.run(cloning, "", "", "", "", "gh", "repo", "clone", dir, clone)
-				stop()
+			cloning, stop := context.WithTimeout(r.Context(), gitTimeout)
+			if strings.TrimSpace(machine) != "" {
+				var home string
+				home, err = s.run(cloning, strings.TrimSpace(machine), "", "", "", "sh", "-c", `cd && { [ -d "$1" ] || gh repo clone "$1" "$1" >&2; } && pwd`, "sh", dir)
+				dir = filepath.Join(strings.TrimSpace(home), dir)
+			} else {
+				clone := filepath.Join(s.clones, dir)
+				if _, missing := os.Stat(clone); errors.Is(missing, fs.ErrNotExist) {
+					_, err = s.run(cloning, "", "", "", "", "gh", "repo", "clone", dir, clone)
+				}
+				dir = clone
 			}
-			dir = clone
+			stop()
 		}
 		if err == nil {
 			err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "", time.Time{}, agent)

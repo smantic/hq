@@ -199,6 +199,7 @@ One line for each piece. A new piece is a new line at the end.
 - The Budgets form on the Workers page, beside the workers it caps
 - Sign-in with Tailscale: `-tailscale` puts `hq` on the tailnet with its own HTTPS address, where every device of his own Tailscale user is let in without a pairing code, so the setup needs nothing at the machine
 - `hq-tui`, a terminal UI of its own that browses and answers the queue and adds tasks, live, through `hq`'s address as a paired device, its cookie locked by a passphrase. `GET /` and `GET /tasks` give it their cards and repositories as JSON when asked with `Accept: application/json`
+- A GitHub repository picked for a task on another machine is cloned once into `~/<owner>/<name>` there, when the task is added, and each task's worktree is made from that clone
 - Tasks an agent adds with the token, listed at once and started only on his Approve on their `approval` card
 - No cap on how many workers run at once, in place of two
 - A task's worktree removed once the task is marked done, its branch kept
@@ -349,7 +350,7 @@ Open before the runner is built:
 
 Claude made these. They are his to overrule. A new call is a new line at the end.
 
-- The Tasks page lists only the GitHub repositories he owns, not those of organizations or others he can push to. A pick is cloned into `<store>/repos`, on `hq`'s own machine only, and a clone he made elsewhere is not matched to its entry in the list.
+- The Tasks page lists only the GitHub repositories he owns, not those of organizations or others he can push to. A pick is cloned into `<store>/repos` on `hq`'s own machine and into `~/<owner>/<name>` on another, and a clone he made elsewhere is not matched to its entry in the list.
 
 - A pull request is merged with a merge commit, not squashed.
 - On his Accept, a repository on GitHub with no checks on a pull request opened at the worker's report merges at once. The orchestrator needs a run that passed.
