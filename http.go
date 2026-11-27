@@ -74,6 +74,13 @@ const (
 	failure    = "failure"
 	// question is the kind of a card on which the orchestrator asks what a task means before its worker starts.
 	question = "question"
+	// approval is the kind of the card on which the user approves a task an agent added, before any worker starts it.
+	approval     = "approval"
+	approvalNote = "An agent added this task. hq cannot check which agent it is. No worker starts it until you approve it."
+	approve      = "Approve"
+	cancel       = "Cancel"
+	// canceled is how a task the user canceled closes.
+	canceled = "cancel"
 	// A blurb is one short line on a phone.
 	blurbLength = 60
 	// outside stands where a card's repository would: the card is from an agent that is not one of hq's workers.
@@ -1252,7 +1259,10 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
 func (s *server) assign(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.paired(r); !ok {
+	// An agent with the token may add a task, never cancel one. Its task waits for the user's approval on a card.
+	_, ok := s.paired(r)
+	agent := !ok && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) == 1
+	if !ok && !agent {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
 		return
 	}
@@ -1261,12 +1271,16 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
+	if agent && r.PostForm.Has("cancel") {
+		http.Error(w, "only a paired device may cancel a task", http.StatusUnauthorized)
+		return
+	}
 	s.mu.Lock()
 	open := len(s.order)
 	s.mu.Unlock()
 	var err error
 	if r.PostForm.Has("cancel") {
-		err = s.settle(r.PostForm.Get("cancel"), "cancel", device)
+		err = s.settle(r.PostForm.Get("cancel"), canceled, device)
 	} else {
 		dir, machine := r.PostForm.Get("dir"), r.PostForm.Get("machine")
 		if dir == another {
@@ -1290,7 +1304,7 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 			dir = clone
 		}
 		if err == nil {
-			err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "", time.Time{})
+			err = s.add(r.Context(), r.PostForm.Get("id"), r.PostForm.Get("text"), dir, machine, "", "", "", time.Time{}, agent)
 		}
 	}
 	if errors.Is(err, errUsed) {
@@ -1429,8 +1443,8 @@ func (s *server) budget(dir string) (allowance, error) {
 
 // add stores a task and starts its worker. The id comes from the form, so a resent form adds nothing.
 // from names the message a task was made from when the orchestrator, not the user, worded it.
-// A task with a start time gets no worker before it.
-func (s *server) add(ctx context.Context, id, text, dir, machine, model, from, unblocks string, start time.Time) error {
+// A task with a start time gets no worker before it, and a pending one, which an agent added, none until the user approves it.
+func (s *server) add(ctx context.Context, id, text, dir, machine, model, from, unblocks string, start time.Time, pending bool) error {
 	// The id is also the worker's Claude session id, which must be a UUID.
 	parsed, err := uuid.Parse(id)
 	if err != nil {
@@ -1448,7 +1462,7 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from, u
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	task := entry{ID: parsed.String(), Kind: "task", Session: from, Unblocks: unblocks, Dir: filepath.Clean(dir), Machine: machine, Model: model, Start: start.UTC(), Created: time.Now().UTC(), Rules: rulesVersion, Subject: text}
+	task := entry{ID: parsed.String(), Kind: "task", Session: from, Unblocks: unblocks, Dir: filepath.Clean(dir), Machine: machine, Model: model, Pending: pending, Start: start.UTC(), Created: time.Now().UTC(), Rules: rulesVersion, Subject: text}
 	// A form sent twice adds one task. A form from a stale page, sent with new text, must not vanish silently.
 	if sent, err := load(s.tasks, task.ID); err == nil {
 		if sent.Subject != task.Subject || sent.Dir != task.Dir || sent.Machine != task.Machine {
@@ -1684,7 +1698,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 			err = fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
 		}
 		if err == nil {
-			err = s.add(limited, id, task.Text, task.Dir, "", task.Model, from, "", start)
+			err = s.add(limited, id, task.Text, task.Dir, "", task.Model, from, "", start, false)
 		}
 		if err != nil {
 			turn.Reply += "\nNot added: " + err.Error()
@@ -1885,7 +1899,7 @@ func (s *server) take(ctx context.Context, offer entry, answer string) {
 	open := len(s.order)
 	s.mu.Unlock()
 	// As for a task from the form, one added beside another open task waits for the orchestrator to order them.
-	if s.add(ctx, offer.ID, text, offer.Dir, "", "", "", "", time.Time{}) == nil && open > 0 {
+	if s.add(ctx, offer.ID, text, offer.Dir, "", "", "", "", time.Time{}, false) == nil && open > 0 {
 		_, _, _ = s.orchestrate(ctx, "", "")
 	}
 }

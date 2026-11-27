@@ -27,6 +27,8 @@ type entry struct {
 	Machine string `yaml:"machine,omitempty"`
 	// Unblocks names the task whose work hq's own tools stopped, for a task the orchestrator made to put that right.
 	Unblocks string `yaml:"unblocks,omitempty"`
+	// Pending marks a task an agent added with the token, until the user approves it. No worker starts it before then.
+	Pending bool `yaml:"pending,omitempty"`
 	// Model is the one the orchestrator chose for a task's worker. Empty means the default.
 	Model string `yaml:"model,omitempty"`
 	// Start is when a task may next have a worker: the time the orchestrator was told, or when a usage limit it met resets.
