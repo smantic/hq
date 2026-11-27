@@ -530,7 +530,7 @@ Over the tailnet, a device of `hq`'s own Tailscale user counts as paired. Tailsc
 
 A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: a worker's own `go test` runs code it wrote, `make` runs whatever a Makefile the worker can edit says, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
 
-The pages send their forms with `fetch`. When `hq` refuses one, or cannot be reached, its reason shows in a red toast above the tabs and the page stays as it was. A tap on the toast closes it. Without JavaScript, a form posts as plain HTML and an error is a bare text page.
+The pages send their forms with `fetch`. When `hq` refuses one, or cannot be reached, its reason shows in a red toast above the tabs and the page stays as it was. A tap on the toast closes it. When `hq` accepts one, the page it sends back is shown as it is, so it loads once. Without JavaScript, a form posts as plain HTML and an error is a bare text page.
 
 ## Limits
 

@@ -160,7 +160,7 @@ async function refresh() {
     }
   }
 }
-document.addEventListener('visibilitychange', refresh);
+document.onvisibilitychange = refresh;
 // A form is sent from here, so an error the server returns shows as a toast over the page instead of replacing it.
 function showError(text) {
   document.querySelector('.toast')?.remove();
@@ -178,7 +178,8 @@ async function send(url, options) {
   else if (!response.ok) showError((await response.text()).trim() || response.statusText);
   return response && response.ok ? response : null;
 }
-document.addEventListener('submit', async event => {
+// Handlers are assigned, not added, so a page written over this one replaces them instead of doubling them.
+document.onsubmit = async event => {
   const form = event.target;
   event.preventDefault();
   const fields = new URLSearchParams(new FormData(form, event.submitter));
@@ -186,11 +187,23 @@ document.addEventListener('submit', async event => {
   const action = form.getAttribute('action');
   const url = get ? action + '?' + fields : action;
   const response = await send(url, get ? {} : {method: 'POST', body: fields});
-  if (response) location.assign(response.url);
-});
+  if (!response) return;
+  // The reply is the page the server sent the form on to, so it is shown as it is rather than loaded again.
+  const page = await response.text();
+  history[response.url === location.href ? 'replaceState' : 'pushState'](null, '', response.url);
+  window.events?.close();
+  document.open();
+  document.write(page);
+  document.close();
+};
+// A page put in place by a form has no copy of its own in history, so going back or forward loads it.
+onpopstate = () => location.reload();
 // This script runs before the page's lists are parsed, so the stream opens once they are.
 document.addEventListener('DOMContentLoaded', () => {
-  if (document.querySelector('[data-live]')) new EventSource('/events').onmessage = refresh;
+  window.events?.close();
+  if (!document.querySelector('[data-live]')) return;
+  window.events = new EventSource('/events');
+  window.events.onmessage = refresh;
 });
 </script>
 {{end}}
