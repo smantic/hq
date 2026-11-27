@@ -41,8 +41,6 @@ import (
 
 const (
 	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
-	// More workers at once would spend the Claude account's limits faster than one person can review their work.
-	workers = 2
 
 	orchestrator = "orchestrator"
 	device       = "device"
@@ -769,7 +767,7 @@ func (s *server) line(id string) chan struct{} {
 func (s *server) hand() {
 	for _, id := range s.order {
 		task, err := load(s.tasks, id)
-		if wake, waits := s.waiting[id]; waits && len(s.doing) < workers && s.ahead(id) == "" && (err != nil || !task.Start.After(time.Now())) {
+		if wake, waits := s.waiting[id]; waits && s.ahead(id) == "" && (err != nil || !task.Start.After(time.Now())) {
 			delete(s.waiting, id)
 			s.doing[id] = slot{}
 			close(wake)
