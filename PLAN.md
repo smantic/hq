@@ -198,6 +198,7 @@ One line for each piece. A new piece is a new line at the end.
 - Sign-in with Tailscale: `-tailscale` puts `hq` on the tailnet with its own HTTPS address, where every device of his own Tailscale user is let in without a pairing code, so the setup needs nothing at the machine
 - `hq-tui`, a terminal UI of its own that browses and answers the queue and adds tasks, live, through `hq`'s address as a paired device, its cookie locked by a passphrase. `GET /` and `GET /tasks` give it their cards and repositories as JSON when asked with `Accept: application/json`
 - No cap on how many workers run at once, in place of two
+- The judge leaves to the pull request's checks whether work compiles and passes its tests, and no longer calls work risky for its size, its tests or its docs, which had held back work that could merge
 
 ### Tests
 
