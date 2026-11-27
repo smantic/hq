@@ -125,6 +125,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   6. When a run of `claude` on `hq`'s machine says its sign-in ends within ten days, the Queue page says so with the date and one push goes out for that date. The home-install steps pin `claude` and turn its updater off, as the `Dockerfile` does.
 - "I want workers to be able to push up a pull request, so change #6". Nothing in a worker's settings asks about or blocks a push of the branch its task is on, or a pull request from it. Only `gh pr merge` asks, since merging stays `hq`'s, after its judge and the checks.
 
+2026-11-27:
+
+- "Build authentication for hq through tailscale so the code pairing isn't necessary and set up can be done remotely". Asked who should be let in over Tailscale without a pairing code, he chose: "Only my own Tailscale user, on any of my devices". `hq -tailscale <name>` joins the tailnet itself, and lets in every untagged device of the user its machine belongs to. Everyone else still needs a code.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -174,6 +178,7 @@ One line for each piece. A new piece is a new line at the end.
 - Workers and the orchestrator's turns started without the GitHub token in their environment
 - A warning on the Queue and one push before the Claude sign-in ends
 - The Budgets form on the Workers page, beside the workers it caps
+- Sign-in with Tailscale: `-tailscale` puts `hq` on the tailnet with its own HTTPS address, where every device of his own Tailscale user is let in without a pairing code, so the setup needs nothing at the machine
 
 ### Tests
 
@@ -217,6 +222,7 @@ Not proven anywhere:
 - the rules in a worker's settings in a real run: that `gh pr merge` reaches the `PermissionRequest` hook in `claude -p`, and that auto mode blocks a push straight to the default branch or a release and lets a push of the task's branch and its pull request through.
 - a real worker started without the GitHub token: that nothing it needs breaks, on the home machine or on a runner.
 - `credential_expires_at` on a real `claude -p` result line, and the warning and push it gives. No real run with that field has been seen.
+- `-tailscale` on a real tailnet: the sign-in, the Let's Encrypt certificate, a real phone let in by its Tailscale user, and the pod joining with an auth key.
 
 ## What was built differently from the first plan
 

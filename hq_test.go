@@ -4,11 +4,19 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -45,6 +53,8 @@ type site struct {
 	token  string
 	store  string
 	stop   func() int
+	// later carries each line hq prints after the first two.
+	later <-chan string
 }
 
 type reply struct {
@@ -53,6 +63,45 @@ type reply struct {
 	// kind is the Content-Type the reply was sent as.
 	kind string
 	err  error
+}
+
+// authority signs the certificate a test puts where hq's machine on a test tailnet keeps it.
+var authority = func() tls.Certificate {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "hq test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	signed, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		panic(err)
+	}
+	leaf, err := x509.ParseCertificate(signed)
+	if err != nil {
+		panic(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{signed}, PrivateKey: key, Leaf: leaf}
+}()
+
+// TestMain adds authority to the roots the process trusts, which Go reads once: Tailscale keeps a stored certificate only if it verifies.
+func TestMain(m *testing.M) {
+	bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: authority.Certificate[0]})
+	// The system's own roots stay, for the download of Temporal's development server.
+	for _, system := range []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"} {
+		if roots, err := os.ReadFile(system); err == nil {
+			bundle = append(bundle, roots...)
+		}
+	}
+	file := filepath.Join(os.TempDir(), fmt.Sprintf("hq-test-roots-%d.pem", os.Getpid()))
+	if err := os.WriteFile(file, bundle, 0o600); err != nil {
+		panic(err)
+	}
+	if err := os.Setenv("SSL_CERT_FILE", file); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	_ = os.Remove(file)
+	os.Exit(code)
 }
 
 var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -88,12 +137,23 @@ func start(t *testing.T, store, home string, flags ...string) site {
 	require.NoError(t, err)
 	token, err := os.ReadFile(filepath.Join(home, ".hq", "token"))
 	require.NoError(t, err)
+	// The rest is read as it comes, so hq never waits to print. A line no test waits for is dropped.
+	later := make(chan string, 64)
+	go func() {
+		for line, err := lines.ReadString('\n'); err == nil; line, err = lines.ReadString('\n') {
+			select {
+			case later <- strings.TrimSpace(line):
+			default:
+			}
+		}
+	}()
 	return site{
 		url:    strings.TrimSpace(strings.TrimPrefix(listening, "listening on ")),
 		notice: strings.TrimSpace(notice),
 		token:  strings.TrimSpace(string(token)),
 		store:  store,
 		stop:   stop,
+		later:  later,
 	}
 }
 
@@ -571,7 +631,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 	_, closed, err := net.SplitHostPort(freed.Addr().String())
 	require.NoError(t, err)
 	require.NoError(t, freed.Close())
-	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-repo /full/path/to/repository]... [-evaluate 24h] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	for _, test := range []struct {
 		name     string
@@ -591,6 +651,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 		{name: "workers with no temporal", args: []string{"-workers", "pool", t.TempDir()}, wantCode: 2, wantErr: usage},
 		{name: "workers for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-workers", "pool"}, wantCode: 2, wantErr: usage},
 		{name: "runner with no temporal", args: []string{"-runner", "lime"}, wantCode: 2, wantErr: usage},
+		{name: "tailnet for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-tailscale", "hq"}, wantCode: 2, wantErr: usage},
 		{name: "temporal ui with no temporal", args: []string{"-temporal-ui", "http://temporal.example:8233", t.TempDir()}, wantCode: 2, wantErr: usage},
 		{name: "temporal ui for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-temporal-ui", "http://temporal.example:8233"}, wantCode: 2, wantErr: usage},
 		{name: "temporal ui not an address", args: []string{"-temporal", "127.0.0.1:" + closed, "-temporal-ui", "javascript:alert(1)", t.TempDir()}, wantCode: 2, wantErr: "not an http or https address"},
