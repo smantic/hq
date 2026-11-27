@@ -125,6 +125,16 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   6. When a run of `claude` on `hq`'s machine says its sign-in ends within ten days, the Queue page says so with the date and one push goes out for that date. The home-install steps pin `claude` and turn its updater off, as the `Dockerfile` does.
 - "I want workers to be able to push up a pull request, so change #6". Nothing in a worker's settings asks about or blocks a push of the branch its task is on, or a pull request from it. Only `gh pr merge` asks, since merging stays `hq`'s, after its judge and the checks.
 
+2026-11-21:
+
+- From the same research, he took four more: "Have an opus sub agent implement 7, 10, 11, 14". Built:
+  - 14: Just before the merge, `hq` reads `origin`'s branch again. If it moved, the merge steps run again at once on top of it, three passes at most, and on GitHub the pull request gets `hq`'s merge of the branch, so its checks run on what would land. Off GitHub, a push or fast-forward refused because the branch moved runs the steps again too.
+  - 11: When the judge looks again at work it turned down, it is shown its reason then and what the worker changed since, and its rules tell it to answer no, or mark an item of the checklist not met, only when that reason still holds or the lines changed since are wrong.
+  - 7: Each proposal of the review says what should stop recurring once its task is done, with the count the review saw. Its card shows it, the next review is shown it with how the proposal's task stands and says whether it stopped, and the review's rules prefer a fix a machine checks, such as a new test or lint rule, and let a proposal take out a line of a `CLAUDE.md` or of `hq`'s rules that did not help.
+  - 10, the Workers page: each agent's last call comes from the hook it sends `hq` before each call, in place of Claude Code's transcripts.
+  - 10, the turn cap: a worker's run stops at 1000 turns, and its task gets a `failure` card with Retry.
+  - 10, the quiet card: a worker on `hq`'s machine or the workers' runner that makes no call for 30 minutes, with no card of its task open, gets a `failure` card whose Retry stops it and runs the same turn again. `-quiet` sets the time, and the card goes when the worker makes a call.
+
 2026-11-27:
 
 - "Build authentication for hq through tailscale so the code pairing isn't necessary and set up can be done remotely". Asked who should be let in over Tailscale without a pairing code, he chose: "Only my own Tailscale user, on any of my devices". `hq -tailscale <name>` joins the tailnet itself, and lets in every untagged device of the user its machine belongs to. Everyone else still needs a code.
@@ -177,6 +187,12 @@ One line for each piece. A new piece is a new line at the end.
 - Rules in a worker's settings: a merge of a pull request asks, and auto mode blocks a push straight to the default branch and a deploy, publish or release
 - Workers and the orchestrator's turns started without the GitHub token in their environment
 - A warning on the Queue and one push before the Claude sign-in ends
+- The merge steps run again when the repository's branch moved while the work was checked
+- A judge shown its earlier reason and what changed since, when it looks at work again
+- A review that says whether its earlier proposals stopped what they were to stop
+- The Workers page from the hooks workers already send
+- A cap of 1000 turns on a worker's run
+- A card for a worker that has gone quiet, whose Retry stops it and runs the turn again
 - The Budgets form on the Workers page, beside the workers it caps
 - Sign-in with Tailscale: `-tailscale` puts `hq` on the tailnet with its own HTTPS address, where every device of his own Tailscale user is let in without a pairing code, so the setup needs nothing at the machine
 - `hq-tui`, a terminal UI of its own that browses and answers the queue and adds tasks, live, through `hq`'s address as a paired device, its cookie locked by a passphrase. `GET /` and `GET /tasks` give it their cards and repositories as JSON when asked with `Accept: application/json`
@@ -205,7 +221,6 @@ Proven with the real `claude`, on toy Go repositories on the work workstation:
 - a budget stopping a worker;
 - a worker's permission prompt answered by a tap;
 - auto mode in a headless run, outside `hq`: a blocked call reaches a `PermissionDenied` hook, and a `PreToolUse` hook that allows the call lets it run;
-- the live view following a worker through a task.
 - the stream `claude -p --output-format stream-json --verbose` prints, with the weekly and 5-hour figures in its `rate_limit_event` (one run, 2026-11-18).
 
 Not proven anywhere:
@@ -223,6 +238,10 @@ Not proven anywhere:
 - the rules in a worker's settings in a real run: that `gh pr merge` reaches the `PermissionRequest` hook in `claude -p`, and that auto mode blocks a push straight to the default branch or a release and lets a push of the task's branch and its pull request through.
 - a real worker started without the GitHub token: that nothing it needs breaks, on the home machine or on a runner.
 - `credential_expires_at` on a real `claude -p` result line, and the warning and push it gives. No real run with that field has been seen.
+- the checks of a pull request whose head `hq` moved to its own merge commit after the branch moved, on real GitHub, and `gh run list --commit` finding those runs.
+- the Workers page fed by a real worker's `PreToolUse` events, a call to `StructuredOutput` included.
+- `--max-turns` on a real worker: that a resumed run counts from zero, that its typed result counts inside the cap, and what a run that reaches it prints and exits with.
+- the card for a quiet worker with a real worker: how long real gaps between calls are, and Retry stopping a real `claude` on the workers' runner. Its test runs the runner on the same machine.
 - `-tailscale` on a real tailnet: the sign-in, the Let's Encrypt certificate, a real phone let in by its Tailscale user, and the pod joining with an auth key.
 
 ## What was built differently from the first plan
@@ -306,7 +325,7 @@ Open before the runner is built:
 - **The workstation.** It is his work machine, and it gets a runner by his word. A task there sends its prompt, report and diff to the home store and to Temporal's history. Not yet installed.
 - **The principles check.** The merge rule finds the store's principles folder by comparing folders on disk. With the store in a pod and the repository on another machine, there is nothing to compare. This check still reads the disk directly.
 - **A held prompt.** A worker's permission prompt is one request that waits up to a day. Across the tailnet it can drop, so the hook must send it again and find the same card.
-- **The live view** reads Claude Code's transcripts under `~/.claude` on the machine `hq` runs on. A remote worker's are elsewhere.
+- **The live view** comes from the hooks a worker sends `hq`. A worker on another machine holds no worker key, so its calls do not reach `hq` and it shows as "Thinking".
 - **Two runs of one turn.** An `hq` that dies joins a turn still running on another machine; one that had finished unread is run again. A runner cut off for more than ten minutes can still double a worker, if Retry is tapped before it is back.
 - **The loop in the workflow is replayed.** It is "run the next step until done" and holds no rule, so a deploy changes only the steps. A change to that loop itself, or a renamed field of the position, needs care while tasks are open.
 - **A workflow's history grows with each step.** Nothing starts it afresh yet; hundreds of turns fit.
@@ -342,7 +361,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - Work merges without his tap only on GitHub, once Actions checks have started and at least one run has passed on its pull request. With no workflow, or off GitHub, it comes to him. Checks from anything but Actions are not counted.
 - A program (an executable file) still comes to him, whatever its language, as do links and hidden files.
 - A judge's verdict with a part missing is no verdict and comes to him, rather than going back to the worker.
-- "We should rely on ci definition to make sure that the tests run sucessfullly, each project defines how its tests get run". `hq` no longer runs `go test` itself, for a Go module either. The orchestrator merges only work on GitHub whose pull request has at least one Actions run that passed and none that failed. Those runs are on the worker's commit, which `gh pr merge --match-head-commit` merges. A repository not on GitHub, or one with no run that passed, is his card.
+- "We should rely on ci definition to make sure that the tests run sucessfullly, each project defines how its tests get run". `hq` no longer runs `go test` itself, for a Go module either. The orchestrator merges only work on GitHub whose pull request has at least one Actions run that passed and none that failed. Those runs are on the worker's commit, or on `hq`'s merge of the branch into it when the branch moved while the work was checked, and `gh pr merge --match-head-commit` names that commit. A repository not on GitHub, or one with no run that passed, is his card.
 - Work that is wrong and risky goes back to the worker. After three send-backs he sees it, and the judge's risk finding with it.
 - The judge does not read his principles, or the answers a worker was given.
 - A notification's summary of what was asked is its first line, cut to 100 characters. No model writes it.
@@ -376,6 +395,17 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The one rule that asks is `Bash(gh pr merge *)`. The two auto mode sentences are worded by Claude: one blocks a push straight to the default branch, such as `main` or `master`, the other a deploy, publish or release, a tag included.
 - Every run of `claude` loses the four GitHub token variables, the orchestrator's turns with no tools included, and no other variable. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is not set: on Linux it runs a worker's shell in its own PID namespace, which nobody has tried in his pod, so it could stop every worker.
 - The warning before the sign-in ends starts ten days ahead, as Claude Code's own does. Only runs on `hq`'s machine count, its turns with no tools included, not a runner's on another machine. The date is kept in memory only, so a restart inside those days sends the push again. `hq` does not print the version of `claude` at start.
+- Before the merge, `origin`'s branch is read with `git ls-remote`. A read that fails lets the merge go on, as it did before that read was added.
+- On a pass after the branch moved, the pull request holds `hq`'s merge of the branch into the work, so GitHub's merge of it makes two merge commits in a row. The first pass still puts the worker's commit up alone.
+- A later pass asks the judge again only when its diff differs, byte for byte, from the one it passed earlier in the same step. The rules in code and the check of what would land against his Accept run on every pass.
+- At most three passes, the same count as send-backs. Off GitHub, a fast-forward of the checkout refused after the push reached `origin` is not run again, since `origin` already holds the work.
+- The earlier reason the judge is shown is the one `hq` keeps for its same-reason check: the checklist items not met, or else its words. What changed since is the diff from the worker's commit it judged to its commit now, a merge of the branch the worker made meanwhile included. Work it found only risky keeps no reason, and is not shown one.
+- A proposal's prediction is kept in its file in `<store>/asks/`, not in the text of the task it becomes, so the worker never reads it. The card and the review's log entry show it; the push does not.
+- Tasks open across a change of the rules are not left out of the review: `hq` does not record which version a task's judge ran under.
+- A worker's run stops at 1000 turns. The number is a guess, set high so that only a run going round in circles reaches it. Such a run is his `failure` card with Retry, and gets no task to unblock it.
+- `-quiet` is 30 minutes unless he says. The number is a guess until a real worker's gaps between calls are measured.
+- The clock for a quiet worker runs from the latest of the turn's start, its last call that reached `hq`, and the last moment a card of its task was open. Any of the three hooks counts as a call.
+- Text typed on the quiet card stops the worker and is sent as its turn in place of the one stopped.
 
 ## Risks
 
@@ -386,7 +416,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 | 3 | Whether an always-on personal daemon is a permitted use of a Pro or Max subscription is unconfirmed. | Tyler |
 | 4 | `hq` pushes a worker's commits before its tests and the judge run, so CI on that repository runs unjudged code. | Tyler |
 | 5 | Nothing in code limits how many questions the orchestrator answers for one task. Only a project's budget stops a loop. | Claude |
-| 6 | The live view reads transcript files Claude Code keeps for itself. A later version can move them. | Claude |
+| 6 | The live view rests on the `PreToolUse` hook Claude Code runs before each call. A version that stops running it for some calls shows a working agent as "Thinking". | Claude |
 | 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. `hq` there now merges pull requests itself, so the work copy keeps The Mandate only while the employer's branch protection requires a review it cannot give, and `hq` never merges as an administrator. A refused merge is his card, and he reviews and merges on GitHub. | Tyler |
 | 8 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
 | 9 | `-tailscale` lets in whatever Tailscale says is his, so a machine signed in to the tailnet as him that runs a worker or someone else's code counts as him there. It also adds `tailscale.com`, a large dependency, held at v1.104.0 because newer ones need a newer Go than the image's. A smaller design was not safe: `tailscale serve` names the user in a header, and any process on `hq`'s machine can send that header to `hq`'s port. | Tyler |

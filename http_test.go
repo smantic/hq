@@ -1030,7 +1030,7 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "hq/"+id+"\n", string(branch))
 	// The worker is kept to its worktree, runs in auto mode, and loads no MCP tool schemas. Its stream says how much of the usage limits it used.
-	for _, flag := range []string{"-p\n", "--restricted\n", "--strict-mcp-config\n", "--permission-prompts\nnone\n", "--permission-mode\nauto\n",
+	for _, flag := range []string{"-p\n", "--restricted\n", "--strict-mcp-config\n", "--permission-prompts\nnone\n", "--permission-mode\nauto\n", "--max-turns\n1000\n",
 		"--tools\nRead,Edit,Write,Glob,Grep,Bash\n", "--settings\n{\"hooks\":{\"PermissionRequest\":", "--output-format\nstream-json\n", "--verbose\n", "--json-schema\n"} {
 		assert.Contains(t, worker.flags, flag)
 	}
@@ -1296,6 +1296,92 @@ func TestRetryAfterAFailedTurnSendsTheAnswerAgain(t *testing.T) {
 	}, patience, tick)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {failed}, "q0other": {"Stop and report what you have"}}).status)
 	assert.Equal(t, "Stop and report what you have", next(t, turns).stdin)
+}
+
+// called posts a call a task's worker is about to make, the way its PreToolUse hook does.
+func called(t *testing.T, started site, id, tool, input string) {
+	t.Helper()
+	got := await(t, hold(context.Background(), t, started, `{"hook_event_name":"PreToolUse","session_id":"`+id+`","cwd":"/work","tool_name":"`+tool+`","tool_input":`+input+`}`))
+	require.Equal(t, http.StatusNoContent, got.status)
+}
+
+const quietNote = "The worker has made no call for "
+
+func TestWorkerThatGoesQuietGetsACardWhoseAnswerRunsItsTurnAgain(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// form is the answer on the quiet card, and next the turn the worker is then given.
+		form url.Values
+		next string
+	}{
+		{"Retry", url.Values{"q0": {"Retry"}}, "Period"},
+		{"OwnText", url.Values{"q0other": {"Report what you have"}}, "Report what you have"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			started := start(t, t.TempDir(), t.TempDir(), "-quiet", "300ms")
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greeting, repository(t))
+			// The worker asks first, so the turn that goes quiet is one whose words are known.
+			begin(t, turns, id).print <- typed(askResult)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Which mark should the greeting end with?")}, "q0": {"Period"}}).status)
+			run := next(t, turns)
+			called(t, started, id, "Read", `{"file_path":"/work/greet.go"}`)
+			waitForCard(t, started, cookie, quietNote+"300ms. Its last call: Reading greet.go")
+			// A call means it is at work: the card goes, and comes back once it is quiet again.
+			called(t, started, id, "Bash", `{"command":"go test ./...","description":"Run the tests"}`)
+			require.Eventually(t, func() bool { return card(page(started, cookie, "/").body, "Its last call: Reading greet.go") == "" }, patience, tick)
+			quiet := waitForCard(t, started, cookie, quietNote+"300ms. Its last call: Run the tests")
+			assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Retry">`)
+
+			test.form.Set("id", quiet)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.form).status)
+
+			stopped(t, run)
+			again := next(t, turns)
+			assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+			assert.Equal(t, test.next, again.stdin)
+			assert.Contains(t, page(started, cookie, "/log").body, "<span>failure</span> <span>device</span> <span>quiet</span>")
+			again.print <- typed(doneResult)
+			waitForCard(t, started, cookie, "go test passes")
+		})
+	}
+}
+
+func TestQuietCardGoesWhenTheTurnEnds(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-quiet", "100ms")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repository(t))
+	run := begin(t, turns, id)
+	waitForCard(t, started, cookie, quietNote+"100ms. Its last call: none in this turn")
+
+	run.print <- typed(doneResult)
+
+	waitForCard(t, started, cookie, "go test passes")
+	assert.Empty(t, card(page(started, cookie, "/").body, quietNote))
+}
+
+func TestWorkerWaitingOnACardGetsNoQuietCard(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-quiet", "500ms")
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, "First task", repo)
+	begin(t, turns, first)
+	asked := hold(context.Background(), t, started, wants(first, "/work", "Bash", push))
+	prompt := waitForCard(t, started, cookie, "git push origin main")
+	// The second worker starts after the first asked, so the second's card cannot come before the first's would.
+	second := assign(t, started, cookie, "Second task", repo)
+	begin(t, turns, second)
+
+	waitForCard(t, started, cookie, "Task: Second task\n\n"+quietNote)
+
+	assert.Empty(t, card(page(started, cookie, "/").body, "Task: First task\n\n"+quietNote))
+	// The clock starts again from the answer.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {"allow"}}).status)
+	await(t, asked)
+	waitForCard(t, started, cookie, "Task: First task\n\n"+quietNote)
 }
 
 func TestTaskInARepositoryThatCannotBranchRaisesAFailureCard(t *testing.T) {
@@ -2724,10 +2810,10 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	started := start(t, t.TempDir(), home)
 	cookie := pair(t, started)
 	first := assign(t, started, cookie, "First task", repo)
-	begin(t, turns, first)
+	worker := begin(t, turns, first)
 	second := assign(t, started, cookie, "Second task", repo)
 	begin(t, turns, second)
-	assign(t, started, cookie, "Third task", repo)
+	third := assign(t, started, cookie, "Third task", repo)
 	// The Workers page lists the two tasks that hold a worker, with their text. The third waits.
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, "<b>2</b> agents working")
@@ -2738,32 +2824,33 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<span>#3</span> <b>"+filepath.Base(repo)+"</b> <span>waiting for a worker</span>")
 	}, patience, tick)
 
-	// Claude Code appends each tool call to the session's transcript. The newest one made in this run is what the agent is doing.
-	sessions := filepath.Join(home, ".claude", "projects", "-some-project")
-	require.NoError(t, os.MkdirAll(sessions, 0o700))
-	call := func(at time.Time, tool, input string) string {
-		return `{"type":"assistant","timestamp":"` + at.UTC().Format(time.RFC3339Nano) + `","message":{"content":[{"type":"text","text":"On it."},{"type":"tool_use","name":"` + tool + `","input":` + input + `}]}}` + "\n"
+	// A worker's hook tells hq of each call before it runs. The newest one is what the agent is doing.
+	call := func(tool, input string) {
+		got := await(t, hold(context.Background(), t, started, `{"hook_event_name":"PreToolUse","session_id":"`+first+`","cwd":"`+repo+`","tool_name":"`+tool+`","tool_input":`+input+`}`))
+		require.Equal(t, http.StatusNoContent, got.status)
 	}
 	for _, test := range []struct {
 		name  string
-		lines string
+		calls func()
 		doing string
 	}{
-		{"CallFromAnEarlierRun", call(time.Now().Add(-time.Hour), "Edit", `{"file_path":"/work/old.go"}`), "Thinking"},
-		{"ReadingAFile", call(time.Now(), "Read", `{"file_path":"/work/hq/greet.go"}`), "Reading greet.go"},
-		{"EditingAFile", call(time.Now(), "Edit", `{"file_path":"/work/hq/greet.go"}`), "Editing greet.go"},
-		{"WritingAFile", call(time.Now(), "Write", `{"file_path":"/work/hq/greet_test.go"}`), "Editing greet_test.go"},
-		{"CommandWithItsOwnDescription", call(time.Now(), "Bash", `{"command":"go test ./...","description":"Run all Go tests"}`), "Run all Go tests"},
-		{"CommandWithNone", call(time.Now(), "Bash", `{"command":"go vet ./..."}`), "go vet ./..."},
-		{"Searching", call(time.Now(), "Grep", `{"pattern":"Greeting"}`), "Searching for Greeting"},
-		{"Reporting", call(time.Now(), "StructuredOutput", `{"status":"done"}`), "Writing its report"},
-		{"TheNewestCallWins", call(time.Now(), "Read", `{"file_path":"/work/a.go"}`) + `{"type":"user","timestamp":"2026-01-01T00:00:00Z"}` + "\n" + "not json\n" + call(time.Now(), "Edit", `{"file_path":"/work/b.go"}`), "Editing b.go"},
-		{"TheNewestCallWinsWhateverItsKind", call(time.Now(), "Edit", `{"file_path":"/work/a.go"}`) + call(time.Now(), "Read", `{"file_path":"/work/b.go"}`), "Reading b.go"},
+		{"ReadingAFile", func() { call("Read", `{"file_path":"/work/hq/greet.go"}`) }, "Reading greet.go"},
+		{"EditingAFile", func() { call("Edit", `{"file_path":"/work/hq/greet.go"}`) }, "Editing greet.go"},
+		{"WritingAFile", func() { call("Write", `{"file_path":"/work/hq/greet_test.go","content":"package greet"}`) }, "Editing greet_test.go"},
+		{"CommandWithItsOwnDescription", func() { call("Bash", `{"command":"go test ./...","description":"Run all Go tests"}`) }, "Run all Go tests"},
+		{"CommandWithNone", func() { call("Bash", `{"command":"go vet ./..."}`) }, "go vet ./..."},
+		{"Searching", func() { call("Grep", `{"pattern":"Greeting"}`) }, "Searching for Greeting"},
+		{"Reporting", func() { call("StructuredOutput", `{"status":"done"}`) }, "Writing its report"},
+		{"AnotherTool", func() { call("WebFetch", `{"url":"https://example.com"}`) }, "WebFetch"},
+		{"TheNewestCallWins", func() {
+			call("Edit", `{"file_path":"/work/a.go"}`)
+			call("Read", `{"file_path":"/work/b.go"}`)
+		}, "Reading b.go"},
 		// The text is the worker's: it is cut to a line and anything that does not print, such as a direction override, is dropped.
-		{"LongCommandWithHiddenCharacters", call(time.Now(), "Bash", `{"command":"echo \u202e`+strings.Repeat("x", 100)+`"}`), "echo " + strings.Repeat("x", 55)},
+		{"LongCommandWithHiddenCharacters", func() { call("Bash", `{"command":"echo \u202e`+strings.Repeat("x", 100)+`"}`) }, "echo " + strings.Repeat("x", 55)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			require.NoError(t, os.WriteFile(filepath.Join(sessions, first+".jsonl"), []byte(test.lines), 0o600))
+			test.calls()
 
 			workers := page(started, cookie, "/workers").body
 
@@ -2771,6 +2858,14 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 			assert.Contains(t, workers, "Second task</p>\n    <p class=\"doing\">Thinking</p>")
 		})
 	}
+
+	// A call from an earlier turn says nothing of the turn now going.
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, third).status)
+	worker.print <- typed(doneResult)
+	review := waitForCard(t, started, cookie, "go test passes")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0other": {"Use a period instead"}}).status)
+	next(t, turns)
+	assert.Contains(t, page(started, cookie, "/workers").body, "Use a period instead</p>\n    <p class=\"doing\">Thinking</p>")
 }
 
 func TestSharesThatMakeTheWholeWeeklyLimitAreTaken(t *testing.T) {
@@ -3065,7 +3160,7 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.Regexp(t, "- In acme/greet, closed cancel by device, rules version [0-9a-f]{12}: 1 turns, sent back 0 times, cards waited 0s, \\$0.00. Task: "+greeting+"\n", review.stdin)
 	assert.True(t, strings.HasSuffix(review.stdin, "\nReview hq's recent work.\n"))
 	review.print <- typed(`{"report":"Tasks are canceled before their first turn ends.","proposals":[` +
-		`{"text":"Say in the worker rules that a task can be canceled","dir":"` + repo + `"},{"text":"Somewhere new","dir":"/elsewhere"},` +
+		`{"text":"Say in the worker rules that a task can be canceled","dir":"` + repo + `","stops":"Tasks canceled before their first turn ends, 1 of 1"},{"text":"Somewhere new","dir":"/elsewhere"},` +
 		`{"text":"  ","dir":"` + repo + `"},{"text":"Second","dir":"` + repo + `"},{"text":"Third","dir":"` + repo + `"},{"text":"Fourth","dir":"` + repo + `"}]}`)
 
 	// Only a directory a task has used gets a proposal, and only the first three are kept.
@@ -3081,6 +3176,9 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.Contains(t, log, "<b>all repositories</b> <span>evaluation</span> <span>orchestrator</span>")
 	assert.Contains(t, log, "Tasks are canceled before their first turn ends.")
 	assert.Equal(t, 1, strings.Count(log, "<article>"))
+	// What the proposal says should stop shows on its card and in the review's entry, and is no part of the task's text.
+	assert.Contains(t, queue, `<p class="about">When it is done, this should stop: Tasks canceled before their first turn ends, 1 of 1</p>`)
+	assert.Contains(t, log, "Say in the worker rules that a task can be canceled\nWhen it is done, this should stop: Tasks canceled before their first turn ends, 1 of 1")
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {proposed}, "q0": {"Add task"}}).status)
 
@@ -3091,6 +3189,36 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	worker.print <- typed(doneResult)
 	waitForCard(t, started, cookie, "Not merged: hq&#39;s review of its own work proposed this task, so its work merges only with you.")
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>proposal</span> <span>device</span>")
+	assert.Empty(t, turns)
+}
+
+func TestNextReviewIsShownWhatEachProposalWasToStop(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greeting, repo)
+	begin(t, turns, id).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
+	waitForCard(t, started, cookie, "exit status 22")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	sent := reviewNow(started, cookie)
+	next(t, turns).print <- typed(`{"report":"One task, canceled.","proposals":[{"text":"Add a lint step","dir":"` + repo + `","stops":"Work sent back for lint, 1 of 1 tasks"},{"text":"Drop the old script","dir":"` + repo + `","stops":""}]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	lint, old := waitForCard(t, started, cookie, "Add a lint step"), waitForCard(t, started, cookie, "Drop the old script")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {old}, "q0": {"Dismiss"}}).status)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {lint}, "q0": {"Add task"}}).status)
+	begin(t, turns, lint)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, lint).status)
+
+	sent = reviewNow(started, cookie)
+	review := next(t, turns)
+
+	// Each earlier proposal is shown with what it was to stop and how its task stands.
+	assert.Contains(t, review.stdin, "- the user answered Add task, in "+repo+": Add a lint step\n  It was to stop: Work sent back for lint, 1 of 1 tasks. Its task closed with cancel by device.\n")
+	assert.Contains(t, review.stdin, "- the user answered Dismiss, in "+repo+": Drop the old script\n")
+	review.print <- typed(`{"report":"Lint still fails.","proposals":[]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 	assert.Empty(t, turns)
 }
 
