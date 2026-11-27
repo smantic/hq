@@ -1483,17 +1483,15 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	one, two := assign(t, started, cookie, "one", repository(t)), assign(t, started, cookie, "two", repository(t))
 	first, second := next(t, turns), next(t, turns)
 	assert.ElementsMatch(t, []string{one, two}, []string{whose(first), whose(second)})
-	first.print <- ""
-	second.print <- ""
-	next(t, turns)
-	next(t, turns)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, one).status)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, two).status)
+	stopped(t, first)
+	stopped(t, second)
 	require.Equal(t, 0, started.stop())
 
 	// Its card comes back after a restart, since the task waits in the store.
 	restarted := start(t, store, home)
 	approval := waitForCard(t, restarted, cookie, "An agent added this task.")
-	require.Equal(t, http.StatusSeeOther, cancel(restarted, cookie, one).status)
-	require.Equal(t, http.StatusSeeOther, cancel(restarted, cookie, two).status)
 
 	require.Equal(t, http.StatusSeeOther, tap(restarted, cookie, url.Values{"id": {approval}, "q0": {"Approve"}}).status)
 
@@ -1522,9 +1520,11 @@ func TestTaskAnAgentAddsIsChangedOrCanceledOnItsCard(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.form).status)
 
 			if test.want == "" {
-				tasks := page(started, cookie, "/tasks").body
-				assert.Contains(t, tasks, "<span>cancel</span>")
-				assert.Contains(t, tasks, "No open tasks.")
+				// The task closes once its step has taken the answer, just after the tap returns.
+				require.Eventually(t, func() bool {
+					return strings.Contains(page(started, cookie, "/tasks").body, "<span>cancel</span>")
+				}, patience, tick)
+				assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
 				assert.Empty(t, turns)
 				return
 			}
