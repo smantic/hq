@@ -141,7 +141,7 @@ With `-tailscale <name>`, `hq` joins your tailnet as a machine of that name. On 
 So the whole setup can be done from another machine, over SSH or `kubectl`:
 
 1. Turn on MagicDNS and HTTPS certificates for the tailnet, in Tailscale's admin console.
-2. Make an auth key in the admin console while signed in as yourself, with no tags. A tagged machine belongs to no user, and `hq` will not start on one.
+2. Make an auth key in the admin console while signed in as yourself, with no tags. A tagged machine belongs to no user, so while `hq`'s machine is tagged, Tailscale lets no one in.
 3. Start `hq` with `TS_AUTHKEY` set to that key, for example from a Kubernetes secret: `TS_AUTHKEY=tskey-… ./hq -tailscale hq ~/hq-store`. Without a key, `hq` prints a `tailscale:` line with a link; open it on any device and sign in as yourself. The key is needed only once: the machine stays signed in through `~/.hq/tailscale/`.
 4. `hq` prints `on the tailnet at https://hq.<tailnet>.ts.net`. Open that address on your phone. The Queue page opens, and you can turn on notifications.
 

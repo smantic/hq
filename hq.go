@@ -643,10 +643,6 @@ func serve(ctx context.Context, store, host string, port int, tailnet, carrier, 
 				if err != nil {
 					return fmt.Errorf("join the tailnet: %w", err)
 				}
-				// A tagged machine belongs to no user, and hq lets in only the devices of the user it belongs to.
-				if status.Self.Tags != nil && status.Self.Tags.Len() > 0 {
-					return errors.New("hq's machine on the tailnet is tagged, so it belongs to no user: sign it in as yourself, with no tags")
-				}
 				local, err := node.LocalClient()
 				if err != nil {
 					return fmt.Errorf("join the tailnet: %w", err)
@@ -656,8 +652,13 @@ func serve(ctx context.Context, store, host string, port int, tailnet, carrier, 
 					return fmt.Errorf("listen on the tailnet: %w", err)
 				}
 				remote.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
+					// hq's own machine is read again each time: tagged since, it belongs to no user, and no one is let in by it.
+					self, err := local.StatusWithoutPeers(ctx)
+					if err != nil || self.Self.Tags != nil && self.Self.Tags.Len() > 0 {
+						return ctx
+					}
 					who, err := local.WhoIs(ctx, conn.RemoteAddr().String())
-					if err != nil || who.Node.IsTagged() || who.Node.User != status.Self.UserID {
+					if err != nil || who.Node.IsTagged() || who.Node.User != self.Self.UserID {
 						return ctx
 					}
 					// Not a cookie's hash, which is hex, so no cookie can be taken for this device.

@@ -42,8 +42,6 @@ import (
 	"tailscale.com/tstest/integration"
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/types/logger"
-
-	"hq"
 )
 
 const bashPrompt = `{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/home/me/shop","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clear the build directory"}}`
@@ -3447,27 +3445,22 @@ func TestEveryDeviceOfHqsOwnTailscaleUserIsLetInWithoutACode(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, page(started, "", "/").status)
 }
 
-func TestHqWhoseMachineOnTheTailnetIsTaggedDoesNotStart(t *testing.T) {
+func TestNoOneIsLetInByTailscaleOnceHqsMachineIsTagged(t *testing.T) {
 	control := tailnet(t)
 	home := t.TempDir()
 	certify(t, home, "hq.tail-scale.ts.net")
-	store := t.TempDir()
-	first := start(t, store, home, "-tailscale", "hq")
-	joined(t, first)
-	require.Equal(t, 0, first.stop())
-	nodes := control.AllNodes()
-	require.Len(t, nodes, 1)
-	node := nodes[0].Clone()
+	started := start(t, t.TempDir(), home, "-tailscale", "hq")
+	joined(t, started)
+	node := control.AllNodes()[0].Clone()
+	laptop := browse(machine(t, control, "laptop", node.User))
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
+
 	node.Tags = []string{"tag:server"}
 	control.UpdateNode(node)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	var stderr bytes.Buffer
 
-	code := hq.Run(ctx, []string{"-port", "0", "-tailscale", "hq", store}, hq.Options{Stdout: io.Discard, Stderr: &stderr})
-
-	assert.Equal(t, 1, code)
-	assert.Contains(t, stderr.String(), "hq's machine on the tailnet is tagged, so it belongs to no user")
+	// A tagged machine belongs to no user, so the laptop of the user who signed it in is shown the pairing form.
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusUnauthorized }, time.Minute, tick)
+	assert.Contains(t, laptop(http.MethodGet, "/", "", "").body, `<form method="get" action="/pair">`)
 }
 
 func TestTailnetDeviceKeepsItsNotificationsUntilItPairsWithACode(t *testing.T) {
