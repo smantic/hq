@@ -1798,17 +1798,22 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 						if !slices.Contains([]string{"success", "skipped", "neutral"}, conclusion) {
 							failed, _ := gh(watching, gitTimeout, "", "run", "view", run, "--log-failed")
 							// A line is job, step and time, then the text. Past the first error come only cleanup steps, which would fill the limit.
+							// The job and step of the last line read are the check that failed.
 							var log strings.Builder
+							where := ""
 							for line := range strings.Lines(failed) {
 								columns := strings.SplitN(line, "\t", 3)
 								_, text, _ := strings.Cut(columns[len(columns)-1], " ")
 								log.WriteString(text)
+								if len(columns) == 3 {
+									where = ", in job " + strconv.Quote(columns[0]) + ", step " + strconv.Quote(columns[1])
+								}
 								if strings.HasPrefix(text, "##[error]") {
 									break
 								}
 							}
 							cause = checksFailed
-							found, tail := "Not merged: the checks on the pull request did not pass: run "+run+" ended "+conclusion+".\n", strings.ToValidUTF8(log.String()[max(0, log.Len()-outputLimit):], "")
+							found, tail := "Not merged: the checks on the pull request did not pass: run "+run+" ended "+conclusion+where+".\n", strings.ToValidUTF8(log.String()[max(0, log.Len()-outputLimit):], "")
 							// The same workflow failing on the commit of the repository's branch that went into the work is no fault of the worker's.
 							// A run there that was cancelled or waits on someone says nothing either way.
 							workflow, unread := gh(watching, gitTimeout, "", "run", "view", run, "--json", "workflowDatabaseId", "--jq", ".workflowDatabaseId")

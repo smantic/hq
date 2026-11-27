@@ -3360,10 +3360,10 @@ func TestFailedChecksGoBackToTheWorkerEvenFromTheUsersAccept(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
-	// Only passing checks merge: the worker is told which run failed, with its failed steps' log, and the user sees no card for it.
+	// Only passing checks merge: the worker is told which run, job and step failed, with its failed steps' log, and the user sees no card for it.
 	again := next(t, turns)
 	assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
-		"Not merged: the checks on the pull request did not pass: run 7 ended failure.\n"+
+		"Not merged: the checks on the pull request did not pass: run 7 ended failure, in job \"image\", step \"go test\".\n"+
 		"--- FAIL: TestGreet (0.00s)\n    \tError:\tgot \"Hello\"\n##[error]Process completed with exit code 1.\n"))
 	assert.NotContains(t, again.stdin, "/usr/bin/git config")
 	assert.NotContains(t, calls(t, bare), "pr merge")
