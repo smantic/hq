@@ -336,7 +336,7 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "share without a cookie", method: http.MethodPost, path: "/workers", body: "dir=" + repo + "&shown=&share=5", wantStatus: http.StatusUnauthorized},
 		{name: "share with the session token as the cookie", method: http.MethodPost, path: "/workers", header: "Cookie", value: "hq=" + started.token, body: "dir=" + repo + "&shown=&share=5", wantStatus: http.StatusUnauthorized},
 		{name: "new task without a cookie", method: http.MethodPost, path: "/tasks", body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
-		{name: "new task with the session token", method: http.MethodPost, path: "/tasks", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
+		{name: "cancel with the session token", method: http.MethodPost, path: "/tasks", header: "Authorization", value: "Bearer " + started.token, body: "cancel=" + fresh, wantStatus: http.StatusUnauthorized},
 		{name: "new task with the session token as the cookie", method: http.MethodPost, path: "/tasks", header: "Cookie", value: "hq=" + started.token, body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
 		{name: "message without a cookie", method: http.MethodPost, path: "/chat", body: "id=" + fresh + "&message=Tidy", wantStatus: http.StatusUnauthorized},
 		{name: "message with the session token", method: http.MethodPost, path: "/chat", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&message=Tidy", wantStatus: http.StatusUnauthorized},
@@ -1446,21 +1446,102 @@ func TestCancelWithdrawsTheWorkersCard(t *testing.T) {
 	assert.Empty(t, card(page(started, cookie, "/").body, "git push origin main"))
 }
 
+// whose reads the task a run belongs to from the session its flags name.
+func whose(run turn) string {
+	_, rest, _ := strings.Cut(run.flags, "--resume\n")
+	id, _, _ := strings.Cut(rest, "\n")
+	return id
+}
+
+// delegated adds a task the way an agent with the token does.
+func delegated(t *testing.T, started site, text, dir string) string {
+	t.Helper()
+	id := uuid.New().String()
+	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Authorization", "Bearer "+started.token, url.Values{"id": {id}, "text": {text}, "dir": {dir}}.Encode())
+	require.NoError(t, added.err)
+	require.Equal(t, http.StatusSeeOther, added.status)
+	return id
+}
+
+func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing.T) {
+	turns := agents(t)
+	store, home := t.TempDir(), t.TempDir()
+	started := start(t, store, home)
+	cookie := pair(t, started)
+
+	id := delegated(t, started, greeting, repository(t))
+
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
+	assert.Contains(t, tasks, "<span>added by an agent</span>")
+	waitForCard(t, started, cookie, "An agent added this task.")
+	assert.Contains(t, page(started, cookie, "/").body, "<span>approval</span>")
+	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "pending: true\n")
+	assert.Contains(t, page(started, cookie, "/workers").body, "No agent is working.")
+	// A task added after it gets the first worker, and the waiting task has none by the time hq stops.
+	other := assign(t, started, cookie, "other", repository(t))
+	first := next(t, turns)
+	assert.Equal(t, other, whose(first))
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, other).status)
+	stopped(t, first)
+	require.Equal(t, 0, started.stop())
+	assert.Empty(t, turns)
+
+	// Its card comes back after a restart, since the task waits in the store.
+	restarted := start(t, store, home)
+	approval := waitForCard(t, restarted, cookie, "An agent added this task.")
+
+	require.Equal(t, http.StatusSeeOther, tap(restarted, cookie, url.Values{"id": {approval}, "q0": {"Approve"}}).status)
+
+	assert.Equal(t, greeting, begin(t, turns, id).stdin)
+	assert.NotContains(t, page(restarted, cookie, "/tasks").body, "added by an agent")
+	assert.Contains(t, page(restarted, cookie, "/log").body, "Approve")
+}
+
+func TestTaskAnAgentAddsIsChangedOrCanceledOnItsCard(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		form url.Values
+		want string
+	}{
+		{"TypedText", url.Values{"q0other": {"Say it in French"}}, greeting + "\n\nChanges you asked for:\nSay it in French"},
+		{"Cancel", url.Values{"q0": {"Cancel"}}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := delegated(t, started, greeting, repository(t))
+			approval := waitForCard(t, started, cookie, "An agent added this task.")
+
+			test.form.Set("id", approval)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.form).status)
+
+			if test.want == "" {
+				// The task closes once its step has taken the answer, just after the tap returns.
+				require.Eventually(t, func() bool {
+					return strings.Contains(page(started, cookie, "/tasks").body, "<span>cancel</span>")
+				}, patience, tick)
+				assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
+				assert.Empty(t, turns)
+				return
+			}
+			assert.Equal(t, test.want, begin(t, turns, id).stdin)
+		})
+	}
+}
+
 func TestEveryTaskThatWaitsOnNothingGetsAWorkerAtOnce(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	ids := []string{assign(t, started, cookie, "one", repository(t)), assign(t, started, cookie, "two", repository(t)), assign(t, started, cookie, "three", repository(t))}
-	// session reads the task a run belongs to from the session its flags name.
-	session := func(run turn) string {
-		_, rest, _ := strings.Cut(run.flags, "--resume\n")
-		id, _, _ := strings.Cut(rest, "\n")
-		return id
-	}
 
 	// No worker has finished, yet all three run at once: hq puts no cap on how many workers run.
 	first, second, third := next(t, turns), next(t, turns), next(t, turns)
-	assert.ElementsMatch(t, ids, []string{session(first), session(second), session(third)})
+	assert.ElementsMatch(t, ids, []string{whose(first), whose(second), whose(third)})
 }
 
 const (

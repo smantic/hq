@@ -38,7 +38,7 @@ It keeps five files in `~/.hq/`: `url`, the address its workers post to; `token`
 
 With `-tailscale`, `~/.hq/tailscale/` holds the state and HTTPS certificate of `hq`'s machine on the tailnet. Delete it to sign that machine out.
 
-The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (principles kept as files of their own), `essay` (the orchestrator's essay on them) and `work/` (one git worktree per task).
+The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (principles kept as files of their own), `essay` (the orchestrator's essay on them) and `work/` (one git worktree per task not yet marked done).
 
 `-temporal` and `-runner` are for [tasks on another machine](#tasks-on-another-machine), and `-workers` for [workers in a container of their own](#workers-in-a-container-of-their-own). With `-temporal`, `hq` does not start until it reaches that server.
 
@@ -178,6 +178,7 @@ The GitHub list is what `gh api user/repos?affiliation=owner` returns with `hq`'
 3. runs a Claude worker there, which is given the task and its checklist, edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
 4. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, and for a GitHub repository opens a pull request from it into that branch;
 5. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
+6. removes the task's worktree once the task is marked done, after its work merged. The branch `hq/<task id>` stays. A cancelled task keeps its worktree.
 
 Each task on the Tasks page also shows what it took: its worker's turns, how often `hq` sent its work back, and how long its cards waited on you. Its file keeps the same, with `rules`, the version of the rules `hq` gave its agents when the task was added. That version changes whenever one of those rules changes, so the review can compare tasks run under each.
 
@@ -421,6 +422,24 @@ If the call is cut off, or `hq` restarts, send the very same body again. While t
 
 The orchestrator never answers these, and no summary is written for them.
 
+### A task from another agent
+
+An agent can add a task for you with the same token: a Claude session you run yourself, or a script. It posts the Tasks page's form to `/tasks`, with an `id` of its own, the task's `text` and the repository's `dir`.
+
+```sh
+curl -sS -H "Authorization: Bearer $(cat ~/.hq/token)" \
+  --data-urlencode "id=$(uuidgen)" --data-urlencode "text=Fix the broken link in the README" --data-urlencode "dir=/home/you/project" \
+  https://hq.example/tasks
+```
+
+A reply of 303 means the task was added. The task is on the Tasks page at once, marked "added by an agent", and an `approval` card with a push asks you whether to start it. Until you answer, no worker starts it and the orchestrator does not read it.
+
+- Approve starts it like a task from the Tasks page: the orchestrator reads it and may ask you what it means, then its worker starts.
+- Your own text approves it too, and is added to the task as changes you asked for.
+- Cancel closes it.
+
+The card says that an agent added the task and that `hq` cannot check which agent, so the agent should say who it is in the text. The card is in the log once answered. A task that waits for you stays waiting across a restart, and its card comes back. An agent cannot cancel a task, and sending the same form again adds nothing.
+
 ### The terminal UI
 
 `hq-tui` answers the queue from a terminal on another machine: the cards waiting on you on the left, the chosen one in full beside them. It talks to the running `hq` over its address, as a paired device, and follows the same updates the Queue page does, so a card shows the moment it arrives and leaves once it is answered, here or on any device.
@@ -581,7 +600,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - A worker's turn has no time limit. One that makes no call for 30 minutes gets a card, and keeps its slot until you tap Retry or cancel its task. A worker on another machine gets no such card.
 - If `hq` is killed with SIGKILL outside systemd, its workers keep running. Stop them before the next start, or two workers share one worktree. Ctrl-C, SIGTERM and a closed terminal stop them.
 - An answer tapped in the second `hq` takes to stop can be logged without reaching the worker, which then asks again after the restart.
-- Worktrees and `hq/<task id>` branches are never removed, merged ones included. Prune them with `git worktree remove` and `git branch -d`. Until then the branch is the record of what a merge brought in.
+- `hq/<task id>` branches are never removed, merged ones included, and neither is the worktree of a cancelled task. Prune them with `git worktree remove` and `git branch -d`. Until then the branch is the record of what a merge brought in.
 - A message to the orchestrator holds its request open for the whole turn, a few seconds. A turn cut short by an `hq` restart leaves the message with no reply.
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
