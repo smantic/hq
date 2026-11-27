@@ -34,7 +34,7 @@ A device let in through Tailscale is counted once it turns on notifications.
 
 `-tailscale` puts `hq` on your tailnet as a machine of its own, with no proxy: `./hq -tailscale hq ~/hq-store`. It serves HTTPS at `https://hq.<tailnet>.ts.net`, and every device signed in to Tailscale as you is let in there without a pairing code. See [Sign in with Tailscale](#sign-in-with-tailscale).
 
-It keeps five files in `~/.hq/`: `url`, the address its workers post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; and `vapid`, the secret its push key is derived from. The path is fixed on purpose, so `hq` and its workers agree whatever `XDG_CONFIG_HOME` says.
+It keeps six files in `~/.hq/`: `url`, the address its workers post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; `vapid`, the secret its push key is derived from; and `github`, the secret GitHub signs its webhook with (see [Conflicts GitHub tells hq of](#conflicts-github-tells-hq-of)). The path is fixed on purpose, so `hq` and its workers agree whatever `XDG_CONFIG_HOME` says.
 
 With `-tailscale`, `~/.hq/tailscale/` holds the state and HTTPS certificate of `hq`'s machine on the tailnet. Delete it to sign that machine out.
 
@@ -311,6 +311,20 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 - `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`, until you tap Accept. A pushed workflow runs on GitHub at once with the repository's secrets, so that work comes to you first, because it is not a kind of file that merges without you.
 - On GitHub, accepted work reaches your checkout only when you pull. `hq` leaves the checkout as it is.
 
+### Conflicts GitHub tells hq of
+
+Finished work can wait on a card while other work merges into your branch. A GitHub webhook tells `hq` each time a branch moves, so work that now conflicts goes back to its worker at once, not at your Accept.
+
+1. On GitHub, open the repository's Settings, then Webhooks, and add one. The payload URL is `hq`'s address with `/github` after it, such as `https://hq.example.ts.net/github`. The content type is `application/json`. The secret is what `~/.hq/github` holds. Pick "Just the push event".
+2. GitHub must reach that address from the internet, for example through Tailscale Funnel or a proxy. Let only `POST /github` through: it is the one address that needs no pairing.
+
+On each push to a branch, `hq` looks at every task on that repository whose finished work waits on a `review` card and whose pull request goes into that branch. For each one it fetches `origin` and merges the branch into the work in its worktree.
+
+- With no conflict, it puts the work back as it was. The card stays.
+- With a conflict, it leaves the merge open in the worktree and sends that task's worker the files that clash, as its next turn. The card goes, and the Log page shows the send-back with the cause `conflict`. The resolved work is then tested and judged like any other.
+- A delivery whose signature does not match the secret is refused. A signed one can only have `hq` look for a conflict, so a worker that read the secret could do no more than that.
+- Work whose worker left files uncommitted, or that was sent back three times in a row since you last replied, is left on its card.
+
 ### Who is working
 
 The Workers page first lists the machines that run workers. The machine `hq` runs on comes first, by its host name. With `-temporal`, the machine `-workers` names follows, then each machine a task has named, each with the runners Temporal says are polling its queue, by their Temporal identity, or "no runner". A machine no task has named is not listed: Temporal can say who polls a queue, not which queues exist. If Temporal does not answer within two seconds, the page says so and lists only this machine. Without `-temporal`, the page says that no other machine is reachable.
@@ -495,6 +509,7 @@ A conflict in step 1 is the one exception. `hq` leaves the merge open in the wor
 
 - Whether the orchestrator or your Accept finds the conflict, the worker gets it as its next turn, with no card. It is on the Log page as a send-back.
 - The task's branch then holds a merge of your branch. The files listed, the diff the judge reads and the GitHub link all start from the commit of yours that was merged in, so they show the worker's change alone.
+- On GitHub, a push to your branch while the work waits on its card is checked for a conflict too, through the webhook in [Conflicts GitHub tells hq of](#conflicts-github-tells-hq-of).
 
 ### Order
 
@@ -564,6 +579,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - After a push that failed, the worker's next report pushes again. On GitHub, Accept does too. Elsewhere, Accept merges into your checkout.
 - Orchestrator turns over the task list run one at a time, so a message sent while tasks are being put in order waits for that turn.
 - Work sent back to the worker has already been pushed to its branch.
+- `hq` hears of a push only from GitHub's webhook, and acts only on the `push` event. A delivery GitHub could not make, as when `hq` was down, is not made again, and the conflict is found at the next push or at Accept.
 - A restart judges every finished task again, so work that waited for your tap may be merged by the orchestrator instead.
 - A principle is used to answer workers' questions and to order tasks. The judge does not read principles, so "always ask me before touching sign-in" does not stop a merge.
 - A worker can read `<store>/chat/`, so it can word a question to fit a principle. It still gets only one of its own options back.

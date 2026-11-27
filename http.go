@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -231,6 +232,7 @@ type server struct {
 	ctx          context.Context
 	workers      sync.WaitGroup
 	token        string
+	signing      string // the secret GitHub signs each webhook delivery with
 	temporal     client.Client // carries commands to the runners on other machines; nil when hq was started without one
 	pool         string        // the machine whose runner runs the workers of tasks that name none; it shares hq's disk
 	history      string        // the Temporal UI's address of a task's workflow, less the task id; empty without -temporal-ui
@@ -250,6 +252,7 @@ type server struct {
 	doing   map[string]slot               // the slot each task's worker holds
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
 	held    map[string]bool               // open tasks that wait for those ahead of them in their repository to close
+	pushed  map[string]chan struct{}      // closed, and dropped, when GitHub says "owner/name branch" moved
 	changed chan struct{}                 // closed, and replaced, whenever the cards or the tasks may have changed
 	signIn  time.Time                     // when the Claude sign-in on hq's machine ends, as its latest run said; zero until one says
 	warned  time.Time                     // the end of the sign-in a push has gone out for
@@ -265,6 +268,7 @@ type server struct {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /hook", s.hook)
+	mux.HandleFunc("POST /github", s.webhook)
 	mux.HandleFunc("POST /ask", s.ask)
 	mux.HandleFunc("POST /answer", s.answer)
 	mux.HandleFunc("POST /subscribe", s.subscribe)
@@ -329,6 +333,45 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// webhook takes GitHub's deliveries. A push to a branch wakes each task whose finished work waits on that branch, to merge it again.
+// It acts on nothing else, so the signature is all it needs: a forged push only has hq look for a conflict.
+func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, hookLimit))
+	if err != nil {
+		http.Error(w, "unreadable body", http.StatusBadRequest)
+		return
+	}
+	signer := hmac.New(sha256.New, []byte(s.signing))
+	signer.Write(body)
+	if !hmac.Equal([]byte(r.Header.Get("X-Hub-Signature-256")), []byte("sha256="+hex.EncodeToString(signer.Sum(nil)))) {
+		http.Error(w, "bad signature", http.StatusUnauthorized)
+		return
+	}
+	var push struct {
+		Ref        string `json:"ref"`
+		Repository struct {
+			Name string `json:"full_name"`
+		} `json:"repository"`
+	}
+	if r.Header.Get("X-GitHub-Event") != "push" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := json.Unmarshal(body, &push); err != nil {
+		http.Error(w, "unreadable push", http.StatusBadRequest)
+		return
+	}
+	if branch, found := strings.CutPrefix(push.Ref, "refs/heads/"); found {
+		s.mu.Lock()
+		if wake, waits := s.pushed[push.Repository.Name+" "+branch]; waits {
+			close(wake)
+			delete(s.pushed, push.Repository.Name+" "+branch)
+		}
+		s.mu.Unlock()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // hook takes the events hq's own workers send: prompts are held open, and a call the user allowed is let through once.
