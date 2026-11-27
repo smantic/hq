@@ -140,6 +140,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "Build authentication for hq through tailscale so the code pairing isn't necessary and set up can be done remotely". Asked who should be let in over Tailscale without a pairing code, he chose: "Only my own Tailscale user, on any of my devices". `hq -tailscale <name>` joins the tailnet itself, and lets in every untagged device of the user its machine belongs to. Everyone else still needs a code.
 - "Agents should be able to create tasks on my behalf." Asked whether such a task needs his approval first, he chose: "Create it without asking, but wait for my approval before a worker starts it". An agent with the token posts the Tasks page's form to `/tasks`. The task is on the Tasks page at once, and an `approval` card asks him to start it. No worker starts it, and the orchestrator does not read it, until his Approve.
 - "Remove the 2 worker limit. I don't have a 5 hour limit. The whole point of this project is let agents work on implementation while they queue decisions for me to make so I can spend my attention effectively. I have a lot of CPU to spend." `hq` no longer caps how many workers run at once: every open task that is not held behind another in its repository or waiting for its start time has its worker. A task whose own turn a usage limit refused still waits for that limit to reset, and holds back no other task.
+- "Worktrees should get removed once the task has been complete". Asked what counts as complete, he chose: "When the task is marked done in hq". A task's worktree is removed once hq marks it done with Accept, after its work merged. Its `hq/<task id>` branch stays. A cancelled task, or one still open, keeps its worktree.
 
 ## Status
 
@@ -200,6 +201,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq-tui`, a terminal UI of its own that browses and answers the queue and adds tasks, live, through `hq`'s address as a paired device, its cookie locked by a passphrase. `GET /` and `GET /tasks` give it their cards and repositories as JSON when asked with `Accept: application/json`
 - Tasks an agent adds with the token, listed at once and started only on his Approve on their `approval` card
 - No cap on how many workers run at once, in place of two
+- A task's worktree removed once the task is marked done, its branch kept
 
 ### Tests
 
@@ -339,7 +341,7 @@ Open before the runner is built:
 
 - Tasks with no repository.
 - The task order kept across a restart.
-- Worktrees and branches removed after a task closes.
+- Branches, and the worktrees of cancelled tasks, removed after a task closes.
 - A pause before a usage limit is reached. Today a worker's turn waits only once a limit refuses it.
 
 ## Calls Tyler has not confirmed
