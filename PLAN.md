@@ -174,6 +174,7 @@ One line for each piece. A new piece is a new line at the end.
 - Workers and the orchestrator's turns started without the GitHub token in their environment
 - A warning on the Queue and one push before the Claude sign-in ends
 - The Budgets form on the Workers page, beside the workers it caps
+- `hq-tui`, a terminal UI of its own that browses and answers the queue and adds tasks, live, through `hq`'s address as a paired device. `GET /` and `GET /tasks` give it their cards and repositories as JSON when asked with `Accept: application/json`
 
 ### Tests
 

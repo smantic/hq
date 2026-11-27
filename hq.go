@@ -292,6 +292,8 @@ type position struct {
 
 // Options carries the process streams, so a caller can drive Run without a terminal.
 type Options struct {
+	// Stdin is read by the terminal UI alone.
+	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
 }

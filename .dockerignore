@@ -2,3 +2,5 @@
 /hq
 /cmd/hq/hq
 *.tgz
+/hq-tui
+/cmd/hq-tui/hq-tui

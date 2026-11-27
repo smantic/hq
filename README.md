@@ -387,6 +387,24 @@ If the call is cut off, or `hq` restarts, send the very same body again. While t
 
 The orchestrator never answers these, and no summary is written for them.
 
+### The terminal UI
+
+`hq-tui` answers the queue from a terminal on another machine: the cards waiting on you on the left, the chosen one in full beside them. It talks to the running `hq` over its address, as a paired device, and follows the same updates the Queue page does, so a card shows the moment it arrives and leaves once it is answered, here or on any device.
+
+```sh
+go build -o hq-tui ./cmd/hq-tui
+./hq-tui -pair <code> https://<machine>.<tailnet>.ts.net   # once: the code from "Pair another device" on the Queue page
+./hq-tui https://<machine>.<tailnet>.ts.net
+```
+
+It keeps its device cookie in `hq-tui` in your config folder, one line for each `hq` it is paired with. It will not run where `~/.hq/token` exists: there `hq` or its workers run as you, and a worker could read the cookie and answer its own prompts.
+
+- ↑ and ↓ choose a card. Enter opens its answers: Allow and Deny for a permission, else the card's options and a box for your own text. Enter sends, Esc goes back.
+- n adds a task: what you want, then its repository. The box starts on the first repository the Tasks page offers, and Tab completes another from that list. It takes a full path or `owner/name` on GitHub, as the Tasks page does.
+- Page Up and Page Down scroll a long card. r reloads. q quits.
+
+A card's pictures and videos are not shown in the terminal: it says how many there are, and the Queue page shows them. A task added here cannot name a machine. A link to review on GitHub is shown as text.
+
 ### Merging
 
 A merge, yours or the orchestrator's, has the same steps:
