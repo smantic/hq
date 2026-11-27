@@ -1479,15 +1479,15 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "pending: true\n")
-	// Both worker slots go to tasks added after it, so it holds none while it waits.
-	one, two := assign(t, started, cookie, "one", repository(t)), assign(t, started, cookie, "two", repository(t))
-	first, second := next(t, turns), next(t, turns)
-	assert.ElementsMatch(t, []string{one, two}, []string{whose(first), whose(second)})
-	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, one).status)
-	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, two).status)
+	assert.Contains(t, page(started, cookie, "/workers").body, "No agent is working.")
+	// A task added after it gets the first worker, and the waiting task has none by the time hq stops.
+	other := assign(t, started, cookie, "other", repository(t))
+	first := next(t, turns)
+	assert.Equal(t, other, whose(first))
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, other).status)
 	stopped(t, first)
-	stopped(t, second)
 	require.Equal(t, 0, started.stop())
+	assert.Empty(t, turns)
 
 	// Its card comes back after a restart, since the task waits in the store.
 	restarted := start(t, store, home)
@@ -1533,22 +1533,14 @@ func TestTaskAnAgentAddsIsChangedOrCanceledOnItsCard(t *testing.T) {
 	}
 }
 
-func TestOnlyTwoWorkersRunAtOnce(t *testing.T) {
+func TestEveryTaskThatWaitsOnNothingGetsAWorkerAtOnce(t *testing.T) {
 	turns := agents(t)
-	repo := repository(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	ids := []string{assign(t, started, cookie, "one", repo), assign(t, started, cookie, "two", repo), assign(t, started, cookie, "three", repo)}
-	first, second := next(t, turns), next(t, turns)
-	assert.Empty(t, turns)
+	ids := []string{assign(t, started, cookie, "one", repository(t)), assign(t, started, cookie, "two", repository(t)), assign(t, started, cookie, "three", repository(t))}
 
-	// The first worker goes on to its second run in the slot it holds, then frees the slot with its result.
-	first.print <- ""
-	created := next(t, turns)
-	require.Contains(t, created.flags, "--session-id\n"+whose(first)+"\n")
-	created.print <- typed(doneResult)
-
-	third := next(t, turns)
+	// No worker has finished, yet all three run at once: hq puts no cap on how many workers run.
+	first, second, third := next(t, turns), next(t, turns), next(t, turns)
 	assert.ElementsMatch(t, ids, []string{whose(first), whose(second), whose(third)})
 }
 
@@ -2124,21 +2116,21 @@ func TestTasksPagePicksAMachineFromAListOrTakesAnother(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
 }
 
-func TestOrchestratorsOrderDecidesWhichWaitingTaskGetsTheNextWorker(t *testing.T) {
+func TestOrchestratorSetsTheOrderOfTheOpenTasks(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	running := begin(t, turns, assign(t, started, cookie, "First task", repo))
 	begin(t, turns, assign(t, started, cookie, "Second task", repo))
-	third := assign(t, started, cookie, "Third task", repo)
+	begin(t, turns, assign(t, started, cookie, "Third task", repo))
 	fourth := assign(t, started, cookie, "Fourth task", repo)
+	// Each task added beside an open one is held until an ordering turn lets it run. Those turns answer before the message is sent.
+	begin(t, turns, fourth)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Less(t, strings.Index(tasks, "<pre>Third task</pre>"), strings.Index(tasks, "<pre>Fourth task</pre>"))
 	// The form for a new task leads the page, and the open tasks follow it.
 	assert.Less(t, strings.Index(tasks, `aria-label="New task"`), strings.Index(tasks, "<pre>"))
-	// Each task added beside an open one is held until an ordering turn lets it run. Those turns answer before the message is sent.
-	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/tasks").body, "waiting for a worker") == 2 }, patience, tick)
 
 	sent := say(started, cookie, uuid.New().String(), "The fourth task is urgent")
 	orchestrator := next(t, turns)
@@ -2150,10 +2142,7 @@ func TestOrchestratorsOrderDecidesWhichWaitingTaskGetsTheNextWorker(t *testing.T
 	tasks = page(started, cookie, "/tasks").body
 	assert.Less(t, strings.Index(tasks, "<pre>Fourth task</pre>"), strings.Index(tasks, "<pre>First task</pre>"))
 	assert.Less(t, strings.Index(tasks, "<pre>Second task</pre>"), strings.Index(tasks, "<pre>Third task</pre>"))
-	// The slot the first worker frees goes to the fourth task, not to the third, which has waited longer.
 	running.print <- typed(askResult)
-	begin(t, turns, fourth)
-	assert.Empty(t, turns)
 	waitForCard(t, started, cookie, "Task: First task")
 
 	// The next message shows the orchestrator the order it gave.
@@ -2166,7 +2155,6 @@ func TestOrchestratorsOrderDecidesWhichWaitingTaskGetsTheNextWorker(t *testing.T
 	assert.Less(t, strings.Index(page(started, cookie, "/tasks").body, "<pre>Fourth task</pre>"), strings.Index(page(started, cookie, "/tasks").body, "<pre>First task</pre>"))
 	// A task that closes leaves the order: the ones behind it move up a number.
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, fourth).status)
-	begin(t, turns, third)
 	last := say(started, cookie, uuid.New().String(), "And now?")
 	final := next(t, turns)
 	assert.Contains(t, final.stdin, "first:\n#1 open, waiting on the user, in "+repo+": First task\n#2 open, in "+repo+": Second task\n#3 open, in "+repo+": Third task\nA task you add takes the number 5, and each one after it the next.\n\nClosed tasks:\n- closed (cancel), in "+repo+": Fourth task\n")
@@ -2174,14 +2162,14 @@ func TestOrchestratorsOrderDecidesWhichWaitingTaskGetsTheNextWorker(t *testing.T
 	require.Equal(t, http.StatusSeeOther, await(t, last).status)
 }
 
-func TestTaskAddedInAMessageCanGoAheadOfTheTasksThatWait(t *testing.T) {
+func TestTaskAddedInAMessageGetsAWorkerAtOnce(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	running := begin(t, turns, assign(t, started, cookie, "First task", repo))
+	begin(t, turns, assign(t, started, cookie, "First task", repo))
 	begin(t, turns, assign(t, started, cookie, "Second task", repo))
-	assign(t, started, cookie, "Third task", repo)
+	begin(t, turns, assign(t, started, cookie, "Third task", repo))
 
 	sent := say(started, cookie, uuid.New().String(), "Greet in French, before anything that waits")
 	// Each task the turn adds takes the next number after the three it was shown, one that is refused included.
@@ -2189,28 +2177,11 @@ func TestTaskAddedInAMessageCanGoAheadOfTheTasksThatWait(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 	assert.Contains(t, page(started, cookie, "/chat").body, "Not added: no task has used")
 
-	running.print <- typed(askResult)
+	// It runs beside the three that are still working.
 	resumed := next(t, turns)
 	require.Contains(t, resumed.flags, "--resume\n")
 	resumed.print <- ""
 	assert.Equal(t, "Greet in French", next(t, turns).stdin)
-}
-
-func TestCancelingATaskThatWaitsLeavesItsTurnToTheNext(t *testing.T) {
-	turns := agents(t)
-	repo := repository(t)
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
-	running := begin(t, turns, assign(t, started, cookie, "First task", repo))
-	begin(t, turns, assign(t, started, cookie, "Second task", repo))
-	third := assign(t, started, cookie, "Third task", repo)
-	fourth := assign(t, started, cookie, "Fourth task", repo)
-
-	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, third).status)
-
-	running.print <- typed(askResult)
-	begin(t, turns, fourth)
-	assert.Empty(t, turns)
 }
 
 func TestWorkersCardsQueueInTheOrchestratorsOrder(t *testing.T) {
@@ -2580,33 +2551,21 @@ func TestMessageIsAnsweredAfterATaskFileIsRemovedByHand(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/chat").body, `<p class="reply">The second task.</p>`)
 }
 
-func TestTaskAnsweredWhileBothWorkersAreBusyWaitsForOne(t *testing.T) {
+func TestTaskAnsweredWhileOtherWorkersAreBusyGoesOnAtOnce(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	first := assign(t, started, cookie, "First task", repo)
 	asking := begin(t, turns, first)
-	busy := begin(t, turns, assign(t, started, cookie, "Second task", repo))
-	third := assign(t, started, cookie, "Third task", repo)
-	// Once the orchestrator holds nothing back, the third task waits only for a free slot.
-	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>waiting for a worker</span>")
-	}, patience, tick)
-	// The first task's question frees its slot for the third task, which now runs beside the second.
+	begin(t, turns, assign(t, started, cookie, "Second task", repo))
+	begin(t, turns, assign(t, started, cookie, "Third task", repo))
 	asking.print <- typed(askResult)
-	begin(t, turns, third)
 	asked := waitForCard(t, started, cookie, "Task: First task")
-	assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>waiting for a worker</span>")
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 
-	// The answer does not jump the queue: the first task's worker goes on only when a slot is free.
-	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>waiting for a worker</span>")
-	}, patience, tick)
-	assert.Empty(t, turns)
-	busy.print <- typed(askResult)
+	// The second and third workers are still running, and the first goes on beside them.
 	again := next(t, turns)
 	assert.Contains(t, again.flags, "--resume\n"+first+"\n")
 	assert.Equal(t, "Period", again.stdin)
@@ -2662,7 +2621,7 @@ func TestTaskAddedFromTheFormIsPutInOrderByTheOrchestrator(t *testing.T) {
 	store, repo := t.TempDir(), repository(t)
 	started := start(t, store, t.TempDir())
 	cookie := pair(t, started)
-	running := begin(t, turns, assign(t, started, cookie, "First task", repo))
+	begin(t, turns, assign(t, started, cookie, "First task", repo))
 	assert.Empty(t, orders)
 
 	// From the second open task on there is an order to decide, so a task added from the form asks the orchestrator for one.
@@ -2691,8 +2650,9 @@ func TestTaskAddedFromTheFormIsPutInOrderByTheOrchestrator(t *testing.T) {
 	assert.Empty(t, said)
 
 	// Each turn runs after the one before it, so it is shown the order that one gave.
-	assign(t, started, cookie, "Third task", repo)
+	third := assign(t, started, cookie, "Third task", repo)
 	next(t, orders).print <- typed(`{"reply":"","tasks":[],"order":[],"principle":false}`)
+	begin(t, turns, third)
 	fourth := assign(t, started, cookie, "Fourth task", repo)
 	latest := next(t, orders)
 	assert.Contains(t, latest.stdin, "first:\n#2 open, in "+repo+": Second task\n#1 open, in "+repo+": First task\n#3 open, in "+repo+": Third task\n#4 open, held until #2 closes, in "+repo+": Fourth task\nA task you add takes the number 5, and each one after it the next.\n")
@@ -2701,8 +2661,7 @@ func TestTaskAddedFromTheFormIsPutInOrderByTheOrchestrator(t *testing.T) {
 		tasks := page(started, cookie, "/tasks").body
 		return strings.Index(tasks, "<pre>Fourth task</pre>") < strings.Index(tasks, "<pre>Second task</pre>")
 	}, patience, tick)
-	// The slot the first worker frees goes to the fourth task.
-	running.print <- typed(askResult)
+	// Put first, the fourth task waits on no task ahead of it in its repository, and runs beside the other three.
 	begin(t, turns, fourth)
 	// A form sent again adds nothing, and so asks for no order: the next message is answered at once.
 	resent := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {fourth}, "text": {"Fourth task"}, "dir": {repo}}.Encode())
@@ -2809,11 +2768,11 @@ func TestWorkersPageSaysNoOtherMachineIsReachableWithoutTemporal(t *testing.T) {
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, "<header><b>"+host+"</b> <span>this machine</span></header>")
 	assert.Contains(t, workers, "hq was started without -temporal, so no other machine is reachable.")
-	assert.Contains(t, workers, "<b>0</b> agents working, 2 of 2 workers free")
+	assert.Contains(t, workers, "<b>0</b> agents working</p>")
 
 	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
 
-	assert.Contains(t, page(started, cookie, "/workers").body, "<b>1</b> agent working, 1 of 2 workers free")
+	assert.Contains(t, page(started, cookie, "/workers").body, "<b>1</b> agent working</p>")
 }
 
 func TestWorkersPageListsTheRunnersOnEachMachinesQueue(t *testing.T) {
@@ -2836,7 +2795,7 @@ func TestWorkersPageListsTheRunnersOnEachMachinesQueue(t *testing.T) {
 	workers = page(started, cookie, "/workers").body
 	assert.Regexp(t, `<header><b>lime</b> <span>1 runner</span></header>\n    <p class="doing">\d+@`+regexp.QuoteMeta(host)+`@</p>`, workers)
 	// Its transcript is on that machine, so what the agent is doing is not known here.
-	assert.Contains(t, workers, "<b>1</b> agent working, 1 of 2 workers free")
+	assert.Contains(t, workers, "<b>1</b> agent working</p>")
 	assert.Contains(t, workers, "First task</p>\n    <p class=\"doing\">Thinking</p>")
 }
 
@@ -2895,15 +2854,13 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	second := assign(t, started, cookie, "Second task", repo)
 	begin(t, turns, second)
 	third := assign(t, started, cookie, "Third task", repo)
-	// The Workers page lists the two tasks that hold a worker, with their text. The third waits.
+	begin(t, turns, third)
+	// The Workers page lists every task that holds a worker, with its text.
 	workers := page(started, cookie, "/workers").body
-	assert.Contains(t, workers, "<b>2</b> agents working")
+	assert.Contains(t, workers, "<b>3</b> agents working")
 	assert.Contains(t, workers, "<span>#1</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">First task</p>\n    <p class=\"doing\">Thinking</p>")
 	assert.Contains(t, workers, "<span>#2</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">Second task</p>\n    <p class=\"doing\">Thinking</p>")
-	assert.NotContains(t, workers, "#3")
-	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>#3</span> <b>"+filepath.Base(repo)+"</b> <span>waiting for a worker</span>")
-	}, patience, tick)
+	assert.Contains(t, workers, "<span>#3</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">Third task</p>\n    <p class=\"doing\">Thinking</p>")
 
 	// A worker's hook tells hq of each call before it runs. The newest one is what the agent is doing.
 	call := func(tool, input string) {

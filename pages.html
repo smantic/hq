@@ -377,7 +377,7 @@ document.getElementById('notify').onclick = async () => {
   {{else if .Unreached}}<p class="empty">Could not ask Temporal about the other machines: {{.Unreached}}</p>
   {{else if not .Machines}}<p class="empty">No task has named another machine yet.</p>
   {{end}}
-  <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working, {{.Free}} of {{.Slots}} workers free</p>
+  <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working</p>
   {{range .Working}}
   <article>
     <header><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
