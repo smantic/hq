@@ -397,7 +397,11 @@ go build -o hq-tui ./cmd/hq-tui
 ./hq-tui https://<machine>.<tailnet>.ts.net
 ```
 
-It keeps its device cookie in `hq-tui` in your config folder, one line for each `hq` it is paired with. It will not run where `~/.hq/token` exists: there `hq` or its workers run as you, and a worker could read the cookie and answer its own prompts.
+Pairing asks you to choose a passphrase, and each start asks for it again, without showing what you type. A worker runs as you and can read your files, so the device cookie is kept only locked by that passphrase: a key made from it locks the cookie in `hq-tui` in your config folder, one line for each `hq`. A worker that reads the file cannot answer your prompts with it. Making the key takes about half a second and 64 MB on purpose, so guessing a passphrase of a few random words is too slow to work.
+
+After three wrong passphrases `hq-tui` stops. If you have forgotten it, pair again with a new code: the old device stays in `~/.hq/device` (see "Pair a device"). While `hq-tui` runs, the cookie is open in its memory. Linux keeps a worker from reading another program's memory when `/proc/sys/kernel/yama/ptrace_scope` is 1 or more, which is Ubuntu's default.
+
+Tailscale cannot stand in for the passphrase: it tells `hq` which machine and person a request comes from, and a worker on the same machine looks the same.
 
 - ↑ and ↓ choose a card. Enter opens its answers: Allow and Deny for a permission, else the card's options and a box for your own text. Enter sends, Esc goes back.
 - n adds a task: what you want, then its repository. The box starts on the first repository the Tasks page offers, and Tab completes another from that list. It takes a full path or `owner/name` on GitHub, as the Tasks page does.

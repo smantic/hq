@@ -3,6 +3,10 @@ package hq
 import (
 	"bufio"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,6 +24,8 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/term"
+	"golang.org/x/crypto/argon2"
 )
 
 const (
@@ -33,6 +39,13 @@ const (
 	defaultHeight = 30
 	// listWidth is the most columns the list of cards takes; the detail pane has the rest.
 	listWidth = 44
+	// passphraseTries is how many times a wrong passphrase may be typed before hq-tui stops.
+	passphraseTries = 3
+	// The key a passphrase makes takes about half a second and this much memory, in KiB, to make, for the user and for a guesser alike.
+	argonTime    = 3
+	argonMemory  = 64 << 10
+	argonThreads = 4
+	saltLength   = 16
 	// typedAnswer is the last row of a card's answers: what the user types in the box under it.
 	typedAnswer = "Something else"
 )
@@ -99,7 +112,7 @@ func Terminal(ctx context.Context, args []string, opts Options) int {
 		address: strings.TrimRight(flags.Arg(0), "/"),
 		client:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
-	cookie, err := paired(ctx, link, *code)
+	cookie, err := paired(ctx, link, *code, opts)
 	if err != nil {
 		_, _ = fmt.Fprintln(opts.Stderr, err)
 		return 1
@@ -118,15 +131,8 @@ func Terminal(ctx context.Context, args []string, opts Options) int {
 }
 
 // paired returns the cookie this terminal holds for the hq at the link's address, pairing first when given a code.
-// The cookie answers prompts, so it is never kept on a machine whose workers could read it.
-func paired(ctx context.Context, link remote, code string) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("find the home folder: %w", err)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".hq", "token")); err == nil {
-		return "", errors.New("hq or its workers run on this machine as this user, and a worker could read the terminal UI's device cookie and answer its own prompts. Run hq-tui on another machine")
-	}
+// The cookie answers prompts and a worker may read the file, so the file holds it only locked by the user's passphrase.
+func paired(ctx context.Context, link remote, code string, opts Options) (string, error) {
 	config, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("find the config folder: %w", err)
@@ -136,19 +142,53 @@ func paired(ctx context.Context, link remote, code string) (string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("read the device cookie: %w", err)
 	}
+	again := fmt.Sprintf("On a paired device tap Pair another device at the bottom of the Queue page, then run: hq-tui -pair <code> %s", link.address)
 	var kept []string
 	for line := range strings.Lines(string(stored)) {
-		address, cookie, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if address != link.address {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || fields[0] != link.address {
 			kept = append(kept, strings.TrimSpace(line))
 			continue
 		}
-		if code == "" {
-			return cookie, nil
+		if code != "" {
+			continue
 		}
+		var salt, sealed []byte
+		if len(fields) == 3 {
+			salt, err = base64.StdEncoding.DecodeString(fields[1])
+			if err == nil {
+				sealed, err = base64.StdEncoding.DecodeString(fields[2])
+			}
+		}
+		if len(fields) != 3 || err != nil {
+			return "", fmt.Errorf("the device cookie for %s cannot be read. %s", link.address, again)
+		}
+		for range passphraseTries {
+			phrase, err := passphrase(opts, "Passphrase for "+link.address+": ")
+			if err != nil {
+				return "", err
+			}
+			if cookie, err := unlock(phrase, link.address, salt, sealed); err == nil {
+				return cookie, nil
+			}
+			_, _ = fmt.Fprintln(opts.Stderr, "That passphrase does not open the device cookie.")
+		}
+		return "", fmt.Errorf("no passphrase opened the device cookie. If you have forgotten it: %s", again)
 	}
 	if code == "" {
-		return "", fmt.Errorf("this terminal is not paired with %s. On a paired device tap Pair another device at the bottom of the Queue page, then run: hq-tui -pair <code> %s", link.address, link.address)
+		return "", fmt.Errorf("this terminal is not paired with %s. %s", link.address, again)
+	}
+	// The passphrase comes first, so a mistake in it leaves the pairing code unspent.
+	phrase, err := passphrase(opts, "Choose a passphrase to lock this terminal's device cookie: ")
+	if err != nil {
+		return "", err
+	}
+	confirmed, err := passphrase(opts, "Type it again: ")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(phrase) == "" || phrase != confirmed {
+		return "", errors.New("the passphrase was empty, or the two did not match. The pairing code is still good: run the same command again")
 	}
 	limited, stop := context.WithTimeout(ctx, callTimeout)
 	defer stop()
@@ -171,13 +211,76 @@ func paired(ctx context.Context, link remote, code string) (string, error) {
 	if response.StatusCode != http.StatusSeeOther || cookie == "" {
 		return "", fmt.Errorf("pairing failed: %s", strings.TrimSpace(string(body)))
 	}
+	salt := make([]byte, saltLength)
+	_, _ = rand.Read(salt)
+	box, err := lock(phrase, salt)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, box.NonceSize())
+	_, _ = rand.Read(nonce)
+	line := link.address + " " + base64.StdEncoding.EncodeToString(salt) + " " + base64.StdEncoding.EncodeToString(box.Seal(nonce, nonce, []byte(cookie), []byte(link.address)))
 	if err := os.MkdirAll(config, 0o700); err != nil {
 		return "", fmt.Errorf("create the config folder: %w", err)
 	}
-	if err := replace(path, []byte(strings.Join(append(kept, link.address+" "+cookie), "\n")+"\n")); err != nil {
+	if err := replace(path, []byte(strings.Join(append(kept, line), "\n")+"\n")); err != nil {
 		return "", fmt.Errorf("keep the device cookie: %w", err)
 	}
 	return cookie, nil
+}
+
+// lock is the cipher a passphrase and salt make. The key is slow to make, so a passphrase is slow to guess.
+func lock(phrase string, salt []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(argon2.IDKey([]byte(phrase), salt, argonTime, argonMemory, argonThreads, 32))
+	if err != nil {
+		return nil, fmt.Errorf("make the cipher: %w", err)
+	}
+	box, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("make the cipher: %w", err)
+	}
+	return box, nil
+}
+
+// unlock opens a cookie sealed under the passphrase. A wrong passphrase fails the seal's check.
+// The address is checked with the seal, so a line moved to another hq's address does not open.
+func unlock(phrase, address string, salt, sealed []byte) (string, error) {
+	box, err := lock(phrase, salt)
+	if err != nil {
+		return "", err
+	}
+	if len(sealed) < box.NonceSize() {
+		return "", errors.New("the device cookie is cut short")
+	}
+	opened, err := box.Open(nil, sealed[:box.NonceSize()], sealed[box.NonceSize():], []byte(address))
+	if err != nil {
+		return "", fmt.Errorf("open the device cookie: %w", err)
+	}
+	return string(opened), nil
+}
+
+// passphrase asks for one line on the terminal without showing it. Input that is not a terminal is read a byte at a time, leaving the rest for the UI.
+func passphrase(opts Options, prompt string) (string, error) {
+	_, _ = fmt.Fprint(opts.Stderr, prompt)
+	defer func() { _, _ = fmt.Fprintln(opts.Stderr) }()
+	if file, ok := opts.Stdin.(*os.File); ok && term.IsTerminal(file.Fd()) {
+		typed, err := term.ReadPassword(file.Fd())
+		if err != nil {
+			return "", fmt.Errorf("read the passphrase: %w", err)
+		}
+		return string(typed), nil
+	}
+	var line []byte
+	for one := make([]byte, 1); ; {
+		read, err := opts.Stdin.Read(one)
+		if read == 1 && one[0] == '\n' {
+			return strings.TrimSuffix(string(line), "\r"), nil
+		}
+		line = append(line, one[:read]...)
+		if err != nil {
+			return "", fmt.Errorf("read the passphrase: %w", err)
+		}
+	}
 }
 
 // watch has the cards fetched again each time hq's event stream says they may have changed, and opens the stream again when it is lost.
