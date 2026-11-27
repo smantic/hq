@@ -197,6 +197,7 @@ One line for each piece. A new piece is a new line at the end.
 - Sign-in with Tailscale: `-tailscale` puts `hq` on the tailnet with its own HTTPS address, where every device of his own Tailscale user is let in without a pairing code, so the setup needs nothing at the machine
 - `hq-tui`, a terminal UI of its own that browses and answers the queue and adds tasks, live, through `hq`'s address as a paired device, its cookie locked by a passphrase. `GET /` and `GET /tasks` give it their cards and repositories as JSON when asked with `Accept: application/json`
 - A failed check sent back to a worker names the job and step that failed, beside its log
+- A failed check whose log `gh` cannot read is sent back with what `gh` said
 
 ### Tests
 

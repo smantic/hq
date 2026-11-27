@@ -3406,6 +3406,8 @@ func TestCheckThatFailsOnTheRepositorysBranchTooIsNotSentBack(t *testing.T) {
 				again := next(t, turns)
 				assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+finding))
 				assert.NotContains(t, again.stdin, "The same check fails")
+				// The fake gh has no log for this run, so the worker is told it could not be read.
+				assert.Contains(t, again.stdin, "hq could not read the failed steps' log: ")
 			} else {
 				review := waitForCard(t, started, cookie, finding+"The same check fails on the repository&#39;s branch too, so hq has not sent this back to the worker.")
 				assert.Empty(t, turns)
