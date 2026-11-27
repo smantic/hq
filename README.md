@@ -297,7 +297,7 @@ Then it says how many agents are working and how many of the two workers are fre
 
 ### Budgets
 
-Under Budgets on the Tasks page, give each repository that has had a task a share of your weekly limit, in percent, and tap Save. Leave a box empty for no cap. Only that form sets a share; the orchestrator cannot.
+Under Budgets on the Workers page, give each repository that has had a task a share of your weekly limit, in percent, and tap Save. Leave a box empty for no cap. Only that form sets a share; the orchestrator cannot.
 
 - `hq` reads your weekly limit from what Claude Code prints as each worker runs: how much of the week is used, and when it resets. A repository's use is how far the weekly limit moved while its workers ran. It starts again from zero each week.
 - A point is one percent of the weekly limit. Each worker run in a repository with a share has what is left of it as its cap, in dollars at what a point has cost so far, and Claude Code stops the run there. Until a run has said how much of the week it used, no run has a cap.
@@ -555,7 +555,7 @@ A worker runs as you. `--restricted` keeps its file edits inside the worktree an
 - The cap is in dollars, at what a point has cost over the tasks measured. It is as rough as that figure.
 - Shares and the cap rely on the usage of each window in Claude Code's stream, which Claude Code marks as internal. If a later version drops it, no share binds and no run has a cap, and nothing says so.
 - The orchestrator's other turns, the chat, the order, the checklist, the judge, the summaries, the essay and the review, still fail at a usage limit as before. A checklist turn refused there leaves the task without a checklist.
-- The Tasks page shows each share, not how much of it is used. Each task's file in `<store>/tasks/` holds what its worker used this week.
+- The Workers page shows each share, not how much of it is used. Each task's file in `<store>/tasks/` holds what its worker used this week.
 - Budgets set in dollars before shares are not read. Give each repository a share again.
 - A check that fails on your branch too comes to you even when the work broke it as well. `hq` compares the latest run of each workflow, not the tests inside it, and a run on your branch that is still going counts as none.
 - A worker has no GitHub token in its environment, so its own `gh` cannot read an issue or a run with it, and a build that fetches private modules with that token fails. A `gh` login kept on disk still works for it.

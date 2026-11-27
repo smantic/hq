@@ -137,7 +137,7 @@ const (
 	chatRules = "You are the orchestrator of hq, the user's task list. A worker agent is started for every task you add; you do no work yourself. " +
 		"Reply in one or two plain sentences. Add a task only when the user asks for work to be done, in the user's words, and only in a directory from the list you are given. " +
 		"Never add a task the user did not ask for. If what the user asks is unclear, or you would have to assume something to word the task, add no task and ask the user in your reply what they mean. " +
-		"You cannot cancel a task or change its text: tell the user to use the Tasks page for that, for the first task in a new directory, and to set a project's budget. " +
+		"You cannot cancel a task or change its text: tell the user to use the Tasks page for that and for the first task in a new directory, and the Workers page to set a project's budget. " +
 		"order decides which open task gets the next free worker: give the numbers of the open tasks, most urgent first, following what the user and their principles say. " +
 		"A task you add in this turn takes the number you are told. Leave order empty to keep the order as it is. " +
 		"held names the open tasks that must wait until every open task ahead of them in the order, in the same directory, has closed: those whose work would change the same code, so that each starts from the work merged before it. " +
@@ -261,6 +261,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /subscribe", s.subscribe)
 	mux.HandleFunc("POST /pair", s.invite)
 	mux.HandleFunc("POST /tasks", s.assign)
+	mux.HandleFunc("POST /workers", s.apportion)
 	mux.HandleFunc("POST /chat", s.talk)
 	mux.HandleFunc("POST /principles", s.revise)
 	mux.HandleFunc("POST /log", s.review)
@@ -1082,24 +1083,13 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 			queued[task.ID] = "starts " + task.Start.Local().Format("Jan 2 15:04")
 		}
 	}
-	// project is one repository as the page names it, with its share of the weekly limit as the user typed it.
-	type project struct{ Dir, Name, Share string }
-	var projects []project
-	for _, dir := range dirs(tasks) {
-		s.mu.Lock()
-		set, err := load(s.asks, shareID+digest(dir))
-		s.mu.Unlock()
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		projects = append(projects, project{dir, cmp.Or(named(tasks, dir), dir), set.Answer})
-	}
+	// project is one repository as the page names it.
+	type project struct{ Dir, Name string }
 	// The repositories hq was started with come first, then those of earlier tasks, each once.
 	var offered []project
 	for _, dir := range slices.Concat(s.repos, dirs(tasks)) {
 		if !slices.ContainsFunc(offered, func(known project) bool { return known.Dir == dir }) {
-			offered = append(offered, project{Dir: dir, Name: cmp.Or(named(tasks, dir), dir)})
+			offered = append(offered, project{dir, cmp.Or(named(tasks, dir), dir)})
 		}
 	}
 	// Then the user's own repositories on GitHub, less those already cloned here. One gh cannot list leaves the list as it was.
@@ -1123,10 +1113,9 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		GitHub   []string
 		Machines []string
 		Remote   bool
-		Projects []project
 		Number   map[string]int
 		Workflow string
-	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, github, machines(tasks), s.temporal != nil, projects, number, s.history})
+	}{uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, github, machines(tasks), s.temporal != nil, number, s.history})
 }
 
 // workerPage shows the machines that run workers, then each agent that holds a slot: its task, and the last call its hook sent hq.
@@ -1191,6 +1180,19 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 			others = append(others, found)
 		}
 	}
+	// project is one repository as the page names it, with its share of the weekly limit as the user typed it.
+	type project struct{ Dir, Name, Share string }
+	var projects []project
+	for _, dir := range dirs(tasks) {
+		s.mu.Lock()
+		set, err := load(s.asks, shareID+digest(dir))
+		s.mu.Unlock()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		projects = append(projects, project{dir, cmp.Or(named(tasks, dir), dir), set.Answer})
+	}
 	host, _ := os.Hostname()
 	render(w, http.StatusOK, "workers", struct {
 		Host        string
@@ -1199,8 +1201,9 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Machines    []machine
 		Unreached   error
 		Working     []agent
+		Projects    []project
 		Workflow    string
-	}{cmp.Or(host, "this machine"), workers, workers - len(doing), s.temporal != nil, others, unreached, working, s.history})
+	}{cmp.Or(host, "this machine"), workers, workers - len(doing), s.temporal != nil, others, unreached, working, projects, s.history})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
@@ -1220,71 +1223,6 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if r.PostForm.Has("cancel") {
 		err = s.settle(r.PostForm.Get("cancel"), "cancel", device)
-	} else if r.PostForm.Has("share") {
-		// Only this form sets a share: no model stands between the user and the number. A row left as the page showed it is
-		// not written, so a page that is out of date does not undo a change made since on another device.
-		rows, shares, shown := r.PostForm["dir"], r.PostForm["share"], r.PostForm["shown"]
-		// One lock for the whole save: two saves at once cannot both pass the total, and a task cannot start a wait the save ends.
-		s.mu.Lock()
-		tasks, failed := answered(s.tasks)
-		stored := map[string]string{}
-		for _, dir := range dirs(tasks) {
-			set, _ := load(s.asks, shareID+digest(dir))
-			stored[dir] = set.Answer
-		}
-		err = failed
-		if len(rows) != len(shares) || len(shown) != len(shares) {
-			err = errors.New("the form's rows do not match")
-		}
-		changed := map[string]string{}
-		for at, dir := range rows {
-			if err != nil {
-				break
-			}
-			dir, typed := filepath.Clean(strings.TrimSpace(dir)), strings.TrimSpace(shares[at])
-			if typed == strings.TrimSpace(shown[at]) {
-				continue
-			}
-			if _, known := stored[dir]; !known {
-				err = fmt.Errorf("no task has used %q yet", dir)
-			}
-			// NaN parses as a number and would pass every comparison made with it.
-			if percent, bad := strconv.ParseFloat(typed, 64); typed != "" && (bad != nil || math.IsNaN(percent) || percent <= 0 || percent > 100) {
-				err = fmt.Errorf("%q is not a share of the weekly limit: give a percent above 0 and up to 100, or leave it empty", typed)
-			}
-			changed[dir], stored[dir] = typed, typed
-		}
-		// Counted in hundredths of a point, so shares that make exactly the whole limit are not refused for a rounding.
-		total := 0.0
-		for _, share := range stored {
-			percent, _ := strconv.ParseFloat(share, 64)
-			total += math.Round(percent * 100)
-		}
-		if err == nil && total > 10000 {
-			err = fmt.Errorf("the shares add up to %g%%, more than the whole weekly limit", total/100)
-		}
-		for dir, share := range changed {
-			if err != nil {
-				break
-			}
-			name := cmp.Or(named(tasks, dir), dir)
-			subject := share + "% of the weekly limit for the workers in " + name + "."
-			if share == "" {
-				subject = "No share of the weekly limit for the workers in " + name + ": they run with no cap."
-			}
-			// A task that waits for its share to renew may start now. Its wait ends when the repository's week does.
-			allowed, failed := s.budget(dir)
-			err = errors.Join(failed, write(s.asks, entry{ID: shareID + digest(dir), Kind: "share", Dir: dir, Repo: named(tasks, dir), Created: time.Now().UTC(), Answered: time.Now().UTC(), By: device, Answer: share, Subject: subject}))
-			for _, task := range tasks {
-				if task.Dir == dir && task.Answered.IsZero() && !allowed.Ends.IsZero() && task.Start.Equal(allowed.Ends) {
-					task.Start = time.Time{}
-					err = errors.Join(err, write(s.tasks, task))
-				}
-			}
-		}
-		s.hand()
-		s.touch()
-		s.mu.Unlock()
 	} else {
 		dir, machine := r.PostForm.Get("dir"), r.PostForm.Get("machine")
 		if dir == another {
@@ -1327,6 +1265,88 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		s.workers.Go(func() { _, _, _ = s.orchestrate(s.ctx, "", "") })
 	}
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+// apportion takes the Workers page's Budgets form, which sets each repository's share of the weekly limit.
+func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	// Only this form sets a share: no model stands between the user and the number. A row left as the page showed it is
+	// not written, so a page that is out of date does not undo a change made since on another device.
+	rows, shares, shown := r.PostForm["dir"], r.PostForm["share"], r.PostForm["shown"]
+	// One lock for the whole save: two saves at once cannot both pass the total, and a task cannot start a wait the save ends.
+	s.mu.Lock()
+	tasks, failed := answered(s.tasks)
+	stored := map[string]string{}
+	for _, dir := range dirs(tasks) {
+		set, _ := load(s.asks, shareID+digest(dir))
+		stored[dir] = set.Answer
+	}
+	err := failed
+	if len(rows) != len(shares) || len(shown) != len(shares) {
+		err = errors.New("the form's rows do not match")
+	}
+	changed := map[string]string{}
+	for at, dir := range rows {
+		if err != nil {
+			break
+		}
+		dir, typed := filepath.Clean(strings.TrimSpace(dir)), strings.TrimSpace(shares[at])
+		if typed == strings.TrimSpace(shown[at]) {
+			continue
+		}
+		if _, known := stored[dir]; !known {
+			err = fmt.Errorf("no task has used %q yet", dir)
+		}
+		// NaN parses as a number and would pass every comparison made with it.
+		if percent, bad := strconv.ParseFloat(typed, 64); typed != "" && (bad != nil || math.IsNaN(percent) || percent <= 0 || percent > 100) {
+			err = fmt.Errorf("%q is not a share of the weekly limit: give a percent above 0 and up to 100, or leave it empty", typed)
+		}
+		changed[dir], stored[dir] = typed, typed
+	}
+	// Counted in hundredths of a point, so shares that make exactly the whole limit are not refused for a rounding.
+	total := 0.0
+	for _, share := range stored {
+		percent, _ := strconv.ParseFloat(share, 64)
+		total += math.Round(percent * 100)
+	}
+	if err == nil && total > 10000 {
+		err = fmt.Errorf("the shares add up to %g%%, more than the whole weekly limit", total/100)
+	}
+	for dir, share := range changed {
+		if err != nil {
+			break
+		}
+		name := cmp.Or(named(tasks, dir), dir)
+		subject := share + "% of the weekly limit for the workers in " + name + "."
+		if share == "" {
+			subject = "No share of the weekly limit for the workers in " + name + ": they run with no cap."
+		}
+		// A task that waits for its share to renew may start now. Its wait ends when the repository's week does.
+		allowed, failed := s.budget(dir)
+		err = errors.Join(failed, write(s.asks, entry{ID: shareID + digest(dir), Kind: "share", Dir: dir, Repo: named(tasks, dir), Created: time.Now().UTC(), Answered: time.Now().UTC(), By: device, Answer: share, Subject: subject}))
+		for _, task := range tasks {
+			if task.Dir == dir && task.Answered.IsZero() && !allowed.Ends.IsZero() && task.Start.Equal(allowed.Ends) {
+				task.Start = time.Time{}
+				err = errors.Join(err, write(s.tasks, task))
+			}
+		}
+	}
+	s.hand()
+	s.touch()
+	s.mu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/workers", http.StatusSeeOther)
 }
 
 // allowance is a repository's share of the weekly limit in points, zero for none, and the points its workers used in the week that ends at Ends.

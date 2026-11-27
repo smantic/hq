@@ -246,7 +246,7 @@ func TestEventStreamSaysWhenACardOrATaskChanges(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/").body, `<div id="cards" data-live>`)
 	assert.Contains(t, page(started, cookie, "/tasks").body, `<div id="open" data-live>`)
 	assert.Contains(t, page(started, cookie, "/tasks").body, `<div id="closed" data-live>`)
-	assert.Contains(t, page(started, cookie, "/workers").body, `<main id="working" data-live>`)
+	assert.Contains(t, page(started, cookie, "/workers").body, `<div id="working" data-live>`)
 	lines := watch(t, started, cookie)
 	// The first line comes as the stream opens.
 	told(t, lines)
@@ -322,6 +322,8 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "workers without a cookie", method: http.MethodGet, path: "/workers", wantStatus: http.StatusUnauthorized},
 		{name: "workers with the session token as the cookie", method: http.MethodGet, path: "/workers", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
 		{name: "tasks with the session token as the cookie", method: http.MethodGet, path: "/tasks", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
+		{name: "share without a cookie", method: http.MethodPost, path: "/workers", body: "dir=" + repo + "&shown=&share=5", wantStatus: http.StatusUnauthorized},
+		{name: "share with the session token as the cookie", method: http.MethodPost, path: "/workers", header: "Cookie", value: "hq=" + started.token, body: "dir=" + repo + "&shown=&share=5", wantStatus: http.StatusUnauthorized},
 		{name: "new task without a cookie", method: http.MethodPost, path: "/tasks", body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
 		{name: "new task with the session token", method: http.MethodPost, path: "/tasks", header: "Authorization", value: "Bearer " + started.token, body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
 		{name: "new task with the session token as the cookie", method: http.MethodPost, path: "/tasks", header: "Cookie", value: "hq=" + started.token, body: "id=" + fresh + "&text=Tidy&dir=" + repo, wantStatus: http.StatusUnauthorized},
@@ -2641,33 +2643,34 @@ func TestWorkersCardsOfTheFirstRankedTaskLeadWhateverTheirKind(t *testing.T) {
 	assert.Less(t, strings.Index(queue, "Task: Second task"), strings.Index(queue, "Task: First task"))
 }
 
-func TestShareIsSetForEachRepositoryOnTheTasksPage(t *testing.T) {
+func TestShareIsSetForEachRepositoryOnTheWorkersPage(t *testing.T) {
 	turns := agents(t)
 	store, repo := t.TempDir(), repository(t)
 	started := start(t, store, t.TempDir())
 	cookie := pair(t, started)
 	begin(t, turns, assign(t, started, cookie, greeting, repo))
 	row := `<label><span>` + repo + `</span><input type="hidden" name="dir" value="` + repo + `"><input type="hidden" name="shown" value="%s"><input name="share" value="%s"`
-	assert.Contains(t, page(started, cookie, "/tasks").body, fmt.Sprintf(row, "", ""))
+	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "", ""))
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "Budgets")
 
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "12.5").status)
 
-	assert.Contains(t, page(started, cookie, "/tasks").body, fmt.Sprintf(row, "12.5", "12.5"))
+	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "12.5", "12.5"))
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<span>share</span> <span>device</span>")
 	assert.Contains(t, log, `<p class="answer">12.5</p>`)
 	// Setting it again replaces it.
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "12.5", "20").status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, fmt.Sprintf(row, "20", "20"))
+	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "20", "20"))
 	kept, err := os.ReadDir(filepath.Join(store, "asks"))
 	require.NoError(t, err)
 	assert.Len(t, kept, 1)
 	// A page that still shows the old share and sends it unchanged does not undo the change.
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "12.5", "12.5").status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, fmt.Sprintf(row, "20", "20"))
+	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "20", "20"))
 	// Left empty, the repository has no share and its workers run with no cap.
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "20", "").status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, fmt.Sprintf(row, "", ""))
+	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "", ""))
 	assert.Contains(t, page(started, cookie, "/log").body, "No share of the weekly limit for the workers in "+repo+": they run with no cap.")
 }
 
@@ -2696,11 +2699,11 @@ func TestShareFormIsValidated(t *testing.T) {
 		{"RowsDoNotMatch", url.Values{"dir": {repo, other}, "shown": {""}, "share": {"5"}}, "the form's rows do not match"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			refused := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, test.form.Encode())
+			refused := request(context.Background(), http.MethodPost, started.url+"/workers", "Cookie", cookie, test.form.Encode())
 
 			assert.Equal(t, http.StatusBadRequest, refused.status)
 			assert.Contains(t, refused.body, test.wantErr)
-			assert.Contains(t, page(started, cookie, "/tasks").body, `<input type="hidden" name="dir" value="`+repo+`"><input type="hidden" name="shown" value=""><input name="share" value=""`)
+			assert.Contains(t, page(started, cookie, "/workers").body, `<input type="hidden" name="dir" value="`+repo+`"><input type="hidden" name="shown" value=""><input name="share" value=""`)
 		})
 	}
 }
@@ -2864,11 +2867,11 @@ func TestSharesThatMakeTheWholeWeeklyLimitAreTaken(t *testing.T) {
 	}
 
 	// Added up as numbers with a binary fraction, these come to a hair over 100.
-	saved := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie,
+	saved := request(context.Background(), http.MethodPost, started.url+"/workers", "Cookie", cookie,
 		url.Values{"dir": repos, "shown": {"", "", ""}, "share": {"0.2", "83.9", "15.9"}}.Encode())
 
 	require.Equal(t, http.StatusSeeOther, saved.status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<input name="share" value="83.9"`)
+	assert.Contains(t, page(started, cookie, "/workers").body, `<input name="share" value="83.9"`)
 }
 
 func TestOneRepositorysUseDoesNotCountAgainstAnothers(t *testing.T) {

@@ -343,19 +343,6 @@ document.getElementById('notify').onclick = async () => {
 <p class="empty">No open tasks.</p>
 {{end}}
 </div>
-{{if .Projects}}
-<article>
-  <form method="post" action="/tasks" class="shares">
-    <fieldset>
-      <legend>Budgets<small>Each repository's share of your weekly limit. Leave it empty for no cap.</small></legend>
-      {{range .Projects}}
-      <label><span>{{.Name}}</span><input type="hidden" name="dir" value="{{.Dir}}"><input type="hidden" name="shown" value="{{.Share}}"><input name="share" value="{{.Share}}" inputmode="decimal" placeholder="None" aria-label="Share of the weekly limit for {{.Name}}, in percent"> %</label>
-      {{end}}
-    </fieldset>
-    <button>Save</button>
-  </form>
-</article>
-{{end}}
 <details class="closed">
   <summary>Closed tasks</summary>
   <div id="closed" data-live>
@@ -374,7 +361,8 @@ document.getElementById('notify').onclick = async () => {
 {{end}}
 
 {{define "workers"}}{{template "head" "Workers"}}
-<main id="working" data-live>
+<main>
+<div id="working" data-live>
   <article>
     <header><b>{{.Host}}</b> <span>this machine</span></header>
   </article>
@@ -399,6 +387,20 @@ document.getElementById('notify').onclick = async () => {
   {{else}}
   <p class="empty">No agent is working.</p>
   {{end}}
+</div>
+{{if .Projects}}
+<article>
+  <form method="post" action="/workers" class="shares">
+    <fieldset>
+      <legend>Budgets<small>Each repository's share of your weekly limit. Leave it empty for no cap.</small></legend>
+      {{range .Projects}}
+      <label><span>{{.Name}}</span><input type="hidden" name="dir" value="{{.Dir}}"><input type="hidden" name="shown" value="{{.Share}}"><input name="share" value="{{.Share}}" inputmode="decimal" placeholder="None" aria-label="Share of the weekly limit for {{.Name}}, in percent"> %</label>
+      {{end}}
+    </fieldset>
+    <button>Save</button>
+  </form>
+</article>
+{{end}}
 </main>
 </body>
 </html>
