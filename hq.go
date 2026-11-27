@@ -1900,7 +1900,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		}
 		if note == "" {
 			// A close that cannot be stored leaves the task open; its worker is asked again at the next start.
-			_ = s.settle(task.ID, accept, by)
+			// A task marked done needs its worktree no more. Its branch stays, as the record of what the merge brought in.
+			if s.settle(task.ID, accept, by) == nil {
+				_, _ = git(context.WithoutCancel(ctx), task.Dir, "worktree", "remove", "--force", tree)
+			}
 			return position{Done: true}, nil
 		}
 		asked.Subject, asked.Answer, asked.Answered, asked.By, asked.Cause = subject(shown, link), "Sent back to the worker. "+note, time.Now().UTC(), orchestrator, cause
