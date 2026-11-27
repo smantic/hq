@@ -375,7 +375,7 @@ document.getElementById('notify').onclick = async () => {
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>to unblock #{{index $.Number .Unblocks}}</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}{{index $.Queued .ID}}{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>to unblock #{{index $.Number .Unblocks}}</span>{{end}}{{if .Pending}} <span>added by an agent</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}{{index $.Queued .ID}}{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
   <pre>{{.Subject}}</pre>
   {{template "criteria" .}}
   <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
@@ -418,7 +418,7 @@ document.getElementById('notify').onclick = async () => {
   {{else if .Unreached}}<p class="empty">Could not ask Temporal about the other machines: {{.Unreached}}</p>
   {{else if not .Machines}}<p class="empty">No task has named another machine yet.</p>
   {{end}}
-  <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working, {{.Free}} of {{.Slots}} workers free</p>
+  <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working</p>
   {{range .Working}}
   <article>
     <header><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>

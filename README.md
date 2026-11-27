@@ -38,7 +38,7 @@ It keeps five files in `~/.hq/`: `url`, the address its workers post to; `token`
 
 With `-tailscale`, `~/.hq/tailscale/` holds the state and HTTPS certificate of `hq`'s machine on the tailnet. Delete it to sign that machine out.
 
-The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (principles kept as files of their own), `essay` (the orchestrator's essay on them) and `work/` (one git worktree per task).
+The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (principles kept as files of their own), `essay` (the orchestrator's essay on them) and `work/` (one git worktree per task not yet marked done).
 
 `-temporal` and `-runner` are for [tasks on another machine](#tasks-on-another-machine), and `-workers` for [workers in a container of their own](#workers-in-a-container-of-their-own). With `-temporal`, `hq` does not start until it reaches that server.
 
@@ -178,6 +178,7 @@ The GitHub list is what `gh api user/repos?affiliation=owner` returns with `hq`'
 3. runs a Claude worker there, which is given the task and its checklist, edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
 4. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, and for a GitHub repository opens a pull request from it into that branch;
 5. lets the orchestrator settle the worker's result if it can, and puts the rest on the Queue with a notification.
+6. removes the task's worktree once the task is marked done, after its work merged. The branch `hq/<task id>` stays. A cancelled task keeps its worktree.
 
 Each task on the Tasks page also shows what it took: its worker's turns, how often `hq` sent its work back, and how long its cards waited on you. Its file keeps the same, with `rules`, the version of the rules `hq` gave its agents when the task was added. That version changes whenever one of those rules changes, so the review can compare tasks run under each.
 
@@ -314,7 +315,7 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 The Workers page first lists the machines that run workers. The machine `hq` runs on comes first, by its host name. With `-temporal`, the machine `-workers` names follows, then each machine a task has named, each with the runners Temporal says are polling its queue, by their Temporal identity, or "no runner". A machine no task has named is not listed: Temporal can say who polls a queue, not which queues exist. If Temporal does not answer within two seconds, the page says so and lists only this machine. Without `-temporal`, the page says that no other machine is reachable.
 
-Then it says how many agents are working and how many of the two workers are free, and for each agent its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes itself while an agent works, every four seconds, so the blurbs stay current. The Queue's cards and the Tasks page's open and closed tasks refresh too, as soon as a card arrives or goes or a task is added, ordered or closed. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
+Then it says how many agents are working, and for each agent its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes itself while an agent works, every four seconds, so the blurbs stay current. The Queue's cards and the Tasks page's open and closed tasks refresh too, as soon as a card arrives or goes or a task is added, ordered or closed. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
 
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
 - `hq` takes this from the hook each worker already sends it before every call. Nothing extra is asked of a model.
@@ -421,6 +422,24 @@ If the call is cut off, or `hq` restarts, send the very same body again. While t
 
 The orchestrator never answers these, and no summary is written for them.
 
+### A task from another agent
+
+An agent can add a task for you with the same token: a Claude session you run yourself, or a script. It posts the Tasks page's form to `/tasks`, with an `id` of its own, the task's `text` and the repository's `dir`.
+
+```sh
+curl -sS -H "Authorization: Bearer $(cat ~/.hq/token)" \
+  --data-urlencode "id=$(uuidgen)" --data-urlencode "text=Fix the broken link in the README" --data-urlencode "dir=/home/you/project" \
+  https://hq.example/tasks
+```
+
+A reply of 303 means the task was added. The task is on the Tasks page at once, marked "added by an agent", and an `approval` card with a push asks you whether to start it. Until you answer, no worker starts it and the orchestrator does not read it.
+
+- Approve starts it like a task from the Tasks page: the orchestrator reads it and may ask you what it means, then its worker starts.
+- Your own text approves it too, and is added to the task as changes you asked for.
+- Cancel closes it.
+
+The card says that an agent added the task and that `hq` cannot check which agent, so the agent should say who it is in the text. The card is in the log once answered. A task that waits for you stays waiting across a restart, and its card comes back. An agent cannot cancel a task, and sending the same form again adds nothing.
+
 ### The terminal UI
 
 `hq-tui` answers the queue from a terminal on another machine: the cards waiting on you on the left, the chosen one in full beside them. It talks to the running `hq` over its address, as a paired device, and follows the same updates the Queue page does, so a card shows the moment it arrives and leaves once it is answered, here or on any device.
@@ -479,11 +498,11 @@ A conflict in step 1 is the one exception. `hq` leaves the merge open in the wor
 
 ### Order
 
-At most two workers run at once; the Tasks page marks the rest "waiting for a worker". When a slot frees, it goes to the waiting task that is first in the orchestrator's order, which is also the order of the Tasks page and of workers' cards on the Queue. The orchestrator sets the order again whenever you send it a message and whenever a task is added from the form while another is open; say what is urgent, or state it as a principle.
+`hq` puts no cap on how many workers run at once: every open task that waits on nothing has its worker, so the only limits are the machine's and the Claude account's. The orchestrator's order is the order of the Tasks page and of workers' cards on the Queue, and of the tasks it holds back in one repository. The orchestrator sets the order again whenever you send it a message and whenever a task is added from the form while another is open; say what is urgent, or state it as a principle.
 
-The orchestrator also holds back a task whose work would change the same code as a task ahead of it in the same repository. A held task gets no worker until every open task ahead of it there has closed, so it starts from their merged work and its merge does not clash with theirs. The Tasks page marks it "waiting for #3 to close". A new task in a repository that already has an open task is held until the orchestrator answers; if its turn fails, the task stays held. A task held behind none in its own repository runs as soon as a slot frees.
+The orchestrator also holds back a task whose work would change the same code as a task ahead of it in the same repository. A held task gets no worker until every open task ahead of it there has closed, so it starts from their merged work and its merge does not clash with theirs. The Tasks page marks it "waiting for #3 to close". A new task in a repository that already has an open task is held until the orchestrator answers; if its turn fails, the task stays held. A task held behind none in its own repository runs at once.
 
-Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 02:00". At that time it takes the next free slot in its place in the order. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
+Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 02:00". At that time its worker starts. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
 
 Cancel on the Tasks page stops the worker and closes the task.
 
@@ -571,7 +590,6 @@ The pages send their forms with `fetch`. When `hq` refuses one, or cannot be rea
 - The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
 - An Allow is for one call, written exactly as the card shows it. A worker that tries again with other words is blocked again, and you get a new card.
-- A worker that waits on a permission card keeps its slot. Two workers waiting on you hold both slots until you answer or cancel.
 - An Allow the worker has not used when its turn ends is dropped, and so is one given before `hq` restarts.
 - Auto mode is a model. What it lets a worker run is its call, not a rule in `hq`.
 - Not measured: two requests from one worker at the same moment, and a card left open for hours.
@@ -584,7 +602,7 @@ The pages send their forms with `fetch`. When `hq` refuses one, or cannot be rea
 - A worker's turn has no time limit. One that makes no call for 30 minutes gets a card, and keeps its slot until you tap Retry or cancel its task. A worker on another machine gets no such card.
 - If `hq` is killed with SIGKILL outside systemd, its workers keep running. Stop them before the next start, or two workers share one worktree. Ctrl-C, SIGTERM and a closed terminal stop them.
 - An answer tapped in the second `hq` takes to stop can be logged without reaching the worker, which then asks again after the restart.
-- Worktrees and `hq/<task id>` branches are never removed, merged ones included. Prune them with `git worktree remove` and `git branch -d`. Until then the branch is the record of what a merge brought in.
+- `hq/<task id>` branches are never removed, merged ones included, and neither is the worktree of a cancelled task. Prune them with `git worktree remove` and `git branch -d`. Until then the branch is the record of what a merge brought in.
 - A message to the orchestrator holds its request open for the whole turn, a few seconds. A turn cut short by an `hq` restart leaves the message with no reply.
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.

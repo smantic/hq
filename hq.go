@@ -41,8 +41,6 @@ import (
 
 const (
 	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
-	// More workers at once would spend the Claude account's limits faster than one person can review their work.
-	workers = 2
 
 	orchestrator = "orchestrator"
 	device       = "device"
@@ -764,12 +762,12 @@ func (s *server) line(id string) chan struct{} {
 	return wake
 }
 
-// hand gives each free worker slot to the waiting task that is first in the order, passing over one held behind another
-// and one whose start time has not come. The caller holds the lock.
+// hand gives a worker slot to each waiting task, passing over one held behind another, one an agent added that the user
+// has not approved, and one whose start time has not come. The caller holds the lock.
 func (s *server) hand() {
 	for _, id := range s.order {
 		task, err := load(s.tasks, id)
-		if wake, waits := s.waiting[id]; waits && len(s.doing) < workers && s.ahead(id) == "" && (err != nil || !task.Start.After(time.Now())) {
+		if wake, waits := s.waiting[id]; waits && s.ahead(id) == "" && (err != nil || !task.Pending && !task.Start.After(time.Now())) {
 			delete(s.waiting, id)
 			s.doing[id] = slot{}
 			close(wake)
@@ -989,6 +987,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	}
 	// A place this hq does not know, such as one a later version named, is taken up again from the worker's turn.
 	if at.Phase != settling && at.Phase != waiting {
+		// A task an agent added waits for the user's approval before anything else is done for it.
+		if task.Pending {
+			return position{Phase: waiting, By: device, Turn: at.Turn, Kind: approval, Report: approvalNote + "\n\n" + task.Subject, Options: []string{approve, cancel}}, nil
+		}
 		// A task typed on the Tasks page is read by the orchestrator before its worker first starts. One it finds unclear waits for the user's answer.
 		// One that hq has held back for a limit was read before it was held: only hq gives such a task a start time.
 		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); missing != nil && ctx.Err() == nil && task.Session == "" && task.Unblocks == "" && task.Start.IsZero() {
@@ -1293,8 +1295,11 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		// Each showing of the card is a card of its own, so a tap on one from before hq restarted is refused.
 		asked.ID = uuid.New().String()
 		heading := "Reply to the worker"
-		if at.Kind == question {
+		switch at.Kind {
+		case question:
 			heading = "Reply to the orchestrator"
+		case approval:
+			heading = "Start this task?"
 		}
 		card := &held{entry: asked, Link: link, Choices: []choice{{Question: heading, Options: options}}, done: make(chan string, 1)}
 		// A worktree on another machine is not on hq's disk to be read, and a file of any other kind is not shown.
@@ -1348,6 +1353,23 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				if at.Kind == review && answer == retry {
 					at.Phase, at.By, at.Reply, at.Streak = settling, orchestrator, "", 0
 					return at, nil
+				}
+				// Approved, the task goes on to its worker like one from the form. Words the user typed are added as changes they asked for.
+				if at.Kind == approval {
+					if answer == cancel {
+						_ = s.settle(task.ID, canceled, device)
+						return position{Done: true}, nil
+					}
+					s.amend(task.ID, func(stored *entry) {
+						stored.Pending = false
+						if answer != approve {
+							stored.Subject += changesAsked + answer
+						}
+					})
+					s.mu.Lock()
+					s.hand()
+					s.mu.Unlock()
+					return position{Turn: at.Turn}, nil
 				}
 				// Changes the user asks for on a review, and their answers to the worker's and the orchestrator's questions, become part of the task, which the judge and a fresh worker read.
 				added := ""
@@ -1432,7 +1454,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			// Only a directory the user has used may get the task, and only while the work it unblocks is still open.
 			if fix.Text = strings.TrimSpace(fix.Text); err == nil && ctx.Err() == nil && fix.Text != "" && slices.Contains(dirs(tasks), filepath.Clean(fix.Dir)) {
 				id := uuid.New().String()
-				if s.add(ctx, id, fix.Text, fix.Dir, "", "", "", task.ID, time.Time{}) == nil {
+				if s.add(ctx, id, fix.Text, fix.Dir, "", "", "", task.ID, time.Time{}, false) == nil {
 					at.Waits = id
 					note += "\n\nhq added a task to unblock this: " + fix.Text + "\nOnce it merges, " + again
 				}
@@ -1902,7 +1924,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		}
 		if note == "" {
 			// A close that cannot be stored leaves the task open; its worker is asked again at the next start.
-			_ = s.settle(task.ID, accept, by)
+			// A task marked done needs its worktree no more. Its branch stays, as the record of what the merge brought in.
+			if s.settle(task.ID, accept, by) == nil {
+				_, _ = git(context.WithoutCancel(ctx), task.Dir, "worktree", "remove", "--force", tree)
+			}
 			return position{Done: true}, nil
 		}
 		asked.Subject, asked.Answer, asked.Answered, asked.By, asked.Cause = subject(shown, link), "Sent back to the worker. "+note, time.Now().UTC(), orchestrator, cause

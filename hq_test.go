@@ -1044,6 +1044,38 @@ func TestWorkThatPassesItsTestsAndTheJudgeIsMergedWithoutACard(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestTaskMarkedDoneHasItsWorktreeRemoved(t *testing.T) {
+	turns := agents(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	done := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, done)
+	open := assign(t, started, cookie, "Second task", repo)
+	other := begin(t, turns, open)
+	commit(t, worker.dir, "greet.go", greetingCode)
+
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(passed)
+
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(worker.dir)
+		return errors.Is(err, os.ErrNotExist)
+	}, patience, tick)
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", done+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "answer: Accept\n")
+	// The branch outlives the worktree, and the task still open keeps its own.
+	require.NoError(t, exec.Command("git", "-C", repo, "rev-parse", "--verify", "-q", "hq/"+done).Run())
+	assert.DirExists(t, other.dir)
+
+	// A cancelled task is not marked done, so its worktree stays too.
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, open).status)
+	stopped(t, other)
+	assert.DirExists(t, other.dir)
+	assert.Empty(t, turns)
+}
+
 func TestTaskOnAnotherMachineRunsThroughItsRunnerAndMergesOnATap(t *testing.T) {
 	turns := agents(t)
 	repo, address := repository(t), temporal(t)
