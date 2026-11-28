@@ -1955,8 +1955,15 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 						if by == orchestrator {
 							_ = os.Remove(filepath.Join(s.asks, asked.ID+".md"))
 						}
+						said := err.Error() + "\n" + printed
+						// GitHub merges without the repository's own merge drivers, onto its branch as it is by then. hq merges that branch in again:
+						// what then clashes goes to the worker, and a clean merge is pushed, checked and merged.
+						if strings.Contains(said, "cannot be cleanly created") || strings.Contains(said, "has merge conflicts") || strings.Contains(said, "not up to date with the base branch") {
+							moved, cause = true, conflicted
+							return "Not merged: GitHub still says the pull request conflicts with the repository's branch, after hq merged that branch into the work " + strconv.Itoa(unattended) + " times without a conflict.\n" + said
+						}
 						cause = mergeRefused
-						return "Not merged: GitHub refused to merge the pull request.\n" + err.Error() + "\n" + printed
+						return "Not merged: GitHub refused to merge the pull request.\nIts reason is not a conflict, so a worker cannot put it right. GitHub said:\n" + said
 					}
 					return ""
 				}
