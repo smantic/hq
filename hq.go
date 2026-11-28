@@ -457,6 +457,10 @@ func serve(ctx context.Context, store, host string, port int, tailnet, carrier, 
 	if err != nil {
 		return fmt.Errorf("load token: %w", err)
 	}
+	signing, err := secret(filepath.Join(config, "github"))
+	if err != nil {
+		return fmt.Errorf("load webhook secret: %w", err)
+	}
 	device := filepath.Join(config, "device")
 	paired, err := os.ReadFile(device)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -524,6 +528,8 @@ func serve(ctx context.Context, store, host string, port int, tailnet, carrier, 
 		changed:      make(chan struct{}),
 		cancels:      map[string]context.CancelFunc{},
 		token:        token,
+		signing:      signing,
+		pushed:       map[string]chan struct{}{},
 		key:          key,
 		device:       device,
 		devices:      devices,
@@ -765,12 +771,12 @@ func (s *server) line(id string) chan struct{} {
 	return wake
 }
 
-// hand gives each free worker slot to the waiting task that is first in the order, passing over one held behind another
-// and one whose start time has not come. The caller holds the lock.
+// hand gives a worker slot to each waiting task, passing over one held behind another, one an agent added that the user
+// has not approved, and one whose start time has not come. The caller holds the lock.
 func (s *server) hand() {
 	for _, id := range s.order {
 		task, err := load(s.tasks, id)
-		if wake, waits := s.waiting[id]; waits && s.ahead(id) == "" && (err != nil || !task.Start.After(time.Now())) {
+		if wake, waits := s.waiting[id]; waits && s.ahead(id) == "" && (err != nil || !task.Pending && !task.Start.After(time.Now())) {
 			delete(s.waiting, id)
 			s.doing[id] = slot{}
 			close(wake)
@@ -990,6 +996,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	}
 	// A place this hq does not know, such as one a later version named, is taken up again from the worker's turn.
 	if at.Phase != settling && at.Phase != waiting {
+		// A task an agent added waits for the user's approval before anything else is done for it.
+		if task.Pending {
+			return position{Phase: waiting, By: device, Turn: at.Turn, Kind: approval, Report: approvalNote + "\n\n" + task.Subject, Options: []string{approve, cancel}}, nil
+		}
 		// A task typed on the Tasks page is read by the orchestrator before its worker first starts. One it finds unclear waits for the user's answer.
 		// One that hq has held back for a limit was read before it was held: only hq gives such a task a start time.
 		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); missing != nil && ctx.Err() == nil && task.Session == "" && task.Unblocks == "" && task.Start.IsZero() {
@@ -1294,8 +1304,11 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		// Each showing of the card is a card of its own, so a tap on one from before hq restarted is refused.
 		asked.ID = uuid.New().String()
 		heading := "Reply to the worker"
-		if at.Kind == question {
+		switch at.Kind {
+		case question:
 			heading = "Reply to the orchestrator"
+		case approval:
+			heading = "Start this task?"
 		}
 		card := &held{entry: asked, Link: link, Choices: []choice{{Question: heading, Options: options}}, done: make(chan string, 1)}
 		// A worktree on another machine is not on hq's disk to be read, and a file of any other kind is not shown.
@@ -1304,6 +1317,24 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				card.Artifacts = append(card.Artifacts, artifact{Video: strings.HasPrefix(served, "video/"), tree: tree, path: path})
 			}
 		}
+		// Finished work on GitHub is merged with its branch each time GitHub's webhook says that branch moved, so a conflict goes back to its worker at once.
+		base, pushed := "", (chan struct{})(nil)
+		if at.Kind == review && hosted != "" && at.Streak < unattended {
+			base, _ = git(ctx, task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
+		}
+		// listen is taken before origin is fetched, so a push that lands during the fetch still wakes this.
+		listen := func() {
+			if base == "" {
+				return
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.pushed[hosted+" "+base] == nil {
+				s.pushed[hosted+" "+base] = make(chan struct{})
+			}
+			pushed = s.pushed[hosted+" "+base]
+		}
+		listen()
 		s.mu.Lock()
 		// Checked under the lock that settle holds, so a canceled task never gains a card.
 		if ctx.Err() != nil {
@@ -1338,6 +1369,32 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			select {
 			case <-changed:
 				continue
+			case <-pushed:
+				listen()
+				_, unfetched := git(ctx, task.Dir, "fetch", "-q", "origin")
+				head, lost := git(ctx, task.Dir, "rev-parse", "refs/remotes/origin/"+base)
+				before, gone := git(ctx, tree, "rev-parse", "HEAD")
+				// Files the worker left uncommitted would block the merge, and its card already says so.
+				dirty, unread := git(ctx, tree, "status", "--porcelain")
+				if errors.Join(unfetched, lost, gone, unread) != nil || dirty != "" {
+					continue
+				}
+				// Not cut off by a cancel: a merge left half made would pass for the worker's own.
+				if _, err := git(context.WithoutCancel(ctx), tree, "merge", "--no-edit", head); err == nil {
+					_, _ = git(context.WithoutCancel(ctx), tree, "reset", "--hard", before)
+					continue
+				}
+				clashing, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U")
+				sent := "Not merged: GitHub says the repository's branch moved, and it now changes the same lines as the work. " + clashed(clashing)
+				asked.ID, asked.Answer, asked.Answered, asked.By, asked.Cause = at.Asked, "Sent back to the worker. "+sent, time.Now().UTC(), orchestrator, conflicted
+				// A send-back that cannot be logged is not made, and a merge that fails with no conflict is the card's to settle.
+				if clashing == "" || write(s.asks, asked) != nil {
+					_, _ = git(context.WithoutCancel(ctx), tree, "merge", "--abort")
+					continue
+				}
+				s.release(func(h *held) bool { return h == card })
+				s.amend(task.ID, func(stored *entry) { stored.Sent++ })
+				return position{Turn: sentBack + sent, Streak: at.Streak + 1, Rejected: at.Rejected, Reason: at.Reason, Since: at.Since}, nil
 			case answer, answered := <-card.done:
 				// A card that was withdrawn unanswered went with its task.
 				if !answered {
@@ -1349,6 +1406,23 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				if at.Kind == review && answer == retry {
 					at.Phase, at.By, at.Reply, at.Streak = settling, orchestrator, "", 0
 					return at, nil
+				}
+				// Approved, the task goes on to its worker like one from the form. Words the user typed are added as changes they asked for.
+				if at.Kind == approval {
+					if answer == cancel {
+						_ = s.settle(task.ID, canceled, device)
+						return position{Done: true}, nil
+					}
+					s.amend(task.ID, func(stored *entry) {
+						stored.Pending = false
+						if answer != approve {
+							stored.Subject += changesAsked + answer
+						}
+					})
+					s.mu.Lock()
+					s.hand()
+					s.mu.Unlock()
+					return position{Turn: at.Turn}, nil
 				}
 				// Changes the user asks for on a review, and their answers to the worker's and the orchestrator's questions, become part of the task, which the judge and a fresh worker read.
 				added := ""
@@ -1433,7 +1507,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			// Only a directory the user has used may get the task, and only while the work it unblocks is still open.
 			if fix.Text = strings.TrimSpace(fix.Text); err == nil && ctx.Err() == nil && fix.Text != "" && slices.Contains(dirs(tasks), filepath.Clean(fix.Dir)) {
 				id := uuid.New().String()
-				if s.add(ctx, id, fix.Text, fix.Dir, "", "", "", task.ID, time.Time{}) == nil {
+				if s.add(ctx, id, fix.Text, fix.Dir, "", "", "", task.ID, time.Time{}, false) == nil {
 					at.Waits = id
 					note += "\n\nhq added a task to unblock this: " + fix.Text + "\nOnce it merges, " + again
 				}
@@ -1579,8 +1653,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					if clashing, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U"); clashing != "" {
 						keep, back, red = true, true, true
 						cause = conflicted
-						return "Not merged: the repository's branch changed the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\n" + clashing +
-							"\nThe worker resolves each one so that both changes hold, then adds the files and commits, which ends the merge."
+						return "Not merged: the repository's branch changed the same lines as the work. " + clashed(clashing)
 					}
 					cause = conflicted
 					return "Not merged: the repository's branch does not merge into the work.\n" + printed + "\n" + err.Error()
@@ -1903,7 +1976,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		}
 		if note == "" {
 			// A close that cannot be stored leaves the task open; its worker is asked again at the next start.
-			_ = s.settle(task.ID, accept, by)
+			// A task marked done needs its worktree no more. Its branch stays, as the record of what the merge brought in.
+			if s.settle(task.ID, accept, by) == nil {
+				_, _ = git(context.WithoutCancel(ctx), task.Dir, "worktree", "remove", "--force", tree)
+			}
 			return position{Done: true}, nil
 		}
 		asked.Subject, asked.Answer, asked.Answered, asked.By, asked.Cause = subject(shown, link), "Sent back to the worker. "+note, time.Now().UTC(), orchestrator, cause
@@ -2152,6 +2228,11 @@ func rest(ctx context.Context) bool {
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// clashed tells a worker which files a merge left open in its worktree, and how it ends that merge.
+func clashed(files string) string {
+	return "hq has left the merge open in the worktree, with conflicts in:\n" + files + "\nThe worker resolves each one so that both changes hold, then adds the files and commits, which ends the merge."
 }
 
 // secret reads the secret at path, creating it on first use.
