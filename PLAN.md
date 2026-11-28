@@ -145,6 +145,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 2026-11-28:
 
 - Asked in an interview on his principles whether a worker should fix a loose end outside the task, he answered: "Remove the claude.md instruction. Never name what you left out. If you're going to leave something out ask me for permission before work begins". The line "Ship the literal ask first. Name what you left out." is gone from `CLAUDE.md`, and his rule is in `principles/do-the-whole-thing.md`.
+- Asked who reviews the plan for a change that adds a part, he answered: "Orchastrator, and optionally escalate to me if something is not clear". `principles/review-before-adding-a-part.md` now says so.
 
 ## Status
 
