@@ -187,20 +187,8 @@ document.onsubmit = async event => {
   const get = form.getAttribute('method') !== 'post';
   const action = form.getAttribute('action');
   const url = get ? action + '?' + fields : action;
-  // A button that waits long says so while it waits, and comes back if the form fails.
-  const button = event.submitter, label = button?.innerHTML;
-  if (button?.dataset.busy) {
-    button.disabled = true;
-    button.textContent = button.dataset.busy;
-  }
   const response = await send(url, get ? {} : {method: 'POST', body: fields});
-  if (!response) {
-    if (button?.dataset.busy) {
-      button.disabled = false;
-      button.innerHTML = label;
-    }
-    return;
-  }
+  if (!response) return;
   // The reply is the page the server sent the form on to, so it is shown as it is rather than loaded again.
   const page = await response.text();
   history[response.url === location.href ? 'replaceState' : 'pushState'](null, '', response.url);
@@ -291,7 +279,7 @@ document.getElementById('notify').onclick = async () => {
 </form>
 {{with .Reviewed}}<p class="notice" role="status">{{.}}</p>{{end}}
 <form method="post" action="/log">
-  <button name="review" value="1" data-busy="The review is running. This takes a few minutes.">Review hq's work now<small>The orchestrator reviews the tasks closed since its last review. This takes a few minutes.</small></button>
+  <button name="review" value="1">Review hq's work now<small>The orchestrator reviews the tasks closed since its last review. This takes a few minutes.</small></button>
 </form>
 {{if .Newer}}<a class="review" href="{{.Newer}}">Newer entries</a>{{end}}
 {{range .Entries}}
