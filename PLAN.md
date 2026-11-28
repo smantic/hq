@@ -206,6 +206,8 @@ One line for each piece. A new piece is a new line at the end.
 - A GitHub webhook, signed with `~/.hq/github`, that on a push to a branch merges it into the finished work waiting on a card for that branch, and sends a conflict back to that task's worker
 - A server error from any form on the pages shows as a red toast above the tabs and leaves the page as it was, instead of a bare text page
 - A tap on Review hq's work now comes back as soon as the review starts, with a green line on the Log page that it started or that one already runs; a review that cannot start shows why in a toast
+- A failed check sent back to a worker names the job and step that failed, beside its log
+- A failed check whose log `gh` cannot read is sent back with what `gh` said
 
 ### Tests
 
