@@ -20,7 +20,6 @@ Many tasks run side by side in this repository, and nearly all of them edit thes
 - The best design has the fewest new parts that fully solve the task. Before adding a type, function, file, flag or service, find the closest existing one and change it. A new part needs a second caller. Code with one caller is written inline.
 - Before a change that adds a part, have the plan reviewed with one aim: the smallest design that fully solves the task. Build that design. Every slice so far was cut down this way.
 - Check whether the problem is already solved, here or in the standard library, before building.
-- Ship the literal ask first. Name what you left out.
 - Complete means every caller, test and doc the change touches is done. It does not mean more code.
 - The decisions in `PLAN.md` are Tyler's and are fixed. The calls it lists as unconfirmed are his to overrule.
 - A form carries an id, so a form sent twice acts once. Keep that for anything a flaky network can resend.

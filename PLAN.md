@@ -142,6 +142,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "Remove the 2 worker limit. I don't have a 5 hour limit. The whole point of this project is let agents work on implementation while they queue decisions for me to make so I can spend my attention effectively. I have a lot of CPU to spend." `hq` no longer caps how many workers run at once: every open task that is not held behind another in its repository or waiting for its start time has its worker. A task whose own turn a usage limit refused still waits for that limit to reset, and holds back no other task.
 - "Worktrees should get removed once the task has been complete". Asked what counts as complete, he chose: "When the task is marked done in hq". A task's worktree is removed once hq marks it done with Accept, after its work merged. Its `hq/<task id>` branch stays. A cancelled task, or one still open, keeps its worktree.
 
+2026-11-28:
+
+- Asked in an interview on his principles whether a worker should fix a loose end outside the task, he answered: "Remove the claude.md instruction. Never name what you left out. If you're going to leave something out ask me for permission before work begins". The line "Ship the literal ask first. Name what you left out." is gone from `CLAUDE.md`, and his rule is in `principles/do-the-whole-thing.md`.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
