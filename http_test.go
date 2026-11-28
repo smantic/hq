@@ -2085,10 +2085,33 @@ func TestTasksPageOffersTheUsersGitHubRepositoriesAndClonesOneWhenPicked(t *test
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(string(made), "repo clone acme/greet "+clone+"\n"))
 
-	// hq clones only on its own machine.
-	elsewhere := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Third task"}, "dir": {"acme/shop"}, "machine": {"lime"}}.Encode())
-	assert.Equal(t, http.StatusBadRequest, elsewhere.status)
-	assert.Contains(t, elsewhere.body, "Clone acme/shop on lime")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
+}
+
+func TestTasksPageClonesAGitHubRepositoryOnceInTheHomeOfAnotherMachine(t *testing.T) {
+	turns := agents(t)
+	source, bin, store, home, address := repository(t), t.TempDir(), t.TempDir(), t.TempDir(), temporal(t)
+	// The fake gh clones any repository from source, writing each call's arguments to gh.calls.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+		`echo "$*" >> "$0.calls"`+"\n"+
+		`case "$1 $2" in`+"\n"+
+		`"repo clone") git clone -q `+source+` "$4" ;;`+"\n"+
+		"esac\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, store, home, "-temporal", address)
+	runner(t, address, "lime")
+	cookie := pair(t, started)
+
+	clone := filepath.Join(home, "acme", "shop")
+	first := delegate(t, started, cookie, "First task", "acme/shop", "lime")
+	assert.Equal(t, filepath.Join(clone+".hq", first), begin(t, turns, first).dir)
+	// hq's own clone of the repository names it too, and the clone on lime is used again.
+	second := delegate(t, started, cookie, "Second task", filepath.Join(store, "repos", "acme", "shop"), "lime")
+	assert.Equal(t, filepath.Join(clone+".hq", second), begin(t, turns, second).dir)
+	made, err := os.ReadFile(filepath.Join(bin, "gh.calls"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(made), "repo clone acme/shop acme/shop\n"))
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
 }
@@ -3476,6 +3499,32 @@ func TestAskRejectsWhatItCannotRaise(t *testing.T) {
 	}
 
 	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+}
+
+func TestGitHubWebhookRejectsWhatItCannotTrust(t *testing.T) {
+	home := t.TempDir()
+	started := start(t, t.TempDir(), home)
+
+	for _, test := range []struct {
+		name       string
+		event      string
+		body       string
+		key        string
+		wantStatus int
+		wantErr    string
+	}{
+		{"WrongSecret", "push", pushedTo, "wrong", http.StatusUnauthorized, "bad signature"},
+		{"NoSecret", "push", pushedTo, "", http.StatusUnauthorized, "bad signature"},
+		{"NotJSON", "push", `{"ref":`, signing(t, home), http.StatusBadRequest, "unreadable push"},
+		{"OtherEvent", "ping", `{"zen":"Keep it logically awesome."}`, signing(t, home), http.StatusNoContent, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := deliver(started, test.event, test.body, test.key)
+			require.NoError(t, got.err)
+			assert.Equal(t, test.wantStatus, got.status)
+			assert.Contains(t, got.body, test.wantErr)
+		})
+	}
 }
 
 // tailnet starts a test tailnet's coordination server and relay. hq joins it through TS_CONTROL_URL.

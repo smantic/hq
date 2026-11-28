@@ -454,6 +454,10 @@ func serve(ctx context.Context, store, host string, port int, tailnet, carrier, 
 	if err != nil {
 		return fmt.Errorf("load token: %w", err)
 	}
+	signing, err := secret(filepath.Join(config, "github"))
+	if err != nil {
+		return fmt.Errorf("load webhook secret: %w", err)
+	}
 	device := filepath.Join(config, "device")
 	paired, err := os.ReadFile(device)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -521,6 +525,8 @@ func serve(ctx context.Context, store, host string, port int, tailnet, carrier, 
 		changed:      make(chan struct{}),
 		cancels:      map[string]context.CancelFunc{},
 		token:        token,
+		signing:      signing,
+		pushed:       map[string]chan struct{}{},
 		key:          key,
 		device:       device,
 		devices:      devices,
@@ -1308,6 +1314,24 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				card.Artifacts = append(card.Artifacts, artifact{Video: strings.HasPrefix(served, "video/"), tree: tree, path: path})
 			}
 		}
+		// Finished work on GitHub is merged with its branch each time GitHub's webhook says that branch moved, so a conflict goes back to its worker at once.
+		base, pushed := "", (chan struct{})(nil)
+		if at.Kind == review && hosted != "" && at.Streak < unattended {
+			base, _ = git(ctx, task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
+		}
+		// listen is taken before origin is fetched, so a push that lands during the fetch still wakes this.
+		listen := func() {
+			if base == "" {
+				return
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.pushed[hosted+" "+base] == nil {
+				s.pushed[hosted+" "+base] = make(chan struct{})
+			}
+			pushed = s.pushed[hosted+" "+base]
+		}
+		listen()
 		s.mu.Lock()
 		// Checked under the lock that settle holds, so a canceled task never gains a card.
 		if ctx.Err() != nil {
@@ -1342,6 +1366,32 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			select {
 			case <-changed:
 				continue
+			case <-pushed:
+				listen()
+				_, unfetched := git(ctx, task.Dir, "fetch", "-q", "origin")
+				head, lost := git(ctx, task.Dir, "rev-parse", "refs/remotes/origin/"+base)
+				before, gone := git(ctx, tree, "rev-parse", "HEAD")
+				// Files the worker left uncommitted would block the merge, and its card already says so.
+				dirty, unread := git(ctx, tree, "status", "--porcelain")
+				if errors.Join(unfetched, lost, gone, unread) != nil || dirty != "" {
+					continue
+				}
+				// Not cut off by a cancel: a merge left half made would pass for the worker's own.
+				if _, err := git(context.WithoutCancel(ctx), tree, "merge", "--no-edit", head); err == nil {
+					_, _ = git(context.WithoutCancel(ctx), tree, "reset", "--hard", before)
+					continue
+				}
+				clashing, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U")
+				sent := "Not merged: GitHub says the repository's branch moved, and it now changes the same lines as the work. " + clashed(clashing)
+				asked.ID, asked.Answer, asked.Answered, asked.By, asked.Cause = at.Asked, "Sent back to the worker. "+sent, time.Now().UTC(), orchestrator, conflicted
+				// A send-back that cannot be logged is not made, and a merge that fails with no conflict is the card's to settle.
+				if clashing == "" || write(s.asks, asked) != nil {
+					_, _ = git(context.WithoutCancel(ctx), tree, "merge", "--abort")
+					continue
+				}
+				s.release(func(h *held) bool { return h == card })
+				s.amend(task.ID, func(stored *entry) { stored.Sent++ })
+				return position{Turn: sentBack + sent, Streak: at.Streak + 1, Rejected: at.Rejected, Reason: at.Reason, Since: at.Since}, nil
 			case answer, answered := <-card.done:
 				// A card that was withdrawn unanswered went with its task.
 				if !answered {
@@ -1600,8 +1650,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					if clashing, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U"); clashing != "" {
 						keep, back, red = true, true, true
 						cause = conflicted
-						return "Not merged: the repository's branch changed the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\n" + clashing +
-							"\nThe worker resolves each one so that both changes hold, then adds the files and commits, which ends the merge."
+						return "Not merged: the repository's branch changed the same lines as the work. " + clashed(clashing)
 					}
 					cause = conflicted
 					return "Not merged: the repository's branch does not merge into the work.\n" + printed + "\n" + err.Error()
@@ -2185,6 +2234,11 @@ func rest(ctx context.Context) bool {
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// clashed tells a worker which files a merge left open in its worktree, and how it ends that merge.
+func clashed(files string) string {
+	return "hq has left the merge open in the worktree, with conflicts in:\n" + files + "\nThe worker resolves each one so that both changes hold, then adds the files and commits, which ends the merge."
 }
 
 // secret reads the secret at path, creating it on first use.
