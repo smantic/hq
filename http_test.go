@@ -3324,7 +3324,7 @@ func TestReviewRunsAtTheUsersTap(t *testing.T) {
 	// With the schedule off, the review runs only at a tap.
 	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
 	cookie := pair(t, started)
-	assert.Contains(t, page(started, cookie, "/log").body, `<button name="review" value="1">Review hq's work now`)
+	assert.Contains(t, page(started, cookie, "/log").body, `<button name="review" value="1" data-busy="The review is running. This takes a few minutes.">Review hq's work now`)
 	nothing := await(t, reviewNow(started, cookie))
 	assert.Equal(t, http.StatusConflict, nothing.status)
 	assert.Contains(t, nothing.body, "no task has closed since the last review")
@@ -3335,16 +3335,28 @@ func TestReviewRunsAtTheUsersTap(t *testing.T) {
 	waitForCard(t, started, cookie, "exit status 22")
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
 
+	// A review that fails says so to the tap, and its tasks are reviewed at the next one.
+	failed := reviewNow(started, cookie)
+	next(t, turns).print <- ""
+	failure := await(t, failed)
+	assert.Equal(t, http.StatusInternalServerError, failure.status)
+	assert.Contains(t, failure.body, "the review did not finish: claude: exit status 22")
+
 	sent := reviewNow(started, cookie)
 	review := next(t, turns)
 	assert.Contains(t, review.stdin, "closed cancel by device")
 	assert.True(t, strings.HasSuffix(review.stdin, "\nReview hq's recent work.\n"))
-	// A second tap while the first review runs starts no run of its own.
-	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+	// A second tap while the first review runs starts no run of its own, and is told one runs.
+	busy := await(t, reviewNow(started, cookie))
+	require.Equal(t, http.StatusSeeOther, busy.status)
+	assert.Contains(t, page(started, cookie, busy.location).body, `<p class="notice" role="status">A review is already running. Its report shows here when it is done.</p>`)
 	review.print <- typed(`{"report":"One task, canceled.","proposals":[{"text":"Add a lint step","dir":"` + repo + `"}]}`)
-	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	ran := await(t, sent)
+	require.Equal(t, http.StatusSeeOther, ran.status)
+	assert.Contains(t, page(started, cookie, ran.location).body, `<p class="notice" role="status">The review ran. Its report is the newest entry below.</p>`)
 
 	log := page(started, cookie, "/log").body
+	assert.NotContains(t, log, `class="notice"`)
 	assert.Contains(t, log, "<b>all repositories</b> <span>evaluation</span> <span>orchestrator</span>")
 	assert.Contains(t, log, "One task, canceled.")
 	waitForCard(t, started, cookie, "Add a lint step")

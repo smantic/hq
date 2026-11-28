@@ -205,6 +205,7 @@ One line for each piece. A new piece is a new line at the end.
 - A task's worktree removed once the task is marked done, its branch kept
 - A GitHub webhook, signed with `~/.hq/github`, that on a push to a branch merges it into the finished work waiting on a card for that branch, and sends a conflict back to that task's worker
 - A server error from any form on the pages shows as a red toast above the tabs and leaves the page as it was, instead of a bare text page
+- A tap on Review hq's work now says so on its button while the review runs, then shows on the Log page in green that it ran, or that one already runs, and a review that fails shows its error as a toast
 
 ### Tests
 

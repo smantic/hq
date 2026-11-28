@@ -65,7 +65,9 @@ type reply struct {
 	body   string
 	// kind is the Content-Type the reply was sent as.
 	kind string
-	err  error
+	// location is where a redirect sends the reply on to.
+	location string
+	err      error
 }
 
 // authority signs the certificate a test puts where hq's machine on a test tailnet keeps it.
@@ -211,7 +213,7 @@ func request(ctx context.Context, method, target, header, value, body string) re
 	if len(response.Cookies()) == 1 {
 		return reply{status: response.StatusCode, body: response.Cookies()[0].Name + "=" + response.Cookies()[0].Value, err: err}
 	}
-	return reply{status: response.StatusCode, body: string(text), kind: response.Header.Get("Content-Type"), err: err}
+	return reply{status: response.StatusCode, body: string(text), kind: response.Header.Get("Content-Type"), location: response.Header.Get("Location"), err: err}
 }
 
 // hold posts an event the way a worker's hook does, with the workers' key hq wrote under HOME, and delivers the eventual reply.

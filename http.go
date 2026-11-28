@@ -939,12 +939,18 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		kept.Set("from", strconv.Itoa(from+logged))
 		older = "/log?" + kept.Encode()
 	}
+	// A tap on Review hq's work now comes back here, told how it went.
+	reviewed := map[string]string{
+		"ran":     "The review ran. Its report is the newest entry below.",
+		"running": "A review is already running. Its report shows here when it is done.",
+	}[r.URL.Query().Get("reviewed")]
 	render(w, http.StatusOK, "log", struct {
 		Entries      []entry
 		Query, Cause string
 		Causes       []string
 		Newer, Older string
-	}{entries[from:min(from+logged, len(entries))], query, cause, causes, newer, older})
+		Reviewed     string
+	}{entries[from:min(from+logged, len(entries))], query, cause, causes, newer, older, reviewed})
 }
 
 // review runs the review of hq's own work that the schedule runs, at the user's tap on the Log page.
@@ -955,7 +961,7 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	}
 	// A tap while a review runs, such as a form sent twice, finds that review in the log once it is done.
 	if !s.reviewing.TryLock() {
-		http.Redirect(w, r, "/log", http.StatusSeeOther)
+		http.Redirect(w, r, "/log?reviewed=running", http.StatusSeeOther)
 		return
 	}
 	defer s.reviewing.Unlock()
@@ -966,7 +972,7 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	default:
-		http.Redirect(w, r, "/log", http.StatusSeeOther)
+		http.Redirect(w, r, "/log?reviewed=ran", http.StatusSeeOther)
 	}
 }
 
@@ -1793,7 +1799,7 @@ func evaluated(logged []entry) time.Time {
 }
 
 // evaluate has the orchestrator review the tasks closed since its last review, logs what it found and puts the tasks it proposes on the Queue.
-// The caller holds s.reviewing. A review that fails is logged, and its tasks are reviewed the next time.
+// The caller holds s.reviewing. A review that fails is logged, its tasks are reviewed the next time, and its error is returned.
 func (s *server) evaluate(ctx context.Context) error {
 	since := time.Now().UTC()
 	s.mu.Lock()
@@ -1904,6 +1910,9 @@ func (s *server) evaluate(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	s.propose(ctx)
+	if err != nil {
+		return fmt.Errorf("the review did not finish: %w", err)
+	}
 	return nil
 }
 

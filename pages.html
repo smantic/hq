@@ -100,6 +100,7 @@
   #qr { display: block; margin: 12px auto; }
   /* A server's refusal shows above the tabs, in the failure colour, and leaves the page as it was. */
   .toast { position: fixed; z-index: 2; left: 12px; right: 12px; bottom: calc(var(--bar) + 12px); max-width: 40rem; margin: 0 auto; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; box-shadow: 0 4px 12px rgb(20 22 27 / 12%); cursor: pointer; }
+  .notice { margin: 0; padding: 12px 16px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-back); color: var(--green); font-weight: 600; }
   /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
   [data-page=Chat] main > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
   [data-page=Chat] article .answer { justify-self: end; max-width: 82%; margin: 0; padding: 10px 14px; border-radius: 18px 18px 6px 18px; background: var(--go); color: #fff; font-weight: 500; }
@@ -186,8 +187,20 @@ document.onsubmit = async event => {
   const get = form.getAttribute('method') !== 'post';
   const action = form.getAttribute('action');
   const url = get ? action + '?' + fields : action;
+  // A button that waits long says so while it waits, and comes back if the form fails.
+  const button = event.submitter, label = button?.innerHTML;
+  if (button?.dataset.busy) {
+    button.disabled = true;
+    button.textContent = button.dataset.busy;
+  }
   const response = await send(url, get ? {} : {method: 'POST', body: fields});
-  if (!response) return;
+  if (!response) {
+    if (button?.dataset.busy) {
+      button.disabled = false;
+      button.innerHTML = label;
+    }
+    return;
+  }
   // The reply is the page the server sent the form on to, so it is shown as it is rather than loaded again.
   const page = await response.text();
   history[response.url === location.href ? 'replaceState' : 'pushState'](null, '', response.url);
@@ -276,8 +289,9 @@ document.getElementById('notify').onclick = async () => {
   <button>Search</button>
   {{if .Causes}}<select name="cause" aria-label="Cause"><option value="">Any cause</option>{{range .Causes}}<option{{if eq . $.Cause}} selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
 </form>
+{{with .Reviewed}}<p class="notice" role="status">{{.}}</p>{{end}}
 <form method="post" action="/log">
-  <button name="review" value="1">Review hq's work now<small>The orchestrator reviews the tasks closed since its last review. This takes a few minutes.</small></button>
+  <button name="review" value="1" data-busy="The review is running. This takes a few minutes.">Review hq's work now<small>The orchestrator reviews the tasks closed since its last review. This takes a few minutes.</small></button>
 </form>
 {{if .Newer}}<a class="review" href="{{.Newer}}">Newer entries</a>{{end}}
 {{range .Entries}}
