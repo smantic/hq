@@ -58,7 +58,8 @@ const (
 		"Never push, merge or switch branches. " +
 		"If you need a decision only the user can make, return status " + asking + " with the question in report and two to four options. " +
 		"When the task cannot be done as asked, or a test looks wrong, return status " + asking + " and leave the test as it is. " +
-		"To show the user pictures or videos with the question, save them in this directory and list their paths, relative to it, in artifacts."
+		"To show the user pictures or videos with the question, save them in this directory and list their paths, relative to it, in artifacts. " +
+		"Put temporary files in " + scratch + " in this directory, which TMPDIR names and git leaves out of the commit, instead of /tmp."
 	workerSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["` + finished + `","` + asking + `"]},"report":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"artifacts":{"type":"array","items":{"type":"string"}}},"required":["status","report","options"]}`
 
 	// A larger diff goes to the user unjudged: a verdict on one that size would be a guess.
@@ -216,10 +217,14 @@ const (
 		`"Never deploy, publish or release anything, such as running a deploy or release target, publishing a package or an image, or creating a release or a tag."]}}`
 )
 
+// scratch is the directory in each worktree for a worker's temporary files. Auto mode blocks work under /tmp as outside the
+// directory the worker was told to stay in, so each such call was the user's card. The .gitignore hq writes in it ignores it all.
+const scratch = ".hq-scratch"
+
 // workerFlags keep a worker to its worktree and leave what it may run to auto mode. What auto mode blocks goes to hq through relay.
 // It still runs as the user, so they guard against slips, not attacks.
 var workerFlags = []string{
-	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "auto", "--settings", relay,
+	"--restricted", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "auto",
 	"--append-system-prompt", workerRules, "--max-turns", strconv.Itoa(turnCap),
 }
 
@@ -1083,7 +1088,8 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		}
 		// A repository with a share of the weekly limit gives its worker what is left of it, in dollars at what a point has cost,
 		// and Claude Code stops the run there. With none left, the task waits for the week to end.
-		flags := slices.Concat(workerFlags, []string{"--model", cmp.Or(task.Model, workerModel)})
+		temporary, _ := json.Marshal(filepath.Join(tree, scratch))
+		flags := slices.Concat(workerFlags, []string{"--model", cmp.Or(task.Model, workerModel), "--settings", strings.TrimSuffix(relay, "}") + `,"env":{"TMPDIR":` + string(temporary) + `}}`})
 		s.mu.Lock()
 		allowed, err := s.budget(task.Dir)
 		s.mu.Unlock()
@@ -1116,6 +1122,12 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			// The checklist is written before the first turn, and again on the user's answer to a question. A first turn that fails leaves the task without one.
 			if err == nil && len(task.Criteria) == 0 {
 				list()
+			}
+		}
+		// Made again each turn, since the worker may have removed it.
+		if err == nil {
+			if _, err = s.run(ctx, task.Machine, "", tree, "*\n", "sh", "-c", "mkdir -p "+scratch+" && cat > "+scratch+"/.gitignore"); err != nil {
+				err = fmt.Errorf("scratch directory: %w", err)
 			}
 		}
 		// fault is what ended the turn, leaving out a resume that found no session to resume.

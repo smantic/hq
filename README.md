@@ -266,6 +266,8 @@ When auto mode blocks a call, you get a `permission` card with Allow and Deny, w
 
 A call Claude Code asks permission for in place of blocking it, such as a write to a git or settings file, is a `permission` card as well. Allow runs it.
 
+Each worktree has a scratch directory, `.hq-scratch`, for the worker's temporary files, and `TMPDIR` names it. Auto mode blocks work under `/tmp` as outside the directory the worker was told to stay in, so each such call was a card. `hq` makes the directory again at each turn, with a `.gitignore` in it that keeps it out of every commit. Nothing else a worker may do changes.
+
 `hq` also gives each worker rules on what asks and what auto mode blocks. A worker's push of its own branch, and a pull request from it, are left to auto mode. A merge of a pull request, `gh pr merge`, always asks. Auto mode blocks a push straight to the repository's default branch, and a deploy, publish or release, unless what you wrote for the task asks for that exact action. Each comes to you as a `permission` card, and Allow still runs the call.
 
 ### Principles

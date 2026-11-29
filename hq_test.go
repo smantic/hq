@@ -1049,6 +1049,43 @@ func TestWorkThatPassesItsTestsAndTheJudgeIsMergedWithoutACard(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestWorkerHasAScratchDirectoryInItsWorktreeThatNeverReachesTheCommit(t *testing.T) {
+	turns := agents(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	_, settings, _ := strings.Cut(worker.flags, "--settings\n")
+	settings, _, _ = strings.Cut(settings, "\n")
+	var given struct {
+		Env map[string]string `json:"env"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(settings), &given))
+	// Inside the worktree, the directory the worker runs in and may already write to. No other directory is added.
+	scratch := filepath.Join(worker.dir, ".hq-scratch")
+	assert.Equal(t, map[string]string{"TMPDIR": scratch}, given.Env)
+	assert.NotContains(t, worker.flags, "--add-dir")
+	info, err := os.Stat(scratch)
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
+
+	// A worker that adds everything it made still commits only its work.
+	require.NoError(t, os.WriteFile(filepath.Join(scratch, "build.log"), []byte("ok\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "greet.go"), []byte(greetingCode), 0o600))
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "add", "-A").Run())
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+		"-c", "commit.gpgsign=false", "commit", "-q", "-m", "greet").Run())
+	committed, err := exec.Command("git", "-C", worker.dir, "show", "--name-only", "--format=", "HEAD").Output()
+	require.NoError(t, err)
+	assert.Equal(t, "greet.go\n", string(committed))
+	worker.print <- typed(greetingDone)
+
+	judge := next(t, turns)
+	assert.NotContains(t, judge.stdin, ".hq-scratch")
+	judge.print <- typed(passed)
+}
+
 func TestTaskMarkedDoneHasItsWorktreeRemoved(t *testing.T) {
 	turns := agents(t)
 	repo, _ := hub(t)
