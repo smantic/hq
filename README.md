@@ -314,6 +314,7 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 - After a worker has resolved a conflict, the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work is not pushed.
 - `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`, until you tap Accept. A pushed workflow runs on GitHub at once with the repository's secrets, so that work comes to you first, because it is not a kind of file that merges without you.
 - On GitHub, accepted work reaches your checkout only when you pull. `hq` leaves the checkout as it is.
+- A pull request is titled `hq: task <task id>`. A pull request already open is given that title at the next push.
 
 ### Conflicts GitHub tells hq of
 

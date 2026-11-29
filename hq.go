@@ -930,7 +930,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		if err != nil || hosted == "" {
 			return shown, "", err
 		}
+		// A pull request is named by its task's id. One already open is given that title too, so one opened under another has it.
+		named := "hq: task " + task.ID
 		if state, link, _ := strings.Cut(pull(ctx), " "); state == "OPEN" {
+			_, _ = gh(ctx, gitTimeout, "", "pr", "edit", "hq/"+task.ID, "--title", named)
 			return shown, link, nil
 		}
 		branch, err := git(ctx, task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
@@ -938,7 +941,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			return shown, "", errors.New("the repository is not on a branch, so a pull request has nothing to go into")
 		}
 		// The body goes on stdin: what the user wrote can be longer than one argument may be.
-		link, err := gh(ctx, gitTimeout, task.Subject, "pr", "create", "--head", "hq/"+task.ID, "--base", branch, "--title", title, "--body-file", "-")
+		link, err := gh(ctx, gitTimeout, task.Subject, "pr", "create", "--head", "hq/"+task.ID, "--base", branch, "--title", named, "--body-file", "-")
 		return shown, link[strings.LastIndex(link, "\n")+1:], err
 	}
 	// A task the orchestrator added is in its wording. What the user wrote is the message it was made from.
