@@ -662,6 +662,7 @@ The pages send their forms with `fetch`. When `hq` refuses one, or cannot be rea
 - A device keeps who Tailscale said it was for as long as its connection stays open. A device you remove from the tailnet keeps a page it has open until that connection closes.
 - `hq` on the tailnet uploads its Tailscale logs to Tailscale, as any Tailscale client does.
 - Sign-in with Tailscale is tested against Tailscale's own test coordination server only. No real tailnet, phone or Let's Encrypt certificate has been tried.
+- A checklist never holds an item on the state of the branch: whether it has merge conflicts, whether CI or checks pass, or whether it is ready to merge. The judge reads only the diff, and `hq` finds those out itself. The orchestrator's rules say so, and an item worded the ways `hq` knows is dropped from what it writes; one worded another way can still get through. A request such as "Fix merge conflicts" still reaches the worker in the task's text.
 
 ## Test
 

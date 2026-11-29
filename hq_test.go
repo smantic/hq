@@ -4280,6 +4280,25 @@ func TestChecklistIsGivenToTheWorkerAndHeldToByTheJudge(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestChecklistHoldsNothingOnTheStateOfTheBranch(t *testing.T) {
+	turns, lists := clerks(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	task := greetingTask + "\n\nChanges you asked for:\nFix merge conflicts"
+	id := assign(t, started, cookie, task, repo)
+
+	// Items a judge of the diff cannot settle are dropped. hq finds out itself whether the branch merges and its checks pass.
+	list := next(t, lists)
+	assert.Contains(t, list.stdin, "Changes you asked for:\nFix merge conflicts\n")
+	list.print <- typed(`{"criteria":["` + markItem + `","The branch has no merge conflicts with the current origin main branch",` +
+		`"The change is left ready for hq's usual Accept","CI checks pass","The work merges cleanly into main","` + aloneItem + `"]}`)
+
+	// The user's request still reaches the worker in the task's text.
+	worker := begin(t, turns, id)
+	assert.Equal(t, task+"\n\nhq checks your finished work against this list:\n- "+markItem+"\n- "+aloneItem, worker.stdin)
+}
+
 func TestAnswerToAWorkersQuestionIsHeldToByTheChecklistAndTheJudge(t *testing.T) {
 	turns, lists := clerks(t)
 	repo, bare := hub(t)

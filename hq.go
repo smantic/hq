@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -152,7 +153,8 @@ const (
 	criteriaAsk   = "Write the checklist for this task.\n"
 	criteriaRules = "You are the orchestrator of hq, the user's task list. A worker agent is about to start on a task, or has just been given the user's answer to its question. Write the checklist hq gives it and a judge holds its finished change to: " +
 		"two to six short conditions, each one a reviewer can check by reading the change, and each one something the user's own words ask for. " +
-		"Add nothing they did not ask for, and leave out how the worker should go about it."
+		"Add nothing they did not ask for, and leave out how the worker should go about it. " +
+		"Never write a condition about merge conflicts, CI or check results, or readiness to merge, even when the user asks to fix conflicts: the judge reads only the diff, and hq finds those out itself. Write only conditions on what the change itself does."
 	criteriaSchema = `{"type":"object","properties":{"criteria":{"type":"array","items":{"type":"string"}}},"required":["criteria"]}`
 	// A longer list would be a plan, not a check. Items past this are dropped.
 	criteriaLimit = 6
@@ -235,6 +237,11 @@ const (
 
 // models are the ones the orchestrator may name for a task. Anything else it writes is dropped, since the choice spends the user's money.
 var models = []string{sonnet, opus}
+
+// branchState matches a checklist item on whether the branch merges, its checks pass or it is ready to merge, which a judge of the diff cannot settle.
+var branchState = regexp.MustCompile(`(?i)\b(has|have|with|leaves?|left) no (merge )?conflicts|\b(no|without|free of) merge conflicts|` +
+	`\bconflicts? with (the )?(current |latest )?(origin|main|base|upstream)|conflicts (are|were|have been) resolved|\bmerges? cleanly|\bmergeable|` +
+	`\bready (to|for)\b.{0,30}\b(merg|accept)|\b(CI|checks?|builds?) (all )?(pass|succeed|are green|is green)|\bpass(es)? (CI|(the |all )?checks)`)
 
 // errNoRunner is the start of the error for a command that no runner took while its caller waited.
 var errNoRunner = errors.New("no runner")
@@ -980,7 +987,8 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		}
 		criteria := []string{}
 		for _, item := range written.Criteria {
-			if item = flat(item); item != "" && len(criteria) < criteriaLimit {
+			// An item on the state of the branch, which no diff shows, is dropped. The user's words still reach the worker in the task.
+			if item = flat(item); item != "" && !branchState.MatchString(item) && len(criteria) < criteriaLimit {
 				criteria = append(criteria, item)
 			}
 		}

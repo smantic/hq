@@ -389,6 +389,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The review proposes at most three tasks at a time, and only in repositories a task has used. It is told not to propose a change to his principles.
 - The checklist is written by a turn of the orchestrator's model before the worker's first turn, and again each time he answers a worker's question, with two to six items. A task whose first checklist turn fails has none, and a later turn that fails or gives no items leaves the list there was.
 - A checklist item the judge gives no verdict on counts as not met, and sends the work back.
+- A checklist item on merge conflicts, CI or check results, or readiness to merge is dropped by a pattern in Go, and the orchestrator's rules forbid writing one: the judge cannot settle it from the diff.
 - The rules version is a digest of the rules' text, not `hq`'s commit, so it can be recorded in tests and in a build with no git history.
 - The time a card waited is counted only while it is shown. A restart drops the time before.
 - A killed `claude` is told from one that failed by `exit status 143` in what it left. A run hq itself stopped is never tried again. A lost session is told by Claude Code's "No conversation found with session ID". Other failures still make a card at once.
