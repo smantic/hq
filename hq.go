@@ -628,7 +628,7 @@ func serve(ctx context.Context, store, host string, port int, tailnet, carrier, 
 				case <-time.After(time.Until(next)):
 				}
 				site.reviewing.Lock()
-				_ = site.evaluate(ctx)
+				_ = site.evaluate(ctx, func() {})
 				site.reviewing.Unlock()
 				next = time.Now().Add(every)
 			}

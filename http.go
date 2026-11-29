@@ -939,15 +939,21 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		kept.Set("from", strconv.Itoa(from+logged))
 		older = "/log?" + kept.Encode()
 	}
+	// A tap on Review hq's work now comes back here, told how it went.
+	reviewed := map[string]string{
+		"started": "The review started. Its report shows here in a few minutes.",
+		"running": "A review is already running. Its report shows here when it is done.",
+	}[r.URL.Query().Get("reviewed")]
 	render(w, http.StatusOK, "log", struct {
 		Entries      []entry
 		Query, Cause string
 		Causes       []string
 		Newer, Older string
-	}{entries[from:min(from+logged, len(entries))], query, cause, causes, newer, older})
+		Reviewed     string
+	}{entries[from:min(from+logged, len(entries))], query, cause, causes, newer, older, reviewed})
 }
 
-// review runs the review of hq's own work that the schedule runs, at the user's tap on the Log page.
+// review starts the review of hq's own work that the schedule runs, at the user's tap on the Log page, and says once it has started.
 func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -955,18 +961,22 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	}
 	// A tap while a review runs, such as a form sent twice, finds that review in the log once it is done.
 	if !s.reviewing.TryLock() {
-		http.Redirect(w, r, "/log", http.StatusSeeOther)
+		http.Redirect(w, r, "/log?reviewed=running", http.StatusSeeOther)
 		return
 	}
-	defer s.reviewing.Unlock()
-	// The run goes on under hq's own context: a phone that drops the connection still finds the review in the log.
-	switch err := s.evaluate(s.ctx); {
+	// The first value is nil once the turn starts, or the error that kept it from starting. The run goes on under hq's own context.
+	started := make(chan error, 2)
+	s.workers.Go(func() {
+		defer s.reviewing.Unlock()
+		started <- s.evaluate(s.ctx, func() { started <- nil })
+	})
+	switch err := <-started; {
 	case errors.Is(err, errNothingClosed):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case err != nil:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	default:
-		http.Redirect(w, r, "/log", http.StatusSeeOther)
+		http.Redirect(w, r, "/log?reviewed=started", http.StatusSeeOther)
 	}
 }
 
@@ -1793,8 +1803,8 @@ func evaluated(logged []entry) time.Time {
 }
 
 // evaluate has the orchestrator review the tasks closed since its last review, logs what it found and puts the tasks it proposes on the Queue.
-// The caller holds s.reviewing. A review that fails is logged, and its tasks are reviewed the next time.
-func (s *server) evaluate(ctx context.Context) error {
+// The caller holds s.reviewing, and started is called as the orchestrator's turn starts. A review that fails is logged, and its tasks are reviewed the next time.
+func (s *server) evaluate(ctx context.Context, started func()) error {
 	since := time.Now().UTC()
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
@@ -1873,6 +1883,7 @@ func (s *server) evaluate(ctx context.Context) error {
 	}
 	limited, stop := context.WithTimeout(ctx, reviewTimeout)
 	defer stop()
+	started()
 	_, err = s.claude(limited, "", "", filepath.Dir(s.chat), prompt.String(), evaluationSchema, &turn, slices.Concat(silent, []string{evaluationRules})...)
 	if ctx.Err() != nil {
 		return ctx.Err()

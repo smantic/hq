@@ -407,7 +407,9 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 
 Every 24 hours the orchestrator reviews the tasks that closed since its last review. Set how often with `-evaluate`, such as `-evaluate 12h`; `-evaluate 0` turns it off. The schedule runs from the last review that ran, so a restart neither skips one nor runs one early. With no task closed since, nothing runs.
 
-To run one now, tap Review hq's work now on the Log page. It is the same review over the same tasks, and it runs with `-evaluate 0` too. The page waits for it, a few minutes at most, and then shows its entry. With no task closed since the last review, it says so and runs nothing. A tap while a review runs, from the schedule or another tap, starts no second one.
+To run one now, tap Review hq's work now on the Log page. It is the same review over the same tasks, and it runs with `-evaluate 0` too. The page says at once that it started; its entry shows in the log a few minutes later. With no task closed since the last review, it says so and runs nothing. A tap while a review runs, from the schedule or another tap, starts no second one.
+
+Once the review has started, a green line at the top of the Log page says so. A tap while another review runs says that one is running. A review that cannot start, such as with no task closed, shows why in a red toast. A review that fails once started is logged with the cause `tools`.
 
 The review is a Claude turn with no tools. It is shown the rules `hq` gives its agents and their version, the repositories tasks have used, its last report, the tasks it proposed before and what you did with each, and each closed task: how it closed, its checklist, what it took, and each time `hq` sent its work back or put it to you, with why. Text from workers and tools is handed over between two marker lines made for that turn.
 
