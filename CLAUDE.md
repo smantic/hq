@@ -50,7 +50,7 @@ Many tasks run side by side in this repository, and nearly all of them edit thes
 ## Code
 
 - Errors wrap with `fmt.Errorf` and `%w`.
-- `const` for a value that does not change.
+- `const` for a value that does not change and is used more than once. Inline it otherwise.
 - Names are one or two full words. No abbreviations. A single letter only in a scope of a few lines.
 - No local variable that is used once: inline it.
 - `ctx context.Context` is the first parameter. Functions return `(T, error)` or `error`.

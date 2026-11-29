@@ -152,6 +152,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 - Asked where the line is between a table test and cases written out, he chose: "A table whenever cases differ only in inputs and expected results". `principles/table-driven-tests.md` now says so.
 - Asked to clear up the wording of the lint principle, he chose the new text as written. `principles/golangci-lint.md` now says to run `golangci-lint run ./...` with its standard config in the changed module before a commit.
+- Asked whether a fixed value used once is a `const`, he chose: "Use const only for values used more than once, and fix CLAUDE.md". `CLAUDE.md` now agrees with `principles/const-for-fixed-values.md`.
 
 ## Status
 
