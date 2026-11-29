@@ -214,6 +214,7 @@ One line for each piece. A new piece is a new line at the end.
 - A GitHub repository picked for a task on another machine is cloned once into `~/<owner>/<name>` there, when the task is added, and each task's worktree is made from that clone
 - Tasks an agent adds with the token, listed at once and started only on his Approve on their `approval` card
 - No cap on how many workers run at once, in place of two
+- The judge leaves to the pull request's checks whether work compiles and passes its tests, and no longer calls work risky for its size, its tests or its docs, which had held back work that could merge
 - A task's worktree removed once the task is marked done, its branch kept
 - A GitHub webhook, signed with `~/.hq/github`, that on a push to a branch merges it into the finished work waiting on a card for that branch, and sends a conflict back to that task's worker
 - A server error from any form on the pages shows as a red toast above the tabs and leaves the page as it was, instead of a bare text page
