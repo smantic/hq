@@ -220,6 +220,7 @@ One line for each piece. A new piece is a new line at the end.
 - A tap on Review hq's work now comes back as soon as the review starts, with a green line on the Log page that it started or that one already runs; a review that cannot start shows why in a toast
 - A failed check sent back to a worker names the job and step that failed, beside its log
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
+- A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
 
 ### Tests
 
