@@ -931,7 +931,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			return shown, "", err
 		}
 		// A pull request is named by its task's id. One already open is given that title too, so one opened under another has it.
-		named := "hq: task " + task.ID
+		named := task.ID
 		if state, link, _ := strings.Cut(pull(ctx), " "); state == "OPEN" {
 			_, _ = gh(ctx, gitTimeout, "", "pr", "edit", "hq/"+task.ID, "--title", named)
 			return shown, link, nil

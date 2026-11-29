@@ -223,7 +223,7 @@ One line for each piece. A new piece is a new line at the end.
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
 - A merge GitHub refuses for a conflict, after the orchestrator's or his Accept, merges `origin`'s branch into the work again with no card: a clash goes to the worker, and a clean merge is pushed, checked and merged. The webhook covers only work waiting on its card
-- Pull requests titled `hq: task <task id>`, in place of the first line of the task, and one already open renamed so at its next push
+- Pull requests titled with the task id alone, in place of the first line of the task, and one already open renamed so at its next push
 
 ### Tests
 

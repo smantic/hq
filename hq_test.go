@@ -3380,7 +3380,7 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 			}
 			// The pull request goes from the task's branch into the repository's, with what the user wrote as its text.
 			assert.Contains(t, queue, `<a class="review" href="`+pullRequest+`">Review on GitHub</a>`)
-			assert.Contains(t, calls(t, bare), "pr create --head hq/"+id+" --base main --title hq: task "+id+" --body-file - --repo acme/greet\n")
+			assert.Contains(t, calls(t, bare), "pr create --head hq/"+id+" --base main --title "+id+" --body-file - --repo acme/greet\n")
 			body, err := os.ReadFile(filepath.Join(bare, "gh.body"))
 			require.NoError(t, err)
 			assert.Equal(t, greetingTask, string(body))
@@ -4209,7 +4209,7 @@ func TestWorkSentBackAndPutRightIsPushedAgainAndMerged(t *testing.T) {
 	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" --merge --match-head-commit "+strings.TrimSpace(string(mended))+" --repo acme/greet\n")
 	assert.Equal(t, 1, strings.Count(calls(t, bare), "pr create "))
 	// The pull request already open is given the task's id as its title.
-	assert.Contains(t, calls(t, bare), "pr edit hq/"+id+" --title hq: task "+id+" --repo acme/greet\n")
+	assert.Contains(t, calls(t, bare), "pr edit hq/"+id+" --title "+id+" --repo acme/greet\n")
 	assert.Contains(t, page(started, cookie, "/log").body, pullRequest)
 }
 
