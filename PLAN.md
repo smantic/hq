@@ -151,6 +151,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 2026-11-29:
 
 - Asked where the line is between a table test and cases written out, he chose: "A table whenever cases differ only in inputs and expected results". `principles/table-driven-tests.md` now says so.
+- Asked to clear up the wording of the lint principle, he chose the new text as written. `principles/golangci-lint.md` now says to run `golangci-lint run ./...` with its standard config in the changed module before a commit.
 
 ## Status
 
