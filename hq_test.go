@@ -2952,26 +2952,28 @@ func TestWorkItsWorkerCanPutRightGoesBackToIt(t *testing.T) {
 		verdict    string
 		conclusion string
 		finding    string
+		// advice is the start of the debugging advice that ends what the worker is sent.
+		advice string
 	}{
 		// The judge passes the work before its checks run on GitHub, and the worker is sent their failure.
 		{"FailedChecks", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) }, passed, "failure",
-			"Not merged: the checks on the pull request did not pass: run 7 ended failure.\n"},
+			"Not merged: the checks on the pull request did not pass: run 7 ended failure.\n", "To debug this: read the log above from its first error"},
 		{"UncommittedFile", func(t *testing.T, tree string) {
 			commit(t, tree, "greet.go", greetingCode)
 			require.NoError(t, os.WriteFile(filepath.Join(tree, "draft.go"), []byte("package greet\n"), 0o600))
-		}, "", "", "Not merged: the worker left files uncommitted:\n?? draft.go"},
+		}, "", "", "Not merged: the worker left files uncommitted:\n?? draft.go", "To debug this: run git status."},
 		{"NotWhatWasAsked", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
 			`{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`, "",
-			"Not merged. The judge: greet.go leaves the greeting without punctuation."},
+			"Not merged. The judge: greet.go leaves the greeting without punctuation.", "To debug this: read the judge's reason"},
 		{"MoreThanWasAsked", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
 			`{"meets":true,"nothing_extra":false,"low_risk":true,"certain":true,"why":"greet.go also exports a new constant."}`, "",
-			"Not merged. The judge: greet.go also exports a new constant."},
+			"Not merged. The judge: greet.go also exports a new constant.", "To debug this: read the judge's reason"},
 		// Work that is not what was asked goes back even when it is risky too: only right work that is risky is the user's to weigh.
 		{"NotWhatWasAskedAndRisky", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
 			`{"meets":false,"nothing_extra":true,"low_risk":false,"certain":true,"why":"greet.go is read by the sign-in page and leaves the greeting bare."}`, "",
-			"Not merged. The judge: greet.go is read by the sign-in page and leaves the greeting bare."},
+			"Not merged. The judge: greet.go is read by the sign-in page and leaves the greeting bare.", "To debug this: read the judge's reason"},
 		{"NotWhatWasAskedWithNoReasonGiven", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
-			`{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":""}`, "", "Not merged. The judge: "},
+			`{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":""}`, "", "Not merged. The judge: ", "To debug this: read the judge's reason"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -2993,8 +2995,11 @@ func TestWorkItsWorkerCanPutRightGoesBackToIt(t *testing.T) {
 			again := next(t, turns)
 			assert.Contains(t, again.flags, "--resume\n"+id+"\n")
 			assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+test.finding))
+			assert.Contains(t, again.stdin, "\n\n"+test.advice)
 			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 			log := page(started, cookie, "/log").body
+			// The advice is for the worker. The log keeps only why the work was sent back.
+			assert.NotContains(t, log, "To debug this")
 			assert.Contains(t, log, "<span>review</span> <span>orchestrator</span>")
 			assert.Contains(t, log, `<p class="answer">Sent back to the worker. Not merged`)
 			assert.NotContains(t, calls(t, bare), "pr merge")
