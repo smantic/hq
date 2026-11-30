@@ -18,6 +18,7 @@ Many tasks run side by side in this repository, and nearly all of them edit thes
 ## Design
 
 - The best design has the fewest new parts that fully solve the task. Before adding a type, function, file, flag or service, find the closest existing one and change it. A new part needs a second caller. Code with one caller is written inline.
+- One exception, by Tyler's word: a function over the size limits in `.golangci.yml` is split into good abstractions, each named for the one thing it does, even when it has one caller.
 - Before a change that adds a part, have the plan reviewed with one aim: the smallest design that fully solves the task. Build that design. Every slice so far was cut down this way.
 - Check whether the problem is already solved, here or in the standard library, before building.
 - Complete means every caller, test and doc the change touches is done. It does not mean more code.
@@ -65,7 +66,7 @@ Many tasks run side by side in this repository, and nearly all of them edit thes
 go vet ./... && go test -race ./... && golangci-lint run ./...
 ```
 
-Use `golangci-lint` with its standard config. Commit titles start with `hq: `.
+Use `golangci-lint` with the standard config in `.golangci.yml`. Commit titles start with `hq: `.
 
 ## Running it
 

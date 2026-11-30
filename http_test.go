@@ -488,8 +488,7 @@ func TestQueueRendersWhileCardsAreAnswered(t *testing.T) {
 	id := assign(t, started, cookie, greeting, repository(t))
 	worker := begin(t, turns, id)
 	const cards = 12
-	var held []<-chan reply
-	var ids []string
+	held, ids := make([]<-chan reply, 0, cards), make([]string, 0, cards)
 	for step := range cards {
 		command := fmt.Sprintf("make step%02d", step)
 		held = append(held, hold(context.Background(), t, started, wants(id, worker.dir, "Bash", `{"command":"`+command+`"}`)))
@@ -1398,9 +1397,9 @@ func TestTaskInARepositoryThatCannotBranchRaisesAFailureCard(t *testing.T) {
 
 	// git failing is hq's own, so the orchestrator is asked for a task to put it right. It finds none.
 	triage := next(t, turns)
-	assert.Contains(t, triage.stdin, "\nthe worker's turn failed: git worktree: git: exit status")
+	assert.Contains(t, triage.stdin, "\nthe worker's turn failed: clone the repository: git: exit status")
 	triage.print <- typed(`{"text":"","dir":""}`)
-	waitForCard(t, started, cookie, "git worktree")
+	waitForCard(t, started, cookie, "clone the repository")
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, "<span>failure</span>")
 	// With no worktree there is nowhere to run the worker, so the card names git alone.

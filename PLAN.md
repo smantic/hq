@@ -153,14 +153,24 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Asked where the line is between a table test and cases written out, he chose: "A table whenever cases differ only in inputs and expected results". `COMMANDMENTS.md` says so.
 - Asked to clear up the wording of the lint principle, he chose the new text as written. `COMMANDMENTS.md` now says to pass the linter, in its standard configuration, in every module changed, before a commit.
 - Asked whether a fixed value used once is a `const`, he chose: "Use const only for values used more than once, and fix CLAUDE.md". `CLAUDE.md` now says so. The principle's file was removed on 2026-11-30, when code style became the linter's.
+- "The orchestrator should give workers common sense debugging feedback when they submit a bad pull request". Asked what makes a pull request bad, he chose all of the causes it is sent back for. Work sent back for failed checks, the judge, a conflict or files left uncommitted now carries advice for that cause on how to find what went wrong.
 
 2026-11-30:
 
 - "I want to add as a principle, that nothing should get delegated to me when it is something the orchestrator or worker can do themselves". It is in `COMMANDMENTS.md`.
+- Asked whether `hq` would gain from Agent Substrate, Google's runtime for sandboxed agents on Kubernetes, the advice was no: its gain is packing many idle agents onto few machines, which `hq`'s turns already get, and it adds a database, object storage, a router and a gateway to the cluster. He then asked for the smaller fix it pointed to: "Please implement the mount changes", so that the workers' container holds only the parts of the home volume it needs.
+- A worker's worktree shared its git folder with the repository `hq` runs git in, so a hook a worker wrote there ran in `hq`. Of a clone for each worker or `hq` turning off git's hooks and settings in each of its commands, he chose the clone: "B is the more correct implementation, do it".
+- "review how I wrote code in my old repos and port the style into linter rules and standardize them across all of my currently active projects". `.golangci.yml` holds the rules: the config from his dotfiles, moved to golangci-lint v2, and the rules his hand-written Go already kept. tidemark has the same file.
+- Asked what the rules should do in the active projects with no Go, he chose: "Go only".
+- Asked whether an error discarded on purpose with `_` is flagged, as his old config did, he chose: "Allow them".
+- Asked whether to limit the size of a function, when code with one caller was written inline here and `step` had a cognitive complexity of 890, he answered: "We want to build good abstractions in this case. So which ever one iwill provide for that result". `.golangci.yml` limits a function's size and nesting, and `CLAUDE.md` has the exception to its rule on one caller.
+- Asked whether his principles should become lint rules too, he chose: "Old repos only".
+- "If you have to write a new linter have an opus sub agent do it". None was needed: every rule is one golangci-lint already has.
+- "Add workflows for lints". `.github/workflows/lint.yml` runs `golangci-lint` on each pull request and each push to `main`. tidemark has the same file.
 - "I also want to rewrite all my principles as of they were commandments that my agents must follow religiously. Let's draft what that could look like. I am hoping to use this document as my Claude.md in all of my environments". The document is `COMMANDMENTS.md`.
 - On that draft: "Can you do a pass through making the principles more generic? The more abstract the thinking the better." The draft is grouped under six ideas. Each commandment starts with its law in bold, and none names a language, a tool or a part of `hq`.
 - Of the first draft: "13,14,15,16,17 should be removed. Let's add a principle that code style is always encoded as a linter rule". Those five were the commandments on abbreviations, numbers in names, constants, values used once and the context parameter. They are out of the draft, and it has a commandment that code style is a linter rule.
-- "Principles I think should change to this document." His principles in `hq` now say what the document says and nothing else. The five style rules are gone from it, and no linter rule holds them yet.
+- "Principles I think should change to this document." His principles in `hq` now say what the document says and nothing else. The five style rules are gone from it.
 - "Don't you think that 'you must' would be better than 'you shall'?" Every commandment now starts "You must".
 - "Can hq just use commandments.md and we edit commandments.md as we go?" The document is the one file `hq` reads his shared principles from. A principle changes by an edit of that file.
 - "Can you add the commanemts to my dotfiles?", then "Make the dotfiles commandment the source of truth". `COMMANDMENTS.md` is in his dotfiles repository, whose `install.sh` links it as `~/.claude/CLAUDE.md`. This repository holds no copy. A store's `principles` folder is a link to the dotfiles checkout, remade by hand once on each machine.
@@ -210,6 +220,7 @@ One line for each piece. A new piece is a new line at the end.
 - Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, and repositories named by their owner and name on GitHub
 - Rules on tests and claims: a worker asks rather than change a test that looks wrong, and the judge counts a weakened test or an undone line of the branch as something extra
 - A judge that can say it cannot tell from the diff, which puts the work to him rather than sending it back
+- Debugging advice with each send-back, for each cause: failed checks, the judge, a conflict and files left uncommitted
 - A failed check that fails on the repository's branch too comes to him rather than going back to the worker
 - Rules in a worker's settings: a merge of a pull request asks, and auto mode blocks a push straight to the default branch and a deploy, publish or release
 - Workers and the orchestrator's turns started without the GitHub token in their environment
@@ -235,6 +246,8 @@ One line for each piece. A new piece is a new line at the end.
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
 - A principle edited on the Principles page is stored with plain line endings. A browser sends a text box's line breaks as CRLF, which `hq` used to write into the file
+- `.golangci.yml`, the lint rules of his older repositories, and the code brought to pass them: `step`, `serve` and the other functions over the size limits split into named parts, no line over 120 columns outside the tests, and no error check inside an `if`
+- A workflow, `lint.yml`, that runs `golangci-lint` on each pull request and each push to `main`, with the version the image has
 
 ### Tests
 
@@ -247,6 +260,8 @@ The count below is the one taken on 2026-11-17. A task does not change it; `go t
 - `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit.
 - Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 - On 2026-11-18, in a container that could not download Temporal's server, ran as root and had git 2.43, the tests that need those failed there and all others passed. In CI on GitHub all passed.
+- On 2026-11-30, in a container that ran as root and had git 2.43, all passed under the race detector except the two that make a file unwritable, which failed the same way before the change. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` now passes under git 2.43: the task's branch is made with `git branch`, which fails in a repository with no commit.
+- On 2026-11-30, after the lint rules and the split of `step`, the same two failed in such a container and all others passed. Both passed there once run as a user other than root.
 
 ### Proven and not proven
 
@@ -281,6 +296,7 @@ Not proven anywhere:
 - `--max-turns` on a real worker: that a resumed run counts from zero, that its typed result counts inside the cap, and what a run that reaches it prints and exits with.
 - the card for a quiet worker with a real worker: how long real gaps between calls are, and Retry stopping a real `claude` on the workers' runner. Its test runs the runner on the same machine.
 - `-tailscale` on a real tailnet: the sign-in, the Let's Encrypt certificate, a real phone let in by its Tailscale user, and the pod joining with an auth key.
+- the workers' container with only the mounts the README lists: a clone made there, fetched from by `hq` and left with a conflict, and a mount of `~/.hq/worker` reading a new key. The tests run the runner on the same machine, with one disk.
 
 ## What was built differently from the first plan
 
@@ -308,6 +324,8 @@ In order.
 - **Worker boundary.** Next. Workers run as a second Unix user that cannot read the token, write the store or push to GitHub, or in an OS sandbox that gives the same. This should land before every personal repository and his GitHub login sit on one machine. On 2026-11-15 a token for every repository went into the `hq` pod. The workers' pod holds none, and since 2026-11-17 `hq` runs no code a worker wrote, so the token stays out of a worker's reach in the pod. A worker on a machine with his GitHub login still has it.
 
 Projects stay one repository each. Tyler asked whether to use a monorepo; the advice was no, because `hq` treats the repository as the project: a worker's worktree is the whole repository, the budget is per repository, the tests run from its root, and every merge moves its one branch under the other open tasks.
+
+- **Worker boundary, git and mounts.** Built on 2026-11-30: each worktree is a clone of its own, `hq` fetches the worker's commit from it and merges with `git merge-tree` in the repository, and git runs inside a worktree only where its worker runs. The README lists what the workers' container then needs: the worktrees, the repositories read-only, `~/.gitconfig`, three files of `~/.hq`, and a Claude sign-in of its own. The cluster's manifests live outside this repository and are not changed yet. The workers' container still reaches Temporal (Risk 10), and a worker on a machine with his logins still runs as him. A task open across the change keeps its old git worktree, which shares the repository's git folder, until it closes.
 
 ### 6. Home install
 
@@ -452,7 +470,16 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The store's link names his whole dotfiles checkout, so every change to his dotfiles comes to him.
 - A machine whose store is not yet linked to his dotfiles has no document. Its `hq` does not start while the old link points nowhere.
 - The lines above the first heading of `COMMANDMENTS.md` and the line in italics under each heading are not his words. They are in the file `hq` reads, so the orchestrator may quote them to a worker as his.
-- Commandment 21 says code style is a linter rule, and commandment 22 keeps his words "standard configuration". This repository has no linter config file, so a style rule of his own cannot be a linter rule here yet.
+- `.golangci.yml` leaves out four things his old config had. `gci` disagrees with `goimports` about where the import of `hq` goes. `dupl` he had marked as information only. `contextcheck` was in one of his seven copies and flags the handlers that use `hq`'s own context on purpose. The US spelling of `misspell` flags "cancelled", which is GitHub's own word.
+- A function is at most 100 lines and 60 statements, with a cognitive complexity of 30 and an `if` nest of 4. Nothing in his older repositories outside Advent of Code is over those.
+- Tests are not held to the limits on line length, size, repeated strings, unchecked errors or calls without a context. His old config left tests out of most of these, and his old tests made requests without a context.
+- staticcheck's checks on package comments, initialisms, the form of doc comments and a type that could be left out are off, because his older code breaks them often.
+- `lint.yml` names the `golangci-lint` version itself, so a new version is changed in two places: there and in the `Dockerfile`.
+- Each worktree is cloned with `--no-local`, a full copy for each task. `--shared` would read the repository's objects in place and save the disk, but a clone breaks if the repository prunes an object it still needs.
+- With `-workers`, the clone, the check for uncommitted files and a conflict left open run in the workers' container, so finished work waits for that container before it merges.
+- The branch `hq/<task id>` in the repository holds the worker's last commit. `hq`'s merge of the branch into the work is a commit on no branch, which is pushed or lands, so after the work lands the branch no longer holds that merge.
+- A worktree `hq` cannot fetch from is his card with the cause `tools`, but gets no task to unblock it, since git's error there can carry text the worker chose. A conflict `hq` cannot leave open in the worktree is his card too.
+- The workers' container gets a Claude sign-in of its own rather than sharing `hq`'s, so nothing a worker writes reaches the settings `hq`'s own turns read.
 
 ## Risks
 
@@ -467,5 +494,6 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 | 7 | On the work copy, anyone holding a paired device can allow commands in work sessions. Independent review of every pull request still stands between that and production, so The Mandate holds. `hq` there now merges pull requests itself, so the work copy keeps The Mandate only while the employer's branch protection requires a review it cannot give, and `hq` never merges as an administrator. A refused merge is his card, and he reviews and merges on GitHub. | Tyler |
 | 8 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
 | 9 | `-tailscale` lets in whatever Tailscale says is his, so a machine signed in to the tailnet as him that runs a worker or someone else's code counts as him there. It also adds `tailscale.com`, a large dependency, held at v1.104.0 because newer ones need a newer Go than the image's. A smaller design was not safe: `tailscale serve` names the user in a header, and any process on `hq`'s machine can send that header to `hq`'s port. | Tyler |
+| 10 | The workers' container must reach Temporal for its runner, so a worker there reaches it too, and Risk 8 applies to every worker: it can forge where a task stands, an Accept of his included, or run a command on any machine with a runner. Narrower mounts keep a worker from `hq`'s files, not from that, until Temporal checks who calls it. | Tyler |
 
 The Mandate is the rule at Tyler's work that even a compromised backend must not lose customer funds. All work on `hq` must respect The Mandate: the work copy must never become a way around the reviews that protect it.
