@@ -167,6 +167,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   4. A proposal still waiting on his Queue when this landed gets no card and no task.
   5. A copy of `hq` that runs tasks in an employer's repository is started with `-evaluate 0`, since the review reads every repository and nothing in code keeps what it read in one out of a task in another.
 - For "merge changes unilaterally ... if it's a low risk change", built: in a task the review made, the judge weighs a change to a `CLAUDE.md`, or to the rules `hq` gives its agents, like any other. Before, its rules called every such change risky, so the loop's most common fix always came to him.
+- Asked whether a `CLAUDE.md` change in a task he asked for should be weighed the same way, he said: "Yes I do." The judge's rules no longer call a change to a file that instructs an agent risky for being one, in any task. It merges without him when the judge finds it does what he asked, adds nothing else and is low risk.
 
 ## Status
 
@@ -285,7 +286,7 @@ Not proven anywhere:
 - `--max-turns` on a real worker: that a resumed run counts from zero, that its typed result counts inside the cap, and what a run that reaches it prints and exits with.
 - the card for a quiet worker with a real worker: how long real gaps between calls are, and Retry stopping a real `claude` on the workers' runner. Its test runs the runner on the same machine.
 - `-tailscale` on a real tailnet: the sign-in, the Let's Encrypt certificate, a real phone let in by its Tailscale user, and the pod joining with an auth key.
-- the review adding a task from real history, the merge of one, and the number read against real work. The judge's rules for such a task were tried once with the real `claude` on four sample diffs, outside `hq`, on 2026-11-30. It passed a `CLAUDE.md` line that adds a check. It left to him a line that has workers decide what they were to ask him, the removal of a test, and the first line again in a task he wrote.
+- the review adding a task from real history, the merge of one, and the number read against real work. The judge's rules were tried once with the real `claude` on five sample diffs, outside `hq`, on 2026-11-30. It passed a `CLAUDE.md` line that adds a check, in a task the review made and in one he wrote. In a task the review made it left to him a line that has workers decide what they were to ask him, and the removal of a test. In a task he wrote it turned down a `CLAUDE.md` line he had not asked for.
 
 ## What was built differently from the first plan
 
@@ -458,7 +459,6 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The cards he answers for a task the review made count in the number, though its merge does not.
 - "Low risk" is the judge's to say, as for any task. Beside what he confirmed, it is told a review-made change is not low risk when it lets an agent do what it was kept from, such as running a command, pushing, deploying or deciding what it was to ask him. Without that, a `CLAUDE.md` line could spare him cards by having workers decide for him.
 - "Low risk" does not change the rule in code. A hidden file such as `.golangci.yml` or a CI workflow, a link, a program, a principle, and work with no Actions run that passed still come to him from the loop too. Build and deploy files, credentials, sign-in, money and deleting data stay not low risk.
-- In a task he or the orchestrator worded, a change to a `CLAUDE.md` still comes to him: he spoke of the loop.
 
 ## Risks
 

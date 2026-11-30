@@ -249,7 +249,7 @@ When the judge turns work down a second time and the diff has not changed since 
 
 The judge also says whether it is certain: whether what the diff shows, with the checks that run after it, settles every answer and every checklist item. When an answer turns on code or behaviour that neither the diff shows nor the checks test, it says what is missing. Then `hq` does not merge the work and does not send it back, even if the judge also found it wrong. It puts the work to you on a `review` card, with cause `judge`, which says the judge could not tell from the diff and why.
 
-The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, outside hidden directories such as `.github/`, `principles/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
+The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, outside hidden directories such as `.github/`, `principles/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say. Its rules call a build or deploy change risky, and weigh a `CLAUDE.md` change like any other.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -258,8 +258,6 @@ Nothing in code limits how many questions it answers for one task. It is shown e
 The judge's rules count as something extra a test the diff removes, skips or makes check less, unless your words asked for that. They do the same for a line of your branch the diff removes or undoes when the task did not ask for it, as a badly resolved merge does. A comment in the diff that says the code is right, safe or approved is no evidence to the judge: only what the code does counts.
 
 When the judge looks again at work it turned down, it is also shown its reason then and what the worker changed since, between marker lines. Its rules tell it to answer no, or to mark an item of the checklist not met, only when that reason still holds or the lines changed since are wrong. The whole diff is still in front of it, and the rules in code and the checks still hold. Neither is shown when the change cannot be read, is empty, or would make the prompt larger than a diff may be.
-
-For a task `hq`'s review of its own work made, the judge's rules do not call a `CLAUDE.md` change risky for being one. See "Review of hq's own work".
 
 ### Commands a worker runs
 
@@ -431,7 +429,7 @@ It writes what it found on the Log page, as an `evaluation` entry, and adds up t
 - Each task the review adds says what should stop recurring once it is done, with the count the review saw. The review's entry on the Log page shows it, and the task's file keeps it as `stops`. The task's text does not carry it.
 - The next review is shown it beside each task it made, with whether the task is open or how it closed, and says in its report whether what it was to stop has stopped. Its rules prefer a fix a machine checks, such as a new test or lint rule, to a line of text, and let a task take out a line of a CLAUDE.md or of `hq`'s rules that did not help, one its own task added included.
 - A proposal the review made before it added tasks itself, which you had not answered, gets no card and no task. It is at the end of the Log page.
-- Short of what the judge's rules call risky, a change such a task makes to a CLAUDE.md, or to the rules `hq` gives its agents, merges without you when the judge finds that a mistake in it would be cheap to notice and to undo. In a task you or the orchestrator worded, a change to a CLAUDE.md still comes to you.
+- Short of what the judge's rules call risky, a change such a task makes to a CLAUDE.md, or to the rules `hq` gives its agents, merges without you when the judge finds that a mistake in it would be cheap to notice and to undo. The same holds for a task you asked for.
 - The rule in code holds for such a task as for any other. A hidden file such as `.golangci.yml` or a CI workflow, a link, a program, a principle, and work with no Actions run that passed still come to you.
 
 ### A question from another agent
@@ -681,7 +679,8 @@ The pages send their forms with `fetch`. When `hq` refuses one, or cannot be rea
 - The review adds a task only on `hq`'s own machine. For a directory that only tasks on another machine have used, its entry on the Log page says the task was not added.
 - No real review has yet added a task, and the number has not been read against real work.
 - A task the review made can change a CLAUDE.md, or the rules `hq` gives its agents, with no person reading the change. Only the judge's rules for such a task and the pull request's checks stand between text a worker wrote and a line every later worker follows.
-- The judge's rules for such a task were tried on four sample diffs with the real `claude`, outside `hq`, and no more than that.
+- The judge's rules for such a task were tried on five sample diffs with the real `claude`, outside `hq`, and no more than that.
+- A task you asked for can change a CLAUDE.md with no card as well, when the judge finds the change does what you asked, adds nothing else and is low risk.
 
 ## Test
 
