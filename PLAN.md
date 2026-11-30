@@ -172,6 +172,13 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   5. A copy of `hq` that runs tasks in an employer's repository is started with `-evaluate 0`, since the review reads every repository and nothing in code keeps what it read in one out of a task in another.
 - For "merge changes unilaterally ... if it's a low risk change", built: in a task the review made, the judge weighs a change to a `CLAUDE.md`, or to the rules `hq` gives its agents, like any other. Before, its rules called every such change risky, so the loop's most common fix always came to him.
 - Asked whether a `CLAUDE.md` change in a task he asked for should be weighed the same way, he said: "Yes I do." The judge's rules no longer call a change to a file that instructs an agent risky for being one, in any task. It merges without him when the judge finds it does what he asked, adds nothing else and is low risk.
+- "review how I wrote code in my old repos and port the style into linter rules and standardize them across all of my currently active projects". `.golangci.yml` holds the rules: the config from his dotfiles, moved to golangci-lint v2, and the rules his hand-written Go already kept. tidemark has the same file.
+- Asked what the rules should do in the active projects with no Go, he chose: "Go only".
+- Asked whether an error discarded on purpose with `_` is flagged, as his old config did, he chose: "Allow them".
+- Asked whether to limit the size of a function, when code with one caller was written inline here and `step` had a cognitive complexity of 890, he answered: "We want to build good abstractions in this case. So which ever one iwill provide for that result". `.golangci.yml` limits a function's size and nesting, and `CLAUDE.md` has the exception to its rule on one caller.
+- Asked whether his principles should become lint rules too, he chose: "Old repos only".
+- "If you have to write a new linter have an opus sub agent do it". None was needed: every rule is one golangci-lint already has.
+- "Add workflows for lints". `.github/workflows/lint.yml` runs `golangci-lint` on each pull request and each push to `main`. tidemark has the same file.
 
 ## Status
 
@@ -245,6 +252,8 @@ One line for each piece. A new piece is a new line at the end.
 - A task names the earlier task whose merged work it puts right, as the orchestrator reads it when it writes the checklist
 - The number the review steers by, the cards he answered for each merge that needed no fix, on the Log page and in the review's prompt
 - A review that adds its own tasks with no tap, three open at most, every hour once a task has closed, with work that merges under the usual rules
+- `.golangci.yml`, the lint rules of his older repositories, and the code brought to pass them: `step`, `serve` and the other functions over the size limits split into named parts, no line over 120 columns outside the tests, and no error check inside an `if`
+- A workflow, `lint.yml`, that runs `golangci-lint` on each pull request and each push to `main`, with the version the image has
 
 ### Tests
 
@@ -258,6 +267,7 @@ The count below is the one taken on 2026-11-17. A task does not change it; `go t
 - Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 - On 2026-11-18, in a container that could not download Temporal's server, ran as root and had git 2.43, the tests that need those failed there and all others passed. In CI on GitHub all passed.
 - On 2026-11-30, in a container that ran as root and had git 2.43, all passed under the race detector except the two that make a file unwritable, which failed the same way before the change. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` now passes under git 2.43: the task's branch is made with `git branch`, which fails in a repository with no commit.
+- On 2026-11-30, after the lint rules and the split of `step`, the same two failed in such a container and all others passed. Both passed there once run as a user other than root.
 
 ### Proven and not proven
 
@@ -468,6 +478,11 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The cards he answers for a task the review made count in the number, though its merge does not.
 - "Low risk" is the judge's to say, as for any task. Beside what he confirmed, it is told a review-made change is not low risk when it lets an agent do what it was kept from, such as running a command, pushing, deploying or deciding what it was to ask him. Without that, a `CLAUDE.md` line could spare him cards by having workers decide for him.
 - "Low risk" does not change the rule in code. A hidden file such as `.golangci.yml` or a CI workflow, a link, a program, a principle, and work with no Actions run that passed still come to him from the loop too. Build and deploy files, credentials, sign-in, money and deleting data stay not low risk.
+- `.golangci.yml` leaves out four things his old config had. `gci` disagrees with `goimports` about where the import of `hq` goes. `dupl` he had marked as information only. `contextcheck` was in one of his seven copies and flags the handlers that use `hq`'s own context on purpose. The US spelling of `misspell` flags "cancelled", which is GitHub's own word.
+- A function is at most 100 lines and 60 statements, with a cognitive complexity of 30 and an `if` nest of 4. Nothing in his older repositories outside Advent of Code is over those.
+- Tests are not held to the limits on line length, size, repeated strings, unchecked errors or calls without a context. His old config left tests out of most of these, and his old tests made requests without a context.
+- staticcheck's checks on package comments, initialisms, the form of doc comments and a type that could be left out are off, because his older code breaks them often.
+- `lint.yml` names the `golangci-lint` version itself, so a new version is changed in two places: there and in the `Dockerfile`.
 - Each worktree is cloned with `--no-local`, a full copy for each task. `--shared` would read the repository's objects in place and save the disk, but a clone breaks if the repository prunes an object it still needs.
 - With `-workers`, the clone, the check for uncommitted files and a conflict left open run in the workers' container, so finished work waits for that container before it merges.
 - The branch `hq/<task id>` in the repository holds the worker's last commit. `hq`'s merge of the branch into the work is a commit on no branch, which is pushed or lands, so after the work lands the branch no longer holds that merge.

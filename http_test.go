@@ -486,8 +486,7 @@ func TestQueueRendersWhileCardsAreAnswered(t *testing.T) {
 	id := assign(t, started, cookie, greeting, repository(t))
 	worker := begin(t, turns, id)
 	const cards = 12
-	var held []<-chan reply
-	var ids []string
+	held, ids := make([]<-chan reply, 0, cards), make([]string, 0, cards)
 	for step := range cards {
 		command := fmt.Sprintf("make step%02d", step)
 		held = append(held, hold(context.Background(), t, started, wants(id, worker.dir, "Bash", `{"command":"`+command+`"}`)))
@@ -3273,7 +3272,7 @@ func TestReviewHasNoMoreThanThreeOfItsOwnTasksOpen(t *testing.T) {
 	next(t, turns).print <- typed(`{"report":"Four causes recur.","proposals":[{"text":"First","dir":"` + repo + `"},{"text":"Second","dir":"` + repo + `"},{"text":"Third","dir":"` + repo + `"},{"text":"Fourth","dir":"` + repo + `"}]}`)
 
 	// The first three are added and their workers start. The fourth is dropped.
-	var made []turn
+	made := make([]turn, 0, 3)
 	for range 3 {
 		made = append(made, next(t, turns))
 	}
