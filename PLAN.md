@@ -153,6 +153,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Asked where the line is between a table test and cases written out, he chose: "A table whenever cases differ only in inputs and expected results". `principles/table-driven-tests.md` now says so.
 - Asked to clear up the wording of the lint principle, he chose the new text as written. `principles/golangci-lint.md` now says to run `golangci-lint run ./...` with its standard config in the changed module before a commit.
 - Asked whether a fixed value used once is a `const`, he chose: "Use const only for values used more than once, and fix CLAUDE.md". `CLAUDE.md` now agrees with `principles/const-for-fixed-values.md`.
+- "The orchestrator should give workers common sense debugging feedback when they submit a bad pull request". Asked what makes a pull request bad, he chose all of the causes it is sent back for. Work sent back for failed checks, the judge, a conflict or files left uncommitted now carries advice for that cause on how to find what went wrong.
 
 2026-11-30:
 
@@ -202,6 +203,7 @@ One line for each piece. A new piece is a new line at the end.
 - Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, and repositories named by their owner and name on GitHub
 - Rules on tests and claims: a worker asks rather than change a test that looks wrong, and the judge counts a weakened test or an undone line of the branch as something extra
 - A judge that can say it cannot tell from the diff, which puts the work to him rather than sending it back
+- Debugging advice with each send-back, for each cause: failed checks, the judge, a conflict and files left uncommitted
 - A failed check that fails on the repository's branch too comes to him rather than going back to the worker
 - Rules in a worker's settings: a merge of a pull request asks, and auto mode blocks a push straight to the default branch and a deploy, publish or release
 - Workers and the orchestrator's turns started without the GitHub token in their environment

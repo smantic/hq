@@ -71,6 +71,15 @@ const (
 	// The orchestrator sends a task's work back to its worker this many times in a row. Then the user sees it.
 	unattended = 3
 	sentBack   = "hq checked your work and did not accept it. Put this right, then report again.\n\n"
+	// The advice that follows a send-back, by its cause.
+	checksAdvice = "\n\nTo debug this: read the log above from its first error, not its last line. Run the same command in your worktree and see it fail the same way. " +
+		"Fix the code, not the test; if the test looks wrong, ask. Then run the whole suite and see it pass before you report."
+	judgeAdvice = "\n\nTo debug this: read the judge's reason and each item not met, then the task's words again. Read your whole change with git diff against the commit you started from. " +
+		"Change what the reason names, undo anything the task did not ask for, and run the tests before you report."
+	uncommittedAdvice = "\n\nTo debug this: run git status. Commit each file the task needs, and delete the rest, such as drafts or build output; temporary files go in " + scratch + ". " +
+		"Run git status again and see it clean before you report."
+	conflictAdvice = "\n\nTo debug this: run git diff to see each conflict, and git log on each file to see what the repository's branch changed there and why. " +
+		"Keep both changes, run the tests on the merged code, then commit."
 	// changesAsked heads what the user asked for on a review card, where it is added to the task's text.
 	changesAsked = "\n\nChanges you asked for:\n"
 	// decided heads the user's answer to a worker's question, where it is added to the task's text in the same way.
@@ -261,7 +270,10 @@ type spend struct {
 }
 
 // rulesVersion names the rules hq gives its agents as they are in this build, so the review of hq's work can tell one version's tasks from another's.
-var rulesVersion = digest(workerRules + judgeRules + criteriaRules + answerRules + summaryRules + unblockRules + chatRules)[:12]
+var rulesVersion = digest(workerRules + judgeRules + criteriaRules + answerRules + summaryRules + unblockRules + chatRules + checksAdvice + judgeAdvice + uncommittedAdvice + conflictAdvice)[:12]
+
+// debugging is what a worker is told, for each cause of a send-back, on how to find and put right what went wrong.
+var debugging = map[string]string{checksFailed: checksAdvice, judgedNo: judgeAdvice, leftUncommitted: uncommittedAdvice, conflicted: conflictAdvice}
 
 // silent starts a turn that can only read its prompt and answer: no tools, no settings, no saved session. Its rules follow.
 var silent = []string{"--model", orchestratorModel, "--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt"}
@@ -1406,7 +1418,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				}
 				s.release(func(h *held) bool { return h == card })
 				s.amend(task.ID, func(stored *entry) { stored.Sent++ })
-				return position{Turn: sentBack + sent, Streak: at.Streak + 1, Rejected: at.Rejected, Reason: at.Reason, Since: at.Since}, nil
+				return position{Turn: sentBack + sent + conflictAdvice, Streak: at.Streak + 1, Rejected: at.Rejected, Reason: at.Reason, Since: at.Since}, nil
 			case answer, answered := <-card.done:
 				// A card that was withdrawn unanswered went with its task.
 				if !answered {
@@ -2011,7 +2023,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		if by == device && !red || !back || streak == unattended || ctx.Err() != nil || write(s.asks, asked) != nil {
 			return wait()
 		}
-		reply, streak, note = sentBack+note, streak+1, ""
+		reply, streak, note = sentBack+note+debugging[cause], streak+1, ""
 		s.amend(task.ID, func(stored *entry) { stored.Sent++ })
 	}
 	if reply == "" {
