@@ -270,6 +270,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /hook", s.hook)
 	mux.HandleFunc("POST /github", s.webhook)
 	mux.HandleFunc("POST /ask", s.ask)
+	mux.HandleFunc("POST /mcp", s.tools)
 	mux.HandleFunc("POST /answer", s.answer)
 	mux.HandleFunc("POST /subscribe", s.subscribe)
 	mux.HandleFunc("POST /pair", s.invite)
@@ -628,6 +629,128 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 	// Closed as well: each caller waiting on an outside ask is woken, and reads the answer from the log.
 	close(ask.done)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// tools answers an agent with the token over the Model Context Protocol. It may list the open tasks and add one, which waits
+// for the user's approval as a task posted to /tasks does. No tool answers a card or approves a task: only a paired device can.
+func (s *server) tools(w http.ResponseWriter, r *http.Request) {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) != 1 {
+		http.Error(w, "bad token", http.StatusUnauthorized)
+		return
+	}
+	var call struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params struct {
+			Version   string `json:"protocolVersion"`
+			Name      string `json:"name"`
+			Arguments struct {
+				ID   string `json:"id"`
+				Text string `json:"text"`
+				Dir  string `json:"dir"`
+			} `json:"arguments"`
+		} `json:"params"`
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, formLimit))
+	if err == nil {
+		err = json.Unmarshal(body, &call)
+	}
+	if err == nil && call.ID == nil {
+		// A notification wants no reply.
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	reply := map[string]any{"jsonrpc": "2.0", "id": call.ID}
+	switch {
+	case err != nil:
+		reply["error"] = map[string]any{"code": -32700, "message": "send one JSON-RPC request"}
+	case call.Method == "initialize":
+		// hq answers in the client's version when it speaks it, else in its own latest.
+		version := "2025-11-25"
+		if slices.Contains([]string{"2025-03-26", "2025-06-18"}, call.Params.Version) {
+			version = call.Params.Version
+		}
+		reply["result"] = map[string]any{
+			"protocolVersion": version,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]string{"name": "hq", "version": rulesVersion},
+		}
+	case call.Method == "ping":
+		reply["result"] = map[string]any{}
+	case call.Method == "tools/list":
+		reply["result"] = map[string]any{"tools": []map[string]any{
+			{
+				"name":        "list_tasks",
+				"description": "List the user's open tasks in hq: each one's id, repository, folder, state and text, and the folders a new task can name.",
+				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+			},
+			{
+				"name": "add_task",
+				"description": "Add a task to hq for the user. It waits for the user's approval on a card, and no worker starts it before then. " +
+					"Say in the text who you are: hq cannot check which agent added it. At most five tasks from agents wait for approval at once.",
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"id":   map[string]string{"type": "string", "description": "A new UUID of your own. Sending the same id and text again adds nothing."},
+						"text": map[string]string{"type": "string", "description": "The task, in plain words."},
+						"dir":  map[string]string{"type": "string", "description": "The full path of the task's git repository on hq's machine, as list_tasks names it."},
+					},
+					"required": []string{"id", "text", "dir"},
+				},
+			},
+		}}
+	case call.Method == "tools/call" && call.Params.Name == "list_tasks":
+		s.mu.Lock()
+		tasks, failed := answered(s.tasks)
+		asking := map[string]bool{}
+		for _, card := range s.open {
+			asking[card.Session] = true
+		}
+		listed := []map[string]any{}
+		for _, task := range tasks {
+			if !task.Answered.IsZero() {
+				continue
+			}
+			_, queued := s.waiting[task.ID]
+			state := "working"
+			switch {
+			case task.Pending:
+				state = "waits for the user's approval"
+			case asking[task.ID]:
+				state = "waiting on the user"
+			case queued:
+				state = "waiting for a worker"
+			}
+			listed = append(listed, map[string]any{"id": task.ID, "repository": task.Where(), "dir": task.Dir, "state": state, "text": task.Subject, "created": task.Created})
+		}
+		// A new task can name a repository hq was started with or one an earlier task named, as on the Tasks page.
+		folders := slices.Clone(s.repos)
+		for _, dir := range dirs(tasks) {
+			if !slices.Contains(folders, dir) {
+				folders = append(folders, dir)
+			}
+		}
+		s.mu.Unlock()
+		text, _ := json.MarshalIndent(map[string]any{"tasks": listed, "folders": folders}, "", "  ")
+		if failed != nil {
+			text = []byte(failed.Error())
+		}
+		reply["result"] = map[string]any{"content": []map[string]string{{"type": "text", "text": string(text)}}, "isError": failed != nil}
+	case call.Method == "tools/call" && call.Params.Name == "add_task":
+		arguments := call.Params.Arguments
+		text := "Added. The task waits for the user's approval on a card, and no worker starts it before then."
+		failed := s.add(r.Context(), arguments.ID, arguments.Text, arguments.Dir, "", "", "", "", time.Time{}, true)
+		if failed != nil {
+			text = failed.Error()
+		}
+		reply["result"] = map[string]any{"content": []map[string]string{{"type": "text", "text": text}}, "isError": failed != nil}
+	case call.Method == "tools/call":
+		reply["error"] = map[string]any{"code": -32602, "message": "unknown tool " + call.Params.Name}
+	default:
+		reply["error"] = map[string]any{"code": -32601, "message": "unknown method " + call.Method}
+	}
+	w.Header().Set("Content-Type", jsonType)
+	_ = json.NewEncoder(w).Encode(reply)
 }
 
 // ask raises a decision card for an agent that is not one of hq's workers, and replies with the user's answer once it is given.
@@ -1529,6 +1652,16 @@ func (s *server) add(ctx context.Context, id, text, dir, machine, model, from, u
 			return errUsed
 		}
 		return nil
+	}
+	if pending {
+		tasks, err := answered(s.tasks)
+		if err != nil {
+			return err
+		}
+		// The token cannot flood the queue: at most five tasks from agents wait for the user's approval at once.
+		if len(slices.DeleteFunc(tasks, func(open entry) bool { return !open.Pending || !open.Answered.IsZero() })) >= 5 {
+			return errors.New("five tasks from agents already wait for the user's approval: add this one once the user has answered one")
+		}
 	}
 	if err := write(s.tasks, task); err != nil {
 		return err

@@ -163,6 +163,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 - Asked whether `hq` would gain from Agent Substrate, Google's runtime for sandboxed agents on Kubernetes, the advice was no: its gain is packing many idle agents onto few machines, which `hq`'s turns already get, and it adds a database, object storage, a router and a gateway to the cluster. He then asked for the smaller fix it pointed to: "Please implement the mount changes", so that the workers' container holds only the parts of the home volume it needs.
 - A worker's worktree shared its git folder with the repository `hq` runs git in, so a hook a worker wrote there ran in `hq`. Of a clone for each worker or `hq` turning off git's hooks and settings in each of its commands, he chose the clone: "B is the more correct implementation, do it".
+- "We should build a mcp for hq so you can query tasks and stuff". Asked what it may do, he chose: "any agent can read and create tasks (rate limited) but only a token user can decide on esculated issues and only a token user can approve work to start on a task that wasnt created by a token user", and to run it inside `hq` only. `POST /mcp` takes the token and offers two tools, `list_tasks` and `add_task`. Answering a card and approving a task stay with a paired device.
 
 ## Status
 
@@ -233,6 +234,7 @@ One line for each piece. A new piece is a new line at the end.
 - A failed check sent back to a worker names the job and step that failed, beside its log
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
+- An MCP server at `POST /mcp`, behind the token, with two tools: `list_tasks`, the open tasks and the folders a new task can name, and `add_task`, which adds a task that waits for his approval
 
 ### Tests
 
@@ -453,6 +455,8 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The branch `hq/<task id>` in the repository holds the worker's last commit. `hq`'s merge of the branch into the work is a commit on no branch, which is pushed or lands, so after the work lands the branch no longer holds that merge.
 - A worktree `hq` cannot fetch from is his card with the cause `tools`, but gets no task to unblock it, since git's error there can carry text the worker chose. A conflict `hq` cannot leave open in the worktree is his card too.
 - The workers' container gets a Claude sign-in of its own rather than sharing `hq`'s, so nothing a worker writes reaches the settings `hq`'s own turns read.
+- "Token user" in his words on the MCP server is read as him on a paired device, since in `hq` the token is what agents hold.
+- "Rate limited" is read as: at most five tasks from agents wait for his approval at once, over `/mcp` and `/tasks` alike. Reading tasks has no limit.
 
 ## Risks
 
