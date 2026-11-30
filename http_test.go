@@ -486,8 +486,7 @@ func TestQueueRendersWhileCardsAreAnswered(t *testing.T) {
 	id := assign(t, started, cookie, greeting, repository(t))
 	worker := begin(t, turns, id)
 	const cards = 12
-	var held []<-chan reply
-	var ids []string
+	held, ids := make([]<-chan reply, 0, cards), make([]string, 0, cards)
 	for step := range cards {
 		command := fmt.Sprintf("make step%02d", step)
 		held = append(held, hold(context.Background(), t, started, wants(id, worker.dir, "Bash", `{"command":"`+command+`"}`)))

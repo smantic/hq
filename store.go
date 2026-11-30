@@ -31,7 +31,8 @@ type entry struct {
 	Pending bool `yaml:"pending,omitempty"`
 	// Model is the one the orchestrator chose for a task's worker. Empty means the default.
 	Model string `yaml:"model,omitempty"`
-	// Start is when a task may next have a worker: the time the orchestrator was told, or when a usage limit it met resets.
+	// Start is when a task may next have a worker:
+	// the time the orchestrator was told, or when a usage limit it met resets.
 	Start    time.Time `yaml:"start,omitempty"`
 	Created  time.Time `yaml:"created"`
 	Answered time.Time `yaml:"answered"`
@@ -48,16 +49,19 @@ type entry struct {
 	Waited time.Duration `yaml:"waited,omitempty"`
 	// Rules is the version of the rules hq gave its agents when the task was added, so a change to them can be measured.
 	Rules string `yaml:"rules,omitempty"`
-	// Criteria is the checklist the orchestrator wrote from the user's words, which the worker is given and the judge holds it to.
+	// Criteria is the checklist the orchestrator wrote from the user's words,
+	// which the worker is given and the judge holds it to.
 	Criteria []string `yaml:"criteria,omitempty"`
-	// Stops is what a proposal of the review says should stop recurring once its task is done. It is kept out of the task's text.
+	// Stops is what a proposal of the review says should stop recurring once its task is done.
+	// It is kept out of the task's text.
 	Stops string `yaml:"stops,omitempty"`
 	// Cause is why hq sent work back or left it to the user, in one word that the Log page filters by.
 	Cause   string `yaml:"cause,omitempty"`
 	Subject string `yaml:"-"`
 }
 
-// Where names the session by its repository on GitHub, else by the last element of its working directory, and by its machine when that is not hq's own.
+// Where names the session by its repository on GitHub, else by the last element of its working directory,
+// and by its machine when that is not hq's own.
 func (e entry) Where() string {
 	name := cmp.Or(e.Repo, filepath.Base(e.Dir))
 	if e.Machine != "" {
@@ -71,7 +75,8 @@ func (e entry) Waiting() string { return time.Since(e.Created).Truncate(time.Sec
 
 // replace swaps a whole new file into place: a reader never sees half of it, and a failed write leaves the old one.
 func replace(path string, data []byte) error {
-	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
+	err := os.WriteFile(path+".tmp", data, 0o600)
+	if err != nil {
 		return err
 	}
 	return os.Rename(path+".tmp", path)
@@ -89,7 +94,8 @@ func write(dir string, e entry) error {
 	if err != nil {
 		return fmt.Errorf("encode entry %s: %w", e.ID, err)
 	}
-	if err := replace(filepath.Join(dir, e.ID+".md"), []byte(fence+string(head)+fence+"\n"+e.Subject+"\n")); err != nil {
+	err = replace(filepath.Join(dir, e.ID+".md"), []byte(fence+string(head)+fence+"\n"+e.Subject+"\n"))
+	if err != nil {
 		return fmt.Errorf("store entry %s: %w", e.ID, err)
 	}
 	return nil
@@ -110,7 +116,8 @@ func load(dir, id string) (entry, error) {
 		return entry{}, fmt.Errorf("entry %s has no frontmatter", id)
 	}
 	var e entry
-	if err := yaml.Unmarshal([]byte(head), &e); err != nil {
+	err = yaml.Unmarshal([]byte(head), &e)
+	if err != nil {
 		return entry{}, fmt.Errorf("decode entry %s: %w", id, err)
 	}
 	// The file's name is the id whatever the file says: it is what the next write or removal goes by.

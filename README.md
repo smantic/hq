@@ -691,3 +691,5 @@ go vet ./... && go test -race ./... && golangci-lint run ./...
 ```
 
 The tests drive `hq.Run` and its HTTP interface the way a worker's hooks and a phone do. The ones for another machine start Temporal's development server, which the SDK downloads on first use.
+
+On GitHub, each pull request and each push to `main` runs `golangci-lint` with the version the image has. The workflow is `.github/workflows/lint.yml`.

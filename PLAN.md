@@ -158,11 +158,15 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 2026-11-30:
 
 - "I want to add as a principle, that nothing should get delegated to me when it is something the orchestrator or worker can do themselves". It is in `principles/agents-do-what-they-can.md`.
-
-2026-11-30:
-
 - Asked whether `hq` would gain from Agent Substrate, Google's runtime for sandboxed agents on Kubernetes, the advice was no: its gain is packing many idle agents onto few machines, which `hq`'s turns already get, and it adds a database, object storage, a router and a gateway to the cluster. He then asked for the smaller fix it pointed to: "Please implement the mount changes", so that the workers' container holds only the parts of the home volume it needs.
 - A worker's worktree shared its git folder with the repository `hq` runs git in, so a hook a worker wrote there ran in `hq`. Of a clone for each worker or `hq` turning off git's hooks and settings in each of its commands, he chose the clone: "B is the more correct implementation, do it".
+- "review how I wrote code in my old repos and port the style into linter rules and standardize them across all of my currently active projects". `.golangci.yml` holds the rules: the config from his dotfiles, moved to golangci-lint v2, and the rules his hand-written Go already kept. tidemark has the same file.
+- Asked what the rules should do in the active projects with no Go, he chose: "Go only".
+- Asked whether an error discarded on purpose with `_` is flagged, as his old config did, he chose: "Allow them".
+- Asked whether to limit the size of a function, when code with one caller was written inline here and `step` had a cognitive complexity of 890, he answered: "We want to build good abstractions in this case. So which ever one iwill provide for that result". `.golangci.yml` limits a function's size and nesting, and `CLAUDE.md` has the exception to its rule on one caller.
+- Asked whether his principles should become lint rules too, he chose: "Old repos only".
+- "If you have to write a new linter have an opus sub agent do it". None was needed: every rule is one golangci-lint already has.
+- "Add workflows for lints". `.github/workflows/lint.yml` runs `golangci-lint` on each pull request and each push to `main`. tidemark has the same file.
 
 ## Status
 
@@ -233,6 +237,8 @@ One line for each piece. A new piece is a new line at the end.
 - A failed check sent back to a worker names the job and step that failed, beside its log
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
+- `.golangci.yml`, the lint rules of his older repositories, and the code brought to pass them: `step`, `serve` and the other functions over the size limits split into named parts, no line over 120 columns outside the tests, and no error check inside an `if`
+- A workflow, `lint.yml`, that runs `golangci-lint` on each pull request and each push to `main`, with the version the image has
 
 ### Tests
 
@@ -246,6 +252,7 @@ The count below is the one taken on 2026-11-17. A task does not change it; `go t
 - Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 - On 2026-11-18, in a container that could not download Temporal's server, ran as root and had git 2.43, the tests that need those failed there and all others passed. In CI on GitHub all passed.
 - On 2026-11-30, in a container that ran as root and had git 2.43, all passed under the race detector except the two that make a file unwritable, which failed the same way before the change. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` now passes under git 2.43: the task's branch is made with `git branch`, which fails in a repository with no commit.
+- On 2026-11-30, after the lint rules and the split of `step`, the same two failed in such a container and all others passed. Both passed there once run as a user other than root.
 
 ### Proven and not proven
 
@@ -448,6 +455,11 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - `-quiet` is 30 minutes unless he says. The number is a guess until a real worker's gaps between calls are measured.
 - The clock for a quiet worker runs from the latest of the turn's start, its last call that reached `hq`, and the last moment a card of its task was open. Any of the three hooks counts as a call.
 - Text typed on the quiet card stops the worker and is sent as its turn in place of the one stopped.
+- `.golangci.yml` leaves out four things his old config had. `gci` disagrees with `goimports` about where the import of `hq` goes. `dupl` he had marked as information only. `contextcheck` was in one of his seven copies and flags the handlers that use `hq`'s own context on purpose. The US spelling of `misspell` flags "cancelled", which is GitHub's own word.
+- A function is at most 100 lines and 60 statements, with a cognitive complexity of 30 and an `if` nest of 4. Nothing in his older repositories outside Advent of Code is over those.
+- Tests are not held to the limits on line length, size, repeated strings, unchecked errors or calls without a context. His old config left tests out of most of these, and his old tests made requests without a context.
+- staticcheck's checks on package comments, initialisms, the form of doc comments and a type that could be left out are off, because his older code breaks them often.
+- `lint.yml` names the `golangci-lint` version itself, so a new version is changed in two places: there and in the `Dockerfile`.
 - Each worktree is cloned with `--no-local`, a full copy for each task. `--shared` would read the repository's objects in place and save the disk, but a clone breaks if the repository prunes an object it still needs.
 - With `-workers`, the clone, the check for uncommitted files and a conflict left open run in the workers' container, so finished work waits for that container before it merges.
 - The branch `hq/<task id>` in the repository holds the worker's last commit. `hq`'s merge of the branch into the work is a commit on no branch, which is pushed or lands, so after the work lands the branch no longer holds that merge.
