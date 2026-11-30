@@ -231,6 +231,7 @@ One line for each piece. A new piece is a new line at the end.
 - A failed check sent back to a worker names the job and step that failed, beside its log
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
+- A principle edited on the Principles page is stored with plain line endings. A browser sends a text box's line breaks as CRLF, which `hq` used to write into the file
 
 ### Tests
 

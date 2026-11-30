@@ -2348,7 +2348,7 @@ func TestSharedPrincipleIsListedWithItsControlsAndReachesTheOrchestrator(t *test
 }
 
 func TestPrincipleIsEditedFromThePage(t *testing.T) {
-	const said, sharper, calmer = "Never add a dependency for a few lines of code.", "Never add a dependency.", "A test waits on an event, never on a clock."
+	const said, sharper, calmer = "Never add a dependency for a few lines of code.", "Never add a dependency.", "A test waits on an event,\nnever on a clock."
 	turns := agents(t)
 	store := t.TempDir()
 	started := start(t, store, t.TempDir())
@@ -2359,7 +2359,8 @@ func TestPrincipleIsEditedFromThePage(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, await(t, stated).status)
 	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "no-sleep.md"), []byte(sleepFile), 0o600))
 
-	shared := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"id": {"no-sleep"}, "text": {" " + calmer + "\n"}}.Encode())
+	// A browser sends the line breaks of a text box as CRLF.
+	shared := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"id": {"no-sleep"}, "text": {" " + strings.ReplaceAll(calmer, "\n", "\r\n") + "\n"}}.Encode())
 	require.NoError(t, shared.err)
 	require.Equal(t, http.StatusSeeOther, shared.status)
 	local := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"id": {message}, "text": {sharper}}.Encode())
@@ -2386,7 +2387,8 @@ func TestPrincipleIsEditedFromThePage(t *testing.T) {
 	assert.NotContains(t, chat, said)
 	sent := say(started, cookie, uuid.New().String(), "What do you go by?")
 	asked := next(t, turns)
-	assert.True(t, strings.HasPrefix(asked.stdin, "Principles the user has stated:\n- "+calmer+"\n- "+sharper+"\n\nDirectories you may add tasks in:\n"))
+	// A principle of several lines is one line of the orchestrator's list.
+	assert.True(t, strings.HasPrefix(asked.stdin, "Principles the user has stated:\n- "+strings.ReplaceAll(calmer, "\n", " ")+"\n- "+sharper+"\n\nDirectories you may add tasks in:\n"))
 	assert.Contains(t, asked.stdin, "\nConversation so far:\n\nMessage from the user:\nWhat do you go by?\n")
 	asked.print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)

@@ -1086,7 +1086,8 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 			return
 		default:
 			// A reply the orchestrator gave was to the old words, so it goes with them.
-			entries[at].Subject, entries[at].Answer = strings.TrimSpace(r.PostForm.Get("text")), ""
+			// A browser sends the line breaks of a text box as CRLF, and the file has the line endings git gave it.
+			entries[at].Subject, entries[at].Answer = strings.ReplaceAll(strings.TrimSpace(r.PostForm.Get("text")), "\r\n", "\n"), ""
 			err = write(dir, entries[at])
 		}
 		if err != nil {
