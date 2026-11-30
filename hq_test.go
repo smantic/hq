@@ -39,7 +39,6 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	carrier "go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/testsuite"
-
 	"hq"
 )
 
@@ -93,15 +92,18 @@ func TestMain(m *testing.M) {
 	bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: authority.Certificate[0]})
 	// The system's own roots stay, for the download of Temporal's development server.
 	for _, system := range []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"} {
-		if roots, err := os.ReadFile(system); err == nil {
+		roots, err := os.ReadFile(system)
+		if err == nil {
 			bundle = append(bundle, roots...)
 		}
 	}
 	file := filepath.Join(os.TempDir(), fmt.Sprintf("hq-test-roots-%d.pem", os.Getpid()))
-	if err := os.WriteFile(file, bundle, 0o600); err != nil {
+	err := os.WriteFile(file, bundle, 0o600)
+	if err != nil {
 		panic(err)
 	}
-	if err := os.Setenv("SSL_CERT_FILE", file); err != nil {
+	err = os.Setenv("SSL_CERT_FILE", file)
+	if err != nil {
 		panic(err)
 	}
 	code := m.Run()
@@ -304,42 +306,39 @@ type turn struct {
 // hq starts runs of its own to put tasks in order, to summarize a card, to read a task from the form and to write its checklist. Those get no result here.
 func agents(t *testing.T) <-chan turn {
 	t.Helper()
-	turns, _, _, _, _ := fakes(t, false, false, false, false)
+	turns, _ := fakes(t, false, false, false, false)
 	return turns
 }
 
 // crew is agents for a test about the order of tasks: the runs that only put tasks in order arrive on their own channel.
 func crew(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, orders, _, _, _ := fakes(t, true, false, false, false)
-	return turns, orders
+	return fakes(t, true, false, false, false)
 }
 
 // scribes is agents for a test about a card's summary: the runs that summarize a card arrive on their own channel.
 func scribes(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, _, summaries, _, _ := fakes(t, false, true, false, false)
-	return turns, summaries
+	return fakes(t, false, true, false, false)
 }
 
 // readers is agents for a test about the orchestrator reading a task from the form: the runs that read one arrive on their own channel.
 // Elsewhere such a run finds the task clear.
 func readers(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, _, _, checks, _ := fakes(t, false, false, true, false)
-	return turns, checks
+	return fakes(t, false, false, true, false)
 }
 
 // clerks is agents for a test about a task's checklist: the runs that write one arrive on their own channel.
 func clerks(t *testing.T) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, _, _, _, lists := fakes(t, false, false, false, true)
-	return turns, lists
+	return fakes(t, false, false, false, true)
 }
 
-func fakes(t *testing.T, ordering, summing, reading, listing bool) (<-chan turn, <-chan turn, <-chan turn, <-chan turn, <-chan turn) {
+// fakes is agents, with a second channel for the one kind of hq's own runs the caller asks for.
+func fakes(t *testing.T, ordering, summing, reading, listing bool) (<-chan turn, <-chan turn) {
 	t.Helper()
-	turns, orders, summaries, checks, lists, over := make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan turn, 16), make(chan struct{})
+	turns, apart, over := make(chan turn, 16), make(chan turn, 16), make(chan struct{})
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		prompt, _ := io.ReadAll(r.Body)
 		flags, _ := base64.StdEncoding.DecodeString(r.Header.Get("Flags"))
@@ -351,14 +350,8 @@ func fakes(t *testing.T, ordering, summing, reading, listing bool) (<-chan turn,
 		switch {
 		case !ordered && !summarized && !read && !listed:
 			turns <- started
-		case ordered && ordering:
-			orders <- started
-		case summarized && summing:
-			summaries <- started
-		case read && reading:
-			checks <- started
-		case listed && listing:
-			lists <- started
+		case ordered && ordering, summarized && summing, read && reading, listed && listing:
+			apart <- started
 		default:
 			// A test that is not about the order has the orchestrator hold nothing back, so tasks run side by side.
 			_, _ = io.WriteString(w, typed(`{"reply":"","tasks":[],"order":[],"held":[],"principle":false}`))
@@ -401,7 +394,7 @@ func fakes(t *testing.T, ordering, summing, reading, listing bool) (<-chan turn,
 		`case "$first" in exit:*) tail -n +2 "$out" >&2; rm -f "$out"; exit "${first#exit:}";; esac`+"\n"+
 		`cat "$out" 2>/dev/null; rm -f "$out"; exit $status`+"\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return turns, orders, summaries, checks, lists
+	return turns, apart
 }
 
 // next returns the fake claude's next run, failing the test if hq starts none.
@@ -502,7 +495,8 @@ func runner(t *testing.T, address, machine string) func() int {
 func joins(reached carrier.Client, id string) int {
 	count, events := 0, reached.GetWorkflowHistory(context.Background(), id, "", false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 	for events.HasNext() {
-		if event, err := events.Next(); err == nil && event.GetEventType() == enums.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED {
+		event, err := events.Next()
+		if err == nil && event.GetEventType() == enums.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED {
 			count++
 		}
 	}
@@ -1572,7 +1566,8 @@ func fixFor(t *testing.T, started site, id string) string {
 	files, err := filepath.Glob(filepath.Join(started.store, "tasks", "*.md"))
 	require.NoError(t, err)
 	for _, file := range files {
-		if stored, err := os.ReadFile(file); err == nil && strings.Contains(string(stored), "unblocks: "+id+"\n") {
+		stored, err := os.ReadFile(file)
+		if err == nil && strings.Contains(string(stored), "unblocks: "+id+"\n") {
 			return strings.TrimSuffix(filepath.Base(file), ".md")
 		}
 	}
