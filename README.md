@@ -259,6 +259,8 @@ The judge's rules count as something extra a test the diff removes, skips or mak
 
 When the judge looks again at work it turned down, it is also shown its reason then and what the worker changed since, between marker lines. Its rules tell it to answer no, or to mark an item of the checklist not met, only when that reason still holds or the lines changed since are wrong. The whole diff is still in front of it, and the rules in code and the checks still hold. Neither is shown when the change cannot be read, is empty, or would make the prompt larger than a diff may be.
 
+For a task `hq`'s review of its own work made, the judge's rules do not call a `CLAUDE.md` change risky for being one. See "Review of hq's own work".
+
 ### Commands a worker runs
 
 A worker runs in Claude Code's auto mode. Auto mode decides, call by call, whether a command is safe to run for the task, so there is no list of allowed commands. `hq` gives each worker three hooks that report to `hq`: `PermissionRequest`, `PermissionDenied` and `PreToolUse`. Each posts the hook's JSON to `POST /hook` with the token and the workers' key.
@@ -423,12 +425,14 @@ It writes what it found on the Log page, as an `evaluation` entry, and adds up t
 - No more than three of the review's own tasks are open at once. A review that runs while three are open adds none, and with two open it adds one.
 - The Tasks page marks each of them `added by hq's review`. Cancel one there if you do not want it: the next review is told you canceled it.
 - Such a task's work merges like any other: by the rule in code, a judge and the pull request's checks. The judge is told you did not write the task, and holds the diff to the task's own text.
-- The judge's rules call such a change risky, which brings it to you on a `review` card, when it removes or loosens anything work must pass before it merges, such as a test, a check, a rule in code or what a judge is told to refuse. They do the same when it changes who may approve, add or cancel anything, or adds to what a project does for its users. A change to a CLAUDE.md or to build, CI or deploy files comes to you as for any task.
+- The judge's rules call such a change risky, which brings it to you on a `review` card, when it removes or loosens anything work must pass before it merges, such as a test, a check, a rule in code or what a judge is told to refuse. They do the same when it changes who may approve, add or cancel anything, lets an agent do what it was kept from, such as running a command, pushing, deploying or deciding what it was to ask you, or adds to what a project does for its users. A change to build, CI or deploy files comes to you as for any task.
 - A question from such a task's worker is answered for you only from your principles or your own answers on its cards, never from the task's text, which you did not write.
 - When one of `hq`'s own tools stops such a task, `hq` adds no task to unblock it. It is your card.
 - Each task the review adds says what should stop recurring once it is done, with the count the review saw. The review's entry on the Log page shows it, and the task's file keeps it as `stops`. The task's text does not carry it.
 - The next review is shown it beside each task it made, with whether the task is open or how it closed, and says in its report whether what it was to stop has stopped. Its rules prefer a fix a machine checks, such as a new test or lint rule, to a line of text, and let a task take out a line of a CLAUDE.md or of `hq`'s rules that did not help, one its own task added included.
 - A proposal the review made before it added tasks itself, which you had not answered, gets no card and no task. It is at the end of the Log page.
+- Short of what the judge's rules call risky, a change such a task makes to a CLAUDE.md, or to the rules `hq` gives its agents, merges without you when the judge finds that a mistake in it would be cheap to notice and to undo. In a task you or the orchestrator worded, a change to a CLAUDE.md still comes to you.
+- The rule in code holds for such a task as for any other. A hidden file such as `.golangci.yml` or a CI workflow, a link, a program, a principle, and work with no Actions run that passed still come to you.
 
 ### A question from another agent
 
@@ -676,6 +680,8 @@ The pages send their forms with `fetch`. When `hq` refuses one, or cannot be rea
 - With a review every hour and three of its tasks open at a time, the review can add many tasks in a day. Each task's worker counts against its repository's share. The review's own turn counts against none.
 - The review adds a task only on `hq`'s own machine. For a directory that only tasks on another machine have used, its entry on the Log page says the task was not added.
 - No real review has yet added a task, and the number has not been read against real work.
+- A task the review made can change a CLAUDE.md, or the rules `hq` gives its agents, with no person reading the change. Only the judge's rules for such a task and the pull request's checks stand between text a worker wrote and a line every later worker follows.
+- The judge's rules for such a task were tried on four sample diffs with the real `claude`, outside `hq`, and no more than that.
 
 ## Test
 

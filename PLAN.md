@@ -160,6 +160,13 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   1. The link. The orchestrator's turn that writes a task's checklist also says which merged task of the same repository the task puts right, if any. Go takes only a task from the list it showed. The Tasks page shows it.
   2. The number. The cards he answered for each merge that needed no fix, week by week, on the Log page and in the review's prompt, with how many cards he answered with only Accept, Allow or Retry and how many fixed merges the orchestrator had merged without him.
   3. The loop. The review steers by that number, runs every hour once a task has closed, and adds its tasks itself with no card. Their work merges under the usual rules. Proposal cards are gone.
+- Shown what was built and five of Claude's calls, he overruled none: "This sounds good, I would like the loop to merge changes unilaterally without my involvement if it's a low risk change". The five are his now:
+  1. A change of the loop's that loosens a test, a check or the judge's own rules, changes who may approve, or adds a feature still comes to him.
+  2. The review runs every hour, has at most three of its tasks open, and acts on a cause seen twice. Nothing else caps its tasks in a day but each repository's share.
+  3. A task the review made counts as no merge in the number, so the review cannot better it with its own work.
+  4. A proposal still waiting on his Queue when this landed gets no card and no task.
+  5. A copy of `hq` that runs tasks in an employer's repository is started with `-evaluate 0`, since the review reads every repository and nothing in code keeps what it read in one out of a task in another.
+- For "merge changes unilaterally ... if it's a low risk change", built: in a task the review made, the judge weighs a change to a `CLAUDE.md`, or to the rules `hq` gives its agents, like any other. Before, its rules called every such change risky, so the loop's most common fix always came to him.
 
 ## Status
 
@@ -278,6 +285,7 @@ Not proven anywhere:
 - `--max-turns` on a real worker: that a resumed run counts from zero, that its typed result counts inside the cap, and what a run that reaches it prints and exits with.
 - the card for a quiet worker with a real worker: how long real gaps between calls are, and Retry stopping a real `claude` on the workers' runner. Its test runs the runner on the same machine.
 - `-tailscale` on a real tailnet: the sign-in, the Let's Encrypt certificate, a real phone let in by its Tailscale user, and the pod joining with an auth key.
+- the review adding a task from real history, the merge of one, and the number read against real work. The judge's rules for such a task were tried once with the real `claude` on four sample diffs, outside `hq`, on 2026-11-30. It passed a `CLAUDE.md` line that adds a check. It left to him a line that has workers decide what they were to ask him, the removal of a test, and the first line again in a task he wrote.
 
 ## What was built differently from the first plan
 
@@ -408,7 +416,6 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - Editing a principle he stated in chat drops the orchestrator's reply to the old words.
 - The orchestrator's essay on the principles is written only on his tap and kept until a principle changes. One stale essay is shown with a note, not rewritten by itself.
 - The commits in this repository carry his work email as author.
-- The review runs every hour by default, counted from the last review that ran, and runs nothing when no task has closed since.
 - The review has at most three tasks of its own open, and adds them only in repositories a task has used. It is told not to propose a change to his principles.
 - The checklist is written by a turn of the orchestrator's model before the worker's first turn, and again each time he answers a worker's question, with two to six items. A task whose first checklist turn fails has none, and a later turn that fails or gives no items leaves the list there was.
 - A checklist item the judge gives no verdict on counts as not met, and sends the work back.
@@ -442,18 +449,16 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - `-quiet` is 30 minutes unless he says. The number is a guess until a real worker's gaps between calls are measured.
 - The clock for a quiet worker runs from the latest of the turn's start, its last call that reached `hq`, and the last moment a card of its task was open. Any of the three hooks counts as a call.
 - Text typed on the quiet card stops the worker and is sent as its turn in place of the one stopped.
-- "Completely automated" is read as: a task the review makes starts with no tap, and its work merges under the same rules as any task. That its work always came to him was Claude's reading of 2026-11-17, and is dropped with the tap.
-- The judge is told to call the diff of a review-made task risky, which brings it to him, when it removes or loosens anything work must pass before it merges, changes who may approve, add or cancel anything, or adds to what a project does. So the loop tightens by itself and loosens only with him. This keeps "Agents can only implement functionality that I have asked for".
-- "Aggressively" is read as: a review every hour once a task has closed, over the 50 latest closed tasks and not only those closed since the last review, and a cause seen in two tasks is enough to act on.
-- At most three of the review's tasks are open at once. Nothing else caps how many it adds in a day but each repository's share, and its own turn counts against no share.
 - The link is made by the turn that writes the checklist, from the task's text and the latest 30 merged tasks of its repository. The judge is not asked: it does not run on his own Accept. Each time the checklist is written again, the link is read again.
 - A merge counts as needing a fix as soon as a task that names it is added, and no longer if that task is canceled.
 - A card he did not need is one he answered with only Accept, Allow or Retry. A card a rule in code put to him counts too, though only he can change that rule.
 - The number is by 7-day windows of when a task closed, four of them, not by rules version: most fixes change a project and not `hq`'s rules.
-- A task the review made counts as no merge in the number, so the review cannot better it with its own work. The cards he answers for such a task count.
 - A review-made task gets no task to unblock it, and is not read for clarity before it starts. A question from its worker is answered only from his principles and his own answers.
-- Proposals he had not answered when this landed get no card and no task. They stay at the end of the Log page.
-- The review may add a task in any repository a task has used, also on a copy of `hq` that runs tasks in an employer's repository. Nothing in code keeps what it read in one repository out of a task in another.
+- The review reads the 50 latest closed tasks each time, not only those closed since its last review, and its own turn counts against no share.
+- The cards he answers for a task the review made count in the number, though its merge does not.
+- "Low risk" is the judge's to say, as for any task. Beside what he confirmed, it is told a review-made change is not low risk when it lets an agent do what it was kept from, such as running a command, pushing, deploying or deciding what it was to ask him. Without that, a `CLAUDE.md` line could spare him cards by having workers decide for him.
+- "Low risk" does not change the rule in code. A hidden file such as `.golangci.yml` or a CI workflow, a link, a program, a principle, and work with no Actions run that passed still come to him from the loop too. Build and deploy files, credentials, sign-in, money and deleting data stay not low risk.
+- In a task he or the orchestrator worded, a change to a `CLAUDE.md` still comes to him: he spoke of the loop.
 
 ## Risks
 
@@ -469,5 +474,6 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 | 8 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
 | 9 | `-tailscale` lets in whatever Tailscale says is his, so a machine signed in to the tailnet as him that runs a worker or someone else's code counts as him there. It also adds `tailscale.com`, a large dependency, held at v1.104.0 because newer ones need a newer Go than the image's. A smaller design was not safe: `tailscale serve` names the user in a header, and any process on `hq`'s machine can send that header to `hq`'s port. | Tyler |
 | 10 | The review of `hq`'s own work adds tasks with no tap, from a history that holds workers' text. A worker's text can shape a task through the review, and that task's work can merge with no person reading either. The marker lines, the cap of three open tasks, the rule in code on merges, the checks and the judge's rules for such a task are all that stand in the way. On a copy that runs tasks in an employer's repository, the review can also carry what it read there into a task and a pull request elsewhere: run that copy with `-evaluate 0`. | Tyler |
+| 11 | A task the review made can change a `CLAUDE.md`, or the rules `hq` gives its agents, with no person reading the change. A worker's text that misleads both the review and the judge can so become a line every later worker follows. The judge's rules for such a task and the pull request's checks are all that stand in the way. | Tyler |
 
 The Mandate is the rule at Tyler's work that even a compromised backend must not lose customer funds. All work on `hq` must respect The Mandate: the work copy must never become a way around the reviews that protect it.
