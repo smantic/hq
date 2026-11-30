@@ -265,7 +265,7 @@ type server struct {
 	chat  string
 	// principles kept as files of their own; the user may link it to a folder that git carries between machines
 	principles string
-	trees      string   // one git worktree per task
+	trees      string   // one worktree per task, a clone of its repository
 	repos      []string // the repositories hq was started with, offered on the Tasks page before any task names them
 	clones     string   // where a repository picked from GitHub on the Tasks page is cloned, as <owner>/<name>
 	ctx        context.Context

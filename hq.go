@@ -82,6 +82,21 @@ const (
 	// The orchestrator sends a task's work back to its worker this many times in a row. Then the user sees it.
 	unattended = 3
 	sentBack   = "hq checked your work and did not accept it. Put this right, then report again.\n\n"
+	// The advice that follows a send-back, by its cause.
+	checksAdvice = "\n\nTo debug this: read the log above from its first error, not its last line. " +
+		"Run the same command in your worktree and see it fail the same way. " +
+		"Fix the code, not the test; if the test looks wrong, ask. " +
+		"Then run the whole suite and see it pass before you report."
+	judgeAdvice = "\n\nTo debug this: read the judge's reason and each item not met, then the task's words again. " +
+		"Read your whole change with git diff against the commit you started from. " +
+		"Change what the reason names, undo anything the task did not ask for, and run the tests before you report."
+	uncommittedAdvice = "\n\nTo debug this: run git status. " +
+		"Commit each file the task needs, and delete the rest, such as drafts or build output; temporary files go in " +
+		scratch + ". " +
+		"Run git status again and see it clean before you report."
+	conflictAdvice = "\n\nTo debug this: run git diff to see each conflict, " +
+		"and git log on each file to see what the repository's branch changed there and why. " +
+		"Keep both changes, run the tests on the merged code, then commit."
 	// changesAsked heads what the user asked for on a review card, where it is added to the task's text.
 	changesAsked = "\n\nChanges you asked for:\n"
 	// decided heads the user's answer to a worker's question, where it is added to the task's text in the same way.
@@ -343,8 +358,14 @@ type spend struct {
 // rulesVersion names the rules hq gives its agents as they are in this build, so the review of hq's work can tell one
 // version's tasks from another's.
 var rulesVersion = digest(
-	workerRules + judgeRules + criteriaRules + answerRules + summaryRules + unblockRules + chatRules,
+	workerRules + judgeRules + criteriaRules + answerRules + summaryRules + unblockRules + chatRules +
+		checksAdvice + judgeAdvice + uncommittedAdvice + conflictAdvice,
 )[:12]
+
+// debugging is what a worker is told, for each cause of a send-back, on how to find and put right what went wrong.
+var debugging = map[string]string{
+	checksFailed: checksAdvice, judgedNo: judgeAdvice, leftUncommitted: uncommittedAdvice, conflicted: conflictAdvice,
+}
 
 // silent starts a turn that can only read its prompt and answer: no tools, no settings, no saved session. Its rules
 // follow.
@@ -753,8 +774,9 @@ func (s *server) bind(ctx context.Context, config, host string, port int) (net.L
 	}
 	// Sessions read the address from this file, never from their environment, which a project's settings can set.
 	s.key = rand.Text()
-	// The key is kept where only this user reads it, never on a worker's command line, which ps shows to everyone.
-	err = replace(filepath.Join(config, "worker"), []byte(s.key+"\n"))
+	// The key is kept where only this user reads it, never on a worker's command line, which ps shows to everyone. It is
+	// written into the same file each start, so a workers' container that mounts that one file reads each new key.
+	err = os.WriteFile(filepath.Join(config, "worker"), []byte(s.key+"\n"), 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("write worker key: %w", err)
 	}
@@ -1035,11 +1057,6 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	if at.Phase != settling && at.Phase != waiting {
 		return work.turn(ctx)
 	}
-	// A settling that was cut off may have left that merge behind too, where it would pass for the worker's own commit.
-	last, _ := work.git(ctx, task.Dir, "reflog", "-1", "--format=%gs", "hq/"+task.ID)
-	if at.Phase == settling && strings.HasPrefix(last, "merge ") {
-		_, _ = work.git(context.WithoutCancel(ctx), work.tree, "reset", "--hard", "hq/"+task.ID+"@{1}")
-	}
 	asked := entry{
 		ID: at.Asked, Kind: at.Kind, Session: task.ID, Dir: task.Dir, Repo: work.task.Repo, Machine: task.Machine,
 		Created: time.Now().UTC(), Subject: work.subject(at.Shown, at.Link, at.Unpushed, at.Note), Cause: at.Cause,
@@ -1121,14 +1138,14 @@ func (s *server) job(ctx context.Context, task entry, at position) *job {
 	return work
 }
 
-// limited runs one command that must end within limit once a runner takes it, and waits for a machine that is off. One
-// out of reach of origin or GitHub runs again a few times: a push names its branch, a pull request is looked up first.
+// limited runs one command on machine that must end within limit once a runner takes it, and waits for one that is off.
+// One cut off from origin or GitHub runs again a few times: a push names its branch, a pull request is looked up first.
 func (j *job) limited(
-	ctx context.Context, limit time.Duration, dir, input, name string, args ...string,
+	ctx context.Context, limit time.Duration, machine, dir, input, name string, args ...string,
 ) (string, error) {
 	for wait := reconnect; ; {
 		bounded, stop := context.WithTimeout(ctx, limit)
-		printed, err := j.site.run(bounded, j.task.Machine, "", dir, input, name, args...)
+		printed, err := j.site.run(bounded, machine, "", dir, input, name, args...)
 		if err != nil && bounded.Err() != nil {
 			err = errors.Join(err, bounded.Err())
 		}
@@ -1153,12 +1170,71 @@ func (j *job) limited(
 // git runs git in dir on the task's machine.
 func (j *job) git(ctx context.Context, dir string, args ...string) (string, error) {
 	// A git that waits, on a passphrase or a hook, would hold the task with no card to show for it.
-	return j.limited(ctx, gitTimeout, dir, "", "git", args...)
+	return j.limited(ctx, gitTimeout, j.task.Machine, dir, "", "git", args...)
+}
+
+// worked runs git inside the worker's own clone, on the machine the worker runs on. A hook or setting the worker put
+// in that clone runs there at worst, never in hq's own process, which only ever fetches from it.
+func (j *job) worked(ctx context.Context, args ...string) (string, error) {
+	return j.limited(ctx, gitTimeout, cmp.Or(j.task.Machine, j.site.pool), j.tree, "", "git", args...)
+}
+
+// fetch brings the commit the worker's clone is on into the repository as the task's branch, and returns it. A fetch
+// runs no hook or setting of the clone. A task begun before clones has that branch checked out in its git worktree.
+func (j *job) fetch(ctx context.Context) (string, error) {
+	_, err := j.git(
+		ctx, j.task.Dir, "fetch", "-q", "--no-tags", "--update-head-ok", j.tree, "+HEAD:refs/heads/hq/"+j.task.ID,
+	)
+	if err != nil {
+		return "", err
+	}
+	return j.git(ctx, j.task.Dir, "rev-parse", "refs/heads/hq/"+j.task.ID)
+}
+
+// merged is hq's merge of head into the worker's commit before, made in the repository with no checkout and no branch
+// moved. It returns what git merge would leave, or the files that clash. A merge git refuses outright is an error.
+func (j *job) merged(ctx context.Context, before, head string) (string, string, error) {
+	// As git merge does, work that holds head already is left as it is, and work head holds already moves up to it.
+	_, err := j.git(ctx, j.task.Dir, "merge-base", "--is-ancestor", head, before)
+	if err == nil {
+		return before, "", nil
+	}
+	_, err = j.git(ctx, j.task.Dir, "merge-base", "--is-ancestor", before, head)
+	if err == nil {
+		return head, "", nil
+	}
+	printed, err := j.git(
+		ctx, j.task.Dir, "merge-tree", "--write-tree", "--name-only", "--no-messages", before, head,
+	)
+	written, clashing, _ := strings.Cut(printed, "\n")
+	switch {
+	case err != nil && clashing != "":
+		return "", clashing, nil
+	case err != nil:
+		return "", "", err
+	}
+	tip, err := j.git(
+		ctx, j.task.Dir, "commit-tree", written, "-p", before, "-p", head, "-m", "Merge commit '"+head+"'",
+	)
+	return tip, "", err
+}
+
+// replay makes that merge in the worker's clone, where the worker runs, and leaves its conflicts open there for the
+// worker. Not cut off by a cancel: a merge left half made would pass for the worker's own.
+func (j *job) replay(ctx context.Context, head string) error {
+	_, err := j.worked(ctx, "fetch", "-q", j.task.Dir, head)
+	if err != nil {
+		return err
+	}
+	_, _ = j.worked(context.WithoutCancel(ctx), "merge", "--no-edit", head)
+	return nil
 }
 
 // gh runs gh for the task's repository on GitHub.
 func (j *job) gh(ctx context.Context, limit time.Duration, input string, args ...string) (string, error) {
-	return j.limited(ctx, limit, j.task.Dir, input, "gh", slices.Concat(args, []string{"--repo", j.hosted})...)
+	return j.limited(
+		ctx, limit, j.task.Machine, j.task.Dir, input, "gh", slices.Concat(args, []string{"--repo", j.hosted})...,
+	)
 }
 
 // pull is the state of the task's pull request and its address, such as "OPEN https://...". Empty when there is none.
@@ -1183,11 +1259,11 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 		// Commits the user has not pushed themselves are theirs to publish: the branch must start from one origin has,
 		// and a merge the worker resolved must bring in none that origin lacks. The worker's own are the first parents.
 		var theirs string
-		theirs, err = j.git(ctx, j.tree, "rev-list", "-n", "1", fork, "--not", "--remotes=origin")
-		own, lost := j.git(ctx, j.tree, "rev-list", "--first-parent", fork+".."+commit)
-		unpublished, gone := j.git(ctx, j.tree, "rev-list", fork+".."+commit, "--not", "--remotes=origin")
+		theirs, err = j.git(ctx, j.task.Dir, "rev-list", "-n", "1", fork, "--not", "--remotes=origin")
+		own, lost := j.git(ctx, j.task.Dir, "rev-list", "--first-parent", fork+".."+commit)
+		unpublished, gone := j.git(ctx, j.task.Dir, "rev-list", fork+".."+commit, "--not", "--remotes=origin")
 		merge, failed := j.git(
-			ctx, j.tree, "rev-list", "-n", "1", "--first-parent", "--merges", "--parents", fork+".."+commit,
+			ctx, j.task.Dir, "rev-list", "-n", "1", "--first-parent", "--merges", "--parents", fork+".."+commit,
 		)
 		switch err = errors.Join(err, lost, gone, failed); {
 		case err != nil:
@@ -1207,12 +1283,12 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 		if parents := strings.Fields(merge); len(parents) == 3 {
 			fork = parents[2]
 		}
-		shown, _ = j.git(ctx, j.tree, "diff", "--stat", fork, commit)
+		shown, _ = j.git(ctx, j.task.Dir, "diff", "--stat", fork, commit)
 	}
 	if err == nil && !hidden {
 		// A pushed workflow can run on the host with the repository's secrets before anyone has read it.
 		var touched string
-		touched, err = j.git(ctx, j.tree, "diff", "--name-only", "--no-renames", "-z", fork, commit)
+		touched, err = j.git(ctx, j.task.Dir, "diff", "--name-only", "--no-renames", "-z", fork, commit)
 		if err == nil {
 			for path := range strings.SplitSeq(strings.TrimSuffix(touched, "\x00"), "\x00") {
 				if slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
@@ -1227,7 +1303,7 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 	if err == nil {
 		// One branch and nothing else: forced, since a worker may amend a pushed commit, and without the tags the
 		// user's settings might add.
-		_, err = j.git(ctx, j.tree, "push", "--no-follow-tags", "origin", "+"+commit+":refs/heads/hq/"+j.task.ID)
+		_, err = j.git(ctx, j.task.Dir, "push", "--no-follow-tags", "origin", "+"+commit+":refs/heads/hq/"+j.task.ID)
 	}
 	if err != nil || j.hosted == "" {
 		return shown, "", err
@@ -1343,14 +1419,16 @@ func (j *job) turn(ctx context.Context) (position, error) {
 	if err == nil && allowed.Share > 0 && allowed.Used >= allowed.Share {
 		return j.hold(ctx, allowed.Ends, true)
 	}
-	_, missing := j.git(ctx, j.tree, "rev-parse", "--git-dir")
+	_, missing := j.limited(ctx, gitTimeout, j.task.Machine, "", "", "test", "-e", filepath.Join(j.tree, ".git"))
 	if err == nil && missing != nil {
 		err = j.plant(ctx)
 	}
-	// Made again each turn, since the worker may have removed it.
+	// Made again each turn, since the worker may have removed it, and where the worker runs: a link it left there leads
+	// nowhere of hq's.
 	if err == nil {
 		_, err = j.site.run(
-			ctx, j.task.Machine, "", j.tree, "*\n", "sh", "-c", "mkdir -p "+scratch+" && cat > "+scratch+"/.gitignore",
+			ctx, cmp.Or(j.task.Machine, j.site.pool), "", j.tree, "*\n",
+			"sh", "-c", "mkdir -p "+scratch+" && cat > "+scratch+"/.gitignore",
 		)
 		if err != nil {
 			err = fmt.Errorf("scratch directory: %w", err)
@@ -1383,7 +1461,7 @@ func (j *job) turn(ctx context.Context) (position, error) {
 // waits for the user's answer. It reports whether the step ends there, with the position and error to return.
 func (j *job) clarify(ctx context.Context) (position, bool, error) {
 	// One that hq has held back for a limit was read before it was held: only hq gives such a task a start time.
-	_, missing := j.git(ctx, j.tree, "rev-parse", "--git-dir")
+	_, missing := j.limited(ctx, gitTimeout, j.task.Machine, "", "", "test", "-e", filepath.Join(j.tree, ".git"))
 	if missing == nil || ctx.Err() != nil || j.task.Session != "" || j.task.Unblocks != "" || !j.task.Start.IsZero() {
 		return j.at, false, nil
 	}
@@ -1459,9 +1537,11 @@ func (j *job) hold(ctx context.Context, when time.Time, share bool) (position, e
 	return j.at, nil
 }
 
-// plant makes the task's worktree on a branch of its own, and has the task's checklist written before the first turn.
+// plant makes the task's branch in the repository and the worker's clone of it, and has the task's checklist written
+// before the first turn.
 func (j *job) plant(ctx context.Context) error {
 	// Work for GitHub starts from its branch as origin has it now, which holds what earlier tasks merged there.
+	var err error
 	from := []string{}
 	if j.hosted != "" {
 		branch, detached := j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
@@ -1469,19 +1549,34 @@ func (j *job) plant(ctx context.Context) error {
 		if detached != nil {
 			detached = errors.New("the repository is not on a branch")
 		}
-		err := errors.Join(detached, unfetched)
-		if err != nil {
-			return err
+		err = errors.Join(detached, unfetched)
+		if err == nil {
+			from = []string{"origin/" + branch}
 		}
-		from = []string{"--no-track", "origin/" + branch}
 	}
-	// Not stopped half way: a tree cut off in the making would pass for a whole one at the next start.
-	_, err := j.site.run(
-		context.WithoutCancel(ctx), j.task.Machine, "", j.task.Dir, "", "git",
-		slices.Concat([]string{"worktree", "add", "-b", "hq/" + j.task.ID, j.tree}, from)...,
-	)
+	// The task's branch is made once in the repository, so a clone that failed is made again from it.
+	_, made := j.git(ctx, j.task.Dir, "rev-parse", "--verify", "-q", "refs/heads/hq/"+j.task.ID)
 	if err != nil {
-		return fmt.Errorf("git worktree: %w", err)
+		return err
+	}
+	var cloned error
+	if made != nil {
+		_, cloned = j.git(
+			context.WithoutCancel(ctx), j.task.Dir, slices.Concat([]string{"branch", "--no-track", "hq/" + j.task.ID}, from)...,
+		)
+	}
+	// The worker's clone shares no git folder with the repository, and is made where the worker runs. Its branch follows
+	// nothing. It is made beside its place and moved there whole, so a clone cut off in the making never passes for one.
+	if cloned == nil {
+		_, cloned = j.site.run(
+			context.WithoutCancel(ctx), cmp.Or(j.task.Machine, j.site.pool), "", "", "", "sh", "-c",
+			`rm -rf "$3.new" && git clone -q --no-local --branch "$1" "$2" "$3.new" && `+
+				`git -C "$3.new" branch -q --unset-upstream && [ ! -e "$3" ] && mv "$3.new" "$3"`,
+			"sh", "hq/"+j.task.ID, j.task.Dir, j.tree,
+		)
+	}
+	if cloned != nil {
+		return fmt.Errorf("clone the repository: %w", cloned)
 	}
 	// The checklist is written before the first turn, and again on the user's answer to a question. A first turn that
 	// fails leaves the task without one.
@@ -1663,16 +1758,12 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 	// hq does.
 	_, missing := j.git(ctx, j.task.Dir, "remote", "get-url", "origin")
 	if next.Kind == review && missing == nil {
-		// hq merges the user's branch into this one to check the work, and takes that merge off again. One left behind
-		// when hq was stopped would carry the user's own commits to origin, so it is taken off before anything is pushed.
-		last, _ := j.git(ctx, j.task.Dir, "reflog", "-1", "--format=%gs", "hq/"+j.task.ID)
-		if strings.HasPrefix(last, "merge ") {
-			_, _ = j.git(context.WithoutCancel(ctx), j.tree, "reset", "--hard", "hq/"+j.task.ID+"@{1}")
-		}
 		// Shown is the list of files the card gives, and Unpushed why the work is not on origin to be read, which the card or
 		// the log entry says.
-		var err error
-		next.Shown, next.Link, err = j.publish(ctx, "HEAD", false)
+		commit, err := j.fetch(ctx)
+		if err == nil {
+			next.Shown, next.Link, err = j.publish(ctx, commit, false)
+		}
 		if err != nil {
 			next.Unpushed = "Not pushed for review: " + err.Error()
 		}
@@ -1797,32 +1888,33 @@ func (j *job) listen(base string) chan struct{} {
 func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (position, bool) {
 	_, unfetched := j.git(ctx, j.task.Dir, "fetch", "-q", "origin")
 	head, lost := j.git(ctx, j.task.Dir, "rev-parse", "refs/remotes/origin/"+base)
-	before, gone := j.git(ctx, j.tree, "rev-parse", "HEAD")
-	// Files the worker left uncommitted would block the merge, and its card already says so.
-	dirty, unread := j.git(ctx, j.tree, "status", "--porcelain")
-	if errors.Join(unfetched, lost, gone, unread) != nil || dirty != "" {
+	before, gone := j.fetch(ctx)
+	if errors.Join(unfetched, lost, gone) != nil {
 		return position{}, false
 	}
-	// Not cut off by a cancel: a merge left half made would pass for the worker's own.
-	_, err := j.git(context.WithoutCancel(ctx), j.tree, "merge", "--no-edit", head)
-	if err == nil {
-		_, _ = j.git(context.WithoutCancel(ctx), j.tree, "reset", "--hard", before)
+	// A merge that fails with no conflict is the card's to settle, and a send-back that cannot be logged is not made.
+	_, clashing, err := j.merged(ctx, before, head)
+	if err != nil || clashing == "" {
 		return position{}, false
 	}
-	clashing, _ := j.git(ctx, j.tree, "diff", "--name-only", "--diff-filter=U")
+	// Files the worker left uncommitted would block leaving the merge open, and its card already says so.
+	dirty, unread := j.worked(ctx, "status", "--porcelain")
+	if unread != nil || dirty != "" || j.replay(ctx, head) != nil {
+		return position{}, false
+	}
 	sent := "Not merged: GitHub says the repository's branch moved, and it now changes the same lines as the work. " +
 		clashed(clashing)
 	asked.ID, asked.Answer, asked.Answered, asked.By, asked.Cause =
 		j.at.Asked, "Sent back to the worker. "+sent, time.Now().UTC(), orchestrator, conflicted
-	// A send-back that cannot be logged is not made, and a merge that fails with no conflict is the card's to settle.
-	if clashing == "" || write(j.site.asks, asked) != nil {
-		_, _ = j.git(context.WithoutCancel(ctx), j.tree, "merge", "--abort")
+	if write(j.site.asks, asked) != nil {
+		_, _ = j.worked(context.WithoutCancel(ctx), "merge", "--abort")
 		return position{}, false
 	}
 	j.site.release(func(h *held) bool { return h == card })
 	j.site.amend(j.task.ID, func(stored *entry) { stored.Sent++ })
 	return position{
-		Turn: sentBack + sent, Streak: j.at.Streak + 1, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since,
+		Turn:   sentBack + sent + conflictAdvice,
+		Streak: j.at.Streak + 1, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since,
 	}, true
 }
 
@@ -2078,7 +2170,7 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 		// A close that cannot be stored leaves the task open; its worker is asked again at the next start.
 		// A task marked done needs its worktree no more. Its branch stays, as the record of what the merge brought in.
 		if j.site.settle(j.task.ID, accept, j.at.By) == nil {
-			_, _ = j.git(context.WithoutCancel(ctx), j.task.Dir, "worktree", "remove", "--force", j.tree)
+			_, _ = j.limited(context.WithoutCancel(ctx), gitTimeout, j.task.Machine, "", "", "rm", "-rf", j.tree)
 		}
 		return position{Done: true}, nil
 	}
@@ -2094,7 +2186,7 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 	}
 	j.site.amend(j.task.ID, func(stored *entry) { stored.Sent++ })
 	return position{
-		Turn: sentBack + j.at.Note, Streak: j.at.Streak + 1,
+		Turn: sentBack + j.at.Note + debugging[j.at.Cause], Streak: j.at.Streak + 1,
 		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since,
 	}, nil
 }
@@ -2108,9 +2200,8 @@ type merge struct {
 	// The commits a pass works between, and where it pushes when origin is not GitHub.
 	branch, target, head, before, tip string
 	pushing                           bool
-	// keep leaves the merge in the worktree when the pass ends. moved is set when the repository's branch moved while a
-	// pass checked the work.
-	keep, moved bool
+	// moved is set when the repository's branch moved while a pass checked the work.
+	moved bool
 	// back is set when the reason the work did not land is one its worker can put right. red is set when that reason is
 	// the pull request's checks or a conflict, which go back to the worker even from the user's own tap.
 	back, red bool
@@ -2134,13 +2225,6 @@ func (m *merge) pass(ctx context.Context, number int) string {
 		return note
 	}
 	// The repository's branch goes into the work first, so what is listed, tested and judged is what lands.
-	// Unless it lands or stops on a conflict, the task's branch is put back to the worker's own commits.
-	m.keep = false
-	defer func() {
-		if !m.keep {
-			_, _ = m.git(context.WithoutCancel(ctx), m.tree, "reset", "--hard", m.before)
-		}
-	}()
 	note = m.combine(ctx)
 	if note != "" {
 		return note
@@ -2202,7 +2286,7 @@ func (m *merge) pass(ctx context.Context, number int) string {
 // that is not GitHub, and the worker's own commit. It returns why the work cannot be merged between them.
 func (m *merge) locate(ctx context.Context) string {
 	// Work left uncommitted would stay behind.
-	dirty, err := m.git(ctx, m.tree, "status", "--porcelain")
+	dirty, err := m.worked(ctx, "status", "--porcelain")
 	if err == nil && dirty != "" {
 		err, m.back = errors.New("the worker left files uncommitted:\n"+dirty), true
 	}
@@ -2236,20 +2320,20 @@ func (m *merge) locate(ctx context.Context) string {
 		lost = errors.Join(unfetched, lost)
 	}
 	var gone error
-	m.before, gone = m.git(ctx, m.tree, "rev-parse", "HEAD")
+	m.before, gone = m.fetch(ctx)
 	err = errors.Join(err, detached, lost, gone)
 	if err == nil {
 		return ""
 	}
-	// Only git failing to read a branch is hq's own. Files the worker left, or a checkout on no branch, are not.
-	reading := errors.Join(lost, gone)
-	if reading != nil && detached == nil {
-		m.own = "hq could not read the repository's branch: " + reading.Error()
+	// Only git failing to read the repository's branch is hq's own. Files the worker left, a checkout on no branch,
+	// and a clone of the worker's that cannot be read, whose errors can carry text the worker chose, are not.
+	if lost != nil && detached == nil {
+		m.own = "hq could not read the repository's branch: " + lost.Error()
 	}
 	switch {
 	case dirty != "":
 		m.at.Cause = leftUncommitted
-	case m.own != "":
+	case m.own != "" || gone != nil:
 		m.at.Cause = toolFailed
 	default:
 		m.at.Cause = movedOn
@@ -2260,21 +2344,26 @@ func (m *merge) locate(ctx context.Context) string {
 // combine merges the repository's branch into the work and lists what would land. A conflict is left open in the
 // worktree for the worker to resolve.
 func (m *merge) combine(ctx context.Context) string {
-	printed, err := m.git(context.WithoutCancel(ctx), m.tree, "merge", "--no-edit", m.head)
-	if err != nil {
-		// A conflict is left open for the worker, which knows what its change is for. Its commit ends the merge.
-		clashing, _ := m.git(ctx, m.tree, "diff", "--name-only", "--diff-filter=U")
-		if clashing != "" {
-			m.keep, m.back, m.red = true, true, true
-			m.at.Cause = conflicted
-			return "Not merged: the repository's branch changed the same lines as the work. " + clashed(clashing)
+	var clashing string
+	var err error
+	m.tip, clashing, err = m.merged(ctx, m.before, m.head)
+	switch {
+	// A conflict is left open for the worker, which knows what its change is for. Its commit ends the merge.
+	case clashing != "":
+		err = m.replay(ctx, m.head)
+		if err != nil {
+			m.at.Cause = toolFailed
+			return "Not merged: the repository's branch changed the same lines as the work, " +
+				"and hq could not leave the merge open in the worktree: " + err.Error()
 		}
+		m.back, m.red = true, true
 		m.at.Cause = conflicted
-		return "Not merged: the repository's branch does not merge into the work.\n" + printed + "\n" + err.Error()
+		return "Not merged: the repository's branch changed the same lines as the work. " + clashed(clashing)
+	case err != nil:
+		m.at.Cause = conflicted
+		return "Not merged: the repository's branch does not merge into the work.\n" + err.Error()
 	}
-	m.tip, err = m.git(ctx, m.tree, "rev-parse", "HEAD")
-	stat, failed := m.git(ctx, m.tree, "diff", "--stat", m.head, m.tip)
-	err = errors.Join(err, failed)
+	stat, err := m.git(ctx, m.task.Dir, "diff", "--stat", m.head, m.tip)
 	if err != nil {
 		m.at.Cause = toolFailed
 		return "Not merged: " + err.Error()
@@ -2309,7 +2398,7 @@ func (m *merge) rules(ctx context.Context) string {
 		return "Not merged: hq's review of its own work proposed this task, so its work merges only with you."
 	}
 	// Only tests are evidence, the worker's report is a claim. Each project's tests are its own checks on GitHub.
-	workflows, _ := m.git(ctx, m.tree, "ls-tree", "--name-only", m.before, ".github/workflows/")
+	workflows, _ := m.git(ctx, m.task.Dir, "ls-tree", "--name-only", m.before, ".github/workflows/")
 	if m.hosted == "" || workflows == "" {
 		m.at.Cause = heldByRule
 		return "Not merged: no GitHub Actions workflow checks this work, and nothing merges untested without you."
@@ -2320,7 +2409,7 @@ func (m *merge) rules(ctx context.Context) string {
 // files is why a file the work changes may not merge without the user. A model's word alone never merges a link, a
 // program, a hidden file such as a CI workflow, or the user's principles.
 func (m *merge) files(ctx context.Context) string {
-	raw, err := m.git(ctx, m.tree, "diff", "--raw", "--no-renames", "-z", m.head, m.tip)
+	raw, err := m.git(ctx, m.task.Dir, "diff", "--raw", "--no-renames", "-z", m.head, m.tip)
 	if err != nil {
 		m.at.Cause = toolFailed
 		return "Not merged: " + err.Error()
@@ -2374,7 +2463,7 @@ func (m *merge) files(ctx context.Context) string {
 // verdict: the work may merge, goes back to its worker, or is the user's to weigh.
 func (m *merge) judge(ctx context.Context) string {
 	// As text and with no outside driver: the judge must be shown the bytes that land, whatever git is set to display.
-	diff, err := m.git(ctx, m.tree, "diff", "--text", "--no-ext-diff", "--no-textconv", m.head, m.tip)
+	diff, err := m.git(ctx, m.task.Dir, "diff", "--text", "--no-ext-diff", "--no-textconv", m.head, m.tip)
 	if err != nil {
 		m.at.Cause = toolFailed
 		return "Not merged: " + err.Error()
@@ -2471,7 +2560,7 @@ func (m *merge) recall(ctx context.Context, diff, fence string) string {
 	if m.at.Reason == "" || m.at.Since == "" {
 		return ""
 	}
-	since, err := m.git(ctx, m.tree, "diff", "--text", "--no-ext-diff", "--no-textconv", m.at.Since, m.before)
+	since, err := m.git(ctx, m.task.Dir, "diff", "--text", "--no-ext-diff", "--no-textconv", m.at.Since, m.before)
 	if err != nil || since == "" || len(diff)+len(since) > diffLimit {
 		return ""
 	}
@@ -2499,7 +2588,7 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 	// Work pushed only now may not have its runs started yet, nor may work the orchestrator accepts moments after
 	// its push, so hq waits for them unless the repository has no workflows.
 	if err == nil && runs == "" && (m.at.Unpushed != "" || m.at.By == orchestrator || pushed != m.before) {
-		workflows, unread := m.git(ctx, m.tree, "ls-tree", "--name-only", pushed, ".github/workflows/")
+		workflows, unread := m.git(ctx, m.task.Dir, "ls-tree", "--name-only", pushed, ".github/workflows/")
 		for (workflows != "" || unread != nil) && err == nil && runs == "" {
 			select {
 			case <-watching.Done():
@@ -2629,7 +2718,6 @@ func (m *merge) forward(ctx context.Context) string {
 		printed, err = m.git(context.WithoutCancel(ctx), m.task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", m.tip)
 	}
 	if err == nil {
-		m.keep = true
 		return ""
 	}
 	// A push origin refused, or a fast-forward refused before any push, runs again when the branch it went onto moved.
