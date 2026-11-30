@@ -638,7 +638,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 	_, closed, err := net.SplitHostPort(freed.Addr().String())
 	require.NoError(t, err)
 	require.NoError(t, freed.Close())
-	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 1h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	for _, test := range []struct {
 		name     string
@@ -4348,6 +4348,121 @@ func TestAnswerToAWorkersQuestionIsHeldToByTheChecklistAndTheJudge(t *testing.T)
 	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), greetingTask+"\n\nYour answer to the worker's question:\nPeriod\n")
+}
+
+func TestTaskThatPutsRightAnEarlierMergeNamesIt(t *testing.T) {
+	turns, lists := clerks(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	merged := assign(t, started, cookie, greetingTask, repo)
+	next(t, lists).print <- typed(checked)
+	worker := begin(t, turns, merged)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go ends the greeting with a mark.","criteria":[{"criterion":"mark","met":true},{"criterion":"alone","met":true}]}`)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+merged+" ") }, patience, tick)
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>") }, patience, tick)
+	// A task that did not merge has no work to put right.
+	dropped := assign(t, started, cookie, "Greet in French too", repo)
+	next(t, lists).print <- typed(checked)
+	setup := next(t, turns)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, dropped).status)
+	stopped(t, setup)
+
+	const repair = "The greeting must end with a period, not an exclamation mark: put it right"
+	id := assign(t, started, cookie, repair, repo)
+
+	// The turn that writes the checklist is given the tasks whose work merged in this repository, each by its number on the Tasks page.
+	list := next(t, lists)
+	assert.Equal(t, "What the user wrote:\n"+repair+"\n\nTasks whose work merged in this repository, newest first:\n#1: "+greetingTask+"\n\nWrite the checklist for this task.\n", list.stdin)
+	list.print <- typed(`{"criteria":["` + periodItem + `"],"fixes":1}`)
+	begin(t, turns, id)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>fixes #1</span>")
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "\nfixes: "+merged+"\n")
+}
+
+func TestTaskNamesOnlyAMergedTaskOfItsRepositoryAsTheOneItPutsRight(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		fixes string
+	}{
+		{"ATaskThatDidNotMerge", "1"},
+		{"TheTaskItself", "2"},
+		{"NoSuchTask", "9"},
+		{"NoTask", "0"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns, lists := clerks(t)
+			repo := repository(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			dropped := assign(t, started, cookie, greetingTask, repo)
+			next(t, lists).print <- typed(checked)
+			setup := next(t, turns)
+			require.Equal(t, http.StatusSeeOther, cancel(started, cookie, dropped).status)
+			stopped(t, setup)
+			id := assign(t, started, cookie, "The greeting must end with a period: put it right", repo)
+
+			next(t, lists).print <- typed(`{"criteria":["` + periodItem + `"],"fixes":` + test.fixes + `}`)
+
+			// The checklist is kept, and the task names no other.
+			begin(t, turns, id)
+			tasks := page(started, cookie, "/tasks").body
+			assert.Contains(t, tasks, "<li>"+periodItem+"</li>")
+			assert.NotContains(t, tasks, "<span>fixes #")
+		})
+	}
+}
+
+// reviewed has hq's review of its own work add one task in repo, and returns that task's worker at its first turn.
+func reviewed(t *testing.T, turns <-chan turn, started site, cookie, repo, text string) turn {
+	t.Helper()
+	// The review runs only once a task has closed.
+	closed := assign(t, started, cookie, "Set the module up", repo)
+	setup := next(t, turns)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, closed).status)
+	stopped(t, setup)
+	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+	next(t, turns).print <- typed(`{"report":"One task, canceled.","proposals":[{"text":"` + text + `","dir":"` + repo + `"}]}`)
+	resumed := next(t, turns)
+	require.Contains(t, resumed.flags, "--resume\n")
+	resumed.print <- ""
+	return next(t, turns)
+}
+
+func TestReviewsWordingOfItsOwnTaskIsNotTheUsersWords(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
+	cookie := pair(t, started)
+	stated := say(started, cookie, uuid.New().String(), periodRule)
+	next(t, turns).print <- typed(`{"reply":"Kept as a principle.","tasks":[],"order":[],"principle":true}`)
+	require.Equal(t, http.StatusSeeOther, await(t, stated).status)
+	worker := reviewed(t, turns, started, cookie, repository(t), "End the greeting with an exclamation mark")
+	worker.print <- typed(greetingAsk)
+
+	// The turn that answers is told the user wrote nothing for the task, and a quote of the review's wording is refused.
+	asked := next(t, turns)
+	assert.Contains(t, asked.stdin, "\nWhat the user wrote:\n\n\nThe task hq's review of its own work made, which the user did not write:\nEnd the greeting with an exclamation mark\n\nQuestions already answered for this task, oldest first:\n")
+	asked.print <- typed(`{"answer":"Exclamation mark","quote":"End the greeting with an exclamation mark","why":"The task names the mark."}`)
+
+	waitForCard(t, started, cookie, "The orchestrator left this to you: it chose &#34;Exclamation mark&#34; and quoted &#34;End the greeting with an exclamation mark&#34;")
+	assert.Empty(t, turns)
+}
+
+func TestTaskTheReviewAddedGetsNoTaskToUnblockIt(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
+	cookie := pair(t, started)
+	worker := reviewed(t, turns, started, cookie, repository(t), "Add a lint step")
+
+	// claude exits with an error, which for a task the user asked for has the orchestrator look for a task to put it right.
+	worker.print <- ""
+
+	waitForCard(t, started, cookie, "exit status 22")
+	assert.Empty(t, turns)
 }
 
 func TestWorkThatMissesAnItemOfItsChecklistGoesBackToTheWorker(t *testing.T) {

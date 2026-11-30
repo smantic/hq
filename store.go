@@ -50,8 +50,10 @@ type entry struct {
 	Rules string `yaml:"rules,omitempty"`
 	// Criteria is the checklist the orchestrator wrote from the user's words, which the worker is given and the judge holds it to.
 	Criteria []string `yaml:"criteria,omitempty"`
-	// Stops is what a proposal of the review says should stop recurring once its task is done. It is kept out of the task's text.
+	// Stops is what a task the review of hq's work made should stop recurring once it is done. It is kept out of the task's text.
 	Stops string `yaml:"stops,omitempty"`
+	// Fixes names the earlier task whose merged work this task puts right, as the orchestrator read it from the task.
+	Fixes string `yaml:"fixes,omitempty"`
 	// Cause is why hq sent work back or left it to the user, in one word that the Log page filters by.
 	Cause   string `yaml:"cause,omitempty"`
 	Subject string `yaml:"-"`
@@ -65,6 +67,9 @@ func (e entry) Where() string {
 	}
 	return name
 }
+
+// Proposed reports whether hq's review of its own work made the task. Its session is then that review's log entry, not a message of the user's.
+func (e entry) Proposed() bool { return strings.HasPrefix(e.Session, evaluation+"-") }
 
 // Waiting is how long the ask has been open.
 func (e entry) Waiting() string { return time.Since(e.Created).Truncate(time.Second).String() }

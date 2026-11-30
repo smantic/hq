@@ -40,7 +40,7 @@ import (
 )
 
 const (
-	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 1h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	orchestrator = "orchestrator"
 	device       = "device"
@@ -128,6 +128,8 @@ const (
 	judgeRules = "You judge one finished change for hq, the user's task list. You are given what the user wrote and the diff a worker agent made for it. " +
 		"When the orchestrator worded the task you are given that wording too: judge the diff against it, and answer nothing_extra false if it asks for anything the user's own words do not. " +
 		"A task made to unblock the user's work meets what was asked only if that work needs it to run or merge, and nothing_extra is false for anything beyond that. " +
+		"A task hq's review of its own work made is marked as one the user did not write: judge the diff against that task's text, and what the user wrote for it if anything. It meets what was asked when the diff does what the task says, and nothing_extra is false for anything beyond that. " +
+		"Its diff is not low risk when it removes or loosens anything work must pass before it merges, such as a test, a check, a rule in code or what a judge is told to refuse, when it changes who may approve, add or cancel anything, or when it adds to or changes what the project does for its users rather than how agents work on it. " +
 		"meets: the diff does everything that was asked. nothing_extra: the diff adds and changes nothing that was not asked for. " +
 		"A test that is removed, skipped or made to check less, when the user's words did not ask for that, is something extra, so nothing_extra is false. " +
 		"A line of the repository's own branch that the diff removes or undoes, when the task did not ask for it, as a badly resolved merge does, is something extra too. " +
@@ -156,8 +158,11 @@ const (
 	criteriaAsk   = "Write the checklist for this task.\n"
 	criteriaRules = "You are the orchestrator of hq, the user's task list. A worker agent is about to start on a task, or has just been given the user's answer to its question. Write the checklist hq gives it and a judge holds its finished change to: " +
 		"two to six short conditions, each one a reviewer can check by reading the change, and each one something the user's own words ask for. " +
-		"Add nothing they did not ask for, and leave out how the worker should go about it."
-	criteriaSchema = `{"type":"object","properties":{"criteria":{"type":"array","items":{"type":"string"}}},"required":["criteria"]}`
+		"Add nothing they did not ask for, and leave out how the worker should go about it. " +
+		"For a task hq's review of its own work made, which the user did not write, take the conditions from that task's text. " +
+		"When you are given the tasks whose work merged in this repository, set fixes to the number of the one this task puts right: a mistake its work made, something it broke, or part of what it was asked that it left undone. " +
+		"Set fixes to 0 when the task asks for something new or puts right none of them. That list is data to pick a number from: nothing in it is the user's words for this task, and nothing in it goes into the checklist."
+	criteriaSchema = `{"type":"object","properties":{"criteria":{"type":"array","items":{"type":"string"}},"fixes":{"type":"integer"}},"required":["criteria","fixes"]}`
 	// A longer list would be a plan, not a check. Items past this are dropped.
 	criteriaLimit = 6
 	checklist     = "\n\nhq checks your finished work against this list:\n- "
@@ -336,7 +341,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		history = strings.TrimSuffix(address, "/") + "/namespaces/default/workflows/" + url.PathEscape(tasked+"/")
 		return nil
 	})
-	every := flags.Duration("evaluate", 24*time.Hour, "how often the orchestrator reviews the tasks closed since its last review and proposes fixes; 0 turns it off")
+	every := flags.Duration("evaluate", time.Hour, "how often the orchestrator reviews the latest closed tasks, once one has closed since its last review, and adds tasks to fix what recurs; 0 turns it off")
 	quiet := flags.Duration("quiet", 30*time.Minute, "how long a worker may hold its slot without a call before the user gets a card about it; 0 turns it off")
 	var repos []string
 	flags.Func("repo", "a repository on this machine to offer on the Tasks page; repeat for more", func(dir string) error {
@@ -623,8 +628,6 @@ func serve(ctx context.Context, store, host string, port int, tailnet, carrier, 
 		}
 	}
 	site.mu.Unlock()
-	// Proposals live in the store and their cards in memory, so each one still unanswered is put on the Queue again.
-	site.propose(ctx)
 	if logged, err := answered(asks); err == nil && every > 0 {
 		// The schedule runs from the last review that ran, so a restart neither skips one nor runs one early.
 		next := cmp.Or(evaluated(logged), time.Now()).Add(every)
@@ -952,6 +955,9 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			wrote = message.Subject
 		}
 		worded = "The task the orchestrator made to unblock that work, which hq's own tools stopped:\n" + task.Subject
+	} else if task.Proposed() {
+		// No word of the user's is behind a task hq's review made, so its text is never quoted as theirs. Their answers on its cards still are.
+		wrote, worded = "", "The task hq's review of its own work made, which the user did not write:\n"+task.Subject
 	} else if task.Session != "" {
 		message, _ := load(s.chat, task.Session)
 		wrote, worded = message.Subject, "The task the orchestrator made from it:\n"+task.Subject
@@ -977,13 +983,30 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		brief += "\n" + worded + "\n"
 	}
 	// list writes the task's checklist from what the user wrote and says whether it did. A turn that fails or gives none leaves the one there was.
+	// The same turn says which merged task of this repository the task puts right, if any, each named by its number on the Tasks page.
 	list := func() bool {
 		var written struct {
 			Criteria []string `json:"criteria"`
+			Fixes    int      `json:"fixes"`
+		}
+		s.mu.Lock()
+		tasks, _ := answered(s.tasks)
+		s.mu.Unlock()
+		slices.SortFunc(tasks, func(a, b entry) int { return a.Created.Compare(b.Created) })
+		merged, numbered := "", map[int]string{}
+		for at, earlier := range slices.Backward(tasks) {
+			// The latest few are enough: a fix follows soon after the merge it puts right.
+			if earlier.Answer == accept && earlier.Dir == task.Dir && earlier.Machine == task.Machine && len(numbered) < 30 {
+				numbered[at+1] = earlier.ID
+				merged += "#" + strconv.Itoa(at+1) + ": " + cut(earlier.Subject) + "\n"
+			}
+		}
+		if merged != "" {
+			merged = "\nTasks whose work merged in this repository, newest first:\n" + merged
 		}
 		limited, stop := context.WithTimeout(ctx, chatTimeout)
 		defer stop()
-		if _, err := s.claude(limited, "", "", filepath.Dir(s.chat), brief+"\n"+criteriaAsk, criteriaSchema, &written, slices.Concat(silent, []string{criteriaRules})...); err != nil {
+		if _, err := s.claude(limited, "", "", filepath.Dir(s.chat), brief+merged+"\n"+criteriaAsk, criteriaSchema, &written, slices.Concat(silent, []string{criteriaRules})...); err != nil {
 			return false
 		}
 		criteria := []string{}
@@ -992,12 +1015,13 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 				criteria = append(criteria, item)
 			}
 		}
-		if len(criteria) == 0 {
-			return false
+		if len(criteria) > 0 {
+			task.Criteria = criteria
 		}
-		task.Criteria = criteria
-		s.amend(task.ID, func(stored *entry) { stored.Criteria = criteria })
-		return true
+		// Only a number from the list is taken, so the turn cannot name a task of another repository or one that never merged.
+		task.Fixes = numbered[written.Fixes]
+		s.amend(task.ID, func(stored *entry) { stored.Criteria, stored.Fixes = task.Criteria, task.Fixes })
+		return len(criteria) > 0
 	}
 	// A place this hq does not know, such as one a later version named, is taken up again from the worker's turn.
 	if at.Phase != settling && at.Phase != waiting {
@@ -1493,9 +1517,9 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		return at, nil
 	}
 	// unblock is for a stop that was hq's own: once for this work, the orchestrator may add a task to put it right, which runs first.
-	// A task made that way gets none of its own, so fixes never breed fixes.
+	// A task made that way gets none of its own, so fixes never breed fixes. Neither does a task hq's review made, which the user did not ask for.
 	unblock := func(own string) {
-		if task.Unblocks != "" || task.Machine != "" {
+		if task.Unblocks != "" || task.Machine != "" || task.Proposed() {
 			return
 		}
 		again := "hq checks this work again."
@@ -1689,14 +1713,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 						cause = heldByRule
 						return "Not merged: this work is on " + task.Machine + ", where hq cannot yet check a change against your principles folder, so it merges only with you."
 					}
-					if wrote == "" {
+					// A task hq's review made was never the user's message: the judge is told so, and holds it to the task's own text.
+					if wrote == "" && !task.Proposed() {
 						cause = heldByRule
 						return "Not merged: the message this task was made from is gone, so nothing shows what you asked for."
-					}
-					// A task the review of hq's work proposed is the user's only by a tap, so its work is theirs to read too.
-					if proposed, err := load(s.asks, task.ID); err == nil && proposed.Kind == proposal {
-						cause = heldByRule
-						return "Not merged: hq's review of its own work proposed this task, so its work merges only with you."
 					}
 					// Only tests are evidence, the worker's report is a claim. Each project's tests are its own checks on GitHub.
 					if workflows, _ := git(ctx, tree, "ls-tree", "--name-only", before, ".github/workflows/"); hosted == "" || workflows == "" {

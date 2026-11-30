@@ -41,7 +41,7 @@
   [data-kind] > span + span { padding: 0; background: none; color: var(--soft); font-weight: 500; }
   [data-state] > span:first-child { padding: 0; background: none; color: var(--soft); font: 500 13px var(--mono); }
   [data-kind=permission] > span:first-of-type, [data-state=waiting] > span:last-of-type { background: var(--amber-back); color: var(--amber); }
-  [data-kind=question] > span:first-of-type, [data-kind=decision] > span:first-of-type, [data-kind=proposal] > span:first-of-type { background: var(--blue-back); color: var(--blue); }
+  [data-kind=question] > span:first-of-type, [data-kind=decision] > span:first-of-type { background: var(--blue-back); color: var(--blue); }
   [data-kind=review] > span:first-of-type, [data-state=open] > span:last-of-type { background: var(--green-back); color: var(--green); }
   [data-kind=failure] > span:first-of-type { background: var(--red-back); color: var(--red); }
   pre { margin: 0 0 14px; padding: 12px; max-height: 40vh; overflow: auto; background: var(--paper); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
@@ -229,7 +229,6 @@ document.getElementById('notify').onclick = async () => {
 <article id="{{.ID}}">
   <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span> <time>waiting {{.Waiting}}</time></header>
   <pre>{{.Subject}}</pre>
-  {{with .Stops}}<p class="about">When it is done, this should stop: {{.}}</p>{{end}}
   {{$card := .ID}}{{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card}}/{{$i}}"></video>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card}}/{{$i}}">{{end}}
   {{end}}
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
@@ -278,8 +277,9 @@ document.getElementById('notify').onclick = async () => {
   {{if .Causes}}<select name="cause" aria-label="Cause"><option value="">Any cause</option>{{range .Causes}}<option{{if eq . $.Cause}} selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
 </form>
 {{with .Reviewed}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{with .Aim}}<ul class="about" aria-label="Cards you answered for each merge that needed no fix">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
 <form method="post" action="/log">
-  <button name="review" value="1">Review hq's work now<small>The orchestrator reviews the tasks closed since its last review. This takes a few minutes.</small></button>
+  <button name="review" value="1">Review hq's work now<small>The orchestrator reviews the latest closed tasks and adds tasks to fix what recurs. This takes a few minutes.</small></button>
 </form>
 {{if .Newer}}<a class="review" href="{{.Newer}}">Newer entries</a>{{end}}
 {{range .Entries}}
@@ -348,6 +348,8 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "took"}}{{with .Turns}} <span>{{.}} {{if eq . 1}}turn{{else}}turns{{end}}</span>{{end}}{{with .Sent}} <span>sent back {{.}}</span>{{end}}{{with .Waited}} <span>waited on you {{.Round 1000000000}}</span>{{end}}{{end}}
 
+{{define "origin"}}{{if .Proposed}} <span>added by hq's review</span>{{end}}{{end}}
+
 {{define "criteria"}}{{with .Criteria}}<ul class="about" aria-label="What hq checks the work against">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
 
 {{define "tasks"}}{{template "head" "Tasks"}}
@@ -377,7 +379,7 @@ document.getElementById('notify').onclick = async () => {
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>to unblock #{{index $.Number .Unblocks}}</span>{{end}}{{if .Pending}} <span>added by an agent</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}{{index $.Queued .ID}}{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+  <header data-state="{{if index $.Waiting .ID}}waiting{{else if index $.Queued .ID}}queued{{else}}open{{end}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>to unblock #{{index $.Number .Unblocks}}</span>{{end}}{{template "origin" .}}{{with .Fixes}} <span>fixes #{{index $.Number .}}</span>{{end}}{{if .Pending}} <span>added by an agent</span>{{end}} <span>{{if index $.Waiting .ID}}waiting on you{{else if index $.Queued .ID}}{{index $.Queued .ID}}{{else}}open{{end}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
   <pre>{{.Subject}}</pre>
   {{template "criteria" .}}
   <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
@@ -391,7 +393,7 @@ document.getElementById('notify').onclick = async () => {
   <div id="closed" data-live>
   {{range .Closed}}
   <article id="{{.ID}}">
-    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{template "took" .}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{template "took" .}}{{template "origin" .}}{{with .Fixes}} <span>fixes #{{index $.Number .}}</span>{{end}} <span>{{.Answer}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <pre>{{.Subject}}</pre>
     {{template "criteria" .}}
   </article>

@@ -4,7 +4,7 @@ A command center for Claude workers. `hq` keeps a task list. Each task goes to a
 
 Only `hq`'s own workers reach the queue. A Claude session you run yourself is ignored: its prompts stay at its terminal.
 
-Once a day the orchestrator reviews the tasks that closed since its last review, says on the Log page what keeps going wrong, and proposes up to three tasks to fix it. A proposal becomes a task only when you tap Add task, and that task's work is always yours to review.
+Every hour, once a task has closed, the orchestrator reviews the latest closed tasks, says on the Log page what keeps going wrong, and adds up to three tasks of its own to fix it, with no tap of yours. The Log page shows the number it steers by: the cards you answered for each merge that needed no fix.
 
 Still to come: a boundary that keeps a worker away from your files, a second brain with an intake agent, and a mail and calendar sweep.
 
@@ -28,7 +28,7 @@ A device let in through Tailscale is counted once it turns on notifications.
 
 `-repo` names a repository on this machine for the Tasks page to offer before any task has used it: `./hq -repo /home/you/project -repo /home/you/other ~/hq-store`. Give it once for each repository. `hq` does not start if one is not the full path of a git repository. The orchestrator's chat still adds tasks only in repositories an earlier task used.
 
-`-evaluate` sets how often the orchestrator reviews `hq`'s own work, 24 hours unless you say: `./hq -evaluate 12h ~/hq-store`. `-evaluate 0` turns the review off. See "Review of hq's own work" below.
+`-evaluate` sets how often the orchestrator reviews `hq`'s own work, one hour unless you say: `./hq -evaluate 12h ~/hq-store`. `-evaluate 0` turns the review off. See "Review of hq's own work" below.
 
 `-listen` sets the address `hq` serves on, for a proxy that runs in another container: `./hq -listen 0.0.0.0 ~/hq-store`. Keep `hq` behind that proxy, never on a public address. `url` names the address `hq` listens on, or `127.0.0.1` when it listens on every address.
 
@@ -181,6 +181,8 @@ The GitHub list is what `gh api user/repos?affiliation=owner` returns with `hq`'
 6. removes the task's worktree once the task is marked done, after its work merged. The branch `hq/<task id>` stays. A cancelled task keeps its worktree.
 
 Each task on the Tasks page also shows what it took: its worker's turns, how often `hq` sent its work back, and how long its cards waited on you. Its file keeps the same, with `rules`, the version of the rules `hq` gave its agents when the task was added. That version changes whenever one of those rules changes, so the review can compare tasks run under each.
+
+The turn that writes the checklist also says whether the task puts right the merged work of an earlier task in the same repository: a mistake that work made, something it broke, or part of what it was asked that it left undone. It is shown the tasks whose work merged there, the latest 30, and names one by its number. `hq` takes only a number from that list. The Tasks page then shows `fixes #3` on the task, and its file keeps the earlier task's id as `fixes`. The review of `hq`'s own work counts that earlier merge as one that needed a fix.
 
 ### A task as a workflow
 
@@ -400,31 +402,33 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 - When: a worker on `hq`'s machine, or on the workers' runner, held its slot and made no call for the time `-quiet` sets, while no card of its task was open. The card names its last call.
 - On that card, Retry stops the worker and runs the same turn again. Your own text stops it too, and is sent in place of that turn. The card goes by itself when the worker makes a call or its turn ends. `hq` never stops a worker without your tap.
 
-#### `proposal`
-
-- When: the review of `hq`'s work proposes a task.
-- Your answers: Add task adds it in the repository the card names.
-- Your own text adds it too, with your words under "Changes you asked for:".
-- Dismiss adds nothing, and the next review is told you dismissed it.
-
 ### Review of hq's own work
 
-Every 24 hours the orchestrator reviews the tasks that closed since its last review. Set how often with `-evaluate`, such as `-evaluate 12h`; `-evaluate 0` turns it off. The schedule runs from the last review that ran, so a restart neither skips one nor runs one early. With no task closed since, nothing runs.
+Every hour, once a task has closed since its last review, the orchestrator reviews the latest closed tasks. Set how often with `-evaluate`, such as `-evaluate 12h`; `-evaluate 0` turns it off. The schedule runs from the last review that ran, so a restart neither skips one nor runs one early. With no task closed since, nothing runs.
 
 To run one now, tap Review hq's work now on the Log page. It is the same review over the same tasks, and it runs with `-evaluate 0` too. The page says at once that it started; its entry shows in the log a few minutes later. With no task closed since the last review, it says so and runs nothing. A tap while a review runs, from the schedule or another tap, starts no second one.
 
 Once the review has started, a green line at the top of the Log page says so. A tap while another review runs says that one is running. A review that cannot start, such as with no task closed, shows why in a red toast. A review that fails once started is logged with the cause `tools`.
 
-The review is a Claude turn with no tools. It is shown the rules `hq` gives its agents and their version, the repositories tasks have used, its last report, the tasks it proposed before and what you did with each, and each closed task: how it closed, its checklist, what it took, and each time `hq` sent its work back or put it to you, with why. Text from workers and tools is handed over between two marker lines made for that turn.
+The review is a Claude turn with no tools. It is shown the rules `hq` gives its agents and their version, the repositories tasks have used, the number it steers by, its last report, the tasks it made before and how each stands, and the 50 latest closed tasks, with those closed since its last review marked. For each closed task it is shown how it closed, its checklist, what it took, the merge it put right or the later task that put it right, and each time `hq` sent its work back or put it to you, with why. Text from workers and tools is handed over between two marker lines made for that turn.
 
-It writes what it found on the Log page, as an `evaluation` entry, and proposes up to three tasks, each to fix a cause that recurs: a project's CLAUDE.md, tests or tooling, or the rules `hq` gives its agents, which are in `hq`'s own source. Each proposal is a card. Only a directory a task has used gets one, and only the first three are kept.
+It writes what it found on the Log page, as an `evaluation` entry, and adds up to three tasks, each to fix a cause seen in two tasks or more: a project's CLAUDE.md, tests or tooling, or the rules `hq` gives its agents, which are in `hq`'s own source. Each is a task at once, with no card and no tap, and its worker starts. Only a directory a task has used gets one.
 
-- A proposal is a task only once you tap Add task. A task you added that way never merges without you, whatever the judge says: you get a review card for its work.
-- A proposal waits in `<store>/asks/` until you answer it, so it is on the Queue again after a restart. Answered, it is on the Log page.
 - A review that fails is logged with the cause `tools`, and its tasks are reviewed the next time.
 - It does not propose a change to your principles. It can say in its report that one would help.
-- Each proposal says what should stop recurring once its task is done, with the count the review saw. Its card shows it under the task, and so does the review's entry on the Log page. The task's text does not carry it.
-- The next review is shown it beside each earlier proposal, with whether its task is open or how it closed, and says in its report whether what it was to stop has stopped. Its rules prefer a fix a machine checks, such as a new test or lint rule, to a line of text, and let a proposal take out a line of a CLAUDE.md or of `hq`'s rules that did not help.
+- The number the review steers by is the cards you answered for each merge that needed no fix. Lower is better. The Log page shows it above the button, a line for each of the last four weeks in which a task closed, by when the task closed.
+- A card counts when you answered it for a task that has since closed. The line also says how many you answered with only Accept, Allow or Retry: cards `hq` might have settled itself.
+- A merge needed a fix when a later task names it as the work it puts right, unless that task was canceled. The line says how many did, and how many of those the orchestrator had merged without you.
+- A task the review made counts as no merge, so the review cannot better its number with its own work. Cards you answered for such a task do count.
+- No more than three of the review's own tasks are open at once. A review that runs while three are open adds none, and with two open it adds one.
+- The Tasks page marks each of them `added by hq's review`. Cancel one there if you do not want it: the next review is told you canceled it.
+- Such a task's work merges like any other: by the rule in code, a judge and the pull request's checks. The judge is told you did not write the task, and holds the diff to the task's own text.
+- The judge's rules call such a change risky, which brings it to you on a `review` card, when it removes or loosens anything work must pass before it merges, such as a test, a check, a rule in code or what a judge is told to refuse. They do the same when it changes who may approve, add or cancel anything, or adds to what a project does for its users. A change to a CLAUDE.md or to build, CI or deploy files comes to you as for any task.
+- A question from such a task's worker is answered for you only from your principles or your own answers on its cards, never from the task's text, which you did not write.
+- When one of `hq`'s own tools stops such a task, `hq` adds no task to unblock it. It is your card.
+- Each task the review adds says what should stop recurring once it is done, with the count the review saw. The review's entry on the Log page shows it, and the task's file keeps it as `stops`. The task's text does not carry it.
+- The next review is shown it beside each task it made, with whether the task is open or how it closed, and says in its report whether what it was to stop has stopped. Its rules prefer a fix a machine checks, such as a new test or lint rule, to a line of text, and let a task take out a line of a CLAUDE.md or of `hq`'s rules that did not help, one its own task added included.
+- A proposal the review made before it added tasks itself, which you had not answered, gets no card and no task. It is at the end of the Log page.
 
 ### A question from another agent
 
@@ -481,8 +485,6 @@ Tailscale cannot stand in for the passphrase: it tells `hq` which machine and pe
 - Page Up and Page Down scroll a long card. r reloads. q quits.
 
 A card's pictures and videos are not shown in the terminal: it says how many there are, and the Queue page shows them. A task added here cannot name a machine. A link to review on GitHub is shown as text.
-
-What a proposal of the review says should stop is not shown in the terminal either. The Queue page shows it.
 
 ### Merging
 
@@ -544,7 +546,7 @@ An entry for work `hq` sent back or left to you, and for a failure, names its ca
 | `uncommitted` | The worker left files uncommitted. |
 | `conflict` | Your branch changed the same lines, or does not merge into the work. |
 | `moved` | Your repository is on no branch, or moved while the work was checked, or what would land changed since the card. |
-| `rule` | The rule in code keeps it for you: a link, a program, a hidden file or principles, no Actions workflow or no run that passed, another machine, a diff too large, nothing committed, or a task the review proposed. |
+| `rule` | The rule in code keeps it for you: a link, a program, a hidden file or principles, no Actions workflow or no run that passed, another machine, a diff too large, or nothing committed. |
 | `judge` | The judge did not pass it. |
 | `tools` | One of `hq`'s own tools failed, such as git, the judge's turn, the turn that reads a new task, or GitHub's checks. |
 | `push` | The work could not be pushed. |
@@ -566,7 +568,7 @@ A permission card shows the whole tool input: a shell command first, then every 
 
 A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is also its worker's Claude session id, so a worker is resumed by task id alone. Open means it has no `answered` time; closing writes `answer: Accept` or `answer: cancel`, and `by: device` or `by: orchestrator`. Each turn of a worker is one `claude -p --restricted` run that returns a typed result; the orchestrator settles that result or `hq` turns it into a card. A message to the orchestrator is a file in `<store>/chat/`, of kind `chat` or `principle`.
 
-Only a paired device can add or cancel a task or message the orchestrator. A session cannot answer a worker's card, and cannot ask in a worker's name: a worker's prompt carries a key that `hq` makes at each start and gives only to its own workers. A session on another machine holds the token and not that key. The key is in `~/.hq/worker`, which only you can read, and never on a command line. A process running as you on the same machine can read that file, as it can read everything else of yours. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task, its checklist and the diff, and on a second look its own earlier reason and what changed since, so an answer the orchestrator gave cannot widen what merges. The checklist is written from the task's text alone. The review of `hq`'s work does read workers' text, between marker lines, and what it writes becomes a task only on your tap, with work that comes to you.
+Only a paired device can add or cancel a task or message the orchestrator. A session cannot answer a worker's card, and cannot ask in a worker's name: a worker's prompt carries a key that `hq` makes at each start and gives only to its own workers. A session on another machine holds the token and not that key. The key is in `~/.hq/worker`, which only you can read, and never on a command line. A process running as you on the same machine can read that file, as it can read everything else of yours. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task, its checklist and the diff, and on a second look its own earlier reason and what changed since, so an answer the orchestrator gave cannot widen what merges. The checklist is written from the task's text, beside a list of the tasks whose work merged in its repository, which its rules call data. The review of `hq`'s work does read workers' text, between marker lines, and what it writes becomes a task with no tap. The chat turn, the checklist turn and the judge are told such a task is not your words, and the orchestrator never quotes its text as yours.
 
 Over the tailnet, a device of `hq`'s own Tailscale user counts as paired. Tailscale, not a header, says whose it is, so a request to `hq`'s own port cannot claim it. A process that reaches `hq` through the tailnet from a machine signed in as you counts as you, as any of your devices does. Tag a machine that runs workers, a runner or other people's code, so that it is not you on the tailnet.
 
@@ -644,8 +646,8 @@ The pages send their forms with `fetch`. When `hq` refuses one, or cannot be rea
 - A task added before the checklist was built, and one whose checklist turn failed, has none. Neither is written later unless you answer the worker's question.
 - The time a card waited counts from when it was last shown: a restart shows it anew, and the time before is lost.
 - The rules version is a digest of the rules' text, not `hq`'s commit. A change to the Go rules of a merge does not change it.
-- The review sees at most the 50 latest closed tasks and its own 20 latest proposals, and the first 300 characters of each entry's text. Its proposals are a model's reading of that history, and so is the next review's word on whether a fix helped: the tasks differ, so a count before and after is no experiment.
-- A proposal says what to change and why, in one text. The task it becomes has the same text.
+- The review sees at most the 50 latest closed tasks and the 20 latest tasks it made, and the first 300 characters of each entry's text. Its tasks are a model's reading of that history, and so is the next review's word on whether a fix helped: the tasks differ, so a count before and after is no experiment.
+- A task the review adds says what to change and why, in one text.
 - The review's turn counts against no budget, like the orchestrator's other turns.
 - The cap is in dollars, at what a point has cost over the tasks measured. It is as rough as that figure.
 - Shares and the cap rely on the usage of each window in Claude Code's stream, which Claude Code marks as internal. If a later version drops it, no share binds and no run has a cap, and nothing says so.
@@ -666,6 +668,14 @@ The pages send their forms with `fetch`. When `hq` refuses one, or cannot be rea
 - A device keeps who Tailscale said it was for as long as its connection stays open. A device you remove from the tailnet keeps a page it has open until that connection closes.
 - `hq` on the tailnet uploads its Tailscale logs to Tailscale, as any Tailscale client does.
 - Sign-in with Tailscale is tested against Tailscale's own test coordination server only. No real tailnet, phone or Let's Encrypt certificate has been tried.
+- The review adds its tasks with no tap. Text a worker wrote can shape a task through the review, and that task's work can merge with no person reading either. What stands in the way is the marker lines around the history, the cap of three open tasks, the rule in code on what merges, the pull request's checks and the judge's rules for such a task.
+- Whether a task puts right an earlier merge is the orchestrator's reading of the task's text. It can miss a fix, or name the wrong task. A fix made inside another task, or by hand, is not counted.
+- A task whose checklist turn failed names no task it puts right.
+- The newest week of the number reads better than it will: its merges have had little time to need a fix. A week's line changes later, when a task puts right a merge from that week.
+- The review reads the tasks of every repository, and may word a task in one from what it read in another. On a copy of `hq` that also runs tasks in an employer's repository, that could carry the employer's detail into a task and its pull request elsewhere. Start such a copy with `-evaluate 0`.
+- With a review every hour and three of its tasks open at a time, the review can add many tasks in a day. Each task's worker counts against its repository's share. The review's own turn counts against none.
+- The review adds a task only on `hq`'s own machine. For a directory that only tasks on another machine have used, its entry on the Log page says the task was not added.
+- No real review has yet added a task, and the number has not been read against real work.
 
 ## Test
 
