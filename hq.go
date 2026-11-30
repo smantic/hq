@@ -1009,14 +1009,14 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		// One that hq has held back for a limit was read before it was held: only hq gives such a task a start time.
 		if _, missing := git(ctx, tree, "rev-parse", "--git-dir"); missing != nil && ctx.Err() == nil && task.Session == "" && task.Unblocks == "" && task.Start.IsZero() {
 			s.mu.Lock()
-			exchanges, _ := answered(s.chat, s.principles)
+			document, exchanges, _ := s.said()
 			s.mu.Unlock()
 			var check struct {
 				Question string   `json:"question"`
 				Options  []string `json:"options"`
 			}
 			limited, stop := context.WithTimeout(ctx, chatTimeout)
-			read, err := s.claude(limited, "", "", filepath.Dir(s.chat), "Principles the user has stated:\n"+principles(exchanges)+"\nThe directory: "+task.Where()+"\n\nThe task:\n"+task.Subject+"\n\n"+clarifyAsk,
+			read, err := s.claude(limited, "", "", filepath.Dir(s.chat), "Principles the user has stated:\n"+principles(document, exchanges)+"\nThe directory: "+task.Where()+"\n\nThe task:\n"+task.Subject+"\n\n"+clarifyAsk,
 				clarifySchema, &check, slices.Concat(silent, []string{clarifyRules})...)
 			stop()
 			switch {
@@ -1541,10 +1541,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		reply = accept
 	case kind == decision:
 		s.mu.Lock()
-		exchanges, _ := answered(s.chat, s.principles)
+		document, exchanges, _ := s.said()
 		logged, unread := answered(s.asks)
 		s.mu.Unlock()
-		stated := principles(exchanges)
+		stated := principles(document, exchanges)
 		// With no principle on file there is only the task, which the worker has already read.
 		if stated == "" {
 			return wait()
@@ -1739,10 +1739,10 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 						// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
 						ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") && (modes[1] == "100644" || modes[1] == "000000")
 						if !ordinary || slices.ContainsFunc(strings.Split(strings.ToLower(path), "/"), func(part string) bool {
-							return strings.HasPrefix(part, ".") || part == "principles"
+							return strings.HasPrefix(part, ".") || part == strings.ToLower(commandmentsFile)
 						}) {
 							cause = heldByRule
-							return "Not merged: " + path + " is a link, a program, a hidden file or in a principles folder, and those merge only with you."
+							return "Not merged: " + path + " is a link, a program, a hidden file or your principles, and those merge only with you."
 						}
 					}
 					// As text and with no outside driver: the judge must be shown the bytes that land, whatever git is set to display.

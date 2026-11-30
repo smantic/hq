@@ -38,7 +38,7 @@ It keeps six files in `~/.hq/`: `url`, the address its workers post to; `token`,
 
 With `-tailscale`, `~/.hq/tailscale/` holds the state and HTTPS certificate of `hq`'s machine on the tailnet. Delete it to sign that machine out.
 
-The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (principles kept as files of their own), `essay` (the orchestrator's essay on them) and `work/` (one git worktree per task not yet marked done).
+The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (the folder that holds `COMMANDMENTS.md`, the document of your principles), `essay` (the orchestrator's essay on them) and `work/` (one git worktree per task not yet marked done).
 
 `-temporal` and `-runner` are for [tasks on another machine](#tasks-on-another-machine), and `-workers` for [workers in a container of their own](#workers-in-a-container-of-their-own). With `-temporal`, `hq` does not start until it reaches that server.
 
@@ -247,7 +247,7 @@ When the judge turns work down a second time and the diff has not changed since 
 
 The judge also says whether it is certain: whether what the diff shows, with the checks that run after it, settles every answer and every checklist item. When an answer turns on code or behaviour that neither the diff shows nor the checks test, it says what is missing. Then `hq` does not merge the work and does not send it back, even if the judge also found it wrong. It puts the work to you on a `review` card, with cause `judge`, which says the judge could not tell from the diff and why.
 
-The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, outside hidden directories such as `.github/`, `principles/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
+The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, not named `COMMANDMENTS.md`, and outside hidden directories such as `.github/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -276,32 +276,31 @@ Each worktree has a scratch directory, `.hq-scratch`, for the worker's temporary
 
 State a standing rule on the Chat page, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`.
 
-The Principles page lists every principle, oldest first. On each card the pen opens the rule for editing and the trash can deletes it, on a second tap.
+The Principles page shows `COMMANDMENTS.md`, the document of your principles, and below it every message kept as a principle, oldest first. The pen on the document opens all of its text for editing, and the page has nothing that removes it. On a kept message the pen opens the rule for editing and the trash can deletes it, on a second tap.
 
 - An edit replaces the words. If the rule was stated in chat, the orchestrator's reply to the old words goes with them.
 - A delete removes the file.
 
 Above the list, the orchestrator says in its own words how it understands your principles, as an essay. Read it to check it understood them, then edit a principle it misread, or tell it on the Chat page. It writes the essay only when you tap the button, which takes a few minutes, and `hq` keeps it in `<store>/essay` after a line with a digest of the principles it read. Loading the page never runs it. Once you add, edit or delete a principle, the page marks the essay as written before that change and offers the button again.
 
-A principle can also be a file with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
+A principle can also be a file put in `<store>/chat/` with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
 
 ### Shared principles
 
-`hq` reads principles from two places: `<store>/chat/` and `<store>/principles/`. This repository has a `principles/` folder with rules that hold for every project. To use them, and to carry principles between machines through git, link the store's directory to your checkout before `hq` first starts with that store:
+`hq` reads principles from two places: the document `<store>/principles/COMMANDMENTS.md`, and the messages kept in `<store>/chat/`. The document is plain Markdown, and the orchestrator is given it as it is written. It lives in your dotfiles repository, whose `install.sh` also links it as your `CLAUDE.md`. To use it, and to carry it between machines through git, link the store's folder to that checkout before `hq` first starts with that store:
 
 ```sh
-ln -sT ~/hq/principles ~/hq-store/principles
+ln -sfT ~/dotfiles ~/hq-store/principles
 ```
 
-- `git pull` brings new rules with no rebuild and no restart.
-- An edit or a delete on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
-- A rule that belongs to one machine, such as an employer's, stays out of that folder. State it in chat, or put its file in `<store>/chat/`.
-- Every `.md` file in the folder must be a principle file. Any other, a README included, makes the page and every orchestrator turn fail to read principles.
-- `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. On a branch without the folder the link points nowhere: the page shows the error and the orchestrator answers and allows nothing until it is back.
-- A change inside the folder the link points to, whatever it is called, never merges without you. Neither does a change under any folder named `principles/`. If the link points nowhere, nothing merges without you.
-- The folder holds one file, `COMMANDMENTS.md`: every shared principle, as one document. Change a principle by editing that file.
-- `hq` reads `COMMANDMENTS.md` as one principle. The Principles page shows it on one card, Delete there removes all of it, and the orchestrator is given it as one line.
-- Keep the lines at the top of `COMMANDMENTS.md`, between the two `---`. Without them the page and every orchestrator turn fail to read principles.
+- A store that is linked somewhere else takes the same command: `-f` replaces the old link. Restart `hq` after it.
+- `git pull` in that checkout brings a changed document with no rebuild and no restart.
+- An edit on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
+- A rule that belongs to one machine, such as an employer's, stays out of the document. State it in chat, or put its file in `<store>/chat/`.
+- `hq` reads only `COMMANDMENTS.md` in that folder, whatever else the checkout holds. A folder without one has no document, and the page shows only the messages kept in chat.
+- `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. If the link points nowhere, the page shows the error and the orchestrator answers and allows nothing until it is back.
+- A change inside the folder the link points to, whatever it is called, never merges without you. Neither does a change to a file named `COMMANDMENTS.md` in any repository. If the link points nowhere, nothing merges without you.
+- The link names your whole dotfiles checkout, so no change to your dotfiles merges without you.
 
 ### Review on GitHub
 
