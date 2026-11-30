@@ -154,6 +154,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Asked to clear up the wording of the lint principle, he chose the new text as written. `principles/golangci-lint.md` now says to run `golangci-lint run ./...` with its standard config in the changed module before a commit.
 - Asked whether a fixed value used once is a `const`, he chose: "Use const only for values used more than once, and fix CLAUDE.md". `CLAUDE.md` now agrees with `principles/const-for-fixed-values.md`.
 
+2026-11-30:
+
+- "I want to add as a principle, that nothing should get delegated to me when it is something the orchestrator or worker can do themselves". It is in `principles/agents-do-what-they-can.md`.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
