@@ -1540,9 +1540,10 @@ func TestAgentListsAndAddsTasksOverMCP(t *testing.T) {
 	notified := request(context.Background(), http.MethodPost, started.url+"/mcp", "Authorization", "Bearer "+started.token, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	require.NoError(t, notified.err)
 	assert.Equal(t, http.StatusAccepted, notified.status)
-	var names []string
-	for _, offered := range tool(t, started, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`).Result.Tools {
-		names = append(names, offered.Name)
+	offered := tool(t, started, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`).Result.Tools
+	names := make([]string, 0, len(offered))
+	for _, described := range offered {
+		names = append(names, described.Name)
 	}
 	assert.Equal(t, []string{"list_tasks", "add_task"}, names)
 
