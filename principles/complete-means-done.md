@@ -1,7 +1,7 @@
 ---
 kind: principle
-created: 2026-11-09T17:53:42Z
-answered: 2026-11-09T17:53:42Z
+created: 2026-11-30T17:46:44Z
+answered: 2026-11-30T17:46:44Z
 ---
 
-Complete means every caller, test, fixture and doc the change touches is done. It does not mean more code.
+**You must measure completeness by what the change touches, not by how much you made.** Work is complete when everything the change touches is done: every caller, test, fixture and doc. Complete never means more code.

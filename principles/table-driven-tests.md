@@ -1,9 +1,7 @@
 ---
 kind: principle
-created: 2026-11-09T17:53:51Z
-answered: 2026-11-09T17:53:51Z
+created: 2026-11-30T17:46:57Z
+answered: 2026-11-30T17:46:57Z
 ---
 
-Table-driven tests are preferred for parameter validation. Use `for _, test := range []struct {` style test when testing error cases.
-
-Use a table whenever cases differ only in their inputs and expected results.
+**You must write a test's logic once when only its data differs.** When cases differ only in their inputs and expected results, they are one table. Input validation and error cases are tables.

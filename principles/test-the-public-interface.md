@@ -1,7 +1,7 @@
 ---
 kind: principle
-created: 2026-11-09T17:53:49Z
-answered: 2026-11-09T17:53:49Z
+created: 2026-11-30T17:46:52Z
+answered: 2026-11-30T17:46:52Z
 ---
 
-ALWAYS test the public interface. Tests should interact with the system as end-users would, never calling internal/private functions directly. HTTP APIs test via requests, libraries via exported functions, CLIs via command execution. Tests MUST always be in the test package `package XXX_test` and not `package XXX`.
+**You must prove a system only from the outside.** A test uses the system as its users do: an API through requests, a library through what it exports, a command by running it. A test never calls what is internal, and it stands outside the code it tests. To check what happens inside, read what the system exposes, such as stats or metrics.

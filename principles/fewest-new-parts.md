@@ -1,7 +1,7 @@
 ---
 kind: principle
-created: 2026-11-09T17:53:43Z
-answered: 2026-11-09T17:53:43Z
+created: 2026-11-30T17:46:47Z
+answered: 2026-11-30T17:46:47Z
 ---
 
-The best design has the fewest new parts that fully solve the task. Before adding a type, function, file, table, workflow, activity, flag or service, find the closest existing one and change it instead. A new part needs a second caller to exist. Prefer to not create new files whenever possible, use the existing file that is related to the domain the code is related to.
+**You must solve the task with the fewest new parts.** Before you add a part of any kind, from a function to a service, find the closest existing one and change it instead. A new part must have a second caller. Put new work where its subject already lives before you make a new place for it.

@@ -1,7 +1,7 @@
 ---
 kind: principle
-created: 2026-11-09T17:54:17Z
-answered: 2026-11-09T17:54:17Z
+created: 2026-11-30T17:46:54Z
+answered: 2026-11-30T17:46:54Z
 ---
 
-Investigate test failures as potential bugs first. When tests fail after code changes, the default assumption should be that the implementation broke expected behavior, not that the tests are wrong. Before concluding "the tests need to be updated," thoroughly investigate whether the implementation correctly preserves the original business semantics. Tests encode business requirements: test expectations often represent the correct business behavior that should be preserved, and changing tests to match a broken implementation can mask real functional regressions.
+**You must doubt the work before you doubt the test.** When a test fails after a change, assume the change broke the expected behavior, not that the test is wrong. Before you conclude that a test must change, investigate thoroughly whether the work still keeps the original business meaning. A test's expectation is a requirement. Bending it to fit broken work hides a real regression.

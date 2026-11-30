@@ -1,7 +1,7 @@
 ---
 kind: principle
-created: 2026-11-09T17:53:54Z
-answered: 2026-11-09T17:53:54Z
+created: 2026-11-30T17:46:58Z
+answered: 2026-11-30T17:46:58Z
 ---
 
-It is ok to repeat ourselves in tests, especially when the test setup is crucial to the definition of the test itself. Be explicit when testing repetitive behaviors.
+**You must write a test for its reader.** Be explicit. You may repeat yourself, above all when the setup is what defines the test. A test does not announce what it is doing as it runs: what a reader needs is a comment, not a log line.

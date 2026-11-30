@@ -1,7 +1,7 @@
 ---
 kind: principle
-created: 2026-11-09T17:54:03Z
-answered: 2026-11-09T17:54:03Z
+created: 2026-11-30T17:46:51Z
+answered: 2026-11-30T17:46:51Z
 ---
 
-Testable Code Structure: Design code to be testable from the start. CLIs: `main()` should be thin wrapper calling `Run(ctx, args, opts)`. Servers: Expose `Start()` and `Shutdown()` methods for test lifecycle. Libraries: Export the functions users need
+**You must build everything so that it can be proven.** Design for testing from the start. An entry point is a thin shell around something a test can call. Whatever runs can be started and stopped by a test. A library offers the functions its users need.

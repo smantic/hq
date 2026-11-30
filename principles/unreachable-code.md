@@ -1,9 +1,7 @@
 ---
 kind: principle
-created: 2026-11-09T17:54:04Z
-answered: 2026-11-09T17:54:04Z
+created: 2026-11-30T17:46:48Z
+answered: 2026-11-30T17:46:48Z
 ---
 
-Unreachable Code Decision: If code cannot be tested via public interface: Not important? → Remove it (dead code). Never add code to a pull request that doesn't get used. if the code doesn't get used it doesn't need to exist. Important? → Expose observability (Stats() API, metrics, debug endpoints)
-
-Expose stats or metrics only when someone running the system would use them too. Otherwise test through the outputs the system already has.
+**You must keep nothing that cannot be reached from outside.** What cannot be tested through the public interface is removed or exposed. If it does not matter, remove it: what is not used need not exist, and you never add what is not used. If it matters, make it observable, but only in a way someone running the system would use too. Otherwise prove it through the outputs the system already has.

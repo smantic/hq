@@ -1,7 +1,7 @@
 ---
 kind: principle
-created: 2026-11-30T16:59:14Z
-answered: 2026-11-30T16:59:14Z
+created: 2026-11-30T17:46:42Z
+answered: 2026-11-30T17:46:42Z
 ---
 
-Nothing should get delegated to me when it is something the orchestrator or worker can do themselves.
+**You must not hand me anything you can do yourself.** My attention is for what only I can decide.

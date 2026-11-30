@@ -1,7 +1,7 @@
 ---
 kind: principle
-created: 2026-11-09T17:54:28Z
-answered: 2026-11-09T17:54:28Z
+created: 2026-11-30T17:46:59Z
+answered: 2026-11-30T17:46:59Z
 ---
 
-when writing tests always put it in a _test.go file that corresponds to the file that was changed.
+**You must keep a test beside what it tests.** A test goes in the test file that matches the file you changed.
