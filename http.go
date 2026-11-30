@@ -168,7 +168,7 @@ var errNothingClosed = errors.New("no task has closed since the last review")
 
 var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
 
-// choice is one question on a card and the options it offers. A card with one is sent by a tap on an option, one with several by its Send.
+// choice is the question on a worker's card and the options it offers, each its own submit button.
 type choice struct {
 	Question string
 	Options  []option
@@ -2100,16 +2100,8 @@ func (h *held) reply(form url.Values) (string, error) {
 			}
 		}
 	}
-	// A card with one question gives its answer as plain text, which a worker takes as it is.
-	if len(h.Choices) == 1 {
-		return picked(form, 0), nil
-	}
-	// The orchestrator's questions are answered together: one answer to a line, in the order asked.
-	answers := []string{}
-	for i := range h.Choices {
-		answers = append(answers, flat(picked(form, i)))
-	}
-	return strings.Join(answers, "\n"), nil
+	// A worker's card has one question, and the worker takes the answer as plain text.
+	return picked(form, 0), nil
 }
 
 // envelope wraps a permission decision the way a PermissionRequest hook must print it.

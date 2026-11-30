@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"uuid"
@@ -301,8 +302,6 @@ type position struct {
 	// The worker's last result, with the answers it may be given.
 	Kind, Report string
 	Options      []string
-	// Choices are what the orchestrator asks the user before a worker starts, each with its own answers.
-	Choices []choice
 	// What the card or log entry for that result says: the files changed, why it did not land, where to read it, why it is not pushed.
 	Shown, Note, Link, Unpushed string
 	// Summary leads the card in plain words. It is left out when the turn that writes it fails.
@@ -1084,10 +1083,9 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			read, err := s.claude(limited, "", "", filepath.Dir(s.chat), "Principles the user has stated:\n"+stated+"\nThe directory: "+task.Where()+"\n\nThe task:\n"+task.Subject+"\n\n"+clarifyAsk,
 				clarifySchema, &check, slices.Concat(silent, []string{clarifyRules})...)
 			stop()
-			// A choice the user's own words settle is answered for them with its first option, and logged with those words. The rest are theirs, on one card.
+			// A choice the user's own words settle is answered for them with its first option, and logged with those words. The rest are theirs to answer.
 			var open []choice
 			settled := entry{ID: readID + task.ID, Kind: question, Session: task.ID, Dir: task.Dir, Repo: task.Repo, Machine: task.Machine, Created: time.Now().UTC(), Answered: time.Now().UTC(), By: orchestrator, Subject: "Task: " + title}
-			report := ""
 			for _, listed := range check.Questions {
 				asked := choice{Question: flat(listed.Question)}
 				for _, label := range listed.Options {
@@ -1101,12 +1099,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					settled.Answer += asked.Question + " Answer: " + asked.Options[0].Label + "\n"
 					settled.Subject += "\n\n" + asked.Question + "\nEvidence, in your words: " + flat(listed.Quote)
 				default:
-					open, report = append(open, asked), report+asked.Question
-					// The card's text names the answer the orchestrator would give, which is the one already picked below it.
-					if len(asked.Options) > 0 {
-						report += " Recommended: " + asked.Options[0].Label
-					}
-					report += "\n"
+					open = append(open, asked)
 				}
 			}
 			// Each read replaces what the one before it settled, so the worker is never told an answer the user's reply has since changed.
@@ -1130,7 +1123,43 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			case err != nil:
 				return position{Phase: waiting, By: device, Turn: at.Turn, Kind: failure, Report: "The orchestrator could not read the task before its worker started: " + err.Error(), Options: []string{retry}, Cause: toolFailed}, nil
 			case len(open) > 0:
-				return position{Phase: waiting, By: device, Turn: at.Turn, Kind: question, Report: strings.TrimSpace(report), Choices: open}, nil
+				// Each question is a card of its own, and all are up at once. An answer joins the task's text as it comes, so a restart asks only what is still open.
+				var answering sync.WaitGroup
+				for _, asked := range open {
+					// The card's text names the answer the orchestrator would give, which is the first of its options.
+					text := asked.Question
+					if len(asked.Options) > 0 {
+						text += " Recommended: " + asked.Options[0].Label
+					}
+					card := &held{entry: entry{ID: uuid.New().String(), Kind: question, Session: task.ID, Dir: task.Dir, Repo: task.Repo, Machine: task.Machine, Created: time.Now().UTC(), Subject: "Task: " + title + "\n\n" + text},
+						Choices: []choice{{Question: "Reply to the orchestrator", Options: asked.Options}}, done: make(chan string, 1)}
+					s.mu.Lock()
+					// Checked under the lock that settle holds, so a canceled task never gains a card.
+					if ctx.Err() != nil {
+						s.mu.Unlock()
+						break
+					}
+					s.open = append(s.open, card)
+					s.mu.Unlock()
+					answering.Go(func() {
+						s.push(ctx, card.entry, text)
+						select {
+						case answer, answered := <-card.done:
+							// A card that was withdrawn unanswered went with its task.
+							if answered {
+								s.amend(task.ID, func(stored *entry) {
+									stored.Subject += "\n\nhq asked: " + asked.Question + "\nYou answered: " + answer
+									stored.Waited += time.Since(card.Created)
+								})
+							}
+						case <-ctx.Done():
+							s.release(func(h *held) bool { return h == card })
+						}
+					})
+				}
+				answering.Wait()
+				// The task is read again with the answers, and may be asked about again. A canceled task ends at that step.
+				return at, nil
 			}
 		}
 		s.mu.Lock()
@@ -1424,10 +1453,6 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 			heading = "Start this task?"
 		}
 		card := &held{entry: asked, Link: link, Choices: []choice{{Question: heading, Options: options}}, done: make(chan string, 1)}
-		// What the orchestrator asks before a worker starts is a choice each, all answered in one send.
-		if len(at.Choices) > 0 {
-			card.Choices = at.Choices
-		}
 		// A worktree on another machine is not on hq's disk to be read, and a file of any other kind is not shown.
 		for _, path := range at.Artifacts {
 			if served, known := media[strings.ToLower(filepath.Ext(path))]; known && task.Machine == "" && filepath.IsLocal(path) {
@@ -1541,18 +1566,13 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 					s.mu.Unlock()
 					return position{Turn: at.Turn}, nil
 				}
-				// Changes the user asks for on a review, and their answers to the worker's and the orchestrator's questions, become part of the task, which the judge and a fresh worker read.
+				// Changes the user asks for on a review, and their answer to the worker's question, become part of the task, which the judge and a fresh worker read.
 				added := ""
 				switch {
 				case at.Kind == review && answer != accept:
 					added = changesAsked + answer
 				case at.Kind == decision:
 					added = decided + answer
-				case at.Kind == question:
-					// Several answers come one to a line, in the order of their questions.
-					for index, given := range strings.SplitN(answer, "\n", len(at.Choices)) {
-						added += "\n\nhq asked: " + at.Choices[index].Question + "\nYou answered: " + given
-					}
 				}
 				if added != "" {
 					s.amend(task.ID, func(stored *entry) { stored.Subject += added })

@@ -1957,11 +1957,11 @@ func TestUnclearTaskFromTheFormIsAskedAboutBeforeItsWorkerStarts(t *testing.T) {
 	assert.Contains(t, check.stdin, "\n\nThe task:\n"+greetingTask+"\n\n")
 	check.print <- typed(`{"questions":[{"question":"Which mark should the greeting end with?","options":["Exclamation mark","Period"],"quote":""}]}`)
 
-	// The card's text names the answer the orchestrator would give. One question is answered by a tap on an option.
+	// The card's text names the answer the orchestrator would give, which is the first of its options.
 	asked := waitForCard(t, started, cookie, "Task: "+greetingTask+"\n\nWhich mark should the greeting end with? Recommended: Exclamation mark")
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, "<span>question</span>")
-	assert.Contains(t, queue, "<legend>Which mark should the greeting end with?</legend>")
+	assert.Contains(t, queue, "<legend>Reply to the orchestrator</legend>")
 	assert.Contains(t, queue, `<button name="q0" value="Period">`)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "waiting on you")
 	assert.Empty(t, turns)
@@ -1975,44 +1975,65 @@ func TestUnclearTaskFromTheFormIsAskedAboutBeforeItsWorkerStarts(t *testing.T) {
 	assert.Equal(t, answered, begin(t, turns, id).stdin)
 }
 
-func TestChoicesATaskLeavesOpenAreAskedOnOneCardAndAnsweredInOneSend(t *testing.T) {
+func TestEachChoiceATaskLeavesOpenIsACardOfItsOwnAndAllComeAtOnce(t *testing.T) {
 	turns, checks := readers(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 	id := assign(t, started, cookie, greetingTask, repository(t))
 	// A question or an option of several lines is put on one line, and one with no words is left out.
 	next(t, checks).print <- typed(`{"questions":[` +
-		`{"question":"Which mark should the\ngreeting end with?","options":["Period","Exclamation mark",""],"quote":""},` +
+		`{"question":"Which mark should the\ngreeting end with?","options":["Period","Exclamation\nmark",""],"quote":""},` +
 		`{"question":" ","options":["Yes"],"quote":""},` +
 		`{"question":"Which greetings should change?","options":[],"quote":""}]}`)
 
-	asked := waitForCard(t, started, cookie, "Task: "+greetingTask+"\n\nWhich mark should the greeting end with? Recommended: Period\nWhich greetings should change?")
+	// Both cards are up together, each with one question and its own push.
+	mark := waitForCard(t, started, cookie, "Task: "+greetingTask+"\n\nWhich mark should the greeting end with? Recommended: Period")
+	which := waitForCard(t, started, cookie, "Task: "+greetingTask+"\n\nWhich greetings should change?<")
 	queue := page(started, cookie, "/").body
-	assert.Contains(t, queue, "<legend>Which mark should the greeting end with?</legend>")
-	assert.Contains(t, queue, `<label><input type="radio" name="q0" value="Period" checked>Period</label>`)
-	assert.Contains(t, queue, `<label><input type="radio" name="q0" value="Exclamation mark">Exclamation mark</label>`)
-	assert.Contains(t, queue, "<legend>Which greetings should change?</legend>")
-	assert.NotContains(t, queue, `name="q2`)
-	assert.NotContains(t, queue, `<button name="q0"`)
-	assert.Contains(t, queue, "<button>Send</button>")
+	assert.Contains(t, queue, "2 waiting on you")
+	assert.Equal(t, 2, strings.Count(queue, "<legend>Reply to the orchestrator</legend>"))
+	assert.Contains(t, queue, `<button name="q0" value="Exclamation mark">`)
+	assert.NotContains(t, queue, `name="q1`)
+	require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
 	assert.Empty(t, turns)
 
-	// A send that leaves a question out is refused, and the card stays.
-	partial := tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}})
-	assert.Equal(t, http.StatusBadRequest, partial.status)
-	assert.Contains(t, partial.body, `choose an answer for "Which greetings should change?"`)
+	// They are answered in any order. An answer is part of the task at once, and the task is read again only when no card is left.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {which}, "q0other": {"Only the first one"}}).status)
+	second := "\n\nhq asked: Which greetings should change?\nYou answered: Only the first one"
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, greetingTask+second) }, patience, tick)
+	assert.Equal(t, mark, card(page(started, cookie, "/").body, "Which mark should the greeting end with?"))
+	assert.Empty(t, checks)
 
-	// One send answers every question. Each answer becomes part of the task beside its question, a typed one of two lines on one.
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0other": {"A period,\nI think"}, "q1other": {"Only the first one"}}).status)
-	answered := greetingTask + "\n\nhq asked: Which mark should the greeting end with?\nYou answered: A period, I think" +
-		"\n\nhq asked: Which greetings should change?\nYou answered: Only the first one"
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {mark}, "q0": {"Period"}}).status)
+	answered := greetingTask + second + "\n\nhq asked: Which mark should the greeting end with?\nYou answered: Period"
 	again := next(t, checks)
 	assert.Contains(t, again.stdin, "\n\nThe task:\n"+answered+"\n\n")
 	again.print <- typed(`{"questions":[]}`)
 	assert.Equal(t, answered, begin(t, turns, id).stdin)
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<span>question</span> <span>device</span>")
-	assert.Contains(t, log, "<p class=\"answer\">A period,\nI think; Only the first one</p>")
+	assert.Equal(t, 2, strings.Count(log, "<span>question</span> <span>device</span>"))
+	assert.Contains(t, log, `<p class="answer">Only the first one</p>`)
+	assert.Contains(t, log, `<p class="answer">Period</p>`)
+}
+
+func TestCanceledTaskLosesEveryQuestionCard(t *testing.T) {
+	turns, checks := readers(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repository(t))
+	next(t, checks).print <- typed(`{"questions":[` +
+		`{"question":"Which mark should the greeting end with?","options":["Period","Exclamation mark"],"quote":""},` +
+		`{"question":"Which greetings should change?","options":["All of them","Only the first"],"quote":""}]}`)
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	waitForCard(t, started, cookie, "Which greetings should change?")
+
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+	assert.Empty(t, checks)
+	assert.Empty(t, turns)
 }
 
 func TestChoiceTheUsersOwnWordsSettleIsAnsweredForThemAndToldToTheWorker(t *testing.T) {
