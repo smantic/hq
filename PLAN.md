@@ -162,6 +162,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Asked whether to limit the size of a function, when code with one caller was written inline here and `step` had a cognitive complexity of 890, he answered: "We want to build good abstractions in this case. So which ever one iwill provide for that result". `.golangci.yml` limits a function's size and nesting, and `CLAUDE.md` has the exception to its rule on one caller.
 - Asked whether his principles should become lint rules too, he chose: "Old repos only".
 - "If you have to write a new linter have an opus sub agent do it". None was needed: every rule is one golangci-lint already has.
+- "Add workflows for lints". `.github/workflows/lint.yml` runs `golangci-lint` on each pull request and each push to `main`. tidemark has the same file.
 
 ## Status
 
@@ -232,6 +233,7 @@ One line for each piece. A new piece is a new line at the end.
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
 - `.golangci.yml`, the lint rules of his older repositories, and the code brought to pass them: `step`, `serve` and the other functions over the size limits split into named parts, no line over 120 columns outside the tests, and no error check inside an `if`
+- A workflow, `lint.yml`, that runs `golangci-lint` on each pull request and each push to `main`, with the version the image has
 
 ### Tests
 
@@ -448,6 +450,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - A function is at most 100 lines and 60 statements, with a cognitive complexity of 30 and an `if` nest of 4. Nothing in his older repositories outside Advent of Code is over those.
 - Tests are not held to the limits on line length, size, repeated strings, unchecked errors or calls without a context. His old config left tests out of most of these, and his old tests made requests without a context.
 - staticcheck's checks on package comments, initialisms, the form of doc comments and a type that could be left out are off, because his older code breaks them often.
+- `lint.yml` names the `golangci-lint` version itself, so a new version is changed in two places: there and in the `Dockerfile`.
 
 ## Risks
 
