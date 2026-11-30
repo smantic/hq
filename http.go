@@ -90,6 +90,8 @@ const (
 	outsideNote = "An agent that is not one of hq's workers asks this. hq cannot check who it is."
 	// shareID starts the id of the log entry that holds a repository's share of the weekly limit.
 	shareID = "share-"
+	// readID starts the id of the log entry that holds what the orchestrator answered from the user's words when it read a task.
+	readID = "read-"
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
 	principle = "principle"
 	// evaluation is the kind of the log entry that holds a review of hq's own work, and proposal of a task that review proposes.
@@ -166,7 +168,7 @@ var errNothingClosed = errors.New("no task has closed since the last review")
 
 var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
 
-// choice is the question on a worker's card and the options it offers, each its own submit button.
+// choice is one question on a card and the options it offers. A card with one is sent by a tap on an option, one with several by its Send.
 type choice struct {
 	Question string
 	Options  []option
@@ -1968,6 +1970,11 @@ func (s *server) take(ctx context.Context, offer entry, answer string) {
 // flat puts text on one line, so a list in a prompt keeps one item to a line and a quote matches across line breaks.
 func flat(text string) string { return strings.Join(strings.Fields(text), " ") }
 
+// quoted reports whether quote is found in words, which are the user's own, and is long enough to be evidence.
+func quoted(words, quote string) bool {
+	return len(flat(quote)) >= quoteLength && strings.Contains(flat(words), flat(quote))
+}
+
 // principles lists the messages the orchestrator kept as standing rules, in the user's own words, one to a line.
 func principles(exchanges []entry) string {
 	var stated strings.Builder
@@ -2093,8 +2100,16 @@ func (h *held) reply(form url.Values) (string, error) {
 			}
 		}
 	}
-	// A worker's card has one question, and the worker takes the answer as plain text.
-	return picked(form, 0), nil
+	// A card with one question gives its answer as plain text, which a worker takes as it is.
+	if len(h.Choices) == 1 {
+		return picked(form, 0), nil
+	}
+	// The orchestrator's questions are answered together: one answer to a line, in the order asked.
+	answers := []string{}
+	for i := range h.Choices {
+		answers = append(answers, flat(picked(form, i)))
+	}
+	return strings.Join(answers, "\n"), nil
 }
 
 // envelope wraps a permission decision the way a PermissionRequest hook must print it.

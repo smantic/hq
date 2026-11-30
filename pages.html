@@ -60,6 +60,10 @@
   button.quiet, fieldset button, button:has(small) { background: var(--card); color: var(--ink); border-color: var(--line); }
   fieldset button, button:has(small) { text-align: left; }
   button:active { filter: brightness(0.94); }
+  /* A card with several questions has a row to tap for each answer, the first already picked, and is sent once. */
+  label:has(> [type=radio]) { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+  label:has(> :checked) { border-color: var(--go); }
+  [type=radio] { flex: none; width: 20px; min-height: 20px; padding: 0; accent-color: var(--go); }
   /* A pair of choices sits side by side, the main one on the right where the thumb lands. */
   form:has(> button[value=allow]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   button[value=deny] { order: -1; }
@@ -239,16 +243,17 @@ document.getElementById('notify').onclick = async () => {
     <button name="answer" value="allow">Allow</button>
     <button name="answer" value="deny" class="quiet">Deny</button>
     {{else}}
-    {{range $i, $choice := .Choices}}
+    {{$several := gt (len .Choices) 1}}{{range $i, $choice := .Choices}}
     <fieldset>
       <legend>{{$choice.Question}}</legend>
-      {{range $choice.Options}}
-      <button name="q{{$i}}" value="{{.Label}}">{{.Label}}</button>
+      {{range $j, $option := $choice.Options}}
+      {{if $several}}<label><input type="radio" name="q{{$i}}" value="{{$option.Label}}"{{if not $j}} checked{{end}}>{{$option.Label}}</label>
+      {{else}}<button name="q{{$i}}" value="{{$option.Label}}">{{$option.Label}}</button>{{end}}
       {{end}}
       <input name="q{{$i}}other" aria-label="Another answer to: {{$choice.Question}}" placeholder="Something else">
     </fieldset>
     {{end}}
-    <button class="quiet">Send</button>
+    <button{{if not $several}} class="quiet"{{end}}>Send</button>
     {{end}}
   </form>
 </article>

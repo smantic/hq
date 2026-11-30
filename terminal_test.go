@@ -196,6 +196,24 @@ func TestTerminalAnswersACard(t *testing.T) {
 	}
 }
 
+func TestTerminalAnswersEveryQuestionOfACard(t *testing.T) {
+	_, checks := readers(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	console := terminal(t, started)
+	assign(t, started, console.cookie, greetingTask, repository(t))
+	next(t, checks).print <- typed(`{"questions":[` +
+		`{"question":"Which mark should the greeting end with?","options":["Period","Exclamation mark"],"quote":""},` +
+		`{"question":"Which greetings should change?","options":["All of them","Only the first"],"quote":""}]}`)
+	console.screen.shows(t, "Which greetings should change? Recommended: All of them")
+
+	// The first answer of each question leads its rows. Here the first question takes it, and the second takes the row below.
+	console.press(t, enter, enter, down, enter)
+
+	console.screen.shows(t, "Answered.")
+	assert.Contains(t, next(t, checks).stdin, "\n\nhq asked: Which mark should the greeting end with?\nYou answered: Period"+
+		"\n\nhq asked: Which greetings should change?\nYou answered: Only the first\n\n")
+}
+
 func TestTerminalFollowsTheQueueLive(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	console := terminal(t, started)
