@@ -158,7 +158,8 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 - "I want to add as a principle, that nothing should get delegated to me when it is something the orchestrator or worker can do themselves". It is in `principles/agents-do-what-they-can.md`.
 - "I also want to rewrite all my principles as of they were commandments that my agents must follow religiously. Let's draft what that could look like. I am hoping to use this document as my Claude.md in all of my environments". The draft is `COMMANDMENTS.md`. Nothing reads it yet, and the files in `principles/` keep his first words.
-- On that draft: "Can you do a pass through making the principles more generic? The more abstract the thinking the better." The draft now has 25 commandments under six ideas. Each starts with its law in bold, and none names a language, a tool or a part of `hq`.
+- On that draft: "Can you do a pass through making the principles more generic? The more abstract the thinking the better." The draft is grouped under six ideas. Each commandment starts with its law in bold, and none names a language, a tool or a part of `hq`.
+- Of the first draft: "13,14,15,16,17 should be removed. Let's add a principle that code style is always encoded as a linter rule". Those five were the commandments on abbreviations, numbers in names, constants, values used once and the context parameter. They are out of the draft, and it has a commandment that code style is a linter rule. The five files in `principles/` stay, and no linter rule holds them yet.
 
 ## Status
 
