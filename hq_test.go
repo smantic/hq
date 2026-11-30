@@ -33,13 +33,14 @@ import (
 	"time"
 	"uuid"
 
+	"hq"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	carrier "go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/testsuite"
-	"hq"
 )
 
 const (
