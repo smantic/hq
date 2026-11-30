@@ -144,24 +144,25 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 2026-11-28:
 
-- Asked in an interview on his principles whether a worker should fix a loose end outside the task, he answered: "Remove the claude.md instruction. Never name what you left out. If you're going to leave something out ask me for permission before work begins". The line "Ship the literal ask first. Name what you left out." is gone from `CLAUDE.md`, and his rule is in `principles/ask-before-leaving-out.md`.
-- Asked who reviews the plan for a change that adds a part, he answered: "Orchastrator, and optionally escalate to me if something is not clear". `principles/review-before-adding-a-part.md` said so until 2026-11-30. It now names a reviewer other than the plan's author.
-- Asked whether a test counts as the second caller of a stats or metrics call, he chose: "Expose stats only if someone running the system would use them too". `principles/unreachable-code.md` now says so.
+- Asked in an interview on his principles whether a worker should fix a loose end outside the task, he answered: "Remove the claude.md instruction. Never name what you left out. If you're going to leave something out ask me for permission before work begins". The line "Ship the literal ask first. Name what you left out." is gone from `CLAUDE.md`, and his rule is in `principles/COMMANDMENTS.md`.
+- Asked who reviews the plan for a change that adds a part, he answered: "Orchastrator, and optionally escalate to me if something is not clear". His principles said so until 2026-11-30. `principles/COMMANDMENTS.md` now names a reviewer other than the plan's author.
+- Asked whether a test counts as the second caller of a stats or metrics call, he chose: "Expose stats only if someone running the system would use them too". `principles/COMMANDMENTS.md` now says so.
 
 2026-11-29:
 
-- Asked where the line is between a table test and cases written out, he chose: "A table whenever cases differ only in inputs and expected results". `principles/table-driven-tests.md` now says so.
-- Asked to clear up the wording of the lint principle, he chose the new text as written. `principles/prove-the-whole.md` now says to pass the linter, in its standard configuration, in every module changed, before a commit.
+- Asked where the line is between a table test and cases written out, he chose: "A table whenever cases differ only in inputs and expected results". `principles/COMMANDMENTS.md` says so.
+- Asked to clear up the wording of the lint principle, he chose the new text as written. `principles/COMMANDMENTS.md` now says to pass the linter, in its standard configuration, in every module changed, before a commit.
 - Asked whether a fixed value used once is a `const`, he chose: "Use const only for values used more than once, and fix CLAUDE.md". `CLAUDE.md` now says so. The principle's file was removed on 2026-11-30, when code style became the linter's.
 
 2026-11-30:
 
-- "I want to add as a principle, that nothing should get delegated to me when it is something the orchestrator or worker can do themselves". It is in `principles/agents-do-what-they-can.md`.
-- "I also want to rewrite all my principles as of they were commandments that my agents must follow religiously. Let's draft what that could look like. I am hoping to use this document as my Claude.md in all of my environments". The document is `COMMANDMENTS.md`. `hq` does not read it.
+- "I want to add as a principle, that nothing should get delegated to me when it is something the orchestrator or worker can do themselves". It is in `principles/COMMANDMENTS.md`.
+- "I also want to rewrite all my principles as of they were commandments that my agents must follow religiously. Let's draft what that could look like. I am hoping to use this document as my Claude.md in all of my environments". The document is `principles/COMMANDMENTS.md`.
 - On that draft: "Can you do a pass through making the principles more generic? The more abstract the thinking the better." The draft is grouped under six ideas. Each commandment starts with its law in bold, and none names a language, a tool or a part of `hq`.
 - Of the first draft: "13,14,15,16,17 should be removed. Let's add a principle that code style is always encoded as a linter rule". Those five were the commandments on abbreviations, numbers in names, constants, values used once and the context parameter. They are out of the draft, and it has a commandment that code style is a linter rule.
-- "Principles I think should change to this document." The files in `principles/` are now the document's 23 commandments, one file each, in the same words. The files for the five style rules are gone, and no linter rule holds those rules yet.
+- "Principles I think should change to this document." `principles/` now says what the document says and nothing else. The five style rules are gone from it, and no linter rule holds them yet.
 - "Don't you think that 'you must' would be better than 'you shall'?" Every commandment now starts "You must".
+- "Can hq just use commandments.md and we edit commandments.md as we go?" The document is now the one file in `principles/`, `COMMANDMENTS.md`, and `hq` reads it as it reads any principle file, with no change to its code. A principle changes by an edit of that file.
 
 ## Status
 
@@ -443,8 +444,8 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - `-quiet` is 30 minutes unless he says. The number is a guess until a real worker's gaps between calls are measured.
 - The clock for a quiet worker runs from the latest of the turn's start, its last call that reached `hq`, and the last moment a card of its task was open. Any of the three hooks counts as a call.
 - Text typed on the quiet card stops the worker and is sent as its turn in place of the one stopped.
-- `COMMANDMENTS.md` and `principles/` hold the same words twice. Nothing carries a change from one to the other, so an edit on the Principles page does not reach the document.
-- The lines above the first heading of `COMMANDMENTS.md` and the line in italics under each heading are not his words and are not in `principles/`.
+- `hq` reads `COMMANDMENTS.md` as one principle. The Principles page shows it on one card, and the orchestrator is given it as one line.
+- The lines above the first heading of `COMMANDMENTS.md` and the line in italics under each heading are not his words. They are in the file `hq` reads, so the orchestrator may quote them to a worker as his.
 - Commandment 21 says code style is a linter rule, and commandment 22 keeps his words "standard configuration". This repository has no linter config file, so a style rule of his own cannot be a linter rule here yet.
 
 ## Risks

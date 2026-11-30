@@ -299,7 +299,9 @@ ln -sT ~/hq/principles ~/hq-store/principles
 - Every `.md` file in the folder must be a principle file. Any other, a README included, makes the page and every orchestrator turn fail to read principles.
 - `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. On a branch without the folder the link points nowhere: the page shows the error and the orchestrator answers and allows nothing until it is back.
 - A change inside the folder the link points to, whatever it is called, never merges without you. Neither does a change under any folder named `principles/`. If the link points nowhere, nothing merges without you.
-- `COMMANDMENTS.md` holds the same principles as one document, to use as a `CLAUDE.md`. `hq` does not read it or write it. After you change a principle, change its commandment there too.
+- The folder holds one file, `COMMANDMENTS.md`: every shared principle, as one document. Change a principle by editing that file.
+- `hq` reads `COMMANDMENTS.md` as one principle. The Principles page shows it on one card, Delete there removes all of it, and the orchestrator is given it as one line.
+- Keep the lines at the top of `COMMANDMENTS.md`, between the two `---`. Without them the page and every orchestrator turn fail to read principles.
 
 ### Review on GitHub
 
