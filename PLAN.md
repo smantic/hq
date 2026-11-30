@@ -154,6 +154,15 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Asked to clear up the wording of the lint principle, he chose the new text as written. `principles/golangci-lint.md` now says to run `golangci-lint run ./...` with its standard config in the changed module before a commit.
 - Asked whether a fixed value used once is a `const`, he chose: "Use const only for values used more than once, and fix CLAUDE.md". `CLAUDE.md` now agrees with `principles/const-for-fixed-values.md`.
 
+2026-11-30:
+
+- "review how I wrote code in my old repos and port the style into linter rules and standardize them across all of my currently active projects". `.golangci.yml` holds the rules: the config from his dotfiles, moved to golangci-lint v2, and the rules his hand-written Go already kept. tidemark has the same file.
+- Asked what the rules should do in the active projects with no Go, he chose: "Go only".
+- Asked whether an error discarded on purpose with `_` is flagged, as his old config did, he chose: "Allow them".
+- Asked whether to limit the size of a function, when code with one caller was written inline here and `step` had a cognitive complexity of 890, he answered: "We want to build good abstractions in this case. So which ever one iwill provide for that result". `.golangci.yml` limits a function's size and nesting, and `CLAUDE.md` has the exception to its rule on one caller.
+- Asked whether his principles should become lint rules too, he chose: "Old repos only".
+- "If you have to write a new linter have an opus sub agent do it". None was needed: every rule is one golangci-lint already has.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -222,6 +231,7 @@ One line for each piece. A new piece is a new line at the end.
 - A failed check sent back to a worker names the job and step that failed, beside its log
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
+- `.golangci.yml`, the lint rules of his older repositories, and the code brought to pass them: `step`, `serve` and the other functions over the size limits split into named parts, no line over 120 columns outside the tests, and no error check inside an `if`
 
 ### Tests
 
@@ -234,6 +244,7 @@ The count below is the one taken on 2026-11-17. A task does not change it; `go t
 - `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` has failed under git 2.43, which makes a worktree even in a repository with no commit.
 - Each slice was reviewed before it was built and again after, and the checks that matter were broken on purpose to see a test catch each break.
 - On 2026-11-18, in a container that could not download Temporal's server, ran as root and had git 2.43, the tests that need those failed there and all others passed. In CI on GitHub all passed.
+- On 2026-11-30, after the lint rules and the split of `step`, all passed under the race detector in a container with git 2.43 except `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard`. The two tests that make a file unwritable passed there once run as a user other than root, before the change and after.
 
 ### Proven and not proven
 
@@ -433,6 +444,10 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - `-quiet` is 30 minutes unless he says. The number is a guess until a real worker's gaps between calls are measured.
 - The clock for a quiet worker runs from the latest of the turn's start, its last call that reached `hq`, and the last moment a card of its task was open. Any of the three hooks counts as a call.
 - Text typed on the quiet card stops the worker and is sent as its turn in place of the one stopped.
+- `.golangci.yml` leaves out four things his old config had. `gci` disagrees with `goimports` about where the import of `hq` goes. `dupl` he had marked as information only. `contextcheck` was in one of his seven copies and flags the handlers that use `hq`'s own context on purpose. The US spelling of `misspell` flags "cancelled", which is GitHub's own word.
+- A function is at most 100 lines and 60 statements, with a cognitive complexity of 30 and an `if` nest of 4. Nothing in his older repositories outside Advent of Code is over those.
+- Tests are not held to the limits on line length, size, repeated strings, unchecked errors or calls without a context. His old config left tests out of most of these, and his old tests made requests without a context.
+- staticcheck's checks on package comments, initialisms, the form of doc comments and a type that could be left out are off, because his older code breaks them often.
 
 ## Risks
 
