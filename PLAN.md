@@ -160,6 +160,8 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "I want to add as a principle, that nothing should get delegated to me when it is something the orchestrator or worker can do themselves". It is in `principles/agents-do-what-they-can.md`.
 - Asked whether `hq` would gain from Agent Substrate, Google's runtime for sandboxed agents on Kubernetes, the advice was no: its gain is packing many idle agents onto few machines, which `hq`'s turns already get, and it adds a database, object storage, a router and a gateway to the cluster. He then asked for the smaller fix it pointed to: "Please implement the mount changes", so that the workers' container holds only the parts of the home volume it needs.
 - A worker's worktree shared its git folder with the repository `hq` runs git in, so a hook a worker wrote there ran in `hq`. Of a clone for each worker or `hq` turning off git's hooks and settings in each of its commands, he chose the clone: "B is the more correct implementation, do it".
+- "I am the bottle neck for getting work done now". Offered ways to check that a plan matches what he wants, he took the first, that he is asked only about what his words do not settle: "I want this, and I want the questions to be able to be asked in parallel so that I can resolve a list of them at once". Before a task's worker starts, the orchestrator lists every choice the task leaves open. A choice his own words settle it answers itself, with the quote `hq` checks. The rest are put to him on `question` cards, each with a recommended answer.
+- "I want there to only ever be one question per question card. But I want the orchastrator to be able to write many questions cards at a time for a single task". Each choice left to him is a card of its own, and all of a task's cards come at once. This overrules the one card with several questions, built earlier the same day.
 - "review how I wrote code in my old repos and port the style into linter rules and standardize them across all of my currently active projects". `.golangci.yml` holds the rules: the config from his dotfiles, moved to golangci-lint v2, and the rules his hand-written Go already kept. tidemark has the same file.
 - Asked what the rules should do in the active projects with no Go, he chose: "Go only".
 - Asked whether an error discarded on purpose with `_` is flagged, as his old config did, he chose: "Allow them".
@@ -237,6 +239,7 @@ One line for each piece. A new piece is a new line at the end.
 - A failed check sent back to a worker names the job and step that failed, beside its log
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
+- Every choice a task leaves open asked on a `question` card of its own before its worker starts, all of a task's cards at once, each with a recommended answer; a choice his own words settle answered by the orchestrator, logged with the quote and told to the worker
 - `.golangci.yml`, the lint rules of his older repositories, and the code brought to pass them: `step`, `serve` and the other functions over the size limits split into named parts, no line over 120 columns outside the tests, and no error check inside an `if`
 - A workflow, `lint.yml`, that runs `golangci-lint` on each pull request and each push to `main`, with the version the image has
 
@@ -465,6 +468,10 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The branch `hq/<task id>` in the repository holds the worker's last commit. `hq`'s merge of the branch into the work is a commit on no branch, which is pushed or lands, so after the work lands the branch no longer holds that merge.
 - A worktree `hq` cannot fetch from is his card with the cause `tools`, but gets no task to unblock it, since git's error there can carry text the worker chose. A conflict `hq` cannot leave open in the worktree is his card too.
 - The workers' container gets a Claude sign-in of its own rather than sharing `hq`'s, so nothing a worker writes reaches the settings `hq`'s own turns read.
+- An answer on a `question` card joins the task's text as he gives it, in the order he answers. The task is read again only once all its cards are answered.
+- An answer the orchestrator gives when it reads a task goes to the worker and the Log page, and not to the judge or the checklist, as with a worker's question it answers.
+- Only a task the orchestrator reads before its worker starts has its choices listed: one from the Tasks page, one the review proposed, and one an agent added, once he approves it. A task the chat adds is still asked about in the chat's reply, as he decided on 2026-11-16.
+- A read that settles nothing removes the log entry of the read before it, so the Log page shows only the answers the worker is told.
 
 ## Risks
 

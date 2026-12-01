@@ -212,6 +212,7 @@ What to know:
 - If `hq` stops in the instant between a merge landing and the task being closed, a GitHub repository's task finds its pull request merged and closes. Any other comes back with a card that says the worker committed nothing. Accept, twice, closes it.
 - A workflow that cannot be started when you add a task is started at the next restart of `hq`.
 - What Temporal holds decides what `hq` does next, a merge on your word included. Whoever can reach Temporal can forge it.
+- The orchestrator's questions before a worker starts are asked inside the step of the worker's turn, so the Temporal UI shows that step while their cards wait on you.
 
 ### Tasks on another machine
 
@@ -368,11 +369,19 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 
 #### `question`
 
-- When: before the worker of a task from the Tasks page first starts, the orchestrator found the task unclear.
+- When: before the worker of a task from the Tasks page first starts, the task leaves a choice open that your words do not settle.
 - A Claude turn with no tools reads the task, its repository and your principles.
 - Your answers: one of its options, or your own text.
 - It is added to the task's text under "hq asked:" and "You answered:", which the worker starts from and the judge reads.
-- The orchestrator then reads the task again, and may ask again.
+- Once every `question` card of the task is answered, the orchestrator reads the task again, and may ask again.
+- The turn lists every choice the task leaves open that changes what gets built, a part of what you asked that would be left out included.
+- Each question is a card of its own, and all of a task's cards come at once. Answer them in any order.
+- The card's text gives the question with the answer the orchestrator recommends, which is the first of its options.
+- An answer is added to the task's text as you give it. If `hq` restarts while some of the cards are open, the task is read again with those answers and only what is still open is asked.
+- A choice your own words settle is not asked. The turn must quote those words, from a principle or the task, and `hq` checks the quote as it does for a worker's question.
+- The orchestrator's answer to such a choice is on the Log page, marked `orchestrator`, with your words it quoted. The worker starts with it. It is not added to the task's text, and the judge does not read it.
+- Each read replaces the answers the read before it gave, so the worker is not told an answer your reply has changed.
+- A task that leaves nothing open gets no card.
 
 #### `decision`
 
@@ -683,6 +692,8 @@ Each worktree is a clone made with `git clone --no-local`, so it shares no git f
 - `hq` merges with `git merge-tree --write-tree`, which needs git 2.38 or later on `hq`'s machine and on every machine with a runner.
 - A worker can point its worktree's git folder at any other repository `hq` can read. `hq` then fetches that repository's history as the work, which goes to review like any other. No code of the worker's runs in `hq` that way.
 - The workers' container reaches Temporal, as its runner must, and Temporal takes commands from anyone who reaches it. So a worker there can still forge where a task stands, an Accept of yours included, or run a command on any machine with a runner. Until Temporal checks who calls it, the narrow mounts keep a worker from `hq`'s files, not from that.
+- The questions `hq` asked you are in the task's text beside your answers, and the quote check takes that text as your words. So the orchestrator can settle a later choice, or a worker's question, by quoting a question it asked you itself.
+- Nothing limits how many `question` cards one task gets. The turn is told to list only the choices that change what gets built.
 
 ## Test
 
