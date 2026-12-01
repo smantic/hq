@@ -89,6 +89,8 @@ const (
 	outsideNote = "An agent that is not one of hq's workers asks this. hq cannot check who it is."
 	// shareID starts the id of the log entry that holds a repository's share of the weekly limit.
 	shareID = "share-"
+	// readID starts the id of the log entry that holds what the orchestrator answered for the user when it read a task.
+	readID = "read-"
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
 	principle = "principle"
 	// evaluation is the kind of the log entry that holds a review of hq's own work,
@@ -2284,6 +2286,11 @@ func (s *server) take(ctx context.Context, offer entry, answer string) {
 
 // flat puts text on one line, so a list in a prompt keeps one item to a line and a quote matches across line breaks.
 func flat(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+// quoted reports whether quote is found in words, which are the user's own, and is long enough to be evidence.
+func quoted(words, quote string) bool {
+	return len(flat(quote)) >= quoteLength && strings.Contains(flat(words), flat(quote))
+}
 
 // principles is the user's standing rules for a prompt: the document as written,
 // then each message the orchestrator kept, one to a line.
