@@ -1944,6 +1944,52 @@ func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
 	assert.Equal(t, "Period", strings.TrimSpace(next(t, turns).stdin))
 }
 
+func TestTaskMovedToAnotherDirectoryStartsItsNextWorkerThereWithTheEarlierAnswers(t *testing.T) {
+	turns, summaries := scribes(t)
+	repo, other := repository(t), repository(t)
+	commit(t, other, "README.md", "# hq\n\nA command center for Claude workers.\n")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// The orchestrator offers only a directory a task has used.
+	earlier := assign(t, started, cookie, "Set the module up", other)
+	setup := next(t, turns)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, earlier).status)
+	stopped(t, setup)
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- typed(greetingAsk)
+	next(t, summaries).print <- typed(`{"summary":"Pick the mark."}`)
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+
+	next(t, turns).print <- typed(`{"status":"needs_decision","report":"The greeting is not in this repository: it is in hq.","options":["Stop here"]}`)
+	summary := next(t, summaries)
+	assert.Contains(t, summary.stdin, "The task's directory: "+repo+"\nThe directories on hq's list:\n")
+	assert.Contains(t, summary.stdin, "\n- "+other+": # hq A command center for Claude workers.\n")
+	summary.print <- typed(`{"summary":"The greeting is in hq.","move":"` + other + `"}`)
+	move := waitForCard(t, started, cookie, "The greeting is not in this repository")
+	assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Move this task to `+other+`">`)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {move}, "q0": {"Move this task to " + other}}).status)
+
+	// The task closes, and its copy in the other directory waits for the user's approval before a worker starts.
+	approval := waitForCard(t, started, cookie, "You moved this task here from "+repo+", with the answers you gave there.")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>cancel</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>moved from #2</span>")
+	assert.Empty(t, turns)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {approval}, "q0": {"Approve"}}).status)
+
+	resumed := next(t, turns)
+	moved := whose(resumed)
+	assert.NotEqual(t, id, moved)
+	// The worker's clone is made from the other repository.
+	cloned, err := exec.Command("git", "-C", resumed.dir, "remote", "get-url", "origin").Output()
+	require.NoError(t, err)
+	assert.Equal(t, other, strings.TrimSpace(string(cloned)))
+	resumed.print <- ""
+	created := next(t, turns)
+	assert.Contains(t, created.flags, "--session-id\n"+moved+"\n")
+	assert.Equal(t, greetingTask+"\n\nYour answer to the worker's question:\nPeriod", created.stdin)
+}
+
 func TestUnclearTaskFromTheFormIsAskedAboutBeforeItsWorkerStarts(t *testing.T) {
 	turns, checks := readers(t)
 	started := start(t, t.TempDir(), t.TempDir())

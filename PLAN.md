@@ -255,6 +255,7 @@ One line for each piece. A new piece is a new line at the end.
 - A tap on Review hq's work now comes back as soon as the review starts, with a green line on the Log page that it started or that one already runs; a review that cannot start shows why in a toast
 - A failed check sent back to a worker names the job and step that failed, beside its log
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
+- The chat and a worker's question card are shown what each directory holds, from the first lines of its README or CLAUDE.md, and a task filed in the wrong one moves on his tap to the other, with his answers kept, to wait for his Approve there
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
 - A principle edited on the Principles page is stored with plain line endings. A browser sends a text box's line breaks as CRLF, which `hq` used to write into the file
 - Every choice a task leaves open asked on a `question` card of its own before its worker starts, all of a task's cards at once, each with a recommended answer; a choice his own words settle answered by the orchestrator, logged with the quote and told to the worker
