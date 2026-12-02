@@ -3508,9 +3508,10 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 				assert.Empty(t, calls(t, bare))
 				return
 			}
-			// The pull request goes from the task's branch into the repository's, with what the user wrote as its text.
+			// The pull request goes from the task's branch into the repository's, titled with the task's id, with what the
+			// user wrote as its text.
 			assert.Contains(t, queue, `<a class="review" href="`+pullRequest+`">Review on GitHub</a>`)
-			assert.Contains(t, calls(t, bare), "pr create --head hq/"+id+" --base main --title ")
+			assert.Contains(t, calls(t, bare), "pr create --head hq/"+id+" --base main --title "+id+" --body-file -")
 			body, err := os.ReadFile(filepath.Join(bare, "gh.body"))
 			require.NoError(t, err)
 			assert.Equal(t, greetingTask, string(body))
