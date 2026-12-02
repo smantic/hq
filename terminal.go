@@ -115,12 +115,15 @@ func Terminal(ctx context.Context, args []string, opts Options) int {
 		address: strings.TrimRight(flags.Arg(0), "/"),
 		client:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
-	cookie, err := paired(ctx, link, *code, opts)
-	if err != nil {
-		_, _ = fmt.Fprintln(opts.Stderr, err)
-		return 1
+	// Over the tailnet hq lets in every machine of its own Tailscale user with no cookie, so there no passphrase is asked.
+	_, err := link.call(ctx, http.MethodGet, "/", nil)
+	if *code != "" || err != nil {
+		link.cookie, err = paired(ctx, link, *code, opts)
+		if err != nil {
+			_, _ = fmt.Fprintln(opts.Stderr, err)
+			return 1
+		}
 	}
-	link.cookie = cookie
 	program := tea.NewProgram(&console{remote: link, ctx: ctx, width: defaultWidth, height: defaultHeight},
 		tea.WithContext(ctx), tea.WithInput(opts.Stdin), tea.WithOutput(opts.Stdout), tea.WithAltScreen())
 	watching, stop := context.WithCancel(ctx)

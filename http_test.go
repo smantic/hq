@@ -3707,13 +3707,18 @@ func machine(t *testing.T, control *testcontrol.Server, name string, owner tailc
 	return device
 }
 
-// browse is a browser on device, reaching hq at its name on the tailnet. Each request is a new connection.
-func browse(device *tsnet.Server) func(method, path, cookie, body string) reply {
+// tunnel carries requests from device across the tailnet, trusting hq's test certificate. Each request is a new connection.
+func tunnel(device *tsnet.Server) *http.Transport {
 	roots := x509.NewCertPool()
 	roots.AddCert(authority.Leaf)
+	return &http.Transport{DialContext: device.Dial, TLSClientConfig: &tls.Config{RootCAs: roots}, DisableKeepAlives: true}
+}
+
+// browse is a browser on device, reaching hq at its name on the tailnet.
+func browse(device *tsnet.Server) func(method, path, cookie, body string) reply {
 	browser := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport:     &http.Transport{DialContext: device.Dial, TLSClientConfig: &tls.Config{RootCAs: roots}, DisableKeepAlives: true},
+		Transport:     tunnel(device),
 	}
 	return func(method, path, cookie, body string) reply {
 		call, err := http.NewRequest(method, "https://hq.tail-scale.ts.net"+path, strings.NewReader(body))
