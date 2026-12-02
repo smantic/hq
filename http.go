@@ -166,6 +166,8 @@ const (
 	chatTimeout = 2 * time.Minute
 	// An essay on every principle is a long answer, so its turn has longer than a reply in the chat.
 	essayTimeout = 5 * time.Minute
+	// commandmentsFile is the one document of the user's principles, in the folder the store keeps for it.
+	commandmentsFile = "COMMANDMENTS.md"
 	// essayFile holds the orchestrator's essay on the principles, after a line with the digest of the principles it read.
 	essayFile = "essay"
 	// clearedFile holds the time of the last exchange cleared from the chat. It and every one before it are left out.
@@ -282,7 +284,8 @@ type server struct {
 	asks  string
 	tasks string
 	chat  string
-	// principles kept as files of their own; the user may link it to a folder that git carries between machines
+	// principles is the folder that holds the document of the user's principles.
+	// The user may link it to a checkout that git carries between machines.
 	principles string
 	trees      string   // one worktree per task, a clone of its repository
 	repos      []string // the repositories hq was started with, offered on the Tasks page before any task names them
@@ -1264,48 +1267,50 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// principlePage lists every principle the user has stated, oldest first, below the orchestrator's essay on them.
+// principlePage shows the document of the user's principles and each message kept as one, oldest first,
+// below the orchestrator's essay on them.
 func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
 		return
 	}
-	stated, essay, current, err := s.stated()
+	document, stated, essay, current, err := s.stated()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	render(w, http.StatusOK, "principles", struct {
+		Document   string
 		Principles []entry
 		Essay      string
 		Current    bool
-	}{stated, essay, current})
+	}{document, stated, essay, current})
 }
 
-// stated lists the principles oldest first,
+// stated gives the document and the messages kept as principles, oldest first,
 // with the orchestrator's last essay on them and whether it read these same words.
-func (s *server) stated() ([]entry, string, bool, error) {
+func (s *server) stated() (string, []entry, string, bool, error) {
 	s.mu.Lock()
-	exchanges, err := answered(s.chat, s.principles)
+	document, exchanges, err := s.said()
 	s.mu.Unlock()
 	if err != nil {
-		return nil, "", false, err
+		return "", nil, "", false, err
 	}
 	exchanges = slices.DeleteFunc(exchanges, func(said entry) bool { return said.Kind != principle })
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	kept, err := os.ReadFile(filepath.Join(filepath.Dir(s.chat), essayFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return exchanges, "", false, nil
+		return document, exchanges, "", false, nil
 	}
 	if err != nil {
-		return nil, "", false, fmt.Errorf("read the essay: %w", err)
+		return "", nil, "", false, fmt.Errorf("read the essay: %w", err)
 	}
 	read, essay, _ := strings.Cut(string(kept), "\n")
-	return exchanges, strings.TrimSpace(essay), read == digest(principles(exchanges)), nil
+	return document, exchanges, strings.TrimSpace(essay), read == digest(principles(document, exchanges)), nil
 }
 
-// revise takes the Principles page's forms:
-// new words for a principle, its removal, or a call for the orchestrator's essay on them.
+// revise takes the Principles page's forms: new words for the document or a kept message,
+// a kept message's removal, or a call for the orchestrator's essay.
 func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -1324,18 +1329,18 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer s.essay.Unlock()
-		stated, _, current, err := s.stated()
+		document, stated, _, current, err := s.stated()
 		switch {
 		case err != nil:
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
-		case len(stated) == 0:
+		case document == "" && len(stated) == 0:
 			http.Error(w, "there are no principles to write about", http.StatusBadRequest)
 			return
 		// An essay on these same words is kept, so a form sent twice writes it once.
 		case !current:
 			// The run goes on under hq's own context: a phone that drops the connection still finds the essay on the page.
-			err = s.compose(s.ctx, stated)
+			err = s.compose(s.ctx, document, stated)
 			if err != nil {
 				http.Error(w, "The orchestrator did not write the essay: "+err.Error(), http.StatusInternalServerError)
 				return
@@ -1346,44 +1351,46 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, dir := range []string{s.principles, s.chat} {
-		entries, err := answered(dir)
-		at := slices.IndexFunc(entries, func(said entry) bool {
-			return said.ID == r.PostForm.Get("id") && said.Kind == principle
-		})
-		if err == nil && at < 0 {
-			continue
-		}
-		switch {
-		case err != nil:
-		// The file is named from the directory's own listing, never from the form.
-		case r.PostForm.Has("delete"):
-			err = os.Remove(filepath.Join(dir, entries[at].ID+".md"))
-		case strings.TrimSpace(r.PostForm.Get("text")) == "":
-			http.Error(w, "the principle is empty", http.StatusBadRequest)
-			return
-		default:
-			// A reply the orchestrator gave was to the old words, so it goes with them.
-			entries[at].Subject, entries[at].Answer = strings.TrimSpace(r.PostForm.Get("text")), ""
-			err = write(dir, entries[at])
-		}
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		http.Redirect(w, r, "/principles", http.StatusSeeOther)
+	// A browser sends the line breaks of a text box as CRLF, and a file has the line endings git gave it.
+	document := strings.ReplaceAll(strings.TrimSpace(r.PostForm.Get("document")), "\r\n", "\n")
+	text := strings.ReplaceAll(strings.TrimSpace(r.PostForm.Get("text")), "\r\n", "\n")
+	rewritten, removed := r.PostForm.Has("document"), r.PostForm.Has("delete")
+	entries, err := answered(s.chat)
+	at := slices.IndexFunc(entries, func(said entry) bool {
+		return said.ID == r.PostForm.Get("id") && said.Kind == principle
+	})
+	switch {
+	case rewritten && document == "":
+		http.Error(w, "the document is empty", http.StatusBadRequest)
 		return
-	}
+	case rewritten:
+		err = replace(filepath.Join(s.principles, commandmentsFile), []byte(document+"\n"))
+	case err != nil:
 	// A delete sent twice finds nothing the second time, which is what it asked for.
-	if r.PostForm.Has("delete") {
-		http.Redirect(w, r, "/principles", http.StatusSeeOther)
+	case at < 0 && removed:
+	case at < 0:
+		http.Error(w, "no such principle", http.StatusNotFound)
+		return
+	// The file is named from the directory's own listing, never from the form.
+	case removed:
+		err = os.Remove(filepath.Join(s.chat, entries[at].ID+".md"))
+	case text == "":
+		http.Error(w, "the principle is empty", http.StatusBadRequest)
+		return
+	default:
+		// A reply the orchestrator gave was to the old words, so it goes with them.
+		entries[at].Subject, entries[at].Answer = text, ""
+		err = write(s.chat, entries[at])
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Error(w, "no such principle", http.StatusNotFound)
+	http.Redirect(w, r, "/principles", http.StatusSeeOther)
 }
 
 // compose has the orchestrator write its essay on the principles, and keeps it with the digest of the words it read.
-func (s *server) compose(ctx context.Context, stated []entry) error {
+func (s *server) compose(ctx context.Context, document string, stated []entry) error {
 	var written struct {
 		Essay string `json:"essay"`
 	}
@@ -1394,7 +1401,7 @@ func (s *server) compose(ctx context.Context, stated []entry) error {
 		"",
 		"",
 		filepath.Dir(s.chat),
-		"Principles the user has stated, oldest first:\n"+principles(stated),
+		"Principles the user has stated, oldest first:\n"+principles(document, stated),
 		essaySchema,
 		&written,
 		slices.Concat(silent, []string{essayRules})...,
@@ -1405,7 +1412,7 @@ func (s *server) compose(ctx context.Context, stated []entry) error {
 	if err == nil {
 		err = replace(
 			filepath.Join(filepath.Dir(s.chat), essayFile),
-			[]byte(digest(principles(stated))+"\n"+strings.TrimSpace(written.Essay)+"\n"),
+			[]byte(digest(principles(document, stated))+"\n"+strings.TrimSpace(written.Essay)+"\n"),
 		)
 	}
 	return err
@@ -2146,6 +2153,7 @@ func (s *server) orchestrate(ctx context.Context, from, message string) (string,
 // and where each open task stands.
 type agenda struct {
 	tasks     []entry
+	document  string
 	exchanges []entry
 	cleared   time.Time
 	// waiting marks each task with a card on the Queue. ahead names the task each held one waits for.
@@ -2158,7 +2166,7 @@ type agenda struct {
 func (s *server) agenda() (agenda, error) {
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
-	exchanges, failed := answered(s.chat, s.principles)
+	document, exchanges, failed := s.said()
 	cleared, unread := s.cleared()
 	waiting := map[string]bool{}
 	for _, card := range s.open {
@@ -2170,7 +2178,7 @@ func (s *server) agenda() (agenda, error) {
 		ahead[id] = s.ahead(id)
 	}
 	s.mu.Unlock()
-	return agenda{tasks, exchanges, cleared, waiting, order, ahead}, errors.Join(err, failed, unread)
+	return agenda{tasks, document, exchanges, cleared, waiting, order, ahead}, errors.Join(err, failed, unread)
 }
 
 // prompt writes what the turn reads.
@@ -2181,7 +2189,7 @@ func (seen agenda) prompt(listed []string, message string) string {
 	exchanges := slices.DeleteFunc(seen.exchanges, func(said entry) bool { return said.Answered.IsZero() })
 	slices.SortFunc(exchanges, func(a, b entry) int { return a.Created.Compare(b.Created) })
 	var prompt strings.Builder
-	prompt.WriteString("Principles the user has stated:\n" + principles(exchanges) +
+	prompt.WriteString("Principles the user has stated:\n" + principles(seen.document, exchanges) +
 		"\nDirectories you may add tasks in:\n")
 	// A cleared exchange stays a principle, but is no longer part of the conversation.
 	exchanges = slices.DeleteFunc(exchanges, func(said entry) bool {
@@ -2523,15 +2531,40 @@ func quoted(words, quote string) bool {
 	return len(flat(quote)) >= quoteLength && strings.Contains(flat(words), flat(quote))
 }
 
-// principles lists the messages the orchestrator kept as standing rules, in the user's own words, one to a line.
-func principles(exchanges []entry) string {
-	var stated strings.Builder
+// principles is the user's standing rules for a prompt: the document as written,
+// then each message the orchestrator kept, one to a line.
+func principles(document string, exchanges []entry) string {
+	kept := ""
 	for _, said := range exchanges {
 		if said.Kind == principle {
-			stated.WriteString("- " + flat(said.Subject) + "\n")
+			kept += "- " + flat(said.Subject) + "\n"
 		}
 	}
-	return stated.String()
+	switch {
+	case document == "":
+		return kept
+	case kept == "":
+		return document + "\n"
+	}
+	return document + "\n\n" + kept
+}
+
+// said reads the document of the user's principles and what was said in the chat. The caller holds the lock.
+func (s *server) said() (string, []entry, error) {
+	document, err := os.ReadFile(filepath.Join(s.principles, commandmentsFile))
+	// A folder with no document has no principles yet.
+	// A folder that is gone is a link that points nowhere, and that is not the same.
+	if errors.Is(err, fs.ErrNotExist) {
+		_, err = os.Stat(s.principles)
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("read the principles: %w", err)
+	}
+	exchanges, err := answered(s.chat)
+	if err != nil {
+		return "", nil, err
+	}
+	return strings.TrimSpace(string(document)), exchanges, nil
 }
 
 // cleared reads when the chat was last cleared, or the zero time if it never was. The caller holds the lock.

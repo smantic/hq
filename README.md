@@ -38,7 +38,7 @@ It keeps six files in `~/.hq/`: `url`, the address its workers post to; `token`,
 
 With `-tailscale`, `~/.hq/tailscale/` holds the state and HTTPS certificate of `hq`'s machine on the tailnet. Delete it to sign that machine out.
 
-The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (principles kept as files of their own), `essay` (the orchestrator's essay on them) and `work/` (one worktree per task not yet marked done, each a clone of the task's repository).
+The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (the folder that holds `COMMANDMENTS.md`, the document of your principles), `essay` (the orchestrator's essay on them) and `work/` (one worktree per task not yet marked done, each a clone of the task's repository).
 
 `-temporal` and `-runner` are for [tasks on another machine](#tasks-on-another-machine), and `-workers` for [workers in a container of their own](#workers-in-a-container-of-their-own). With `-temporal`, `hq` does not start until it reaches that server.
 
@@ -260,7 +260,7 @@ When the judge turns work down a second time and the diff has not changed since 
 
 The judge also says whether it is certain: whether what the diff shows, with the checks that run after it, settles every answer and every checklist item. When an answer turns on code or behaviour that neither the diff shows nor the checks test, it says what is missing. Then `hq` does not merge the work and does not send it back, even if the judge also found it wrong. It puts the work to you on a `review` card, with cause `judge`, which says the judge could not tell from the diff and why.
 
-The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, outside hidden directories such as `.github/`, `principles/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say. Its rules call a build or deploy change risky, and weigh a `CLAUDE.md` change like any other.
+The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, not named `COMMANDMENTS.md`, and outside hidden directories such as `.github/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say. Its rules call a build or deploy change risky, and weigh a `CLAUDE.md` change like any other.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -289,29 +289,31 @@ Each worktree has a scratch directory, `.hq-scratch`, for the worker's temporary
 
 State a standing rule on the Chat page, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`.
 
-The Principles page lists every principle, oldest first. On each card the pen opens the rule for editing and the trash can deletes it, on a second tap.
+The Principles page shows `COMMANDMENTS.md`, the document of your principles, and below it every message kept as a principle, oldest first. The pen on the document opens all of its text for editing, and the page has nothing that removes it. On a kept message the pen opens the rule for editing and the trash can deletes it, on a second tap.
 
 - An edit replaces the words. If the rule was stated in chat, the orchestrator's reply to the old words goes with them.
 - A delete removes the file.
 
 Above the list, the orchestrator says in its own words how it understands your principles, as an essay. Read it to check it understood them, then edit a principle it misread, or tell it on the Chat page. It writes the essay only when you tap the button, which takes a few minutes, and `hq` keeps it in `<store>/essay` after a line with a digest of the principles it read. Loading the page never runs it. Once you add, edit or delete a principle, the page marks the essay as written before that change and offers the button again.
 
-A principle can also be a file with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
+A principle can also be a file put in `<store>/chat/` with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
 
 ### Shared principles
 
-`hq` reads principles from two places: `<store>/chat/` and `<store>/principles/`. This repository has a `principles/` folder with rules that hold for every project. To use them, and to carry principles between machines through git, link the store's directory to your checkout before `hq` first starts with that store:
+`hq` reads principles from two places: the document `<store>/principles/COMMANDMENTS.md`, and the messages kept in `<store>/chat/`. The document is plain Markdown, and the orchestrator is given it as it is written. It lives in your dotfiles repository, whose `install.sh` also links it as your `CLAUDE.md`. To use it, and to carry it between machines through git, link the store's folder to that checkout before `hq` first starts with that store:
 
 ```sh
-ln -sT ~/hq/principles ~/hq-store/principles
+ln -sfT ~/dotfiles ~/hq-store/principles
 ```
 
-- `git pull` brings new rules with no rebuild and no restart.
-- An edit or a delete on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
-- A rule that belongs to one machine, such as an employer's, stays out of that folder. State it in chat, or put its file in `<store>/chat/`.
-- Every `.md` file in the folder must be a principle file. Any other, a README included, makes the page and every orchestrator turn fail to read principles.
-- `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. On a branch without the folder the link points nowhere: the page shows the error and the orchestrator answers and allows nothing until it is back.
-- A change inside the folder the link points to, whatever it is called, never merges without you. Neither does a change under any folder named `principles/`. If the link points nowhere, nothing merges without you.
+- A store that is linked somewhere else takes the same command: `-f` replaces the old link. Restart `hq` after it.
+- `git pull` in that checkout brings a changed document with no rebuild and no restart.
+- An edit on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
+- A rule that belongs to one machine, such as an employer's, stays out of the document. State it in chat, or put its file in `<store>/chat/`.
+- `hq` reads only `COMMANDMENTS.md` in that folder, whatever else the checkout holds. A folder without one has no document, and the page shows only the messages kept in chat.
+- `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. If the link points nowhere, the page shows the error and the orchestrator answers and allows nothing until it is back.
+- A change inside the folder the link points to, whatever it is called, never merges without you. Neither does a change to a file named `COMMANDMENTS.md` in any repository. If the link points nowhere, nothing merges without you.
+- The link names your whole dotfiles checkout, so no change to your dotfiles merges without you.
 
 ### Review on GitHub
 
@@ -516,7 +518,9 @@ Pairing asks you to choose a passphrase, and each start asks for it again, witho
 
 After three wrong passphrases `hq-tui` stops. If you have forgotten it, pair again with a new code: the old device stays in `~/.hq/device` (see "Pair a device"). While `hq-tui` runs, the cookie is open in its memory. Linux keeps a worker from reading another program's memory when `/proc/sys/kernel/yama/ptrace_scope` is 1 or more, which is Ubuntu's default.
 
-Tailscale cannot stand in for the passphrase: it tells `hq` which machine and person a request comes from, and a worker on the same machine looks the same.
+On a machine signed in to Tailscale as you, with `hq` started with `-tailscale`, there is no code and no passphrase: run `./hq-tui https://hq.<tailnet>.ts.net`. `hq` lets that machine in as it lets in your phone (see [Sign in with Tailscale](#sign-in-with-tailscale)), so `hq-tui` keeps no cookie there.
+
+A worker on that machine is let in the same way, cookie or not, so the passphrase protects nothing there. Tag a machine that runs workers, so that it is not you on the tailnet; there `hq-tui` pairs with a code and keeps its cookie locked by a passphrase.
 
 - ↑ and ↓ choose a card. Enter opens its answers: Allow and Deny for a permission, else the card's options and a box for your own text. Enter sends, Esc goes back.
 - n adds a task: what you want, then its repository. The box starts on the first repository the Tasks page offers, and Tab completes another from that list. It takes a full path or `owner/name` on GitHub, as the Tasks page does.
@@ -610,6 +614,8 @@ A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is al
 Only a paired device can add or cancel a task or message the orchestrator. A session cannot answer a worker's card, and cannot ask in a worker's name: a worker's prompt carries a key that `hq` makes at each start and gives only to its own workers. A session on another machine holds the token and not that key. The key is in `~/.hq/worker`, which only you can read, and never on a command line. A process running as you on the same machine can read that file, as it can read everything else of yours. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task, its checklist and the diff, and on a second look its own earlier reason and what changed since, so an answer the orchestrator gave cannot widen what merges. The checklist is written from the task's text, beside a list of the tasks whose work merged in its repository, which its rules call data. The review of `hq`'s work does read workers' text, between marker lines, and what it writes becomes a task with no tap. The chat turn, the checklist turn and the judge are told such a task is not your words, and the orchestrator never quotes its text as yours.
 
 Over the tailnet, a device of `hq`'s own Tailscale user counts as paired. Tailscale, not a header, says whose it is, so a request to `hq`'s own port cannot claim it. A process that reaches `hq` through the tailnet from a machine signed in as you counts as you, as any of your devices does. Tag a machine that runs workers, a runner or other people's code, so that it is not you on the tailnet.
+
+A container counts too. A pod's traffic to the tailnet usually leaves through its node's own Tailscale, so a workers' pod on an untagged node of yours reaches `hq` as you. Tag the node, or keep the pod off the tailnet, for example with a NetworkPolicy that blocks `100.64.0.0/10`.
 
 A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: a worker's own `go test` runs code it wrote, `make` runs whatever a Makefile the worker can edit says, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
 

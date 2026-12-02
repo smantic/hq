@@ -5,11 +5,15 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"hq"
 
@@ -224,4 +228,31 @@ func TestTerminalAddsATask(t *testing.T) {
 
 	console.screen.shows(t, "Task added.")
 	assert.Contains(t, page(started, console.cookie, "/tasks").body, "Say hello from the terminal")
+}
+
+func TestTerminalNeedsNoCodeOnAMachineOfHqsOwnTailscaleUser(t *testing.T) {
+	control := tailnet(t)
+	home := t.TempDir()
+	certify(t, home, "hq.tail-scale.ts.net")
+	started := start(t, t.TempDir(), home, "-tailscale", "hq")
+	joined(t, started)
+	laptop := machine(t, control, "laptop", control.AllNodes()[0].User)
+	require.Eventually(t, func() bool { return browse(laptop)(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
+	// The terminal reaches hq from the laptop, as it would through the laptop's own Tailscale.
+	proxy := httptest.NewServer(&httputil.ReverseProxy{
+		Rewrite:   func(r *httputil.ProxyRequest) { r.SetURL(&url.URL{Scheme: "https", Host: "hq.tail-scale.ts.net"}) },
+		Transport: tunnel(laptop),
+	})
+	t.Cleanup(proxy.Close)
+	held := ask(started, outsideAsk)
+
+	console := run(t, t.TempDir(), []string{proxy.URL})
+	console.screen.shows(t, "Move the media stack to lime?")
+	console.press(t, enter, down, enter)
+
+	answered := await(t, held)
+	require.NoError(t, answered.err)
+	assert.Equal(t, "<i>Leave</i> it", answered.body)
+	// It was asked for no passphrase, and keeps no cookie.
+	assert.NoFileExists(t, filepath.Join(console.home, ".config", "hq-tui"))
 }

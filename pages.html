@@ -304,7 +304,7 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "principles"}}{{template "head" "Principles"}}
 <main>
-{{if .Principles}}
+{{if or .Document .Principles}}
 <article>
   <header><span>In the orchestrator's words</span></header>
   {{if .Essay}}<p class="reply">{{.Essay}}</p>{{end}}
@@ -314,6 +314,23 @@ document.getElementById('notify').onclick = async () => {
     <button name="essay" value="1">{{if .Essay}}Have it write them again{{else}}Have it write them in its own words{{end}}<small>This takes a few minutes.</small></button>
   </form>
   {{end}}
+</article>
+{{else}}
+<p class="empty">No principles yet. State one on the Chat page.</p>
+{{end}}
+{{if .Document}}
+<article>
+  <header><span>COMMANDMENTS.md</span></header>
+  <pre>{{.Document}}</pre>
+  <div class="tools">
+    <details>
+      <summary aria-label="Edit the document" title="Edit"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M13.5 6.5l4 4"/></svg></summary>
+      <form method="post" action="/principles">
+        <textarea name="document" required aria-label="The document">{{.Document}}</textarea>
+        <button>Save</button>
+      </form>
+    </details>
+  </div>
 </article>
 {{end}}
 {{range .Principles}}
@@ -338,8 +355,6 @@ document.getElementById('notify').onclick = async () => {
     </details>
   </div>
 </article>
-{{else}}
-<p class="empty">No principles yet. State one on the Chat page.</p>
 {{end}}
 </main>
 </body>
