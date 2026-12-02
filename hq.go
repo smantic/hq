@@ -1327,7 +1327,7 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 	// The body goes on stdin: what the user wrote can be longer than one argument may be.
 	link, err := j.gh(
 		ctx, gitTimeout, j.task.Subject,
-		"pr", "create", "--head", "hq/"+j.task.ID, "--base", branch, "--title", j.title, "--body-file", "-",
+		"pr", "create", "--head", "hq/"+j.task.ID, "--base", branch, "--title", j.task.ID, "--body-file", "-",
 	)
 	return shown, link[strings.LastIndex(link, "\n")+1:], err
 }

@@ -183,6 +183,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 - "Can we update the tui so i dont have to login with a code". On a machine of `hq`'s own Tailscale user, `hq-tui` reaching `hq` over the tailnet asks for no code and no passphrase, as the Queue page there asks for none.
 
+2026-12-02:
+
+- "make the pr title the task id", asked on several cards. Each pull request `hq` opens is titled with its task's id.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -258,6 +262,7 @@ One line for each piece. A new piece is a new line at the end.
 - A workflow, `lint.yml`, that runs `golangci-lint` on each pull request and each push to `main`, with the version the image has
 - An MCP server at `POST /mcp`, behind the token, with two tools: `list_tasks`, the open tasks and the folders a new task can name, and `add_task`, which adds a task that waits for his approval
 - `hq-tui` with no code and no passphrase on a machine `hq` lets in through Tailscale: it tries `hq`'s address first, and pairs only if `hq` turns it away
+- Each pull request `hq` opens titled with its task's id
 
 ### Tests
 
