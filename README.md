@@ -321,6 +321,8 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 The pull request is titled with the task's id, so a pull request and its task are found by the same name.
 
+A worker's question links its task's pull request too, while that pull request is open. A question from a task with no open pull request has no link.
+
 `hq` starts `claude`, for a worker and for each of its own turns, without `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`, so a worker cannot read the token from its environment. `git` and `gh` keep them, since `hq` pushes and merges with the token. A `gh auth login` kept on disk is still there for a worker to read.
 
 - A repository with no `origin` is not pushed. One whose `origin` is not on GitHub is pushed and gets no pull request, and accepted work is pushed to its branch (see Merging).

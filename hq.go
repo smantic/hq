@@ -1854,6 +1854,12 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 		}
 	case run.Status == asking:
 		next.Kind, next.Options, next.Artifacts = decision, run.Options, run.Artifacts
+		// A question links the task's own pull request while that is open, so earlier work can be read beside it.
+		if j.hosted != "" {
+			if state, link, _ := strings.Cut(j.pull(ctx), " "); state == "OPEN" {
+				next.Link = link
+			}
+		}
 	// Accept is offered only for work the worker itself calls finished.
 	case run.Status != finished:
 		next.Kind, next.Options, next.Cause = failure, []string{retry}, runFailed

@@ -218,7 +218,7 @@ type option struct {
 // held is an open ask: a worker's hook request or result waiting for the phone or the orchestrator to settle it.
 type held struct {
 	entry
-	// Link is where a worker's finished work can be read on GitHub. Other cards have none.
+	// Link is the task's open pull request on GitHub, on a review or a worker's question. Other cards have none.
 	Link    string
 	Choices []choice
 	tool    string
