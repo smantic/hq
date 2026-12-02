@@ -51,7 +51,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "smantic hq is private. Yes do build the principles folder that can be generic across all work"
 - "I would like to be able to edit the principle or delete them on the page. Can you add a pen icon to the cards for editing and a trash icon for deleting"
 - "I was thinking the hq binary should have to run inside the repo so it can use the repo as a data store"
-- The two instances "should share the decision log and queue, tasks and principles", and "I want the chat principles to be included on the home machine too". The three principles he had stated in chat are now in `principles/`.
+- The two instances "should share the decision log and queue, tasks and principles", and "I want the chat principles to be included on the home machine too". The three principles he had stated in chat are now in `COMMANDMENTS.md`.
 - "I want to eventually have a single place where i can orchastrate work and personal project tasks, but we dont have to implement tha tyet"
 - "I do want notifications to reach the lock screen with information. no concern about privacy". A notification carries a very brief summary of what is asked.
 - "I want a single HQ instance to be able to delegate work to multiple different machines. Eventually including my workstation"
@@ -68,7 +68,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Temporal carries the work to each machine: "I agree on the plan to use temporal". He is installing it in a Kubernetes cluster on lime and ripper.
 - "I dont want a fixed allow list of commands. In fact what I want is claude code auto mode, where the auto mode needs approval, I can do it in the HQ app." Workers now run in auto mode, and a call it blocks is his card.
 - "I do not want to be requested for review for a trivial change that I obviously asked for". Work that could not be pushed for review used to come to him unjudged; the orchestrator now tests, judges and merges it like any other. He also said yes to `.html` pages merging without him when the tests and the judge pass.
-- "We should have a principle of dont re-invent the wheel, which the orchastrator should use to decide that is ok to go get the package needed to implement the feature I requested." It is in `principles/`.
+- "We should have a principle of dont re-invent the wheel, which the orchastrator should use to decide that is ok to go get the package needed to implement the feature I requested." It is in `COMMANDMENTS.md`.
 - "This session is appear in the tasks view but there is nothing here for me to do". "I dont care about idle sessions. if there's no decisions to be made and a session has completed its goal, it should be closed". A session gets an idle card only when its turn ends on a question, and that card has a Dismiss button. Since 2026-11-15 a session gets no card at all.
 - "how this should work is that the agents push code to a remote branch that is not main and create a pull request. the orchastrator / judge does 1 of 3 things. It either requests changes, accepts the changes for a low risk change and merges the PR into main. Otherwise it will escalate to me to review." On when to merge: "Wait for checks. Failed checks do not esclate to me, the checks need to pass". For a GitHub repository `hq` now opens a pull request for each finished task and lands accepted work only by merging it, once its checks pass. Work on GitHub that cannot be pushed is no longer merged without a pull request. He gave `hq` a fine-grained token for all of his repositories: "I want the orchastrator to work for all my repos".
 - "the judge can decide to change go.mod go.sum, this is way too restrictive." A change to `go.mod` or `go.sum` now merges without him when the tests and the judge pass, and the judge no longer calls every dependency a risk.
@@ -144,20 +144,20 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 2026-11-28:
 
-- Asked in an interview on his principles whether a worker should fix a loose end outside the task, he answered: "Remove the claude.md instruction. Never name what you left out. If you're going to leave something out ask me for permission before work begins". The line "Ship the literal ask first. Name what you left out." is gone from `CLAUDE.md`, and his rule is in `principles/do-the-whole-thing.md`.
-- Asked who reviews the plan for a change that adds a part, he answered: "Orchastrator, and optionally escalate to me if something is not clear". `principles/review-before-adding-a-part.md` now says so.
-- Asked whether a test counts as the second caller of a stats or metrics call, he chose: "Expose stats only if someone running the system would use them too". `principles/unreachable-code.md` now says so.
+- Asked in an interview on his principles whether a worker should fix a loose end outside the task, he answered: "Remove the claude.md instruction. Never name what you left out. If you're going to leave something out ask me for permission before work begins". The line "Ship the literal ask first. Name what you left out." is gone from `CLAUDE.md`, and his rule is in `COMMANDMENTS.md`.
+- Asked who reviews the plan for a change that adds a part, he answered: "Orchastrator, and optionally escalate to me if something is not clear". His principles said so until 2026-11-30. `COMMANDMENTS.md` now names a reviewer other than the plan's author.
+- Asked whether a test counts as the second caller of a stats or metrics call, he chose: "Expose stats only if someone running the system would use them too". `COMMANDMENTS.md` now says so.
 
 2026-11-29:
 
-- Asked where the line is between a table test and cases written out, he chose: "A table whenever cases differ only in inputs and expected results". `principles/table-driven-tests.md` now says so.
-- Asked to clear up the wording of the lint principle, he chose the new text as written. `principles/golangci-lint.md` now says to run `golangci-lint run ./...` with its standard config in the changed module before a commit.
-- Asked whether a fixed value used once is a `const`, he chose: "Use const only for values used more than once, and fix CLAUDE.md". `CLAUDE.md` now agrees with `principles/const-for-fixed-values.md`.
+- Asked where the line is between a table test and cases written out, he chose: "A table whenever cases differ only in inputs and expected results". `COMMANDMENTS.md` says so.
+- Asked to clear up the wording of the lint principle, he chose the new text as written. `COMMANDMENTS.md` now says to pass the linter, in its standard configuration, in every module changed, before a commit.
+- Asked whether a fixed value used once is a `const`, he chose: "Use const only for values used more than once, and fix CLAUDE.md". `CLAUDE.md` now says so. The principle's file was removed on 2026-11-30, when code style became the linter's.
 - "The orchestrator should give workers common sense debugging feedback when they submit a bad pull request". Asked what makes a pull request bad, he chose all of the causes it is sent back for. Work sent back for failed checks, the judge, a conflict or files left uncommitted now carries advice for that cause on how to find what went wrong.
 
 2026-11-30:
 
-- "I want to add as a principle, that nothing should get delegated to me when it is something the orchestrator or worker can do themselves". It is in `principles/agents-do-what-they-can.md`.
+- "I want to add as a principle, that nothing should get delegated to me when it is something the orchestrator or worker can do themselves". It is in `COMMANDMENTS.md`.
 - Asked whether `hq` would gain from Agent Substrate, Google's runtime for sandboxed agents on Kubernetes, the advice was no: its gain is packing many idle agents onto few machines, which `hq`'s turns already get, and it adds a database, object storage, a router and a gateway to the cluster. He then asked for the smaller fix it pointed to: "Please implement the mount changes", so that the workers' container holds only the parts of the home volume it needs.
 - A worker's worktree shared its git folder with the repository `hq` runs git in, so a hook a worker wrote there ran in `hq`. Of a clone for each worker or `hq` turning off git's hooks and settings in each of its commands, he chose the clone: "B is the more correct implementation, do it".
 - "I am the bottle neck for getting work done now". Offered ways to check that a plan matches what he wants, he took the first, that he is asked only about what his words do not settle: "I want this, and I want the questions to be able to be asked in parallel so that I can resolve a list of them at once". Before a task's worker starts, the orchestrator lists every choice the task leaves open. A choice his own words settle it answers itself, with the quote `hq` checks. The rest are put to him on `question` cards, each with a recommended answer.
@@ -169,6 +169,14 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Asked whether his principles should become lint rules too, he chose: "Old repos only".
 - "If you have to write a new linter have an opus sub agent do it". None was needed: every rule is one golangci-lint already has.
 - "Add workflows for lints". `.github/workflows/lint.yml` runs `golangci-lint` on each pull request and each push to `main`. tidemark has the same file.
+- "I also want to rewrite all my principles as of they were commandments that my agents must follow religiously. Let's draft what that could look like. I am hoping to use this document as my Claude.md in all of my environments". The document is `COMMANDMENTS.md`.
+- On that draft: "Can you do a pass through making the principles more generic? The more abstract the thinking the better." The draft is grouped under six ideas. Each commandment starts with its law in bold, and none names a language, a tool or a part of `hq`.
+- Of the first draft: "13,14,15,16,17 should be removed. Let's add a principle that code style is always encoded as a linter rule". Those five were the commandments on abbreviations, numbers in names, constants, values used once and the context parameter. They are out of the draft, and it has a commandment that code style is a linter rule.
+- "Principles I think should change to this document." His principles in `hq` now say what the document says and nothing else. The five style rules are gone from it.
+- "Don't you think that 'you must' would be better than 'you shall'?" Every commandment now starts "You must".
+- "Can hq just use commandments.md and we edit commandments.md as we go?" The document is the one file `hq` reads his shared principles from. A principle changes by an edit of that file.
+- "Can you add the commanemts to my dotfiles?", then "Make the dotfiles commandment the source of truth". `COMMANDMENTS.md` is in his dotfiles repository, whose `install.sh` links it as `~/.claude/CLAUDE.md`. This repository holds no copy. A store's `principles` folder is a link to the dotfiles checkout, remade by hand once on each machine.
+- "Also refactor hq so the single document principles makes sense. Allowing for multiple files when we only ever use one is a violation of my principles". `hq` reads one document, `<store>/principles/COMMANDMENTS.md`, as plain text. It no longer reads every file in that folder as a principle. The Principles page shows the document on a card of its own with one Edit, the orchestrator is given it as written, and the merge rule holds a change to any file of that name.
 - "We should build a mcp for hq so you can query tasks and stuff". Asked what it may do, he chose: "any agent can read and create tasks (rate limited) but only a token user can decide on esculated issues and only a token user can approve work to start on a task that wasnt created by a token user", and to run it inside `hq` only. `POST /mcp` takes the token and offers two tools, `list_tasks` and `add_task`. Answering a card and approving a task stay with a paired device.
 
 ## Status
@@ -205,7 +213,7 @@ One line for each piece. A new piece is a new line at the end.
 - Budgets
 - Live view
 - A Principles page with edit and delete and the orchestrator's essay on them
-- A shared `principles/` folder
+- A shared document of principles, `COMMANDMENTS.md`, read from the folder a store links to a checkout
 - Workers in auto mode with the calls it blocks on the Queue
 - Causes in the log with a filter
 - What each task took
@@ -240,6 +248,7 @@ One line for each piece. A new piece is a new line at the end.
 - A failed check sent back to a worker names the job and step that failed, beside its log
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
+- A principle edited on the Principles page is stored with plain line endings. A browser sends a text box's line breaks as CRLF, which `hq` used to write into the file
 - Every choice a task leaves open asked on a `question` card of its own before its worker starts, all of a task's cards at once, each with a recommended answer; a choice his own words settle answered by the orchestrator, logged with the quote and told to the worker
 - `.golangci.yml`, the lint rules of his older repositories, and the code brought to pass them: `step`, `serve` and the other functions over the size limits split into named parts, no line over 120 columns outside the tests, and no error check inside an `if`
 - A workflow, `lint.yml`, that runs `golangci-lint` on each pull request and each push to `main`, with the version the image has
@@ -300,7 +309,7 @@ Not proven anywhere:
 - **Workers run as Tyler.** The plan had them run as a second Unix user. That boundary is not built.
 - **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards exist only for the review of `hq`'s own work.
 - **Models.** The orchestrator and the judge run on Fable 5.2. A worker runs on Opus 5.5, or on Sonnet 5.5 when the orchestrator names it for an easier task. No other model can be named, and the add form has no model field.
-- **A rule in code, not protected paths.** Work merges without him only if tests ran on it, and it changes only ordinary files, not links or programs, outside hidden directories and `principles/`.
+- **A rule in code, not protected paths.** Work merges without him only if tests ran on it, and it changes only ordinary files, not links or programs, outside hidden directories, and not a file named `COMMANDMENTS.md`.
 - **Merge, not rebase.** `hq` merges the checked-out branch into the task's branch and tests that commit. For GitHub it merges `origin`'s copy of the branch, then merges the task's pull request once its checks pass. For another `origin` it pushes the tested commit to the branch, then fast-forwards the checkout. A conflict is left open for the task's worker to resolve, with no card.
 - **Pushes.** The plan had workers never push. `hq` now pushes each task's branch to `hq/<task id>` and, for GitHub, opens a pull request from it. A GitHub repository's own branch changes only through GitHub's merge of that pull request. Another `origin`'s branch is pushed as the last step of a merge.
 - **Tasks need a repository.** Life items with no repository are not built. Tasks have no priority or due date; the orchestrator's order replaces them.
@@ -345,14 +354,14 @@ Projects stay one repository each. Tyler asked whether to use a monorepo; the ad
 
 ### 4. One queue across both copies
 
-Not to be built yet, by his word. The goal is one place to orchestrate work and personal tasks, with the two instances sharing the log, the queue, tasks and principles. Principles are shared today through `principles/`.
+Not to be built yet, by his word. The goal is one place to orchestrate work and personal tasks, with the two instances sharing the log, the queue, tasks and principles. Principles are shared today through `COMMANDMENTS.md` in his dotfiles.
 
 Open before any design:
 
 - **Work content.** On 2026-11-14 the work machine's store held a task in the employer's repository and six log entries about it. Sharing the log and tasks through this repository would carry those to his personal GitHub and home machine. The employer's data is not only his to move.
 - **A waiting card is a held request** on the machine where the agent runs. Another instance can show it and link to it, not answer it.
 - **A shared task would run on both machines** unless each task names its machine.
-- **Where the store lives.** He wants `hq` to run inside the repository and use it as its data store. A checkout used as a database is exposed to `git clean -x` and to branch switches, and a worker's merge can plant a file, which is why `principles/` needed its own guard.
+- **Where the store lives.** He wants `hq` to run inside the repository and use it as its data store. A checkout used as a database is exposed to `git clean -x` and to branch switches, and a worker's merge can plant a file, which is why the folder his principles are kept in needed its own guard.
 
 The advice so far: every task and log entry carries its repository, only entries from repositories he marks as personal are shared, each instance runs only its own machine's tasks, and the other machine's waiting cards show as links.
 
@@ -460,6 +469,12 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - `-quiet` is 30 minutes unless he says. The number is a guess until a real worker's gaps between calls are measured.
 - The clock for a quiet worker runs from the latest of the turn's start, its last call that reached `hq`, and the last moment a card of its task was open. Any of the three hooks counts as a call.
 - Text typed on the quiet card stops the worker and is sent as its turn in place of the one stopped.
+- The document stays inside a folder, `<store>/principles/`, and is not a file linked on its own. A page edit can then replace the file safely, the document has one name in every checkout, and the merge rule still finds the checkout on disk.
+- A principle stated in chat is still kept in the store, and is not written into the document.
+- The Principles page has nothing that removes the document.
+- The store's link names his whole dotfiles checkout, so every change to his dotfiles comes to him.
+- A machine whose store is not yet linked to his dotfiles has no document. Its `hq` does not start while the old link points nowhere.
+- The lines above the first heading of `COMMANDMENTS.md` and the line in italics under each heading are not his words. They are in the file `hq` reads, so the orchestrator may quote them to a worker as his.
 - `.golangci.yml` leaves out four things his old config had. `gci` disagrees with `goimports` about where the import of `hq` goes. `dupl` he had marked as information only. `contextcheck` was in one of his seven copies and flags the handlers that use `hq`'s own context on purpose. The US spelling of `misspell` flags "cancelled", which is GitHub's own word.
 - A function is at most 100 lines and 60 statements, with a cognitive complexity of 30 and an `if` nest of 4. Nothing in his older repositories outside Advent of Code is over those.
 - Tests are not held to the limits on line length, size, repeated strings, unchecked errors or calls without a context. His old config left tests out of most of these, and his old tests made requests without a context.

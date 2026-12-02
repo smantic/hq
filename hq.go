@@ -1485,10 +1485,10 @@ func (j *job) clarify(ctx context.Context) (position, bool, error) {
 		return j.at, false, nil
 	}
 	j.site.mu.Lock()
-	exchanges, _ := answered(j.site.chat, j.site.principles)
+	document, exchanges, _ := j.site.said()
 	j.site.mu.Unlock()
 	var check reading
-	stated := principles(exchanges)
+	stated := principles(document, exchanges)
 	limited, stop := context.WithTimeout(ctx, chatTimeout)
 	read, err := j.site.claude(
 		limited, "", "", filepath.Dir(j.site.chat),
@@ -2191,10 +2191,10 @@ func (j *job) unblock(ctx context.Context, own string) {
 // it, and logs that. It returns the answer, or nothing when the question is left to the user, with why in the note.
 func (j *job) answer(ctx context.Context, asked entry) string {
 	j.site.mu.Lock()
-	exchanges, _ := answered(j.site.chat, j.site.principles)
+	document, exchanges, _ := j.site.said()
 	logged, unread := answered(j.site.asks)
 	j.site.mu.Unlock()
-	stated := principles(exchanges)
+	stated := principles(document, exchanges)
 	// With no principle on file there is only the task, which the worker has already read.
 	if stated == "" {
 		return ""
@@ -2548,11 +2548,11 @@ func (m *merge) files(ctx context.Context) string {
 		ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") &&
 			(modes[1] == "100644" || modes[1] == "000000")
 		if !ordinary || slices.ContainsFunc(strings.Split(strings.ToLower(path), "/"), func(part string) bool {
-			return strings.HasPrefix(part, ".") || part == "principles"
+			return strings.HasPrefix(part, ".") || part == strings.ToLower(commandmentsFile)
 		}) {
 			m.at.Cause = heldByRule
 			return "Not merged: " + path +
-				" is a link, a program, a hidden file or in a principles folder, and those merge only with you."
+				" is a link, a program, a hidden file or your principles, and those merge only with you."
 		}
 	}
 	return ""
