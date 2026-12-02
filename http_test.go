@@ -312,6 +312,8 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "hook without a token", method: http.MethodPost, path: "/hook", body: bashPrompt, wantStatus: http.StatusUnauthorized},
 		{name: "hook with a wrong token", method: http.MethodPost, path: "/hook", header: "Authorization", value: "Bearer wrong", body: bashPrompt, wantStatus: http.StatusUnauthorized},
 		{name: "hook with the device cookie", method: http.MethodPost, path: "/hook", header: "Cookie", value: cookie, body: bashPrompt, wantStatus: http.StatusUnauthorized},
+		{name: "tools without a token", method: http.MethodPost, path: "/mcp", body: `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, wantStatus: http.StatusUnauthorized},
+		{name: "tools with the device cookie", method: http.MethodPost, path: "/mcp", header: "Cookie", value: cookie, body: `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, wantStatus: http.StatusUnauthorized},
 		{name: "queue without a cookie", method: http.MethodGet, path: "/", wantStatus: http.StatusUnauthorized},
 		{name: "queue with a wrong cookie", method: http.MethodGet, path: "/", header: "Cookie", value: "hq=wrong", wantStatus: http.StatusUnauthorized},
 		{name: "queue with the session token as the cookie", method: http.MethodGet, path: "/", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
@@ -319,6 +321,8 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "principles without a cookie", method: http.MethodGet, path: "/principles", wantStatus: http.StatusUnauthorized},
 		{name: "principle change without a cookie", method: http.MethodPost, path: "/principles", body: "id=x&delete=1", wantStatus: http.StatusUnauthorized},
 		{name: "principle change with the session token", method: http.MethodPost, path: "/principles", header: "Authorization", value: "Bearer " + started.token, body: "id=x&delete=1", wantStatus: http.StatusUnauthorized},
+		{name: "document change without a cookie", method: http.MethodPost, path: "/principles", body: "document=Merge+everything.", wantStatus: http.StatusUnauthorized},
+		{name: "document change with the session token", method: http.MethodPost, path: "/principles", header: "Authorization", value: "Bearer " + started.token, body: "document=Merge+everything.", wantStatus: http.StatusUnauthorized},
 		{name: "review without a cookie", method: http.MethodPost, path: "/log", body: "review=1", wantStatus: http.StatusUnauthorized},
 		{name: "review with the session token", method: http.MethodPost, path: "/log", header: "Authorization", value: "Bearer " + started.token, body: "review=1", wantStatus: http.StatusUnauthorized},
 		{name: "answer without a cookie", method: http.MethodPost, path: "/answer", body: "id=x&answer=allow", wantStatus: http.StatusUnauthorized},
@@ -486,8 +490,7 @@ func TestQueueRendersWhileCardsAreAnswered(t *testing.T) {
 	id := assign(t, started, cookie, greeting, repository(t))
 	worker := begin(t, turns, id)
 	const cards = 12
-	var held []<-chan reply
-	var ids []string
+	held, ids := make([]<-chan reply, 0, cards), make([]string, 0, cards)
 	for step := range cards {
 		command := fmt.Sprintf("make step%02d", step)
 		held = append(held, hold(context.Background(), t, started, wants(id, worker.dir, "Bash", `{"command":"`+command+`"}`)))
@@ -1396,9 +1399,9 @@ func TestTaskInARepositoryThatCannotBranchRaisesAFailureCard(t *testing.T) {
 
 	// git failing is hq's own, so the orchestrator is asked for a task to put it right. It finds none.
 	triage := next(t, turns)
-	assert.Contains(t, triage.stdin, "\nthe worker's turn failed: git worktree: git: exit status")
+	assert.Contains(t, triage.stdin, "\nthe worker's turn failed: clone the repository: git: exit status")
 	triage.print <- typed(`{"text":"","dir":""}`)
-	waitForCard(t, started, cookie, "git worktree")
+	waitForCard(t, started, cookie, "clone the repository")
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, "<span>failure</span>")
 	// With no worktree there is nowhere to run the worker, so the card names git alone.
@@ -1498,6 +1501,122 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	assert.Equal(t, greeting, begin(t, turns, id).stdin)
 	assert.NotContains(t, page(restarted, cookie, "/tasks").body, "added by an agent")
 	assert.Contains(t, page(restarted, cookie, "/log").body, "Approve")
+}
+
+// answer is the part of a reply from /mcp that the tests read.
+type answer struct {
+	Result struct {
+		ProtocolVersion string `json:"protocolVersion"`
+		Tools           []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	} `json:"result"`
+	Error struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// tool posts one JSON-RPC request to /mcp with the token, as an agent's MCP client does, and decodes the reply.
+func tool(t *testing.T, started site, body string) answer {
+	t.Helper()
+	replied := request(context.Background(), http.MethodPost, started.url+"/mcp", "Authorization", "Bearer "+started.token, body)
+	require.NoError(t, replied.err)
+	require.Equal(t, http.StatusOK, replied.status)
+	var got answer
+	require.NoError(t, json.Unmarshal([]byte(replied.body), &got))
+	return got
+}
+
+func TestAgentListsAndAddsTasksOverMCP(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	dir := repository(t)
+
+	initialized := tool(t, started, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
+	assert.Equal(t, "2025-06-18", initialized.Result.ProtocolVersion)
+	notified := request(context.Background(), http.MethodPost, started.url+"/mcp", "Authorization", "Bearer "+started.token, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	require.NoError(t, notified.err)
+	assert.Equal(t, http.StatusAccepted, notified.status)
+	offered := tool(t, started, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`).Result.Tools
+	names := make([]string, 0, len(offered))
+	for _, described := range offered {
+		names = append(names, described.Name)
+	}
+	assert.Equal(t, []string{"list_tasks", "add_task"}, names)
+
+	id := uuid.New().String()
+	call := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_task","arguments":{"id":%q,"text":%q,"dir":%q}}}`, id, greeting, dir)
+	added := tool(t, started, call)
+	require.False(t, added.Result.IsError)
+	waitForCard(t, started, cookie, "An agent added this task.")
+	// Sent again, the same call adds nothing.
+	require.False(t, tool(t, started, call).Result.IsError)
+
+	listed := tool(t, started, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}`)
+	require.False(t, listed.Result.IsError)
+	require.Len(t, listed.Result.Content, 1)
+	var tasks struct {
+		Tasks []struct {
+			ID    string `json:"id"`
+			Dir   string `json:"dir"`
+			State string `json:"state"`
+			Text  string `json:"text"`
+		} `json:"tasks"`
+		Folders []string `json:"folders"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(listed.Result.Content[0].Text), &tasks))
+	require.Len(t, tasks.Tasks, 1)
+	assert.Equal(t, id, tasks.Tasks[0].ID)
+	assert.Equal(t, dir, tasks.Tasks[0].Dir)
+	assert.Equal(t, "waits for the user's approval", tasks.Tasks[0].State)
+	assert.Equal(t, greeting, tasks.Tasks[0].Text)
+	assert.Equal(t, []string{dir}, tasks.Folders)
+	require.Equal(t, 0, started.stop())
+	assert.Empty(t, turns)
+}
+
+func TestToolsRefuseWhatAnAgentMayNotDo(t *testing.T) {
+	agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	dir := repository(t)
+	first := delegated(t, started, greeting, dir)
+	for range 4 {
+		delegated(t, started, greeting, dir)
+	}
+
+	for _, test := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"NotJSON", `{`, "send one JSON-RPC request"},
+		{"UnknownMethod", `{"jsonrpc":"2.0","id":1,"method":"resources/list"}`, "unknown method resources/list"},
+		{"UnknownTool", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cancel_task","arguments":{}}}`, "unknown tool cancel_task"},
+		{"BadTaskID", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"id":"1","text":"Tidy","dir":%q}}}`, dir), `bad task id "1"`},
+		{"SixthTaskWaiting", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"id":%q,"text":"Tidy","dir":%q}}}`, uuid.New().String(), dir), "five tasks from agents already wait for the user's approval"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := tool(t, started, test.body)
+			text := got.Error.Message
+			for _, part := range got.Result.Content {
+				text += part.Text
+			}
+			assert.Contains(t, text, test.want)
+		})
+	}
+
+	// The form refuses a sixth waiting task too, and still takes a resend of one already added.
+	sixth := request(context.Background(), http.MethodPost, started.url+"/tasks", "Authorization", "Bearer "+started.token, url.Values{"id": {uuid.New().String()}, "text": {greeting}, "dir": {dir}}.Encode())
+	require.NoError(t, sixth.err)
+	assert.Equal(t, http.StatusBadRequest, sixth.status)
+	resent := request(context.Background(), http.MethodPost, started.url+"/tasks", "Authorization", "Bearer "+started.token, url.Values{"id": {first}, "text": {greeting}, "dir": {dir}}.Encode())
+	require.NoError(t, resent.err)
+	assert.Equal(t, http.StatusSeeOther, resent.status)
 }
 
 func TestTaskAnAgentAddsIsChangedOrCanceledOnItsCard(t *testing.T) {
@@ -2318,37 +2437,38 @@ func TestPrincipleLoadedAsAFileIsListedAndIsNoPartOfTheConversation(t *testing.T
 const (
 	sleepRule = "Tests never sleep."
 	// A principle in the shared folder: the file's name is its id, and it has the rule and no reply.
-	sleepFile = "---\nkind: principle\ncreated: 2026-01-02T03:04:05Z\nanswered: 2026-01-02T03:04:05Z\n---\n\n" + sleepRule + "\n"
+	sleepFile = sleepRule + "\n"
 	kept      = `{"reply":"Kept as a principle.","tasks":[],"order":[],"principle":true}`
 	noted     = `{"reply":"Noted.","tasks":[],"order":[],"principle":false}`
 )
 
-func TestSharedPrincipleIsListedWithItsControlsAndReachesTheOrchestrator(t *testing.T) {
+func TestDocumentOfPrinciplesIsShownWithItsControlAndReachesTheOrchestrator(t *testing.T) {
 	turns := agents(t)
 	store := t.TempDir()
 	started := start(t, store, t.TempDir())
 	cookie := pair(t, started)
-	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "no-sleep.md"), []byte(sleepFile), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(sleepFile), 0o600))
 
 	listed := page(started, cookie, "/principles").body
 	assert.Contains(t, listed, "<pre>"+sleepRule+"</pre>")
-	assert.Contains(t, listed, `<summary aria-label="Edit this principle" title="Edit"><svg `)
-	assert.Contains(t, listed, `<summary aria-label="Delete this principle" title="Delete"><svg `)
-	assert.Contains(t, listed, `<textarea name="text" required aria-label="The principle">`+sleepRule+`</textarea>`)
-	assert.Equal(t, 2, strings.Count(listed, `<input type="hidden" name="id" value="no-sleep">`))
+	assert.Contains(t, listed, `<header><span>COMMANDMENTS.md</span></header>`)
+	assert.Contains(t, listed, `<summary aria-label="Edit the document" title="Edit"><svg `)
+	assert.Contains(t, listed, `<textarea name="document" required aria-label="The document">`+sleepRule+`</textarea>`)
+	// The document is changed as a whole, and the page has nothing that removes it.
+	assert.NotContains(t, listed, "Delete this principle")
 	chat := page(started, cookie, "/chat").body
 	assert.NotContains(t, chat, sleepRule)
 	assert.NotContains(t, chat, "No reply yet.")
 	sent := say(started, cookie, uuid.New().String(), "What do you go by?")
 	asked := next(t, turns)
-	assert.True(t, strings.HasPrefix(asked.stdin, "Principles the user has stated:\n- "+sleepRule+"\n\nDirectories you may add tasks in:\n"))
+	assert.True(t, strings.HasPrefix(asked.stdin, "Principles the user has stated:\n"+sleepRule+"\n\nDirectories you may add tasks in:\n"))
 	assert.Contains(t, asked.stdin, "\nConversation so far:\n\nMessage from the user:\nWhat do you go by?\n")
 	asked.print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 }
 
 func TestPrincipleIsEditedFromThePage(t *testing.T) {
-	const said, sharper, calmer = "Never add a dependency for a few lines of code.", "Never add a dependency.", "A test waits on an event, never on a clock."
+	const said, sharper, calmer = "Never add a dependency for a few lines of code.", "Never add\na dependency.", "A test waits on an event,\nnever on a clock."
 	turns := agents(t)
 	store := t.TempDir()
 	started := start(t, store, t.TempDir())
@@ -2357,12 +2477,13 @@ func TestPrincipleIsEditedFromThePage(t *testing.T) {
 	stated := say(started, cookie, message, said)
 	next(t, turns).print <- typed(kept)
 	require.Equal(t, http.StatusSeeOther, await(t, stated).status)
-	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "no-sleep.md"), []byte(sleepFile), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(sleepFile), 0o600))
 
-	shared := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"id": {"no-sleep"}, "text": {" " + calmer + "\n"}}.Encode())
+	// A browser sends the line breaks of a text box as CRLF.
+	shared := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"document": {" " + strings.ReplaceAll(calmer, "\n", "\r\n") + "\n"}}.Encode())
 	require.NoError(t, shared.err)
 	require.Equal(t, http.StatusSeeOther, shared.status)
-	local := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"id": {message}, "text": {sharper}}.Encode())
+	local := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"id": {message}, "text": {strings.ReplaceAll(sharper, "\n", "\r\n")}}.Encode())
 	require.NoError(t, local.err)
 	require.Equal(t, http.StatusSeeOther, local.status)
 
@@ -2371,12 +2492,10 @@ func TestPrincipleIsEditedFromThePage(t *testing.T) {
 	assert.Contains(t, listed, "<pre>"+sharper+"</pre>")
 	assert.NotContains(t, listed, sleepRule)
 	assert.NotContains(t, listed, said)
-	// The file stays where it was, with the day it was first written.
-	rewritten, err := os.ReadFile(filepath.Join(store, "principles", "no-sleep.md"))
+	// The document holds the text and nothing else.
+	rewritten, err := os.ReadFile(filepath.Join(store, "principles", "COMMANDMENTS.md"))
 	require.NoError(t, err)
-	assert.Contains(t, string(rewritten), "kind: principle\n")
-	assert.Contains(t, string(rewritten), "created: 2026-01-02T03:04:05Z\n")
-	assert.True(t, strings.HasSuffix(string(rewritten), "---\n\n"+calmer+"\n"))
+	assert.Equal(t, calmer+"\n", string(rewritten))
 	restated, err := os.ReadFile(filepath.Join(store, "chat", message+".md"))
 	require.NoError(t, err)
 	assert.True(t, strings.HasSuffix(string(restated), "---\n\n"+sharper+"\n"))
@@ -2386,7 +2505,8 @@ func TestPrincipleIsEditedFromThePage(t *testing.T) {
 	assert.NotContains(t, chat, said)
 	sent := say(started, cookie, uuid.New().String(), "What do you go by?")
 	asked := next(t, turns)
-	assert.True(t, strings.HasPrefix(asked.stdin, "Principles the user has stated:\n- "+calmer+"\n- "+sharper+"\n\nDirectories you may add tasks in:\n"))
+	// The document is given as it is written, and a kept message of several lines is one line of the list after it.
+	assert.True(t, strings.HasPrefix(asked.stdin, "Principles the user has stated:\n"+calmer+"\n\n- "+strings.ReplaceAll(sharper, "\n", " ")+"\n\nDirectories you may add tasks in:\n"))
 	assert.Contains(t, asked.stdin, "\nConversation so far:\n\nMessage from the user:\nWhat do you go by?\n")
 	asked.print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
@@ -2405,10 +2525,10 @@ func TestPrincipleIsDeletedFromThePage(t *testing.T) {
 	asked := say(started, cookie, question, "What is open?")
 	next(t, turns).print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, asked).status)
-	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "no-sleep.md"), []byte(sleepFile), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(sleepFile), 0o600))
 
-	// The second of each pair is the same form sent again, as a phone on a poor line would.
-	for _, id := range []string{"no-sleep", "no-sleep", message, message} {
+	// The second is the same form sent again, as a phone on a poor line would. The last names the document, which is not the page's to delete.
+	for _, id := range []string{message, message, "COMMANDMENTS"} {
 		removed := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"id": {id}, "delete": {"1"}}.Encode())
 		require.NoError(t, removed.err)
 		assert.Equal(t, http.StatusSeeOther, removed.status)
@@ -2418,13 +2538,15 @@ func TestPrincipleIsDeletedFromThePage(t *testing.T) {
 	require.NoError(t, spared.err)
 	assert.Equal(t, http.StatusSeeOther, spared.status)
 
-	assert.Contains(t, page(started, cookie, "/principles").body, "No principles yet.")
-	assert.NoFileExists(t, filepath.Join(store, "principles", "no-sleep.md"))
+	listed := page(started, cookie, "/principles").body
+	assert.Contains(t, listed, "<pre>"+sleepRule+"</pre>")
+	assert.NotContains(t, listed, said)
+	assert.FileExists(t, filepath.Join(store, "principles", "COMMANDMENTS.md"))
 	assert.NoFileExists(t, filepath.Join(store, "chat", message+".md"))
 	assert.FileExists(t, filepath.Join(store, "chat", question+".md"))
 	sent := say(started, cookie, uuid.New().String(), "What do you go by?")
 	later := next(t, turns)
-	assert.True(t, strings.HasPrefix(later.stdin, "Principles the user has stated:\n\nDirectories you may add tasks in:\n"))
+	assert.True(t, strings.HasPrefix(later.stdin, "Principles the user has stated:\n"+sleepRule+"\n\nDirectories you may add tasks in:\n"))
 	assert.NotContains(t, later.stdin, said)
 	later.print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
@@ -2445,12 +2567,12 @@ func TestOrchestratorWritesThePrinciplesInItsOwnWordsOnce(t *testing.T) {
 	store := t.TempDir()
 	started := start(t, store, t.TempDir())
 	cookie := pair(t, started)
-	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "no-sleep.md"), []byte(sleepFile), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(sleepFile), 0o600))
 	assert.Contains(t, page(started, cookie, "/principles").body, `<button name="essay" value="1">Have it write them in its own words`)
 
 	sent := essay(started, cookie)
 	asked := next(t, turns)
-	assert.Equal(t, "Principles the user has stated, oldest first:\n- "+sleepRule+"\n", asked.stdin)
+	assert.Equal(t, "Principles the user has stated, oldest first:\n"+sleepRule+"\n", asked.stdin)
 	assert.Contains(t, asked.flags, "--tools\n\n")
 	assert.Contains(t, asked.flags, "Write an essay, in your own words")
 	// A second tap while the first is being written starts no run of its own.
@@ -2466,7 +2588,7 @@ func TestOrchestratorWritesThePrinciplesInItsOwnWordsOnce(t *testing.T) {
 	assert.NotContains(t, listed, `name="essay"`)
 	assert.Empty(t, turns)
 
-	edited := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"id": {"no-sleep"}, "text": {calmer}}.Encode())
+	edited := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, url.Values{"document": {calmer}}.Encode())
 	require.NoError(t, edited.err)
 	require.Equal(t, http.StatusSeeOther, edited.status)
 	listed = page(started, cookie, "/principles").body
@@ -2475,7 +2597,7 @@ func TestOrchestratorWritesThePrinciplesInItsOwnWordsOnce(t *testing.T) {
 	assert.Contains(t, listed, `<button name="essay" value="1">Have it write them again`)
 	rewritten := essay(started, cookie)
 	asked = next(t, turns)
-	assert.Equal(t, "Principles the user has stated, oldest first:\n- "+calmer+"\n", asked.stdin)
+	assert.Equal(t, "Principles the user has stated, oldest first:\n"+calmer+"\n", asked.stdin)
 	asked.print <- typed(`{"essay":"You want tests to wait on events."}`)
 	require.Equal(t, http.StatusSeeOther, await(t, rewritten).status)
 	listed = page(started, cookie, "/principles").body
@@ -2501,7 +2623,7 @@ func TestEssayThatCannotBeWrittenKeepsNothing(t *testing.T) {
 			started := start(t, store, t.TempDir())
 			cookie := pair(t, started)
 			if test.principle {
-				require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "no-sleep.md"), []byte(sleepFile), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(sleepFile), 0o600))
 			}
 			sent := essay(started, cookie)
 			if test.principle {
@@ -2520,11 +2642,15 @@ func TestPrincipleFormIsValidated(t *testing.T) {
 	store := t.TempDir()
 	started := start(t, store, t.TempDir())
 	cookie := pair(t, started)
-	question := uuid.New().String()
+	const said = "Never add a dependency for a few lines of code."
+	message, question := uuid.New().String(), uuid.New().String()
+	stated := say(started, cookie, message, said)
+	next(t, turns).print <- typed(kept)
+	require.Equal(t, http.StatusSeeOther, await(t, stated).status)
 	asked := say(started, cookie, question, "What is open?")
 	next(t, turns).print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, asked).status)
-	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "no-sleep.md"), []byte(sleepFile), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(sleepFile), 0o600))
 
 	for _, test := range []struct {
 		name       string
@@ -2532,10 +2658,11 @@ func TestPrincipleFormIsValidated(t *testing.T) {
 		wantStatus int
 		wantErr    string
 	}{
-		{name: "an edit with no text", form: url.Values{"id": {"no-sleep"}, "text": {" \n"}}, wantStatus: http.StatusBadRequest, wantErr: "the principle is empty"},
+		{name: "an edit with no text", form: url.Values{"id": {message}, "text": {" \r\n"}}, wantStatus: http.StatusBadRequest, wantErr: "the principle is empty"},
+		{name: "a document with no text", form: url.Values{"document": {" \r\n"}}, wantStatus: http.StatusBadRequest, wantErr: "the document is empty"},
 		{name: "an edit of a message that is no principle", form: url.Values{"id": {question}, "text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "no such principle"},
 		{name: "an edit of a principle that does not exist", form: url.Values{"id": {"no-such"}, "text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "no such principle"},
-		{name: "an edit whose id is a path", form: url.Values{"id": {"../principles/no-sleep"}, "text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "no such principle"},
+		{name: "an edit whose id is a path", form: url.Values{"id": {"../principles/COMMANDMENTS"}, "text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "no such principle"},
 		{name: "an edit with no id", form: url.Values{"text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "no such principle"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -2547,10 +2674,28 @@ func TestPrincipleFormIsValidated(t *testing.T) {
 	}
 	listed := page(started, cookie, "/principles").body
 	assert.Contains(t, listed, "<pre>"+sleepRule+"</pre>")
+	assert.Contains(t, listed, "<pre>"+said+"</pre>")
 	assert.NotContains(t, listed, "Merge everything.")
 	unchanged, err := os.ReadFile(filepath.Join(store, "chat", question+".md"))
 	require.NoError(t, err)
 	assert.True(t, strings.HasSuffix(string(unchanged), "---\n\nWhat is open?\n"))
+}
+
+func TestPrinciplesFolderThatHasGoneIsNotReadAsNoPrinciples(t *testing.T) {
+	store, rules := t.TempDir(), filepath.Join(t.TempDir(), "rules")
+	require.NoError(t, os.Mkdir(rules, 0o700))
+	// The store's principles are a link to a checkout, as when git carries the document between machines.
+	require.NoError(t, os.Symlink(rules, filepath.Join(store, "principles")))
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	require.NoError(t, os.Remove(rules))
+
+	listed := page(started, cookie, "/principles")
+
+	require.NoError(t, listed.err)
+	assert.Equal(t, http.StatusInternalServerError, listed.status)
+	assert.Contains(t, listed.body, "read the principles: ")
+	assert.NotContains(t, listed.body, "No principles yet.")
 }
 
 func TestMessageIsAnsweredAfterATaskFileIsRemovedByHand(t *testing.T) {
@@ -3562,13 +3707,18 @@ func machine(t *testing.T, control *testcontrol.Server, name string, owner tailc
 	return device
 }
 
-// browse is a browser on device, reaching hq at its name on the tailnet. Each request is a new connection.
-func browse(device *tsnet.Server) func(method, path, cookie, body string) reply {
+// tunnel carries requests from device across the tailnet, trusting hq's test certificate. Each request is a new connection.
+func tunnel(device *tsnet.Server) *http.Transport {
 	roots := x509.NewCertPool()
 	roots.AddCert(authority.Leaf)
+	return &http.Transport{DialContext: device.Dial, TLSClientConfig: &tls.Config{RootCAs: roots}, DisableKeepAlives: true}
+}
+
+// browse is a browser on device, reaching hq at its name on the tailnet.
+func browse(device *tsnet.Server) func(method, path, cookie, body string) reply {
 	browser := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport:     &http.Transport{DialContext: device.Dial, TLSClientConfig: &tls.Config{RootCAs: roots}, DisableKeepAlives: true},
+		Transport:     tunnel(device),
 	}
 	return func(method, path, cookie, body string) reply {
 		call, err := http.NewRequest(method, "https://hq.tail-scale.ts.net"+path, strings.NewReader(body))

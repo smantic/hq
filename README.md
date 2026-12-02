@@ -1,6 +1,6 @@
 # hq
 
-A command center for Claude workers. `hq` keeps a task list. Each task goes to a Claude worker in its own git worktree. An orchestrator stands between the workers and you: it orders the tasks, answers a worker's question when your own stated principles settle it, and merges finished work that passes its tests and a judge. Everything else arrives on one queue that you answer from a phone, and every answer, yours or its own, and every merge it made is in the log. The Chat page talks to it.
+A command center for Claude workers. `hq` keeps a task list. Each task goes to a Claude worker in its own worktree, a clone of the repository. An orchestrator stands between the workers and you: it orders the tasks, answers a worker's question when your own stated principles settle it, and merges finished work that passes its tests and a judge. Everything else arrives on one queue that you answer from a phone, and every answer, yours or its own, and every merge it made is in the log. The Chat page talks to it.
 
 Only `hq`'s own workers reach the queue. A Claude session you run yourself is ignored: its prompts stay at its terminal.
 
@@ -38,7 +38,7 @@ It keeps six files in `~/.hq/`: `url`, the address its workers post to; `token`,
 
 With `-tailscale`, `~/.hq/tailscale/` holds the state and HTTPS certificate of `hq`'s machine on the tailnet. Delete it to sign that machine out.
 
-The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (principles kept as files of their own), `essay` (the orchestrator's essay on them) and `work/` (one git worktree per task not yet marked done).
+The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orchestrator and its replies), `cleared` (when the chat was last cleared), `principles/` (the folder that holds `COMMANDMENTS.md`, the document of your principles), `essay` (the orchestrator's essay on them) and `work/` (one worktree per task not yet marked done, each a clone of the task's repository).
 
 `-temporal` and `-runner` are for [tasks on another machine](#tasks-on-another-machine), and `-workers` for [workers in a container of their own](#workers-in-a-container-of-their-own). With `-temporal`, `hq` does not start until it reaches that server.
 
@@ -109,17 +109,27 @@ In the home cluster, Flux watches that registry and rolls out each new image by 
 
 ### Workers in a container of their own
 
-To keep workers running through a deploy, run them in a second container: the same image, started as `hq -temporal <address> -runner workers`, with the same home volume at the same path and the same Claude sign-in. Then start `hq` with `-workers workers`, and with `-listen` set to its own address in place of `0.0.0.0`, so `url` names an address the workers' container reaches.
+To keep workers running through a deploy, run them in a second container: the same image, started as `hq -temporal <address> -runner workers`, with the parts of the home volume listed below at the same paths, and a Claude sign-in of its own. Then start `hq` with `-workers workers`, and with `-listen` set to its own address in place of `0.0.0.0`, so `url` names an address the workers' container reaches.
 
 A runner told to stop takes no new command and exits once the turns in hand are done. So the workers' container can be deployed with each new image too: start the new one beside the old, and give the old one as long to stop as a turn may take, which is 24 hours at most. Killed sooner, it ends its workers.
 
-A task that names no machine then has its worker's turns run in that container. Everything else stays with `hq`: the worktree, git, the tests, the judge and the push. The disk is shared, so such a task merges, asks and shows on the Workers page like any other.
+A task that names no machine then has its worker's turns run in that container, with the git that looks inside its worktree: the clone that makes it, the check for files the worker left uncommitted, and a conflict left open for it. Everything else stays with `hq`: the task's branch, the merge, the tests, the judge and the push, all in the repository, once `hq` has fetched the worker's commit from its worktree. Such a task merges, asks and shows on the Workers page like any other.
 
 - When `hq` stops, a worker's turn goes on. The next `hq` joins it and reads its result. A turn that finished while `hq` was away is run again.
 - While `hq` is away, a worker's permission prompt fails, and the worker carries on without that call. One raised in the moment before `hq` has taken the task up again is ignored, and the worker carries on without that call too.
 - Restarting the workers' container ends its workers. Their turns fail and each gets a card with Retry.
 - If that container is down, a worker's turn waits for it to come back. The chat, the judge and the orchestrator's answers still work.
 - Do not roll that container out with every new image, or it restarts as often as `hq` does.
+- If that container is down, finished work waits for it too before it merges, since `hq` asks it whether the worker left files uncommitted.
+
+The workers' container needs only these parts of the home volume, each at the same path as in `hq`'s container:
+
+- `<store>/work`, the worktrees, to read and write;
+- the repositories tasks use, `<store>/repos` and each folder given with `-repo` or typed on the Tasks page, to read only: each worktree is cloned from one, and a conflict is fetched from it;
+- `~/.gitconfig`, to read only, for the identity workers commit with;
+- `~/.hq/token`, `~/.hq/url` and `~/.hq/worker`, to read only, for the workers' hooks. `hq` writes each new key into the same `worker` file, so a mount of that one file reads it.
+
+Give it its own `~/.claude` and `~/.claude.json` on a volume of its own, so the workers' sessions outlive a restart, and sign `claude` in there once. `hq`'s own turns use the sign-in in its home, which the workers' container then never writes. A worker there cannot write `~/.hq/device`, the store's tasks, chat and principles, or `hq`'s Claude settings, and cannot read `hq`'s GitHub token. It still reaches Temporal, as its runner must: see Limits.
 
 ## Pair a device
 
@@ -173,7 +183,7 @@ On the Tasks page, add a task: what you want, in your words, and the git reposit
 
 The GitHub list is what `gh api user/repos?affiliation=owner` returns with `hq`'s GitHub login. `gh` keeps it for five minutes, so a new repository can take that long to show. When `gh` cannot list them, for example with no login, the list holds only the folders. A repository picked from it, or typed as `owner/name`, is cloned with `gh repo clone` into `<store>/repos/<owner>/<name>` the first time, and used from there after. The list then shows that folder in its place. A repository you cloned elsewhere yourself still shows under "On GitHub", and picking it there makes a second clone. For a task on another machine, the repository is cloned there instead, with that machine's `gh`, into `<owner>/<name>` in its home directory, and every later task for it on that machine uses that one clone. Picking `hq`'s own clone for another machine picks the repository the same way. `hq` then:
 
-1. creates a worktree at `<store>/work/<task id>` on a new branch `hq/<task id>`. For a repository on GitHub it fetches `origin` first and starts the branch from `origin`'s copy of the branch your checkout is on, so the work holds what earlier tasks merged there;
+1. makes a new branch `hq/<task id>` in the repository, and clones the repository onto it at `<store>/work/<task id>`, the task's worktree. For a repository on GitHub it fetches `origin` first and starts the branch from `origin`'s copy of the branch your checkout is on, so the work holds what earlier tasks merged there;
 2. once the orchestrator has read the task and found it clear, or you have answered its `question` card, has the orchestrator write the task's checklist: two to six short conditions, taken from your words, that a reviewer can check by reading the change. The Tasks page shows it under the task. If that turn fails, the task has no checklist and is judged as before;
 3. runs a Claude worker there, which is given the task and its checklist, edits files, may run `make`, `go test`, `go vet` and `gofmt`, asks for any other command it needs, and commits on that branch;
 4. pushes finished work to `hq/<task id>` on the repository's `origin`, if it has one, and for a GitHub repository opens a pull request from it into that branch;
@@ -202,6 +212,7 @@ What to know:
 - If `hq` stops in the instant between a merge landing and the task being closed, a GitHub repository's task finds its pull request merged and closes. Any other comes back with a card that says the worker committed nothing. Accept, twice, closes it.
 - A workflow that cannot be started when you add a task is started at the next restart of `hq`.
 - What Temporal holds decides what `hq` does next, a merge on your word included. Whoever can reach Temporal can forge it.
+- The orchestrator's questions before a worker starts are asked inside the step of the worker's turn, so the Temporal UI shows that step while their cards wait on you.
 
 ### Tasks on another machine
 
@@ -247,7 +258,7 @@ When the judge turns work down a second time and the diff has not changed since 
 
 The judge also says whether it is certain: whether what the diff shows, with the checks that run after it, settles every answer and every checklist item. When an answer turns on code or behaviour that neither the diff shows nor the checks test, it says what is missing. Then `hq` does not merge the work and does not send it back, even if the judge also found it wrong. It puts the work to you on a `review` card, with cause `judge`, which says the judge could not tell from the diff and why.
 
-The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, outside hidden directories such as `.github/`, `principles/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
+The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, not named `COMMANDMENTS.md`, and outside hidden directories such as `.github/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
 
 `hq` checks the quote behind an answer in code: it must appear in a principle or in what you wrote for the task, and be at least 12 characters long. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -276,29 +287,31 @@ Each worktree has a scratch directory, `.hq-scratch`, for the worker's temporary
 
 State a standing rule on the Chat page, for example "Never add a dependency for a few lines of code." The orchestrator marks the message as a principle and `hq` keeps it word for word in `<store>/chat/`.
 
-The Principles page lists every principle, oldest first. On each card the pen opens the rule for editing and the trash can deletes it, on a second tap.
+The Principles page shows `COMMANDMENTS.md`, the document of your principles, and below it every message kept as a principle, oldest first. The pen on the document opens all of its text for editing, and the page has nothing that removes it. On a kept message the pen opens the rule for editing and the trash can deletes it, on a second tap.
 
 - An edit replaces the words. If the rule was stated in chat, the orchestrator's reply to the old words goes with them.
 - A delete removes the file.
 
 Above the list, the orchestrator says in its own words how it understands your principles, as an essay. Read it to check it understood them, then edit a principle it misread, or tell it on the Chat page. It writes the essay only when you tap the button, which takes a few minutes, and `hq` keeps it in `<store>/essay` after a line with a digest of the principles it read. Loading the page never runs it. Once you add, edit or delete a principle, the page marks the essay as written before that change and offers the button again.
 
-A principle can also be a file with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
+A principle can also be a file put in `<store>/chat/` with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
 
 ### Shared principles
 
-`hq` reads principles from two places: `<store>/chat/` and `<store>/principles/`. This repository has a `principles/` folder with rules that hold for every project. To use them, and to carry principles between machines through git, link the store's directory to your checkout before `hq` first starts with that store:
+`hq` reads principles from two places: the document `<store>/principles/COMMANDMENTS.md`, and the messages kept in `<store>/chat/`. The document is plain Markdown, and the orchestrator is given it as it is written. It lives in your dotfiles repository, whose `install.sh` also links it as your `CLAUDE.md`. To use it, and to carry it between machines through git, link the store's folder to that checkout before `hq` first starts with that store:
 
 ```sh
-ln -sT ~/hq/principles ~/hq-store/principles
+ln -sfT ~/dotfiles ~/hq-store/principles
 ```
 
-- `git pull` brings new rules with no rebuild and no restart.
-- An edit or a delete on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
-- A rule that belongs to one machine, such as an employer's, stays out of that folder. State it in chat, or put its file in `<store>/chat/`.
-- Every `.md` file in the folder must be a principle file. Any other, a README included, makes the page and every orchestrator turn fail to read principles.
-- `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. On a branch without the folder the link points nowhere: the page shows the error and the orchestrator answers and allows nothing until it is back.
-- A change inside the folder the link points to, whatever it is called, never merges without you. Neither does a change under any folder named `principles/`. If the link points nowhere, nothing merges without you.
+- A store that is linked somewhere else takes the same command: `-f` replaces the old link. Restart `hq` after it.
+- `git pull` in that checkout brings a changed document with no rebuild and no restart.
+- An edit on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
+- A rule that belongs to one machine, such as an employer's, stays out of the document. State it in chat, or put its file in `<store>/chat/`.
+- `hq` reads only `COMMANDMENTS.md` in that folder, whatever else the checkout holds. A folder without one has no document, and the page shows only the messages kept in chat.
+- `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. If the link points nowhere, the page shows the error and the orchestrator answers and allows nothing until it is back.
+- A change inside the folder the link points to, whatever it is called, never merges without you. Neither does a change to a file named `COMMANDMENTS.md` in any repository. If the link points nowhere, nothing merges without you.
+- The link names your whole dotfiles checkout, so no change to your dotfiles merges without you.
 
 ### Review on GitHub
 
@@ -323,9 +336,9 @@ Finished work can wait on a card while other work merges into your branch. A Git
 1. On GitHub, open the repository's Settings, then Webhooks, and add one. The payload URL is `hq`'s address with `/github` after it, such as `https://hq.example.ts.net/github`. The content type is `application/json`. The secret is what `~/.hq/github` holds. Pick "Just the push event".
 2. GitHub must reach that address from the internet, for example through Tailscale Funnel or a proxy. Let only `POST /github` through: it is the one address that needs no pairing.
 
-On each push to a branch, `hq` looks at every task on that repository whose finished work waits on a `review` card and whose pull request goes into that branch. For each one it fetches `origin` and merges the branch into the work in its worktree.
+On each push to a branch, `hq` looks at every task on that repository whose finished work waits on a `review` card and whose pull request goes into that branch. For each one it fetches `origin` and the worker's commit, and merges the branch into the work in the repository, with no checkout.
 
-- With no conflict, it puts the work back as it was. The card stays.
+- With no conflict, the work and the card stay as they were.
 - With a conflict, it leaves the merge open in the worktree and sends that task's worker the files that clash, as its next turn. The card goes, and the Log page shows the send-back with the cause `conflict`. The resolved work is then tested and judged like any other.
 - A delivery whose signature does not match the secret is refused. A signed one can only have `hq` look for a conflict, so a worker that read the secret could do no more than that.
 - Work whose worker left files uncommitted, or that was sent back three times in a row since you last replied, is left on its card.
@@ -359,11 +372,19 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 
 #### `question`
 
-- When: before the worker of a task from the Tasks page first starts, the orchestrator found the task unclear.
+- When: before the worker of a task from the Tasks page first starts, the task leaves a choice open that your words do not settle.
 - A Claude turn with no tools reads the task, its repository and your principles.
 - Your answers: one of its options, or your own text.
 - It is added to the task's text under "hq asked:" and "You answered:", which the worker starts from and the judge reads.
-- The orchestrator then reads the task again, and may ask again.
+- Once every `question` card of the task is answered, the orchestrator reads the task again, and may ask again.
+- The turn lists every choice the task leaves open that changes what gets built, a part of what you asked that would be left out included.
+- Each question is a card of its own, and all of a task's cards come at once. Answer them in any order.
+- The card's text gives the question with the answer the orchestrator recommends, which is the first of its options.
+- An answer is added to the task's text as you give it. If `hq` restarts while some of the cards are open, the task is read again with those answers and only what is still open is asked.
+- A choice your own words settle is not asked. The turn must quote those words, from a principle or the task, and `hq` checks the quote as it does for a worker's question.
+- The orchestrator's answer to such a choice is on the Log page, marked `orchestrator`, with your words it quoted. The worker starts with it. It is not added to the task's text, and the judge does not read it.
+- Each read replaces the answers the read before it gave, so the worker is not told an answer your reply has changed.
+- A task that leaves nothing open gets no card.
 
 #### `decision`
 
@@ -461,6 +482,23 @@ A reply of 303 means the task was added. The task is on the Tasks page at once, 
 
 The card says that an agent added the task and that `hq` cannot check which agent, so the agent should say who it is in the text. The card is in the log once answered. A task that waits for you stays waiting across a restart, and its card comes back. An agent cannot cancel a task, and sending the same form again adds nothing.
 
+At most five tasks from agents wait for your approval at once. A sixth is refused, with a reply of 400, until you answer one.
+
+### Tasks over MCP
+
+An agent can also read and add tasks through the Model Context Protocol, at `/mcp` on `hq`'s address, with the same token. For Claude Code:
+
+```sh
+claude mcp add --transport http hq https://hq.example/mcp --header "Authorization: Bearer $(cat ~/.hq/token)"
+```
+
+It offers two tools:
+
+- `list_tasks` lists the open tasks: each one's id, repository, folder, state and text, and the folders a new task can name.
+- `add_task` takes an `id` of the agent's own, a UUID, the task's `text` and the repository's `dir`, its full path on `hq`'s machine. The task waits for your approval on a card, as one posted to `/tasks` does. Sending the same call again adds nothing.
+
+No tool answers a card or approves a task: only a paired device does. The server keeps no session and sends no stream, so `GET /mcp` is refused.
+
 ### The terminal UI
 
 `hq-tui` answers the queue from a terminal on another machine: the cards waiting on you on the left, the chosen one in full beside them. It talks to the running `hq` over its address, as a paired device, and follows the same updates the Queue page does, so a card shows the moment it arrives and leaves once it is answered, here or on any device.
@@ -475,7 +513,9 @@ Pairing asks you to choose a passphrase, and each start asks for it again, witho
 
 After three wrong passphrases `hq-tui` stops. If you have forgotten it, pair again with a new code: the old device stays in `~/.hq/device` (see "Pair a device"). While `hq-tui` runs, the cookie is open in its memory. Linux keeps a worker from reading another program's memory when `/proc/sys/kernel/yama/ptrace_scope` is 1 or more, which is Ubuntu's default.
 
-Tailscale cannot stand in for the passphrase: it tells `hq` which machine and person a request comes from, and a worker on the same machine looks the same.
+On a machine signed in to Tailscale as you, with `hq` started with `-tailscale`, there is no code and no passphrase: run `./hq-tui https://hq.<tailnet>.ts.net`. `hq` lets that machine in as it lets in your phone (see [Sign in with Tailscale](#sign-in-with-tailscale)), so `hq-tui` keeps no cookie there.
+
+A worker on that machine is let in the same way, cookie or not, so the passphrase protects nothing there. Tag a machine that runs workers, so that it is not you on the tailnet; there `hq-tui` pairs with a code and keeps its cookie locked by a passphrase.
 
 - ↑ and ↓ choose a card. Enter opens its answers: Allow and Deny for a permission, else the card's options and a box for your own text. Enter sends, Esc goes back.
 - n adds a task: what you want, then its repository. The box starts on the first repository the Tasks page offers, and Tab completes another from that list. It takes a full path or `owner/name` on GitHub, as the Tasks page does.
@@ -489,13 +529,14 @@ What a proposal of the review says should stop is not shown in the terminal eith
 
 A merge, yours or the orchestrator's, has the same steps:
 
-1. For GitHub, `hq` fetches `origin` and merges `origin`'s copy of the checked-out branch into the task's branch, in the worktree. For another `origin`, it fetches the checked-out branch, fast-forwards your checkout to it, and merges the checkout's branch into the task's. With no `origin`, it merges the checkout's branch.
+1. `hq` fetches the worker's commit from its worktree into the repository, as the branch `hq/<task id>`. For GitHub, it fetches `origin` and merges `origin`'s copy of the checked-out branch into the work. For another `origin`, it fetches the checked-out branch, fast-forwards your checkout to it, and merges the checkout's branch into the work. With no `origin`, it merges the checkout's branch. Each merge is made in the repository with `git merge-tree`, so no checkout changes and no branch moves.
 2. It lists the files that differ. The orchestrator then runs the judge on exactly that commit. `hq` runs no tests itself: each project's CI says how its tests run.
 3. For GitHub, it waits for each GitHub Actions run on the worker's commit with `gh run watch`, then merges the pull request with `gh pr merge --merge`, naming the commit the runs were on. A run that fails goes back to the worker with the end of its failed steps' log, up to the first error, unless the latest run of the same workflow on the commit of your branch that `hq` merged in failed too. Then the work is your card, with cause `checks` and the same log, and Retry runs the checks again. A run `hq` cannot read is your card, with what `gh` said. The card blames the token only when GitHub refused it. While `hq` waits for the runs, a GitHub it cannot reach is asked again until it answers or the 30 minutes are up. When the work was pushed only at the Accept, or the orchestrator accepts it, `hq` first waits for GitHub to start those runs, if the repository has workflows. On your Accept, a repository with no workflows is merged at once. The orchestrator merges only once a run has passed: a run that was skipped or neutral tested nothing. Checks from anything but Actions are not waited for; a branch rule that requires them still holds the merge. GitHub's merge of the pull request is what lands, not the commit `hq` tested; CI on the branch then runs on that.
 4. For another `origin`, it pushes the tested commit to the branch on `origin`, as a step on from what `origin` holds and never forced, then fast-forwards your checkout to it.
 5. Just before the merge in step 3, `hq` asks `origin` for the repository's branch again, and in step 4 it looks again when the push or the fast-forward is refused. If the branch moved since step 1, as when another task merged, the steps run again at once, with no card and no worker turn: the branch is merged in anew, and the rules and the judge check the new merge. The judge is not asked again when the diff it reads is the same, byte for byte. On GitHub that merge is pushed to the pull request, `hq` waits for its runs to start and pass, and the merge names it. After three passes that each found the branch moved, the work is your card, with cause `moved`. A fast-forward of your checkout refused after the push reached `origin` is your card as before.
 6. A failed run sent back to the worker, or shown on your card, also names the job and step its log ends in, such as `job "test", step "go test"`.
 7. When `gh` cannot read a failed run's log, the worker is told so, with what `gh` said, in place of the log.
+8. Work sent back to its worker, for failed checks, the judge, a conflict or files left uncommitted, also carries a few lines of advice on how to find and put right that kind of fault, such as reading a failed log from its first error and running the same command in the worktree. The Log page shows only why it was sent back.
 
 When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch, the judge does not answer, or GitHub will not show the pull request's checks. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
 
@@ -559,7 +600,7 @@ An entry for work `hq` sent back or left to you, and for a failure, names its ca
 
 Queue order: cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads.
 
-The device cookie opens the pages and answers cards. The token can only raise cards. A worker can read the token, so it must not be able to approve its own prompt.
+The device cookie opens the pages and answers cards. The token can only raise cards, add tasks that wait for your approval and list the open tasks. A worker can read the token, so it must not be able to approve its own prompt.
 
 The reply to a `PermissionRequest` decides whether a tool runs, so a worker's hook takes the address, the token and the key from `~/.hq/`, not from variables of its own, and it ignores proxy variables and `~/.curlrc`. That keeps a stray `http_proxy` from sending approvals somewhere else. It is not a defence against a hostile environment: whatever can set `HOME` or `PATH` for a hook already runs its own code.
 
@@ -573,9 +614,13 @@ Only a paired device can add or cancel a task or message the orchestrator. A ses
 
 Over the tailnet, a device of `hq`'s own Tailscale user counts as paired. Tailscale, not a header, says whose it is, so a request to `hq`'s own port cannot claim it. A process that reaches `hq` through the tailnet from a machine signed in as you counts as you, as any of your devices does. Tag a machine that runs workers, a runner or other people's code, so that it is not you on the tailnet.
 
+A container counts too. A pod's traffic to the tailnet usually leaves through its node's own Tailscale, so a workers' pod on an untagged node of yours reaches `hq` as you. Tag the node, or keep the pod off the tailnet, for example with a NetworkPolicy that blocks `100.64.0.0/10`.
+
 A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: a worker's own `go test` runs code it wrote, `make` runs whatever a Makefile the worker can edit says, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
 
 The pages send their forms with `fetch`. When `hq` refuses one, or cannot be reached, its reason shows in a red toast above the tabs and the page stays as it was. A tap on the toast closes it. When `hq` accepts one, the page it sends back is shown as it is, so it loads once. Without JavaScript, a form posts as plain HTML and an error is a bare text page.
+
+Each worktree is a clone made with `git clone --no-local`, so it shares no git folder and no object file with the repository. `hq` runs its own git in the repository only, and reads a worker's commit by fetching it from the worktree, which runs none of the hooks or settings a worker can put in the worktree's git folder. git runs inside a worktree only where its worker runs: to make it, to see whether the worker left files uncommitted, and to leave a conflict open. With `-workers`, that is the workers' container, so nothing a worker writes in its worktree runs in `hq`'s.
 
 ## Limits
 
@@ -629,7 +674,7 @@ The pages send their forms with `fetch`. When `hq` refuses one, or cannot be rea
 - A worker's turn has no time limit. One that makes no call for 30 minutes gets a card, and keeps its slot until you tap Retry or cancel its task. A worker on another machine gets no such card.
 - If `hq` is killed with SIGKILL outside systemd, its workers keep running. Stop them before the next start, or two workers share one worktree. Ctrl-C, SIGTERM and a closed terminal stop them.
 - An answer tapped in the second `hq` takes to stop can be logged without reaching the worker, which then asks again after the restart.
-- `hq/<task id>` branches are never removed, merged ones included, and neither is the worktree of a cancelled task. Prune them with `git worktree remove` and `git branch -d`. Until then the branch is the record of what a merge brought in.
+- `hq/<task id>` branches are never removed, merged ones included, and neither is the worktree of a cancelled task. Remove them with `rm -r` on the worktree and `git branch -d` in the repository. Until then the branch is the record of what a merge brought in.
 - A message to the orchestrator holds its request open for the whole turn, a few seconds. A turn cut short by an `hq` restart leaves the message with no reply.
 - A file placed in `<store>/tasks/` by anything running as you starts a worker at the next `hq` start, the same way a line added to `~/.hq/device` pairs a device.
 - A card on the Principles page does not say which of the two places its file is in. `git status` in the checkout shows what a commit would carry.
@@ -669,6 +714,13 @@ The pages send their forms with `fetch`. When `hq` refuses one, or cannot be rea
 - A device keeps who Tailscale said it was for as long as its connection stays open. A device you remove from the tailnet keeps a page it has open until that connection closes.
 - `hq` on the tailnet uploads its Tailscale logs to Tailscale, as any Tailscale client does.
 - Sign-in with Tailscale is tested against Tailscale's own test coordination server only. No real tailnet, phone or Let's Encrypt certificate has been tried.
+- Each worktree holds a full copy of its repository's history, so each open task takes the disk of a clone.
+- `hq` merges with `git merge-tree --write-tree`, which needs git 2.38 or later on `hq`'s machine and on every machine with a runner.
+- A worker can point its worktree's git folder at any other repository `hq` can read. `hq` then fetches that repository's history as the work, which goes to review like any other. No code of the worker's runs in `hq` that way.
+- The workers' container reaches Temporal, as its runner must, and Temporal takes commands from anyone who reaches it. So a worker there can still forge where a task stands, an Accept of yours included, or run a command on any machine with a runner. Until Temporal checks who calls it, the narrow mounts keep a worker from `hq`'s files, not from that.
+- A worker can read the token, so it can list your open tasks through `/mcp` and add up to five that wait for your approval.
+- The questions `hq` asked you are in the task's text beside your answers, and the quote check takes that text as your words. So the orchestrator can settle a later choice, or a worker's question, by quoting a question it asked you itself.
+- Nothing limits how many `question` cards one task gets. The turn is told to list only the choices that change what gets built.
 
 ## Test
 
@@ -677,3 +729,5 @@ go vet ./... && go test -race ./... && golangci-lint run ./...
 ```
 
 The tests drive `hq.Run` and its HTTP interface the way a worker's hooks and a phone do. The ones for another machine start Temporal's development server, which the SDK downloads on first use.
+
+On GitHub, each pull request and each push to `main` runs `golangci-lint` with the version the image has. The workflow is `.github/workflows/lint.yml`.

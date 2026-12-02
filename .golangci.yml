@@ -1,0 +1,110 @@
+# The Go standard for every active project. The same file is in each one.
+version: "2"
+run:
+  modules-download-mode: readonly
+linters:
+  default: none
+  enable:
+    - asciicheck
+    - depguard
+    - dogsled
+    - errcheck
+    - errorlint
+    - forcetypeassert
+    - funlen
+    - gochecknoinits
+    - gocognit
+    - goconst
+    - godot
+    - gosec
+    - govet
+    - ineffassign
+    - lll
+    - misspell
+    - nestif
+    - noctx
+    - noinlineerr
+    - nolintlint
+    - nonamedreturns
+    - prealloc
+    - promlinter
+    - revive
+    - rowserrcheck
+    - sqlclosecheck
+    - staticcheck
+    - unused
+  settings:
+    depguard:
+      rules:
+        main:
+          deny:
+            - pkg: github.com/sirupsen/logrus
+              desc: log with log/slog or zap
+            - pkg: github.com/onsi/ginkgo
+              desc: test with the testing package
+            - pkg: github.com/jinzhu/gorm
+              desc: write the SQL
+            - pkg: github.com/go-gorm/gorm
+              desc: write the SQL
+            - pkg: gorm.io/gorm
+              desc: write the SQL
+            - pkg: github.com/pkg/errors
+              desc: archived, wrap with fmt.Errorf and %w
+    errcheck:
+      check-type-assertions: true
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    funlen:
+      lines: 100
+      statements: 60
+    gosec:
+      includes:
+        - G101
+        - G306
+        - G401
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: context-as-argument
+        - name: indent-error-flow
+        - name: superfluous-else
+    rowserrcheck:
+      packages:
+        - github.com/jmoiron/sqlx
+    staticcheck:
+      checks:
+        - all
+        - -SA9003
+        - -ST1000
+        - -ST1003
+        - -ST1020
+        - -ST1021
+        - -ST1022
+        - -ST1023
+        - -QF1008
+        - -QF1011
+  exclusions:
+    rules:
+      - linters:
+          - errcheck
+          - funlen
+          - gocognit
+          - goconst
+          - gosec
+          - lll
+          - nestif
+          - noctx
+        path: _test\.go
+      - linters:
+          - errcheck
+        text: Error return value of `[a-zA-Z.]+.Close` is not checked
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+formatters:
+  enable:
+    - goimports
