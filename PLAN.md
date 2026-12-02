@@ -181,6 +181,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Asked whether his principles should become lint rules too, he chose: "Old repos only".
 - "If you have to write a new linter have an opus sub agent do it". None was needed: every rule is one golangci-lint already has.
 - "Add workflows for lints". `.github/workflows/lint.yml` runs `golangci-lint` on each pull request and each push to `main`. tidemark has the same file.
+- "We should build a mcp for hq so you can query tasks and stuff". Asked what it may do, he chose: "any agent can read and create tasks (rate limited) but only a token user can decide on esculated issues and only a token user can approve work to start on a task that wasnt created by a token user", and to run it inside `hq` only. `POST /mcp` takes the token and offers two tools, `list_tasks` and `add_task`. Answering a card and approving a task stay with a paired device.
 
 ## Status
 
@@ -257,6 +258,7 @@ One line for each piece. A new piece is a new line at the end.
 - Every choice a task leaves open asked on a `question` card of its own before its worker starts, all of a task's cards at once, each with a recommended answer; a choice his own words settle answered by the orchestrator, logged with the quote and told to the worker
 - `.golangci.yml`, the lint rules of his older repositories, and the code brought to pass them: `step`, `serve` and the other functions over the size limits split into named parts, no line over 120 columns outside the tests, and no error check inside an `if`
 - A workflow, `lint.yml`, that runs `golangci-lint` on each pull request and each push to `main`, with the version the image has
+- An MCP server at `POST /mcp`, behind the token, with two tools: `list_tasks`, the open tasks and the folders a new task can name, and `add_task`, which adds a task that waits for his approval
 
 ### Tests
 
@@ -491,6 +493,8 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The branch `hq/<task id>` in the repository holds the worker's last commit. `hq`'s merge of the branch into the work is a commit on no branch, which is pushed or lands, so after the work lands the branch no longer holds that merge.
 - A worktree `hq` cannot fetch from is his card with the cause `tools`, but gets no task to unblock it, since git's error there can carry text the worker chose. A conflict `hq` cannot leave open in the worktree is his card too.
 - The workers' container gets a Claude sign-in of its own rather than sharing `hq`'s, so nothing a worker writes reaches the settings `hq`'s own turns read.
+- "Token user" in his words on the MCP server is read as him on a paired device, since in `hq` the token is what agents hold.
+- "Rate limited" is read as: at most five tasks from agents wait for his approval at once, over `/mcp` and `/tasks` alike. Reading tasks has no limit.
 - An answer on a `question` card joins the task's text as he gives it, in the order he answers. The task is read again only once all its cards are answered.
 - An answer the orchestrator gives when it reads a task goes to the worker and the Log page, and not to the judge or the checklist, as with a worker's question it answers.
 - Only a task the orchestrator reads before its worker starts has its choices listed: one from the Tasks page, one the review proposed, and one an agent added, once he approves it. A task the chat adds is still asked about in the chat's reply, as he decided on 2026-11-16.
