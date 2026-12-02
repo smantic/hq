@@ -479,6 +479,23 @@ A reply of 303 means the task was added. The task is on the Tasks page at once, 
 
 The card says that an agent added the task and that `hq` cannot check which agent, so the agent should say who it is in the text. The card is in the log once answered. A task that waits for you stays waiting across a restart, and its card comes back. An agent cannot cancel a task, and sending the same form again adds nothing.
 
+At most five tasks from agents wait for your approval at once. A sixth is refused, with a reply of 400, until you answer one.
+
+### Tasks over MCP
+
+An agent can also read and add tasks through the Model Context Protocol, at `/mcp` on `hq`'s address, with the same token. For Claude Code:
+
+```sh
+claude mcp add --transport http hq https://hq.example/mcp --header "Authorization: Bearer $(cat ~/.hq/token)"
+```
+
+It offers two tools:
+
+- `list_tasks` lists the open tasks: each one's id, repository, folder, state and text, and the folders a new task can name.
+- `add_task` takes an `id` of the agent's own, a UUID, the task's `text` and the repository's `dir`, its full path on `hq`'s machine. The task waits for your approval on a card, as one posted to `/tasks` does. Sending the same call again adds nothing.
+
+No tool answers a card or approves a task: only a paired device does. The server keeps no session and sends no stream, so `GET /mcp` is refused.
+
 ### The terminal UI
 
 `hq-tui` answers the queue from a terminal on another machine: the cards waiting on you on the left, the chosen one in full beside them. It talks to the running `hq` over its address, as a paired device, and follows the same updates the Queue page does, so a card shows the moment it arrives and leaves once it is answered, here or on any device.
@@ -576,7 +593,7 @@ An entry for work `hq` sent back or left to you, and for a failure, names its ca
 
 Queue order: cards follow the orchestrator's order of their tasks whatever their kind, so the first-ranked task's card leads.
 
-The device cookie opens the pages and answers cards. The token can only raise cards. A worker can read the token, so it must not be able to approve its own prompt.
+The device cookie opens the pages and answers cards. The token can only raise cards, add tasks that wait for your approval and list the open tasks. A worker can read the token, so it must not be able to approve its own prompt.
 
 The reply to a `PermissionRequest` decides whether a tool runs, so a worker's hook takes the address, the token and the key from `~/.hq/`, not from variables of its own, and it ignores proxy variables and `~/.curlrc`. That keeps a stray `http_proxy` from sending approvals somewhere else. It is not a defence against a hostile environment: whatever can set `HOME` or `PATH` for a hook already runs its own code.
 
@@ -692,6 +709,7 @@ Each worktree is a clone made with `git clone --no-local`, so it shares no git f
 - `hq` merges with `git merge-tree --write-tree`, which needs git 2.38 or later on `hq`'s machine and on every machine with a runner.
 - A worker can point its worktree's git folder at any other repository `hq` can read. `hq` then fetches that repository's history as the work, which goes to review like any other. No code of the worker's runs in `hq` that way.
 - The workers' container reaches Temporal, as its runner must, and Temporal takes commands from anyone who reaches it. So a worker there can still forge where a task stands, an Accept of yours included, or run a command on any machine with a runner. Until Temporal checks who calls it, the narrow mounts keep a worker from `hq`'s files, not from that.
+- A worker can read the token, so it can list your open tasks through `/mcp` and add up to five that wait for your approval.
 - The questions `hq` asked you are in the task's text beside your answers, and the quote check takes that text as your words. So the orchestrator can settle a later choice, or a worker's question, by quoting a question it asked you itself.
 - Nothing limits how many `question` cards one task gets. The turn is told to list only the choices that change what gets built.
 
