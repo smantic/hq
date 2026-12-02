@@ -319,6 +319,8 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 `hq` runs `gh` for the pull request, which needs a GitHub token in `GH_TOKEN` (or a `gh auth login`) with read and write access to the repository's contents and pull requests, and read access to its Actions. Merging work that changes `.github/workflows/` also needs the Workflows permission. A fine-grained token cannot read GitHub's check runs, so `hq` reads the Actions runs instead.
 
+The pull request is titled with the task's id, so a pull request and its task are found by the same name.
+
 `hq` starts `claude`, for a worker and for each of its own turns, without `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`, so a worker cannot read the token from its environment. `git` and `gh` keep them, since `hq` pushes and merges with the token. A `gh auth login` kept on disk is still there for a worker to read.
 
 - A repository with no `origin` is not pushed. One whose `origin` is not on GitHub is pushed and gets no pull request, and accepted work is pushed to its branch (see Merging).
@@ -327,7 +329,6 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 - After a worker has resolved a conflict, the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work is not pushed.
 - `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`, until you tap Accept. A pushed workflow runs on GitHub at once with the repository's secrets, so that work comes to you first, because it is not a kind of file that merges without you.
 - On GitHub, accepted work reaches your checkout only when you pull. `hq` leaves the checkout as it is.
-- A pull request is titled with its task id alone. A pull request already open is given that title at the next push.
 
 ### Conflicts GitHub tells hq of
 

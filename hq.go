@@ -1317,10 +1317,7 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 	if err != nil || j.hosted == "" {
 		return shown, "", err
 	}
-	// A pull request is named by its task's id. One already open is given that title too, so one opened under another
-	// has it.
 	if state, link, _ := strings.Cut(j.pull(ctx), " "); state == "OPEN" {
-		_, _ = j.gh(ctx, gitTimeout, "", "pr", "edit", "hq/"+j.task.ID, "--title", j.task.ID)
 		return shown, link, nil
 	}
 	branch, err := j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
