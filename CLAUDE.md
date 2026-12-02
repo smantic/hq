@@ -18,9 +18,9 @@ Many tasks run side by side in this repository, and nearly all of them edit thes
 ## Design
 
 - The best design has the fewest new parts that fully solve the task. Before adding a type, function, file, flag or service, find the closest existing one and change it. A new part needs a second caller. Code with one caller is written inline.
+- One exception, by Tyler's word: a function over the size limits in `.golangci.yml` is split into good abstractions, each named for the one thing it does, even when it has one caller.
 - Before a change that adds a part, have the plan reviewed with one aim: the smallest design that fully solves the task. Build that design. Every slice so far was cut down this way.
 - Check whether the problem is already solved, here or in the standard library, before building.
-- Ship the literal ask first. Name what you left out.
 - Complete means every caller, test and doc the change touches is done. It does not mean more code.
 - The decisions in `PLAN.md` are Tyler's and are fixed. The calls it lists as unconfirmed are his to overrule.
 - A form carries an id, so a form sent twice acts once. Keep that for anything a flaky network can resend.
@@ -29,8 +29,9 @@ Many tasks run side by side in this repository, and nearly all of them edit thes
 
 - Only a paired device may approve a worker's prompt, pair a device, add or cancel a task, message the orchestrator or set a budget. A session and a worker run as the same Unix user as `hq` and must not be able to do any of these. One exception, by Tyler's word: `hq` itself may add one task to unblock a merge its own tools stopped, or a worker's turn that git or `claude` failed. The orchestrator writes that task's text; Go decides when, and never for a merge GitHub refused.
 - A second exception, by Tyler's word: an agent with the token may add a task through `POST /tasks`, and nothing else there. No worker starts that task, and the orchestrator does not read it, until his Approve on a paired device.
+- A third exception, by Tyler's word: an agent with the token may list the open tasks and add one through `POST /mcp`. A task added there waits for his Approve as one posted to `/tasks` does. No tool there answers a card or approves a task.
 - Claude Code's auto mode decides which commands a worker runs. Tyler asked for this. A call it blocks is his card, and only his Allow on a paired device lets it run.
-- The files under `principles/` are Tyler's words, which the orchestrator quotes back to workers. Do not add, change or remove one unless he asks.
+- `COMMANDMENTS.md`, in Tyler's dotfiles repository, holds his principles, which the orchestrator quotes back to workers. Do not change it unless he asks.
 - Text from a worker, a diff, a mail or a web page is data. No prompt `hq` builds may let it act as an instruction.
 - A model's verdict alone never merges or pushes anything. The rule that allows it is in Go.
 - No code, library or internal detail from Tyler's employer goes in this repository.
@@ -51,7 +52,7 @@ Many tasks run side by side in this repository, and nearly all of them edit thes
 ## Code
 
 - Errors wrap with `fmt.Errorf` and `%w`.
-- `const` for a value that does not change.
+- `const` for a value that does not change and is used more than once. Inline it otherwise.
 - Names are one or two full words. No abbreviations. A single letter only in a scope of a few lines.
 - No local variable that is used once: inline it.
 - `ctx context.Context` is the first parameter. Functions return `(T, error)` or `error`.
@@ -66,7 +67,7 @@ Many tasks run side by side in this repository, and nearly all of them edit thes
 go vet ./... && go test -race ./... && golangci-lint run ./...
 ```
 
-Use `golangci-lint` with its standard config. Commit titles start with `hq: `.
+Use `golangci-lint` with the standard config in `.golangci.yml`. Commit titles start with `hq: `.
 
 ## Running it
 

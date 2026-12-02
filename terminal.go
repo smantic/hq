@@ -30,7 +30,8 @@ import (
 
 const (
 	terminalUsage = "usage: hq-tui [-pair <code>] <address of hq, such as https://machine.tailnet.ts.net>"
-	// cookiesFile, in the user's config folder, holds one line per hq the terminal UI is paired with: its address, then the device cookie.
+	// cookiesFile, in the user's config folder, holds one line per hq the terminal UI is paired with:
+	// its address, then the device cookie.
 	cookiesFile = "hq-tui"
 	// A call that is not the event stream gets this long, which a round trip across the tailnet never needs.
 	callTimeout = 30 * time.Second
@@ -41,7 +42,8 @@ const (
 	listWidth = 44
 	// passphraseTries is how many times a wrong passphrase may be typed before hq-tui stops.
 	passphraseTries = 3
-	// The key a passphrase makes takes about half a second and this much memory, in KiB, to make, for the user and for a guesser alike.
+	// The key a passphrase makes takes about half a second and this much memory, in KiB, to make,
+	// for the user and for a guesser alike.
 	argonTime    = 3
 	argonMemory  = 64 << 10
 	argonThreads = 4
@@ -98,7 +100,8 @@ func (r remote) call(ctx context.Context, method, path string, form url.Values) 
 	return string(body), nil
 }
 
-// Terminal runs the terminal UI for the hq at the address it is given until the user quits or ctx ends, and returns the exit code.
+// Terminal runs the terminal UI for the hq at the address it is given until the user quits or ctx ends,
+// and returns the exit code.
 func Terminal(ctx context.Context, args []string, opts Options) int {
 	flags := flag.NewFlagSet("hq-tui", flag.ContinueOnError)
 	flags.SetOutput(opts.Stderr)
@@ -112,18 +115,22 @@ func Terminal(ctx context.Context, args []string, opts Options) int {
 		address: strings.TrimRight(flags.Arg(0), "/"),
 		client:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
-	cookie, err := paired(ctx, link, *code, opts)
-	if err != nil {
-		_, _ = fmt.Fprintln(opts.Stderr, err)
-		return 1
+	// Over the tailnet hq lets in every machine of its own Tailscale user with no cookie, so there no passphrase is asked.
+	_, err := link.call(ctx, http.MethodGet, "/", nil)
+	if *code != "" || err != nil {
+		link.cookie, err = paired(ctx, link, *code, opts)
+		if err != nil {
+			_, _ = fmt.Fprintln(opts.Stderr, err)
+			return 1
+		}
 	}
-	link.cookie = cookie
 	program := tea.NewProgram(&console{remote: link, ctx: ctx, width: defaultWidth, height: defaultHeight},
 		tea.WithContext(ctx), tea.WithInput(opts.Stdin), tea.WithOutput(opts.Stdout), tea.WithAltScreen())
 	watching, stop := context.WithCancel(ctx)
 	defer stop()
 	go link.watch(watching, program)
-	if _, err := program.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) {
+	_, err = program.Run()
+	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		_, _ = fmt.Fprintln(opts.Stderr, err)
 		return 1
 	}
@@ -142,7 +149,10 @@ func paired(ctx context.Context, link remote, code string, opts Options) (string
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("read the device cookie: %w", err)
 	}
-	again := fmt.Sprintf("On a paired device tap Pair another device at the bottom of the Queue page, then run: hq-tui -pair <code> %s", link.address)
+	again := fmt.Sprintf(
+		"On a paired device tap Pair another device at the bottom of the Queue page, then run: hq-tui -pair <code> %s",
+		link.address,
+	)
 	var kept []string
 	for line := range strings.Lines(string(stored)) {
 		fields := strings.Fields(line)
@@ -153,27 +163,7 @@ func paired(ctx context.Context, link remote, code string, opts Options) (string
 		if code != "" {
 			continue
 		}
-		var salt, sealed []byte
-		if len(fields) == 3 {
-			salt, err = base64.StdEncoding.DecodeString(fields[1])
-			if err == nil {
-				sealed, err = base64.StdEncoding.DecodeString(fields[2])
-			}
-		}
-		if len(fields) != 3 || err != nil {
-			return "", fmt.Errorf("the device cookie for %s cannot be read. %s", link.address, again)
-		}
-		for range passphraseTries {
-			phrase, err := passphrase(opts, "Passphrase for "+link.address+": ")
-			if err != nil {
-				return "", err
-			}
-			if cookie, err := unlock(phrase, link.address, salt, sealed); err == nil {
-				return cookie, nil
-			}
-			_, _ = fmt.Fprintln(opts.Stderr, "That passphrase does not open the device cookie.")
-		}
-		return "", fmt.Errorf("no passphrase opened the device cookie. If you have forgotten it: %s", again)
+		return reopen(opts, link.address, fields, again)
 	}
 	if code == "" {
 		return "", fmt.Errorf("this terminal is not paired with %s. %s", link.address, again)
@@ -188,15 +178,71 @@ func paired(ctx context.Context, link remote, code string, opts Options) (string
 		return "", err
 	}
 	if strings.TrimSpace(phrase) == "" || phrase != confirmed {
-		return "", errors.New("the passphrase was empty, or the two did not match. The pairing code is still good: run the same command again")
+		return "", errors.New("the passphrase was empty, or the two did not match. " +
+			"The pairing code is still good: run the same command again")
 	}
+	cookie, err := link.pair(ctx, code)
+	if err != nil {
+		return "", err
+	}
+	salt := make([]byte, saltLength)
+	_, _ = rand.Read(salt)
+	box, err := lock(phrase, salt)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, box.NonceSize())
+	_, _ = rand.Read(nonce)
+	line := link.address + " " + base64.StdEncoding.EncodeToString(salt) + " " +
+		base64.StdEncoding.EncodeToString(box.Seal(nonce, nonce, []byte(cookie), []byte(link.address)))
+	err = os.MkdirAll(config, 0o700)
+	if err != nil {
+		return "", fmt.Errorf("create the config folder: %w", err)
+	}
+	err = replace(path, []byte(strings.Join(append(kept, line), "\n")+"\n"))
+	if err != nil {
+		return "", fmt.Errorf("keep the device cookie: %w", err)
+	}
+	return cookie, nil
+}
+
+// reopen is the cookie one line of the cookie file holds, opened with the passphrase the user types.
+// A wrong passphrase may be typed again, a few times.
+func reopen(opts Options, address string, fields []string, again string) (string, error) {
+	var salt, sealed []byte
+	var err error
+	if len(fields) == 3 {
+		salt, err = base64.StdEncoding.DecodeString(fields[1])
+		if err == nil {
+			sealed, err = base64.StdEncoding.DecodeString(fields[2])
+		}
+	}
+	if len(fields) != 3 || err != nil {
+		return "", fmt.Errorf("the device cookie for %s cannot be read. %s", address, again)
+	}
+	for range passphraseTries {
+		phrase, err := passphrase(opts, "Passphrase for "+address+": ")
+		if err != nil {
+			return "", err
+		}
+		cookie, err := unlock(phrase, address, salt, sealed)
+		if err == nil {
+			return cookie, nil
+		}
+		_, _ = fmt.Fprintln(opts.Stderr, "That passphrase does not open the device cookie.")
+	}
+	return "", fmt.Errorf("no passphrase opened the device cookie. If you have forgotten it: %s", again)
+}
+
+// pair trades a pairing code for the device cookie hq sets.
+func (r remote) pair(ctx context.Context, code string) (string, error) {
 	limited, stop := context.WithTimeout(ctx, callTimeout)
 	defer stop()
-	request, err := http.NewRequestWithContext(limited, http.MethodGet, link.address+"/pair?code="+url.QueryEscape(code), nil)
+	request, err := http.NewRequestWithContext(limited, http.MethodGet, r.address+"/pair?code="+url.QueryEscape(code), nil)
 	if err != nil {
 		return "", fmt.Errorf("build the pairing request: %w", err)
 	}
-	response, err := link.client.Do(request)
+	response, err := r.client.Do(request)
 	if err != nil {
 		return "", fmt.Errorf("reach hq: %w", err)
 	}
@@ -210,21 +256,6 @@ func paired(ctx context.Context, link remote, code string, opts Options) (string
 	}
 	if response.StatusCode != http.StatusSeeOther || cookie == "" {
 		return "", fmt.Errorf("pairing failed: %s", strings.TrimSpace(string(body)))
-	}
-	salt := make([]byte, saltLength)
-	_, _ = rand.Read(salt)
-	box, err := lock(phrase, salt)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, box.NonceSize())
-	_, _ = rand.Read(nonce)
-	line := link.address + " " + base64.StdEncoding.EncodeToString(salt) + " " + base64.StdEncoding.EncodeToString(box.Seal(nonce, nonce, []byte(cookie), []byte(link.address)))
-	if err := os.MkdirAll(config, 0o700); err != nil {
-		return "", fmt.Errorf("create the config folder: %w", err)
-	}
-	if err := replace(path, []byte(strings.Join(append(kept, line), "\n")+"\n")); err != nil {
-		return "", fmt.Errorf("keep the device cookie: %w", err)
 	}
 	return cookie, nil
 }
@@ -259,7 +290,8 @@ func unlock(phrase, address string, salt, sealed []byte) (string, error) {
 	return string(opened), nil
 }
 
-// passphrase asks for one line on the terminal without showing it. Input that is not a terminal is read a byte at a time, leaving the rest for the UI.
+// passphrase asks for one line on the terminal without showing it.
+// Input that is not a terminal is read a byte at a time, leaving the rest for the UI.
 func passphrase(opts Options, prompt string) (string, error) {
 	_, _ = fmt.Fprint(opts.Stderr, prompt)
 	defer func() { _, _ = fmt.Fprintln(opts.Stderr) }()
@@ -283,7 +315,8 @@ func passphrase(opts Options, prompt string) (string, error) {
 	}
 }
 
-// watch has the cards fetched again each time hq's event stream says they may have changed, and opens the stream again when it is lost.
+// watch has the cards fetched again each time hq's event stream says they may have changed,
+// and opens the stream again when it is lost.
 func (r remote) watch(ctx context.Context, program *tea.Program) {
 	for ctx.Err() == nil {
 		err := r.stream(ctx, program)
@@ -317,7 +350,8 @@ func (r remote) stream(ctx context.Context, program *tea.Program) error {
 			program.Send(r.fetch(ctx)())
 		}
 	}
-	if err := lines.Err(); err != nil {
+	err = lines.Err()
+	if err != nil {
 		return fmt.Errorf("read hq's updates: %w", err)
 	}
 	return errors.New("hq closed the updates")
@@ -334,7 +368,8 @@ func (r remote) fetch(ctx context.Context) tea.Cmd {
 			Cards  []pending `json:"cards"`
 			SignIn string    `json:"signIn"`
 		}
-		if err := json.Unmarshal([]byte(body), &queue); err != nil {
+		err = json.Unmarshal([]byte(body), &queue)
+		if err != nil {
 			return fetched{err: fmt.Errorf("read the queue: %w", err)}
 		}
 		return fetched{cards: queue.Cards, signIn: queue.SignIn}
@@ -372,7 +407,8 @@ const (
 	adding
 )
 
-// console is the terminal UI's screen: the queue's cards on the left, the chosen one beside them, and a form when one is open.
+// console is the terminal UI's screen: the queue's cards on the left, the chosen one beside them,
+// and a form when one is open.
 type console struct {
 	remote
 	ctx           context.Context
@@ -383,7 +419,8 @@ type console struct {
 	scroll        int
 	status        string
 	mode          mode
-	// For an answer: the question being answered, the row the cursor is on, and the answers given so far as the page's form fields.
+	// For an answer: the question being answered, the row the cursor is on,
+	// and the answers given so far as the page's form fields.
 	question int
 	row      int
 	answers  url.Values
@@ -480,7 +517,8 @@ func (c *console) browse(key tea.KeyMsg) tea.Cmd {
 	case "n":
 		c.mode, c.onRepository, c.status, c.form = adding, false, "", uuid.New().String()
 		c.text, c.repository = textinput.New(), textinput.New()
-		c.text.Placeholder, c.repository.Placeholder = "What you want, in your words", "Full path of a repository, or owner/name on GitHub"
+		c.text.Placeholder, c.repository.Placeholder = "What you want, in your words",
+			"Full path of a repository, or owner/name on GitHub"
 		c.text.CharLimit, c.repository.CharLimit = 0, 0
 		c.repository.ShowSuggestions = true
 		c.text.Focus()
@@ -498,7 +536,8 @@ func (c *console) browse(key tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
-// choices is what the cursor can pick for the question being answered: Allow and Deny for a permission, else the options and a typed answer.
+// choices is what the cursor can pick for the question being answered: Allow and Deny for a permission,
+// else the options and a typed answer.
 func (c *console) choices() []string {
 	card := c.cards[c.chosen]
 	if card.Kind == permission {
@@ -664,7 +703,10 @@ func (c *console) detail(width int) string {
 		text.WriteString("\nReview on GitHub: " + card.Link + "\n")
 	}
 	if card.Artifacts > 0 {
-		text.WriteString(faint.Render(fmt.Sprintf("\n%d pictures or videos come with this card. Open the Queue page to see them.", card.Artifacts)) + "\n")
+		text.WriteString(faint.Render(fmt.Sprintf(
+			"\n%d pictures or videos come with this card. Open the Queue page to see them.",
+			card.Artifacts,
+		)) + "\n")
 	}
 	if c.mode != answering {
 		text.WriteString("\n" + faint.Render("Press enter to answer."))
