@@ -263,6 +263,7 @@ One line for each piece. A new piece is a new line at the end.
 - An MCP server at `POST /mcp`, behind the token, with two tools: `list_tasks`, the open tasks and the folders a new task can name, and `add_task`, which adds a task that waits for his approval
 - `hq-tui` with no code and no passphrase on a machine `hq` lets in through Tailscale: it tries `hq`'s address first, and pairs only if `hq` turns it away
 - Each pull request `hq` opens titled with its task's id
+- A review of `hq`'s work notes when it started under the same lock a task is closed under, so a task canceled as it starts is not reviewed twice
 
 ### Tests
 

@@ -2232,8 +2232,9 @@ func evaluated(logged []entry) time.Time {
 // evaluate has the orchestrator review the tasks closed since its last review, logs what it found and puts the tasks it
 // proposes on the Queue. The caller holds s.reviewing, and started is called as the orchestrator's turn starts.
 func (s *server) evaluate(ctx context.Context, started func()) error {
-	since := time.Now().UTC()
 	s.mu.Lock()
+	// Taken under the lock a task is closed under, so a task read here as closed closed before the review started.
+	since := time.Now().UTC()
 	tasks, err := answered(s.tasks)
 	logged, failed := answered(s.asks)
 	s.mu.Unlock()
