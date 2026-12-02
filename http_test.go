@@ -312,6 +312,8 @@ func TestAccessIsChecked(t *testing.T) {
 		{name: "hook without a token", method: http.MethodPost, path: "/hook", body: bashPrompt, wantStatus: http.StatusUnauthorized},
 		{name: "hook with a wrong token", method: http.MethodPost, path: "/hook", header: "Authorization", value: "Bearer wrong", body: bashPrompt, wantStatus: http.StatusUnauthorized},
 		{name: "hook with the device cookie", method: http.MethodPost, path: "/hook", header: "Cookie", value: cookie, body: bashPrompt, wantStatus: http.StatusUnauthorized},
+		{name: "tools without a token", method: http.MethodPost, path: "/mcp", body: `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, wantStatus: http.StatusUnauthorized},
+		{name: "tools with the device cookie", method: http.MethodPost, path: "/mcp", header: "Cookie", value: cookie, body: `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, wantStatus: http.StatusUnauthorized},
 		{name: "queue without a cookie", method: http.MethodGet, path: "/", wantStatus: http.StatusUnauthorized},
 		{name: "queue with a wrong cookie", method: http.MethodGet, path: "/", header: "Cookie", value: "hq=wrong", wantStatus: http.StatusUnauthorized},
 		{name: "queue with the session token as the cookie", method: http.MethodGet, path: "/", header: "Cookie", value: "hq=" + started.token, wantStatus: http.StatusUnauthorized},
@@ -1499,6 +1501,122 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	assert.Equal(t, greeting, begin(t, turns, id).stdin)
 	assert.NotContains(t, page(restarted, cookie, "/tasks").body, "added by an agent")
 	assert.Contains(t, page(restarted, cookie, "/log").body, "Approve")
+}
+
+// answer is the part of a reply from /mcp that the tests read.
+type answer struct {
+	Result struct {
+		ProtocolVersion string `json:"protocolVersion"`
+		Tools           []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	} `json:"result"`
+	Error struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// tool posts one JSON-RPC request to /mcp with the token, as an agent's MCP client does, and decodes the reply.
+func tool(t *testing.T, started site, body string) answer {
+	t.Helper()
+	replied := request(context.Background(), http.MethodPost, started.url+"/mcp", "Authorization", "Bearer "+started.token, body)
+	require.NoError(t, replied.err)
+	require.Equal(t, http.StatusOK, replied.status)
+	var got answer
+	require.NoError(t, json.Unmarshal([]byte(replied.body), &got))
+	return got
+}
+
+func TestAgentListsAndAddsTasksOverMCP(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	dir := repository(t)
+
+	initialized := tool(t, started, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
+	assert.Equal(t, "2025-06-18", initialized.Result.ProtocolVersion)
+	notified := request(context.Background(), http.MethodPost, started.url+"/mcp", "Authorization", "Bearer "+started.token, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	require.NoError(t, notified.err)
+	assert.Equal(t, http.StatusAccepted, notified.status)
+	offered := tool(t, started, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`).Result.Tools
+	names := make([]string, 0, len(offered))
+	for _, described := range offered {
+		names = append(names, described.Name)
+	}
+	assert.Equal(t, []string{"list_tasks", "add_task"}, names)
+
+	id := uuid.New().String()
+	call := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_task","arguments":{"id":%q,"text":%q,"dir":%q}}}`, id, greeting, dir)
+	added := tool(t, started, call)
+	require.False(t, added.Result.IsError)
+	waitForCard(t, started, cookie, "An agent added this task.")
+	// Sent again, the same call adds nothing.
+	require.False(t, tool(t, started, call).Result.IsError)
+
+	listed := tool(t, started, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}`)
+	require.False(t, listed.Result.IsError)
+	require.Len(t, listed.Result.Content, 1)
+	var tasks struct {
+		Tasks []struct {
+			ID    string `json:"id"`
+			Dir   string `json:"dir"`
+			State string `json:"state"`
+			Text  string `json:"text"`
+		} `json:"tasks"`
+		Folders []string `json:"folders"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(listed.Result.Content[0].Text), &tasks))
+	require.Len(t, tasks.Tasks, 1)
+	assert.Equal(t, id, tasks.Tasks[0].ID)
+	assert.Equal(t, dir, tasks.Tasks[0].Dir)
+	assert.Equal(t, "waits for the user's approval", tasks.Tasks[0].State)
+	assert.Equal(t, greeting, tasks.Tasks[0].Text)
+	assert.Equal(t, []string{dir}, tasks.Folders)
+	require.Equal(t, 0, started.stop())
+	assert.Empty(t, turns)
+}
+
+func TestToolsRefuseWhatAnAgentMayNotDo(t *testing.T) {
+	agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	dir := repository(t)
+	first := delegated(t, started, greeting, dir)
+	for range 4 {
+		delegated(t, started, greeting, dir)
+	}
+
+	for _, test := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"NotJSON", `{`, "send one JSON-RPC request"},
+		{"UnknownMethod", `{"jsonrpc":"2.0","id":1,"method":"resources/list"}`, "unknown method resources/list"},
+		{"UnknownTool", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cancel_task","arguments":{}}}`, "unknown tool cancel_task"},
+		{"BadTaskID", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"id":"1","text":"Tidy","dir":%q}}}`, dir), `bad task id "1"`},
+		{"SixthTaskWaiting", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"id":%q,"text":"Tidy","dir":%q}}}`, uuid.New().String(), dir), "five tasks from agents already wait for the user's approval"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := tool(t, started, test.body)
+			text := got.Error.Message
+			for _, part := range got.Result.Content {
+				text += part.Text
+			}
+			assert.Contains(t, text, test.want)
+		})
+	}
+
+	// The form refuses a sixth waiting task too, and still takes a resend of one already added.
+	sixth := request(context.Background(), http.MethodPost, started.url+"/tasks", "Authorization", "Bearer "+started.token, url.Values{"id": {uuid.New().String()}, "text": {greeting}, "dir": {dir}}.Encode())
+	require.NoError(t, sixth.err)
+	assert.Equal(t, http.StatusBadRequest, sixth.status)
+	resent := request(context.Background(), http.MethodPost, started.url+"/tasks", "Authorization", "Bearer "+started.token, url.Values{"id": {first}, "text": {greeting}, "dir": {dir}}.Encode())
+	require.NoError(t, resent.err)
+	assert.Equal(t, http.StatusSeeOther, resent.status)
 }
 
 func TestTaskAnAgentAddsIsChangedOrCanceledOnItsCard(t *testing.T) {
