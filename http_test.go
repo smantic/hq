@@ -21,6 +21,7 @@ import (
 	"html"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -3677,13 +3678,14 @@ func TestGitHubWebhookRejectsWhatItCannotTrust(t *testing.T) {
 	}
 }
 
-// tailnet starts a test tailnet's coordination server and relay. hq joins it through TS_CONTROL_URL.
-func tailnet(t *testing.T) *testcontrol.Server {
+// tailnet starts a test tailnet's coordination server and relay. hq joins it through TS_CONTROL_URL. Its machines get
+// HTTPS certificates under domain, or none when it is empty.
+func tailnet(t *testing.T, domain string) *testcontrol.Server {
 	t.Helper()
 	control := &testcontrol.Server{
 		DERPMap:        integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"),
 		DNSConfig:      &tailcfg.DNSConfig{Proxied: true},
-		MagicDNSDomain: "tail-scale.ts.net",
+		MagicDNSDomain: domain,
 		Logf:           logger.Discard,
 	}
 	control.HTTPTestServer = httptest.NewServer(control)
@@ -3757,21 +3759,27 @@ func joined(t *testing.T, started site) {
 // certify stores a certificate for name where hq's machine on the tailnet keeps the one Tailscale fetched for it.
 func certify(t *testing.T, home, name string) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	template := &x509.Certificate{SerialNumber: big.NewInt(2), DNSNames: []string{name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(80 * 24 * time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	signed, err := x509.CreateCertificate(rand.Reader, template, authority.Leaf, &key.PublicKey, authority.PrivateKey)
-	require.NoError(t, err)
-	private, err := x509.MarshalECPrivateKey(key)
-	require.NoError(t, err)
 	certs := filepath.Join(home, ".hq", "tailscale", "certs")
 	require.NoError(t, os.MkdirAll(certs, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(certs, name+".crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signed}), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(certs, name+".key"), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: private}), 0o600))
+	issue(t, filepath.Join(certs, name+".crt"), filepath.Join(certs, name+".key"), name, 2)
+}
+
+// issue writes a certificate for name, signed by authority with the given serial number, and its key.
+func issue(t *testing.T, certificate, key, name string, serial int64) {
+	t.Helper()
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(80 * 24 * time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	signed, err := x509.CreateCertificate(rand.Reader, template, authority.Leaf, &private.PublicKey, authority.PrivateKey)
+	require.NoError(t, err)
+	encoded, err := x509.MarshalECPrivateKey(private)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(certificate, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signed}), 0o600))
+	require.NoError(t, os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: encoded}), 0o600))
 }
 
 func TestEveryDeviceOfHqsOwnTailscaleUserIsLetInWithoutACode(t *testing.T) {
-	control := tailnet(t)
+	control := tailnet(t, "tail-scale.ts.net")
 	home := t.TempDir()
 	certify(t, home, "hq.tail-scale.ts.net")
 	started := start(t, t.TempDir(), home, "-tailscale", "hq")
@@ -3816,7 +3824,7 @@ func TestEveryDeviceOfHqsOwnTailscaleUserIsLetInWithoutACode(t *testing.T) {
 }
 
 func TestNoOneIsLetInByTailscaleOnceHqsMachineIsTagged(t *testing.T) {
-	control := tailnet(t)
+	control := tailnet(t, "tail-scale.ts.net")
 	home := t.TempDir()
 	certify(t, home, "hq.tail-scale.ts.net")
 	started := start(t, t.TempDir(), home, "-tailscale", "hq")
@@ -3833,8 +3841,41 @@ func TestNoOneIsLetInByTailscaleOnceHqsMachineIsTagged(t *testing.T) {
 	assert.Contains(t, laptop(http.MethodGet, "/", "", "").body, `<form method="get" action="/pair">`)
 }
 
+func TestNameOfTheUsersOwnIsServedOnTheTailnetAndLetsTheirDevicesIn(t *testing.T) {
+	control := tailnet(t, "tail-scale.ts.net")
+	home, certificate := t.TempDir(), t.TempDir()
+	certify(t, home, "hq.tail-scale.ts.net")
+	issue(t, filepath.Join(certificate, "tls.crt"), filepath.Join(certificate, "tls.key"), "hq.example.com", 3)
+	started := start(t, t.TempDir(), home, "-tailscale", "hq", "-certificate", certificate)
+	joined(t, started)
+	device := machine(t, control, "laptop", control.AllNodes()[0].User)
+	// hq.example.com points at hq's tailnet address, as the user's own DNS record would.
+	transport := tunnel(device)
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return device.Dial(ctx, network, "hq.tail-scale.ts.net:443")
+	}
+	visit := func() (int, *big.Int) {
+		response, err := (&http.Client{Transport: transport}).Get("https://hq.example.com/")
+		if err != nil {
+			return 0, nil
+		}
+		_ = response.Body.Close()
+		return response.StatusCode, response.TLS.PeerCertificates[0].SerialNumber
+	}
+
+	// The device is let in with no code, as at hq's tailnet name, which still gets Tailscale's certificate.
+	require.Eventually(t, func() bool { status, _ := visit(); return status == http.StatusOK }, time.Minute, tick)
+	_, serial := visit()
+	assert.Equal(t, big.NewInt(3), serial)
+	assert.Equal(t, http.StatusOK, browse(device)(http.MethodGet, "/", "", "").status)
+	// A renewed certificate is served from the next connection on.
+	issue(t, filepath.Join(certificate, "tls.crt"), filepath.Join(certificate, "tls.key"), "hq.example.com", 4)
+	_, serial = visit()
+	assert.Equal(t, big.NewInt(4), serial)
+}
+
 func TestTailnetDeviceKeepsItsNotificationsUntilItPairsWithACode(t *testing.T) {
-	control := tailnet(t)
+	control := tailnet(t, "tail-scale.ts.net")
 	store, home := t.TempDir(), t.TempDir()
 	certify(t, home, "hq.tail-scale.ts.net")
 	first := start(t, store, home, "-tailscale", "hq")

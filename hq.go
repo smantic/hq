@@ -7,6 +7,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -41,7 +42,8 @@ import (
 )
 
 const (
-	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... " +
+	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine> [-certificate <dir>]] " +
+		"[-repo /full/path/to/repository]... " +
 		"[-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n" +
 		"       hq -temporal host:7233 -runner <machine>"
 
@@ -445,6 +447,8 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	machine := flags.String("runner", "", "run commands for hq on the machine of this name, and serve nothing")
 	tailnet := flags.String("tailscale", "", "join the tailnet as the machine of this name and serve over HTTPS there, "+
 		"letting in the devices of the user who signed it in")
+	certificate := flags.String("certificate", "", "a directory holding tls.crt and tls.key, a certificate hq also "+
+		"serves on the tailnet, for a name of your own that points at hq's tailnet address")
 	pool := flags.String("workers", "", "run the workers of tasks that name no machine on the runner of this name, "+
 		"which shares hq's disk")
 	var history string
@@ -479,7 +483,8 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		*pool != "" && (*carrier == "" || *machine != "") ||
 		len(repos) > 0 && *machine != "" ||
 		history != "" && (*carrier == "" || *machine != "") ||
-		*tailnet != "" && *machine != "" {
+		*tailnet != "" && *machine != "" ||
+		*certificate != "" && *tailnet == "" {
 		flags.Usage()
 		return 2
 	}
@@ -488,7 +493,10 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	case os.Getenv("ANTHROPIC_API_KEY") != "":
 		err = errors.New("ANTHROPIC_API_KEY is set: unset it, so workers use the signed-in Claude account")
 	case *machine == "":
-		err = serve(ctx, flags.Arg(0), *listen, *port, *tailnet, *carrier, *pool, history, repos, *every, *quiet, opts.Stdout)
+		err = serve(
+			ctx, flags.Arg(0), *listen, *port, *tailnet, *certificate, *carrier, *pool, history, repos, *every, *quiet,
+			opts.Stdout,
+		)
 	default:
 		var reached client.Client
 		reached, err = dial(*carrier)
@@ -583,7 +591,7 @@ func serve(
 	ctx context.Context,
 	store, host string,
 	port int,
-	tailnet, carrier, pool, history string,
+	tailnet, certificate, carrier, pool, history string,
 	repos []string,
 	every, quiet time.Duration,
 	out io.Writer,
@@ -648,7 +656,7 @@ func serve(
 		}
 		defer func() { _ = node.Close() }()
 		go func() {
-			err := join(ctx, node, remote, out)
+			err := join(ctx, node, certificate, remote, out)
 			// An error after hq was told to stop is the stop itself. Before, hq does not go on without the address
 			// it was told to serve on.
 			if ctx.Err() != nil {
@@ -922,8 +930,8 @@ func (s *server) schedule(ctx context.Context, every time.Duration) {
 }
 
 // join puts node on the tailnet and serves remote there over HTTPS until it stops. A connection from a device of the
-// user node is signed in as is marked as that user's own.
-func join(ctx context.Context, node *tsnet.Server, remote *http.Server, out io.Writer) error {
+// user node is signed in as is marked as that user's own, whichever name it asked for.
+func join(ctx context.Context, node *tsnet.Server, certificate string, remote *http.Server, out io.Writer) error {
 	status, err := node.Up(ctx)
 	if err != nil {
 		return fmt.Errorf("join the tailnet: %w", err)
@@ -932,10 +940,26 @@ func join(ctx context.Context, node *tsnet.Server, remote *http.Server, out io.W
 	if err != nil {
 		return fmt.Errorf("join the tailnet: %w", err)
 	}
-	secure, err := node.ListenTLS("tcp", ":443")
+	if len(status.CertDomains) == 0 {
+		return errors.New("join the tailnet: turn on MagicDNS and HTTPS certificates for the tailnet")
+	}
+	plain, err := node.Listen("tcp", ":443")
 	if err != nil {
 		return fmt.Errorf("listen on the tailnet: %w", err)
 	}
+	// The pair is read at each handshake, so a renewed certificate is served without a restart.
+	secure := tls.NewListener(plain, &tls.Config{
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if certificate == "" || slices.Contains(status.CertDomains, hello.ServerName) {
+				return local.GetCertificate(hello)
+			}
+			pair, err := tls.LoadX509KeyPair(filepath.Join(certificate, "tls.crt"), filepath.Join(certificate, "tls.key"))
+			if err != nil {
+				return nil, fmt.Errorf("read the certificate in %s: %w", certificate, err)
+			}
+			return &pair, nil
+		},
+	})
 	remote.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
 		// hq's own machine is read again each time: tagged since, it belongs to no user, and no one is let in by it.
 		self, err := local.StatusWithoutPeers(ctx)

@@ -633,7 +633,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 	_, closed, err := net.SplitHostPort(freed.Addr().String())
 	require.NoError(t, err)
 	require.NoError(t, freed.Close())
-	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine> [-certificate <dir>]] [-repo /full/path/to/repository]... [-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	for _, test := range []struct {
 		name     string
@@ -654,6 +654,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 		{name: "workers with no temporal", args: []string{"-workers", "pool", t.TempDir()}, wantCode: 2, wantErr: usage},
 		{name: "workers for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-workers", "pool"}, wantCode: 2, wantErr: usage},
 		{name: "runner with no temporal", args: []string{"-runner", "lime"}, wantCode: 2, wantErr: usage},
+		{name: "certificate with no tailnet", args: []string{"-certificate", t.TempDir(), t.TempDir()}, wantCode: 2, wantErr: usage},
 		{name: "tailnet for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-tailscale", "hq"}, wantCode: 2, wantErr: usage},
 		{name: "temporal ui with no temporal", args: []string{"-temporal-ui", "http://temporal.example:8233", t.TempDir()}, wantCode: 2, wantErr: usage},
 		{name: "temporal ui for a runner", args: []string{"-temporal", "127.0.0.1:" + closed, "-runner", "lime", "-temporal-ui", "http://temporal.example:8233"}, wantCode: 2, wantErr: usage},
@@ -687,6 +688,19 @@ func TestEmptyTokenFileIsRefused(t *testing.T) {
 
 	assert.Equal(t, 1, code)
 	assert.Contains(t, stderr.String(), "token is empty")
+}
+
+func TestTailnetWithoutHTTPSCertificatesIsRefused(t *testing.T) {
+	tailnet(t, "")
+	t.Setenv("HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var stderr bytes.Buffer
+
+	code := hq.Run(ctx, []string{"-port", "0", "-tailscale", "hq", t.TempDir()}, hq.Options{Stdout: io.Discard, Stderr: &stderr})
+
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), "turn on MagicDNS and HTTPS certificates for the tailnet")
 }
 
 func TestAPIKeyInTheEnvironmentIsRefused(t *testing.T) {

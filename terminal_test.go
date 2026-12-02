@@ -231,7 +231,7 @@ func TestTerminalAddsATask(t *testing.T) {
 }
 
 func TestTerminalNeedsNoCodeOnAMachineOfHqsOwnTailscaleUser(t *testing.T) {
-	control := tailnet(t)
+	control := tailnet(t, "tail-scale.ts.net")
 	home := t.TempDir()
 	certify(t, home, "hq.tail-scale.ts.net")
 	started := start(t, t.TempDir(), home, "-tailscale", "hq")

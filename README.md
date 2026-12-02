@@ -159,6 +159,8 @@ So the whole setup can be done from another machine, over SSH or `kubectl`:
 
 A container needs no `tailscale serve` and no proxy beside it for this: keep `~/.hq` on the home volume, as before. A machine name already taken on the tailnet, for example by an earlier proxy named `hq`, gets a number added, and the printed address says so.
 
+To reach `hq` at a name of your own, such as `hq.example.com`, point a DNS record for it at `hq`'s tailnet address (`tailscale ip` of that machine) and start `hq` with `-certificate <dir>`, a directory holding `tls.crt` and `tls.key` for that name, such as a mounted Kubernetes TLS secret. `hq` serves it to a device that asks for that name and Tailscale's certificate for its `ts.net` name. The files are read at each new connection, so a renewed certificate needs no restart. A device is let in by its Tailscale user there too, since it still connects to `hq`'s own machine. A proxy in front of `hq` would hide which device connects, and every device would need a pairing code.
+
 Each device on the tailnet keeps one notification subscription. A second browser on the same device that turns on notifications takes them from the first.
 
 A device on the tailnet is stored in `~/.hq/device` by its Tailscale node, as `tailscale:<node>`, once it turns on notifications, so they reach it after a restart. If it also pairs with a code, it is stored by its cookie alone from then on, so it is not notified twice; it turns on notifications again there.

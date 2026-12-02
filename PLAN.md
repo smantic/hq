@@ -258,6 +258,7 @@ One line for each piece. A new piece is a new line at the end.
 - A workflow, `lint.yml`, that runs `golangci-lint` on each pull request and each push to `main`, with the version the image has
 - An MCP server at `POST /mcp`, behind the token, with two tools: `list_tasks`, the open tasks and the folders a new task can name, and `add_task`, which adds a task that waits for his approval
 - `hq-tui` with no code and no passphrase on a machine `hq` lets in through Tailscale: it tries `hq`'s address first, and pairs only if `hq` turns it away
+- `-certificate <dir>`: `hq`'s machine on the tailnet also serves a certificate of the user's own, for a name of his that points at its tailnet address, so a device there is still let in by its Tailscale user without a code
 
 ### Tests
 
