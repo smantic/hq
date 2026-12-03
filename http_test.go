@@ -3349,108 +3349,149 @@ func evaluating(t *testing.T, turns <-chan turn, store, home, repo string) (site
 	return started, cookie, next(t, turns)
 }
 
-func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
+func TestReviewOfClosedTasksAddsTasksToFixWhatRecurs(t *testing.T) {
 	turns := agents(t)
-	repo, _ := hub(t)
+	repo, bare := hub(t)
 	started, cookie, review := evaluating(t, turns, t.TempDir(), t.TempDir(), repo)
 
-	// The review is a turn with no tools. It is shown hq's rules, where it may propose, and each closed task with what it took.
+	// The review is a turn with no tools. It is shown hq's rules, where it may propose, its aim and each closed task with what it took.
 	for _, flag := range []string{"--model\nclaude-fable-5-2\n", "--tools\n\n", "--no-session-persistence\n"} {
 		assert.Contains(t, review.flags, flag)
 	}
 	assert.True(t, strings.HasPrefix(review.stdin, "The rules hq gives its agents, as they are in hq's source, version "))
 	assert.Contains(t, review.stdin, "- To each worker: You are a worker for hq")
 	assert.Contains(t, review.stdin, "Directories you may propose a task in:\n- "+repo+"\n")
-	assert.Contains(t, review.stdin, "Your last report: none, this is the first review.")
+	assert.Contains(t, review.stdin, "Cards the user answered for each merge that needed no fix:\n- Last 7 days: Cards answered: 0, 0 of them with only Accept, Allow or Retry. Merges: 0, 0 fixed later, 0 of those merged by the orchestrator.\n")
+	assert.Contains(t, review.stdin, "Your last report: none, this is the first review.\n\nTasks you made before, newest first:\n\n")
 	// A repository on GitHub is named by its owner and name.
-	assert.Regexp(t, "- In acme/greet, closed cancel by device, rules version [0-9a-f]{12}: 1 turns, sent back 0 times, cards waited 0s, \\$0.00. Task: "+greeting+"\n", review.stdin)
+	assert.Regexp(t, "- In acme/greet, closed cancel by device, rules version [0-9a-f]{12}: 1 turns, sent back 0 times, cards waited 0s, \\$0.00. Task: "+greeting+"\n  It closed since your last review.\n", review.stdin)
 	assert.True(t, strings.HasSuffix(review.stdin, "\nReview hq's recent work.\n"))
+	const fix, stops = "Say in the worker rules that a task can be canceled", "Tasks canceled before their first turn ends, 1 of 1"
 	review.print <- typed(`{"report":"Tasks are canceled before their first turn ends.","proposals":[` +
-		`{"text":"Say in the worker rules that a task can be canceled","dir":"` + repo + `","stops":"Tasks canceled before their first turn ends, 1 of 1"},{"text":"Somewhere new","dir":"/elsewhere"},` +
-		`{"text":"  ","dir":"` + repo + `"},{"text":"Second","dir":"` + repo + `"},{"text":"Third","dir":"` + repo + `"},{"text":"Fourth","dir":"` + repo + `"}]}`)
+		`{"text":"Somewhere new","dir":"/elsewhere"},{"text":"  ","dir":"` + repo + `"},{"text":"` + fix + `","dir":"` + repo + `","stops":"` + stops + `"}]}`)
 
-	// Only a directory a task has used gets a proposal, and only the first three are kept.
-	proposed := waitForCard(t, started, cookie, "Say in the worker rules that a task can be canceled")
-	queue := page(started, cookie, "/").body
-	assert.Contains(t, queue, "<span>proposal</span>")
-	assert.Contains(t, queue, `value="Add task"`)
-	assert.Contains(t, queue, `value="Dismiss"`)
-	assert.Contains(t, queue, "Third")
-	assert.NotContains(t, queue, "Somewhere new")
-	assert.NotContains(t, queue, "Fourth")
+	// The task is added with no card and no tap, and its worker starts. Only a directory a task has used gets one.
+	resumed := next(t, turns)
+	made := whose(resumed)
+	resumed.print <- ""
+	worker := next(t, turns)
+	assert.Equal(t, fix, worker.stdin)
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "<span>added by hq's review</span>")
+	assert.NotContains(t, tasks, "Somewhere new")
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<b>all repositories</b> <span>evaluation</span> <span>orchestrator</span>")
 	assert.Contains(t, log, "Tasks are canceled before their first turn ends.")
-	assert.Equal(t, 1, strings.Count(log, "<article>"))
-	// What the proposal says should stop shows on its card and in the review's entry, and is no part of the task's text.
-	assert.Contains(t, queue, `<p class="about">When it is done, this should stop: Tasks canceled before their first turn ends, 1 of 1</p>`)
-	assert.Contains(t, log, "Say in the worker rules that a task can be canceled\nWhen it is done, this should stop: Tasks canceled before their first turn ends, 1 of 1")
+	// What the task should stop shows in the review's entry, and is no part of the task's text.
+	assert.Contains(t, log, "Reviewed 1 tasks closed since the last review.\n\nAdded, in "+repo+":\n"+fix+"\nWhen it is done, this should stop: "+stops)
 
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {proposed}, "q0": {"Add task"}}).status)
-
-	// The task has the proposal's id. Its work comes to the user even when the judge passes it.
-	worker := begin(t, turns, proposed)
-	assert.Equal(t, "Say in the worker rules that a task can be canceled", worker.stdin)
+	// The judge is told the user did not write the task, and work it passes merges like any other.
 	commit(t, worker.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello!\"\n")
 	worker.print <- typed(doneResult)
-	waitForCard(t, started, cookie, "Not merged: hq&#39;s review of its own work proposed this task, so its work merges only with you.")
-	assert.Contains(t, page(started, cookie, "/log").body, "<span>proposal</span> <span>device</span>")
+	judge := next(t, turns)
+	assert.True(t, strings.HasPrefix(judge.stdin, "What the user wrote:\n\n\nThe task hq's review of its own work made, which the user did not write:\n"+fix+"\n\nThe diff, between two lines that read "))
+	judge.print <- typed(passed)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+made+" ") }, patience, tick)
+
+	// The next review is shown the task with what it was to stop and how it closed. Its merge is none of the merges the review is measured by.
+	again := next(t, turns)
+	assert.Contains(t, again.stdin, "Your last report: Tasks are canceled before their first turn ends.\n\nTasks you made before, newest first:\n- In "+repo+": "+fix+"\n  It was to stop: "+stops+". It closed with Accept by orchestrator.\n")
+	assert.Contains(t, again.stdin, "Task: "+fix+"\n  It closed since your last review.\n  You made this task.\n")
+	assert.Contains(t, again.stdin, "Merges: 0, 0 fixed later")
+	again.print <- typed(`{"report":"Nothing recurs.","proposals":[]}`)
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/log").body, "Nothing recurs.") }, patience, tick)
 	assert.Empty(t, turns)
 }
 
-func TestNextReviewIsShownWhatEachProposalWasToStop(t *testing.T) {
+func TestReviewHasNoMoreThanThreeOfItsOwnTasksOpen(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
 	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greeting, repo)
-	begin(t, turns, id).print <- ""
-	next(t, turns).print <- typed(`{"text":"","dir":""}`)
-	waitForCard(t, started, cookie, "exit status 22")
+	setup := next(t, turns)
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+	stopped(t, setup)
 	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
-	next(t, turns).print <- typed(`{"report":"One task, canceled.","proposals":[{"text":"Add a lint step","dir":"` + repo + `","stops":"Work sent back for lint, 1 of 1 tasks"},{"text":"Drop the old script","dir":"` + repo + `","stops":""}]}`)
-	lint, old := waitForCard(t, started, cookie, "Add a lint step"), waitForCard(t, started, cookie, "Drop the old script")
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {old}, "q0": {"Dismiss"}}).status)
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {lint}, "q0": {"Add task"}}).status)
-	begin(t, turns, lint)
-	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, lint).status)
 
-	// A tap while the first review still lets go is told one runs, and starts nothing.
+	next(t, turns).print <- typed(`{"report":"Four causes recur.","proposals":[{"text":"First","dir":"` + repo + `"},{"text":"Second","dir":"` + repo + `"},{"text":"Third","dir":"` + repo + `"},{"text":"Fourth","dir":"` + repo + `"}]}`)
+
+	// The first three are added and their workers start. The fourth is dropped.
+	made := make([]turn, 0, 3)
+	for range 3 {
+		made = append(made, next(t, turns))
+	}
+	tasks := page(started, cookie, "/tasks").body
+	assert.Equal(t, 3, strings.Count(tasks, "<span>added by hq's review</span>"))
+	assert.NotContains(t, tasks, "Fourth")
+
+	// Once one of them has closed, the next review may add one more, and no second.
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, whose(made[0])).status)
+	stopped(t, made[0])
+	// The orchestrator's chat is told which tasks hq's review made, open or closed: their text is not the user's.
+	sent := say(started, cookie, uuid.New().String(), "How is the work going?")
+	chat := next(t, turns)
+	assert.Contains(t, chat.stdin, " open, made by hq's review, in "+repo+": ")
+	assert.Contains(t, chat.stdin, "- closed (cancel), made by hq's review, in "+repo+": ")
+	chat.print <- typed(`{"reply":"Two tasks are open.","tasks":[],"order":[],"held":[],"principle":false}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 	require.Eventually(t, func() bool { return await(t, reviewNow(started, cookie)).location == "/log?reviewed=started" }, patience, tick)
 	review := next(t, turns)
-
-	// Each earlier proposal is shown with what it was to stop and how its task stands.
-	assert.Contains(t, review.stdin, "- the user answered Add task, in "+repo+": Add a lint step\n  It was to stop: Work sent back for lint, 1 of 1 tasks. Its task closed with cancel by device.\n")
-	assert.Contains(t, review.stdin, "- the user answered Dismiss, in "+repo+": Drop the old script\n")
-	review.print <- typed(`{"report":"Lint still fails.","proposals":[]}`)
-	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/log").body, "Lint still fails.") }, patience, tick)
-	assert.Empty(t, turns)
+	assert.Contains(t, review.stdin, "\n  It is still open.\n")
+	assert.Contains(t, review.stdin, "\n  It closed with cancel by device.\n")
+	review.print <- typed(`{"report":"Two more recur.","proposals":[{"text":"Fifth","dir":"` + repo + `"},{"text":"Sixth","dir":"` + repo + `"}]}`)
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/log").body, "Two more recur.") }, patience, tick)
+	tasks = page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "Fifth")
+	assert.NotContains(t, tasks, "Sixth")
 }
 
-func TestProposalIsOnTheQueueAgainAfterARestart(t *testing.T) {
-	turns := agents(t)
-	repo := repository(t)
-	store, home := t.TempDir(), t.TempDir()
-	started, cookie, review := evaluating(t, turns, store, home, repo)
-	review.print <- typed(`{"report":"Two fixes.","proposals":[{"text":"Add a lint step","dir":"` + repo + `"},{"text":"Drop the old script","dir":"` + repo + `"}]}`)
-	waitForCard(t, started, cookie, "Drop the old script")
-	require.Zero(t, started.stop())
+func TestLogShowsTheCardsAnsweredForEachMergeThatNeededNoFix(t *testing.T) {
+	turns, lists := clerks(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
+	cookie := pair(t, started)
+	// The orchestrator merges the first task without the user.
+	first := assign(t, started, cookie, greeting, repo)
+	next(t, lists).print <- typed(`{"criteria":[],"fixes":0}`)
+	worker := begin(t, turns, first)
+	commit(t, worker.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello!\"\n")
+	worker.print <- typed(doneResult)
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>") }, patience, tick)
+	// The merge needs a fix from the moment a task that puts it right is added, and no longer once that task is canceled.
+	dropped := assign(t, started, cookie, "Take the greeting out again", repo)
+	next(t, lists).print <- typed(`{"criteria":[],"fixes":1}`)
+	setup := next(t, turns)
+	assert.Contains(t, page(started, cookie, "/log").body, "<li>Last 7 days: Cards answered: 0, 0 of them with only Accept, Allow or Retry. Merges: 1, 1 fixed later, 1 of those merged by the orchestrator.</li>")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, dropped).status)
+	stopped(t, setup)
+	assert.Contains(t, page(started, cookie, "/log").body, "Merges: 1, 0 fixed later, 0 of those merged by the orchestrator.</li>")
+	// Another task puts that merge right. Its work comes to the user, who accepts it with nothing typed.
+	const repair = "The greeting must end with a period: put it right"
+	second := assign(t, started, cookie, repair, repo)
+	next(t, lists).print <- typed(`{"criteria":[],"fixes":1}`)
+	fixing := begin(t, turns, second)
+	commit(t, fixing.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello.\"\n")
+	fixing.print <- typed(doneResult)
+	next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":false,"certain":true,"why":"greet.go is read by the sign-in page."}`)
+	risky := waitForCard(t, started, cookie, "greet.go is read by the sign-in page.")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {risky}, "q0": {"Accept"}}).status)
+	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/tasks").body, "<span>Accept</span>") == 2 }, patience, tick)
 
-	// The device stays paired across the restart.
-	again := start(t, store, home, "-evaluate", "0")
-	lint, old := waitForCard(t, again, cookie, "Add a lint step"), waitForCard(t, again, cookie, "Drop the old script")
+	// One card for the one merge of the two that no later task had to put right.
+	const number = "Last 7 days: 1.00 cards for each merge that needed no fix. Cards answered: 1, 1 of them with only Accept, Allow or Retry. Merges: 2, 1 fixed later, 1 of those merged by the orchestrator."
+	assert.Contains(t, page(started, cookie, "/log").body, "<li>"+number+"</li>")
 
-	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {old}, "q0": {"Dismiss"}}).status)
-	// A task taken beside another open one in its repository runs once the orchestrator has put them in order.
-	begin(t, turns, assign(t, again, cookie, "Rename the script", repo))
-	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {lint}, "q0other": {"Use golangci-lint"}}).status)
-
-	// Words typed on the card are added to the task as changes asked for. A dismissed proposal adds nothing.
-	assert.Equal(t, "Add a lint step\n\nChanges you asked for:\nUse golangci-lint", begin(t, turns, lint).stdin)
-	_, err := os.Stat(filepath.Join(store, "tasks", old+".md"))
-	require.ErrorIs(t, err, os.ErrNotExist)
-	assert.Contains(t, page(again, cookie, "/log").body, `<p class="answer">Dismiss</p>`)
+	// The review is given the same number, and each of the two tasks names the other.
+	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+	review := next(t, turns)
+	assert.Contains(t, review.stdin, "Cards the user answered for each merge that needed no fix:\n- "+number+"\n")
+	assert.Contains(t, review.stdin, "Task: "+repair+"\n  It closed since your last review.\n  It puts right the merged work of an earlier task: "+greeting+"\n")
+	assert.Contains(t, review.stdin, "Task: "+greeting+"\n  It closed since your last review.\n  A later task had to put this work right: "+repair+"\n")
+	review.print <- typed(`{"report":"One merge needed a fix.","proposals":[]}`)
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/log").body, "One merge needed a fix.") }, patience, tick)
 	assert.Empty(t, turns)
 }
 
@@ -3491,8 +3532,8 @@ func TestReviewRunsAtTheUsersTap(t *testing.T) {
 	busy := await(t, reviewNow(started, cookie))
 	require.Equal(t, http.StatusSeeOther, busy.status)
 	assert.Contains(t, page(started, cookie, busy.location).body, `<p class="notice" role="status">A review is already running. Its report shows here when it is done.</p>`)
-	review.print <- typed(`{"report":"One task, canceled.","proposals":[{"text":"Add a lint step","dir":"` + repo + `"}]}`)
-	waitForCard(t, started, cookie, "Add a lint step")
+	review.print <- typed(`{"report":"One task, canceled.","proposals":[]}`)
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/log").body, "One task, canceled.") }, patience, tick)
 
 	log := page(started, cookie, "/log").body
 	assert.NotContains(t, log, `class="notice"`)

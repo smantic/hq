@@ -102,7 +102,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
   1. Each send-back, card and failure in the log names its cause, and the Log page filters by it.
   2. Each task keeps its worker's turns, its send-backs, how long its cards waited on him and the version of the rules `hq` gave its agents.
   3. The orchestrator writes a checklist for each task from his words. The worker is given it, and the judge marks each item; one not met sends the work back with that item named.
-  4. On a schedule, 24 hours unless `-evaluate` says otherwise, the orchestrator reviews the tasks closed since its last review, logs what recurs and proposes up to three tasks, the rules `hq` gives its agents included. A proposal becomes a task only on his tap, and that task's work always comes to him for review.
+  4. On a schedule, 24 hours unless `-evaluate` says otherwise, the orchestrator reviews the tasks closed since its last review, logs what recurs and proposes up to three tasks, the rules `hq` gives its agents included. A proposal becomes a task only on his tap, and that task's work always comes to him for review. Overruled on 2026-11-30, below.
 - "The chat should have an option to clear the previous conversation". A clear hides every exchange up to the latest shown, from the Chat page and from the orchestrator's prompt. The files stay, so a principle he stated in chat is still kept.
 - "We should be able to display videos and picture artifacts in the decision request view." A worker's result may list pictures and videos in its worktree, and its `decision` card shows them, the videos playable.
 
@@ -130,7 +130,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - From the same research, he took four more: "Have an opus sub agent implement 7, 10, 11, 14". Built:
   - 14: Just before the merge, `hq` reads `origin`'s branch again. If it moved, the merge steps run again at once on top of it, three passes at most, and on GitHub the pull request gets `hq`'s merge of the branch, so its checks run on what would land. Off GitHub, a push or fast-forward refused because the branch moved runs the steps again too.
   - 11: When the judge looks again at work it turned down, it is shown its reason then and what the worker changed since, and its rules tell it to answer no, or mark an item of the checklist not met, only when that reason still holds or the lines changed since are wrong.
-  - 7: Each proposal of the review says what should stop recurring once its task is done, with the count the review saw. Its card shows it, the next review is shown it with how the proposal's task stands and says whether it stopped, and the review's rules prefer a fix a machine checks, such as a new test or lint rule, and let a proposal take out a line of a `CLAUDE.md` or of `hq`'s rules that did not help.
+  - 7: Each proposal of the review says what should stop recurring once its task is done, with the count the review saw. Its card shows it, the next review is shown it with how the proposal's task stands and says whether it stopped, and the review's rules prefer a fix a machine checks, such as a new test or lint rule, and let a proposal take out a line of a `CLAUDE.md` or of `hq`'s rules that did not help. The card went on 2026-11-30, when the review began to add its tasks itself.
   - 10, the Workers page: each agent's last call comes from the hook it sends `hq` before each call, in place of Claude Code's transcripts.
   - 10, the turn cap: a worker's run stops at 1000 turns, and its task gets a `failure` card with Retry.
   - 10, the quiet card: a worker on `hq`'s machine or the workers' runner that makes no call for 30 minutes, with no card of its task open, gets a `failure` card whose Retry stops it and runs the same turn again. `-quiet` sets the time, and the card goes when the worker makes a call.
@@ -160,6 +160,18 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "I want to add as a principle, that nothing should get delegated to me when it is something the orchestrator or worker can do themselves". It is in `COMMANDMENTS.md`.
 - Asked whether `hq` would gain from Agent Substrate, Google's runtime for sandboxed agents on Kubernetes, the advice was no: its gain is packing many idle agents onto few machines, which `hq`'s turns already get, and it adds a database, object storage, a router and a gateway to the cluster. He then asked for the smaller fix it pointed to: "Please implement the mount changes", so that the workers' container holds only the parts of the home volume it needs.
 - A worker's worktree shared its git folder with the repository `hq` runs git in, so a hook a worker wrote there ran in `hq`. Of a clone for each worker or `hq` turning off git's hooks and settings in each of its commands, he chose the clone: "B is the more correct implementation, do it".
+- Asked what number should guide the review of `hq`'s own work, he was offered the cards he answers for each merge that stays merged, and said: "Yes I want to track this metric, build the link for bug fix cards. I think the orchastrator or judge should be smart enough to identify whether a task is a bug fix from an earlier task. Then I want the self improvement loops for this metric completely, and aggressively automated". This overrules "require my approval" of 2026-11-17. Built:
+  1. The link. The orchestrator's turn that writes a task's checklist also says which merged task of the same repository the task puts right, if any. Go takes only a task from the list it showed. The Tasks page shows it.
+  2. The number. The cards he answered for each merge that needed no fix, week by week, on the Log page and in the review's prompt, with how many cards he answered with only Accept, Allow or Retry and how many fixed merges the orchestrator had merged without him.
+  3. The loop. The review steers by that number, runs every hour once a task has closed, and adds its tasks itself with no card. Their work merges under the usual rules. Proposal cards are gone.
+- Shown what was built and five of Claude's calls, he overruled none: "This sounds good, I would like the loop to merge changes unilaterally without my involvement if it's a low risk change". The five are his now:
+  1. A change of the loop's that loosens a test, a check or the judge's own rules, changes who may approve, or adds a feature still comes to him.
+  2. The review runs every hour, has at most three of its tasks open, and acts on a cause seen twice. Nothing else caps its tasks in a day but each repository's share.
+  3. A task the review made counts as no merge in the number, so the review cannot better it with its own work.
+  4. A proposal still waiting on his Queue when this landed gets no card and no task.
+  5. A copy of `hq` that runs tasks in an employer's repository is started with `-evaluate 0`, since the review reads every repository and nothing in code keeps what it read in one out of a task in another.
+- For "merge changes unilaterally ... if it's a low risk change", built: in a task the review made, the judge weighs a change to a `CLAUDE.md`, or to the rules `hq` gives its agents, like any other. Before, its rules called every such change risky, so the loop's most common fix always came to him.
+- Asked whether a `CLAUDE.md` change in a task he asked for should be weighed the same way, he said: "Yes I do." The judge's rules no longer call a change to a file that instructs an agent risky for being one, in any task. It merges without him when the judge finds it does what he asked, adds nothing else and is low risk.
 - "I am the bottle neck for getting work done now". Offered ways to check that a plan matches what he wants, he took the first, that he is asked only about what his words do not settle: "I want this, and I want the questions to be able to be asked in parallel so that I can resolve a list of them at once". Before a task's worker starts, the orchestrator lists every choice the task leaves open. A choice his own words settle it answers itself, with the quote `hq` checks. The rest are put to him on `question` cards, each with a recommended answer.
 - "I want there to only ever be one question per question card. But I want the orchastrator to be able to write many questions cards at a time for a single task". Each choice left to him is a card of its own, and all of a task's cards come at once. This overrules the one card with several questions, built earlier the same day.
 - "review how I wrote code in my old repos and port the style into linter rules and standardize them across all of my currently active projects". `.golangci.yml` holds the rules: the config from his dotfiles, moved to golangci-lint v2, and the rules his hand-written Go already kept. tidemark has the same file.
@@ -226,7 +238,7 @@ One line for each piece. A new piece is a new line at the end.
 - Causes in the log with a filter
 - What each task took
 - A checklist per task
-- A review of `hq`'s own work, on a schedule or a tap, that proposes tasks on cards
+- A review of `hq`'s own work, on a schedule or a tap, that proposed tasks on cards until 2026-11-30
 - His answers to a worker's questions are his words for the judge and the checklist, and work the judge turns down twice for what the worker did not change comes to him
 - Budgets as shares of the weekly limit, worker turns that wait for a usage limit to reset, and repositories named by their owner and name on GitHub
 - Rules on tests and claims: a worker asks rather than change a test that looks wrong, and the judge counts a weakened test or an undone line of the branch as something extra
@@ -256,6 +268,9 @@ One line for each piece. A new piece is a new line at the end.
 - A failed check sent back to a worker names the job and step that failed, beside its log
 - A failed check whose log `gh` cannot read is sent back with what `gh` said
 - A scratch directory, `.hq-scratch`, in each worktree for a worker's temporary files, named by `TMPDIR` and ignored by git, so work it did under `/tmp`, which auto mode blocked as outside its directory, raises no card
+- A task names the earlier task whose merged work it puts right, as the orchestrator reads it when it writes the checklist
+- The number the review steers by, the cards he answered for each merge that needed no fix, on the Log page and in the review's prompt
+- A review that adds its own tasks with no tap, three open at most, every hour once a task has closed, with work that merges under the usual rules
 - A principle edited on the Principles page is stored with plain line endings. A browser sends a text box's line breaks as CRLF, which `hq` used to write into the file
 - Every choice a task leaves open asked on a `question` card of its own before its worker starts, all of a task's cards at once, each with a recommended answer; a choice his own words settle answered by the orchestrator, logged with the quote and told to the worker
 - `.golangci.yml`, the lint rules of his older repositories, and the code brought to pass them: `step`, `serve` and the other functions over the size limits split into named parts, no line over 120 columns outside the tests, and no error check inside an `if`
@@ -311,13 +326,14 @@ Not proven anywhere:
 - `--max-turns` on a real worker: that a resumed run counts from zero, that its typed result counts inside the cap, and what a run that reaches it prints and exits with.
 - the card for a quiet worker with a real worker: how long real gaps between calls are, and Retry stopping a real `claude` on the workers' runner. Its test runs the runner on the same machine.
 - `-tailscale` on a real tailnet: the sign-in, the Let's Encrypt certificate, a real phone let in by its Tailscale user, and the pod joining with an auth key.
+- the review adding a task from real history, the merge of one, and the number read against real work. The judge's rules were tried once with the real `claude` on five sample diffs, outside `hq`, on 2026-11-30. It passed a `CLAUDE.md` line that adds a check, in a task the review made and in one he wrote. In a task the review made it left to him a line that has workers decide what they were to ask him, and the removal of a test. In a task he wrote it turned down a `CLAUDE.md` line he had not asked for.
 - the workers' container with only the mounts the README lists: a clone made there, fetched from by `hq` and left with a conflict, and a mount of `~/.hq/worker` reading a new key. The tests run the runner on the same machine, with one disk.
 
 ## What was built differently from the first plan
 
 - **No project config.** A task names the full path of a clone, or a repository of his on GitHub, which `hq` clones into the store the first time. There is no `hq.yaml`, so no allowed commands or protected paths. Each project's tests are its own CI on GitHub.
 - **Workers run as Tyler.** The plan had them run as a second Unix user. That boundary is not built.
-- **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Proposal cards exist only for the review of `hq`'s own work.
+- **The chat adds tasks.** The plan let only the add form or a yes on a proposal card create a task. The orchestrator's chat turn now adds tasks that start with no confirming tap. Since 2026-11-30 the review of `hq`'s own work adds its tasks the same way, and there are no proposal cards.
 - **Models.** The orchestrator and the judge run on Fable 5.2. A worker runs on Opus 5.5, or on Sonnet 5.5 when the orchestrator names it for an easier task. No other model can be named, and the add form has no model field.
 - **A rule in code, not protected paths.** Work merges without him only if tests ran on it, and it changes only ordinary files, not links or programs, outside hidden directories, and not a file named `COMMANDMENTS.md`.
 - **Merge, not rebase.** `hq` merges the checked-out branch into the task's branch and tests that commit. For GitHub it merges `origin`'s copy of the branch, then merges the task's pull request once its checks pass. For another `origin` it pushes the tested commit to the branch, then fast-forwards the checkout. A conflict is left open for the task's worker to resolve, with no card.
@@ -444,9 +460,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - Editing a principle he stated in chat drops the orchestrator's reply to the old words.
 - The orchestrator's essay on the principles is written only on his tap and kept until a principle changes. One stale essay is shown with a note, not rewritten by itself.
 - The commits in this repository carry his work email as author.
-- The work of a task the review proposed never merges without him, even when the tests and the judge pass. He asked that proposals need his approval; that the work does too is Claude's reading.
-- The review runs every 24 hours by default, counted from the last review that ran, and runs nothing when no task has closed since.
-- The review proposes at most three tasks at a time, and only in repositories a task has used. It is told not to propose a change to his principles.
+- The review has at most three tasks of its own open, and adds them only in repositories a task has used. It is told not to propose a change to his principles.
 - The checklist is written by a turn of the orchestrator's model before the worker's first turn, and again each time he answers a worker's question, with two to six items. A task whose first checklist turn fails has none, and a later turn that fails or gives no items leaves the list there was.
 - A checklist item the judge gives no verdict on counts as not met, and sends the work back.
 - The rules version is a digest of the rules' text, not `hq`'s commit, so it can be recorded in tests and in a build with no git history.
@@ -469,16 +483,25 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - Before the merge, `origin`'s branch is read with `git ls-remote`. A read that fails lets the merge go on, as it did before that read was added.
 - On a pass after the branch moved, the pull request holds `hq`'s merge of the branch into the work, so GitHub's merge of it makes two merge commits in a row. The first pass still puts the worker's commit up alone.
 - A later pass asks the judge again only when its diff differs, byte for byte, from the one it passed earlier in the same step. The rules in code and the check of what would land against his Accept run on every pass.
-- A task an agent added is read by the orchestrator only once he approves it, as a task from the Tasks page is. Approved, its work follows the usual rules and may merge without him, unlike a task the review proposed. The judge takes its text, with changes he typed on the card, as his words.
+- A task an agent added is read by the orchestrator only once he approves it, as a task from the Tasks page is. Approved, its work follows the usual rules and may merge without him. The judge takes its text, with changes he typed on the card, as his words.
 - An agent may add a task in any repository the Tasks page takes, a GitHub repository of his included, which `hq` clones when the task is added. It may not cancel a task. A worker holds the token too, so a worker may add a task, which waits for his Approve like any other.
 - At most three passes, the same count as send-backs. Off GitHub, a fast-forward of the checkout refused after the push reached `origin` is not run again, since `origin` already holds the work.
 - The earlier reason the judge is shown is the one `hq` keeps for its same-reason check: the checklist items not met, or else its words. What changed since is the diff from the worker's commit it judged to its commit now, a merge of the branch the worker made meanwhile included. Work it found only risky keeps no reason, and is not shown one.
-- A proposal's prediction is kept in its file in `<store>/asks/`, not in the text of the task it becomes, so the worker never reads it. The card and the review's log entry show it; the push does not.
+- What a task the review made should stop is kept in the task's file as `stops`, not in its text, so the worker never reads it. The review's log entry shows it.
 - Tasks open across a change of the rules are not left out of the review: `hq` does not record which version a task's judge ran under.
 - A worker's run stops at 1000 turns. The number is a guess, set high so that only a run going round in circles reaches it. Such a run is his `failure` card with Retry, and gets no task to unblock it.
 - `-quiet` is 30 minutes unless he says. The number is a guess until a real worker's gaps between calls are measured.
 - The clock for a quiet worker runs from the latest of the turn's start, its last call that reached `hq`, and the last moment a card of its task was open. Any of the three hooks counts as a call.
 - Text typed on the quiet card stops the worker and is sent as its turn in place of the one stopped.
+- The link is made by the turn that writes the checklist, from the task's text and the latest 30 merged tasks of its repository. The judge is not asked: it does not run on his own Accept. Each time the checklist is written again, the link is read again.
+- A merge counts as needing a fix as soon as a task that names it is added, and no longer if that task is canceled.
+- A card he did not need is one he answered with only Accept, Allow or Retry. A card a rule in code put to him counts too, though only he can change that rule.
+- The number is by 7-day windows of when a task closed, four of them, not by rules version: most fixes change a project and not `hq`'s rules.
+- A review-made task gets no task to unblock it, and is not read for clarity before it starts. A question from its worker is answered only from his principles and his own answers.
+- The review reads the 50 latest closed tasks each time, not only those closed since its last review, and its own turn counts against no share.
+- The cards he answers for a task the review made count in the number, though its merge does not.
+- "Low risk" is the judge's to say, as for any task. Beside what he confirmed, it is told a review-made change is not low risk when it lets an agent do what it was kept from, such as running a command, pushing, deploying or deciding what it was to ask him. Without that, a `CLAUDE.md` line could spare him cards by having workers decide for him.
+- "Low risk" does not change the rule in code. A hidden file such as `.golangci.yml` or a CI workflow, a link, a program, a principle, and work with no Actions run that passed still come to him from the loop too. Build and deploy files, credentials, sign-in, money and deleting data stay not low risk.
 - The document stays inside a folder, `<store>/principles/`, and is not a file linked on its own. A page edit can then replace the file safely, the document has one name in every checkout, and the merge rule still finds the checkout on disk.
 - A principle stated in chat is still kept in the store, and is not written into the document.
 - The Principles page has nothing that removes the document.
@@ -516,5 +539,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 | 8 | Temporal takes commands from anyone who can reach it. Whoever does can run a command as Tyler on every machine with a runner, read each prompt and diff in its history, and forge where a task stands, an Accept of his included, which merges work he never saw. It must be reachable only from those machines on the tailnet. | Tyler |
 | 9 | `-tailscale` lets in whatever Tailscale says is his, so a machine signed in to the tailnet as him that runs a worker or someone else's code counts as him there. It also adds `tailscale.com`, a large dependency, held at v1.104.0 because newer ones need a newer Go than the image's. A smaller design was not safe: `tailscale serve` names the user in a header, and any process on `hq`'s machine can send that header to `hq`'s port. | Tyler |
 | 10 | The workers' container must reach Temporal for its runner, so a worker there reaches it too, and Risk 8 applies to every worker: it can forge where a task stands, an Accept of his included, or run a command on any machine with a runner. Narrower mounts keep a worker from `hq`'s files, not from that, until Temporal checks who calls it. | Tyler |
+| 11 | The review of `hq`'s own work adds tasks with no tap, from a history that holds workers' text. A worker's text can shape a task through the review, and that task's work can merge with no person reading either. The marker lines, the cap of three open tasks, the rule in code on merges, the checks and the judge's rules for such a task are all that stand in the way. On a copy that runs tasks in an employer's repository, the review can also carry what it read there into a task and a pull request elsewhere: run that copy with `-evaluate 0`. | Tyler |
+| 12 | A task the review made can change a `CLAUDE.md`, or the rules `hq` gives its agents, with no person reading the change. A worker's text that misleads both the review and the judge can so become a line every later worker follows. The judge's rules for such a task and the pull request's checks are all that stand in the way. | Tyler |
 
 The Mandate is the rule at Tyler's work that even a compromised backend must not lose customer funds. All work on `hq` must respect The Mandate: the work copy must never become a way around the reviews that protect it.
