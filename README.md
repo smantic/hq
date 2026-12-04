@@ -542,6 +542,8 @@ A merge, yours or the orchestrator's, has the same steps:
 
 When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch, the judge does not answer, or GitHub will not show the pull request's checks. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
 
+A `gh` that cannot say which merge methods the repository allows also stops the merge this way.
+
 A worker's turn that fails because git or `claude` exited with an error is treated the same way. The orchestrator is shown your words and what the program said, and may add one task to put it right. Its `failure` card says what was added. Once that task merges, `hq` runs the worker's turn again, as Retry does. A run stopped at its share, and a turn that ran but gave no usable result, never get such a task.
 
 A worker's run stopped at its turn limit never gets such a task either.
