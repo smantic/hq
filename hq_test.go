@@ -1799,6 +1799,31 @@ func TestMergeGitHubRefusesGetsNoTaskToUnblockIt(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestRetryOnARefusedMergeMergesByAMethodTheRepositoryAllows(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.refused"), []byte("Merge commits are not allowed on this repository"), 0o600))
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(passed)
+	refused := waitForCard(t, started, cookie, "Not merged: GitHub refused to merge the pull request.")
+	// The repository now allows only squash merges, as one whose merge commits were turned off does.
+	require.NoError(t, os.Remove(filepath.Join(bare, "gh.refused")))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.methods"), []byte("false true false\n"), 0o600))
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {refused}, "q0": {"Retry"}}).status)
+
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(calls(t, bare), "pr merge hq/"+id+" --squash --match-head-commit ")
+	}, patience, tick)
+	assert.Equal(t, 2, strings.Count(calls(t, bare), "pr merge"))
+}
+
 func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 	for _, test := range []struct {
 		name string
