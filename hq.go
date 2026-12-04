@@ -2346,8 +2346,14 @@ func (m *merge) pass(ctx context.Context, number int) string {
 	if number > 1 {
 		pushed = m.tip
 	}
+	// GitHub merges only by a method the repository allows: a merge commit first, then a squash, then a rebase.
+	var method string
 	if m.hosted != "" {
 		note = m.checks(ctx, pushed)
+		if note != "" {
+			return note
+		}
+		method, note = m.method(ctx)
 		if note != "" {
 			return note
 		}
@@ -2369,7 +2375,7 @@ func (m *merge) pass(ctx context.Context, number int) string {
 	// never cut off by a cancel.
 	printed, err := m.gh(
 		context.WithoutCancel(ctx), gitTimeout, "",
-		"pr", "merge", "hq/"+m.task.ID, "--merge", "--match-head-commit", pushed,
+		"pr", "merge", "hq/"+m.task.ID, method, "--match-head-commit", pushed,
 	)
 	if err != nil && !strings.HasPrefix(m.pull(ctx), "MERGED ") {
 		if m.at.By == orchestrator {
@@ -2379,6 +2385,26 @@ func (m *merge) pass(ctx context.Context, number int) string {
 		return "Not merged: GitHub refused to merge the pull request.\n" + err.Error() + "\n" + printed
 	}
 	return ""
+}
+
+// method is gh's flag for the first merge method the repository on GitHub allows. It returns why there is none.
+func (m *merge) method(ctx context.Context) (string, string) {
+	allowed, err := m.limited(
+		ctx, gitTimeout, m.task.Machine, m.task.Dir, "", "gh", "repo", "view", m.hosted,
+		"--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed",
+		"--jq", `[.mergeCommitAllowed, .squashMergeAllowed, .rebaseMergeAllowed] | map(tostring) | join(" ")`,
+	)
+	for index, flag := range []string{"--merge", "--squash", "--rebase"} {
+		if err == nil && slices.Index(strings.Fields(allowed), "true") == index {
+			return flag, ""
+		}
+	}
+	if err != nil {
+		allowed += "\n" + err.Error()
+	}
+	m.at.Cause = toolFailed
+	m.own = "hq could not read which merge methods the repository allows: " + strings.TrimSpace(allowed)
+	return "", "Not merged: " + m.own
 }
 
 // locate finds the two ends of the merge: the repository's branch, with the checkout brought level with origin when

@@ -187,6 +187,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 - "make the pr title the task id", asked on several cards. Each pull request `hq` opens is titled with its task's id.
 
+2026-12-04:
+
+- "Tasks are stuck because I disabled merge commits on main, we can only squash and merge". Asked whether `hq` should always squash or check what each repository allows, he chose: "Check what the repo allows and use that". `hq` reads the repository's merge methods before each merge and uses one it allows.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -263,6 +267,7 @@ One line for each piece. A new piece is a new line at the end.
 - An MCP server at `POST /mcp`, behind the token, with two tools: `list_tasks`, the open tasks and the folders a new task can name, and `add_task`, which adds a task that waits for his approval
 - `hq-tui` with no code and no passphrase on a machine `hq` lets in through Tailscale: it tries `hq`'s address first, and pairs only if `hq` turns it away
 - Each pull request `hq` opens titled with its task's id
+- A pull request merged by a method its repository allows, read with `gh repo view` before each merge, so a repository that allows only squash merges still merges
 
 ### Tests
 
@@ -416,7 +421,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 
 - The Tasks page lists only the GitHub repositories he owns, not those of organizations or others he can push to. A pick is cloned into `<store>/repos` on `hq`'s own machine and into `~/<owner>/<name>` on another, and a clone he made elsewhere is not matched to its entry in the list.
 
-- A pull request is merged with a merge commit, not squashed.
+- A pull request is merged with a merge commit when the repository allows one, else squashed, else rebased.
 - On his Accept, a repository on GitHub with no checks on a pull request opened at the worker's report merges at once. The orchestrator needs a run that passed.
 - Failed checks go back to the worker three times in a row, as other findings do. Then he gets the card, whose Accept waits for the checks again, so red checks never merge.
 - A task the chat adds starts with no confirming tap.
