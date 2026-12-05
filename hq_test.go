@@ -3562,6 +3562,49 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 	}
 }
 
+func TestDecisionCardLinksItsTasksOpenPullRequest(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// state is what the fake gh says of a pull request, and own whether that pull request is from this task's branch.
+		state  string
+		own    bool
+		linked bool
+	}{
+		{"Open", "OPEN " + pullRequest, true, true},
+		{"Merged", "MERGED " + pullRequest, true, false},
+		{"Closed", "CLOSED " + pullRequest, true, false},
+		{"None", "", true, false},
+		{"AnotherTasks", "OPEN " + pullRequest, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			owner := id
+			if !test.own {
+				owner = uuid.New().String()
+			}
+			if test.state != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.state."+owner), []byte(test.state+"\n"), 0o600))
+			}
+
+			worker.print <- typed(greetingAsk)
+
+			waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+			queue := page(started, cookie, "/").body
+			if test.linked {
+				assert.Contains(t, queue, `<a class="review" href="`+pullRequest+`">Review on GitHub</a>`)
+			} else {
+				assert.NotContains(t, queue, "Review on GitHub")
+			}
+		})
+	}
+}
+
 // A repository whose origin is not GitHub's has no pull request: accepted work is pushed to its branch.
 func TestAcceptedWorkLandsOnOriginOnlyAsAStepOnFromWhatOriginHolds(t *testing.T) {
 	for _, test := range []struct {

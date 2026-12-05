@@ -268,6 +268,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq-tui` with no code and no passphrase on a machine `hq` lets in through Tailscale: it tries `hq`'s address first, and pairs only if `hq` turns it away
 - Each pull request `hq` opens titled with its task's id
 - A review of `hq`'s work notes when it started under the same lock a task is closed under, so a task canceled as it starts is not reviewed twice
+- A decision card links its task's own pull request while it is open
 - A pull request merged by a method its repository allows, read with `gh repo view` before each merge, so a repository that allows only squash merges still merges
 
 ### Tests
