@@ -269,6 +269,7 @@ One line for each piece. A new piece is a new line at the end.
 - Each pull request `hq` opens titled with its task's id
 - A decision card links its task's own pull request while it is open
 - A pull request merged by a method its repository allows, read with `gh repo view` before each merge, so a repository that allows only squash merges still merges
+- A merge GitHub refuses for a conflict, after the orchestrator's or his Accept, merges `origin`'s branch into the work again with no card: a clash goes to the worker, and a clean merge is pushed, checked and merged. The webhook covers only work waiting on its card
 
 ### Tests
 
