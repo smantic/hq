@@ -267,6 +267,7 @@ One line for each piece. A new piece is a new line at the end.
 - An MCP server at `POST /mcp`, behind the token, with two tools: `list_tasks`, the open tasks and the folders a new task can name, and `add_task`, which adds a task that waits for his approval
 - `hq-tui` with no code and no passphrase on a machine `hq` lets in through Tailscale: it tries `hq`'s address first, and pairs only if `hq` turns it away
 - Each pull request `hq` opens titled with its task's id
+- A review of `hq`'s work notes when it started under the same lock a task is closed under, so a task canceled as it starts is not reviewed twice
 - A decision card links its task's own pull request while it is open
 - A pull request merged by a method its repository allows, read with `gh repo view` before each merge, so a repository that allows only squash merges still merges
 - A merge GitHub refuses for a conflict, after the orchestrator's or his Accept, merges `origin`'s branch into the work again with no card: a clash goes to the worker, and a clean merge is pushed, checked and merged. The webhook covers only work waiting on its card
@@ -456,6 +457,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The review proposes at most three tasks at a time, and only in repositories a task has used. It is told not to propose a change to his principles.
 - The checklist is written by a turn of the orchestrator's model before the worker's first turn, and again each time he answers a worker's question, with two to six items. A task whose first checklist turn fails has none, and a later turn that fails or gives no items leaves the list there was.
 - A checklist item the judge gives no verdict on counts as not met, and sends the work back.
+- A checklist item on merge conflicts, CI or check results, or readiness to merge is dropped by a pattern in Go, and the orchestrator's rules forbid writing one: the judge cannot settle it from the diff.
 - The rules version is a digest of the rules' text, not `hq`'s commit, so it can be recorded in tests and in a build with no git history.
 - The time a card waited is counted only while it is shown. A restart drops the time before.
 - A killed `claude` is told from one that failed by `exit status 143` in what it left. A run hq itself stopped is never tried again. A lost session is told by Claude Code's "No conversation found with session ID". Other failures still make a card at once.

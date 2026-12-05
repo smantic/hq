@@ -720,6 +720,7 @@ Each worktree is a clone made with `git clone --no-local`, so it shares no git f
 - A device keeps who Tailscale said it was for as long as its connection stays open. A device you remove from the tailnet keeps a page it has open until that connection closes.
 - `hq` on the tailnet uploads its Tailscale logs to Tailscale, as any Tailscale client does.
 - Sign-in with Tailscale is tested against Tailscale's own test coordination server only. No real tailnet, phone or Let's Encrypt certificate has been tried.
+- A checklist never holds an item on the state of the branch: whether it has merge conflicts, whether CI or checks pass, or whether it is ready to merge. The judge reads only the diff, and `hq` finds those out itself. The orchestrator's rules say so, and an item worded the ways `hq` knows is dropped from what it writes; one worded another way can still get through. A request such as "Fix merge conflicts" still reaches the worker in the task's text.
 - Each worktree holds a full copy of its repository's history, so each open task takes the disk of a clone.
 - `hq` merges with `git merge-tree --write-tree`, which needs git 2.38 or later on `hq`'s machine and on every machine with a runner.
 - A worker can point its worktree's git folder at any other repository `hq` can read. `hq` then fetches that repository's history as the work, which goes to review like any other. No code of the worker's runs in `hq` that way.
