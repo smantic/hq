@@ -4625,6 +4625,91 @@ func TestWorkThatMissesAnItemOfItsChecklistGoesBackToTheWorker(t *testing.T) {
 	}
 }
 
+func TestCardClosesItsTaskWithNoWorkerTurnAndNoChecklist(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// read is whether the run that reads the task comes to the test on apart, with the runs that write its checklist.
+		read bool
+		// show brings up the card from a task just added and returns the card's id.
+		show   func(t *testing.T, turns, apart <-chan turn, started site, cookie, id string) string
+		answer url.Values
+	}{
+		{"QuestionCloseTask", true, showQuestion, url.Values{"q0": {"Close task"}}},
+		{"DecisionCloseTask", false, showDecision, url.Values{"q0": {"Close task"}}},
+		{"ReviewCloseTask", false, showReview, url.Values{"q0": {"Close task"}}},
+		{"QuestionTyped", true, showQuestion, url.Values{"q0other": {"close this task its reachable now"}}},
+		{"DecisionTyped", false, showDecision, url.Values{"q0other": {"close this task its reachable now"}}},
+		{"ReviewTyped", false, showReview, url.Values{"q0other": {"Cancel the task, it works now"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns, apart := fakes(t, false, false, test.read, true)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repository(t))
+			shown := test.show(t, turns, apart, started, cookie, id)
+			assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Close task">`)
+
+			test.answer.Set("id", shown)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.answer).status)
+
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>cancel</span>")
+			}, patience, tick)
+			stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+			require.NoError(t, err)
+			assert.Contains(t, string(stored), "answer: cancel\n")
+			assert.NotContains(t, string(stored), "You answered")
+			assert.NotContains(t, string(stored), "Changes you asked for")
+			assert.NotContains(t, string(stored), "Your answer to the worker's question")
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			assert.Empty(t, turns)
+			assert.Empty(t, apart)
+		})
+	}
+}
+
+func TestAnswerThatDoesNotAskToCloseTheTaskGoesToTheChecklistAndTheWorker(t *testing.T) {
+	turns, lists := clerks(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repository(t))
+	asked := showDecision(t, turns, lists, started, cookie, id)
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0other": {"Do not close the task, end it with a period"}}).status)
+
+	list := next(t, lists)
+	assert.Contains(t, list.stdin, "Your answer to the worker's question:\nDo not close the task, end it with a period\n")
+	list.print <- typed(`{"criteria":["` + periodItem + `"]}`)
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>cancel</span>")
+}
+
+// showQuestion has the orchestrator's read of the task ask what it means on a question card, and returns the card's id.
+func showQuestion(t *testing.T, _, reads <-chan turn, started site, cookie, _ string) string {
+	t.Helper()
+	next(t, reads).print <- typed(`{"questions":[{"question":"Which mark should the greeting end with?","options":["Period","Exclamation mark"],"quote":""}]}`)
+	return waitForCard(t, started, cookie, "Which mark should the greeting end with? Recommended: Period")
+}
+
+// showDecision has the worker ask which mark to use on a decision card, once its checklist is written, and returns the card's id.
+func showDecision(t *testing.T, turns, lists <-chan turn, started site, cookie, id string) string {
+	t.Helper()
+	next(t, lists).print <- typed(checked)
+	begin(t, turns, id).print <- typed(greetingAsk)
+	return waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+}
+
+// showReview has the worker finish work that nothing tests, which comes to the user on a review card, and returns the card's id.
+func showReview(t *testing.T, turns, lists <-chan turn, started site, cookie, id string) string {
+	t.Helper()
+	next(t, lists).print <- typed(checked)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	return waitForCard(t, started, cookie, "Not merged: no GitHub Actions workflow checks this work")
+}
+
 func TestTaskKeepsWhatItTook(t *testing.T) {
 	turns := agents(t)
 	repo, _ := hub(t)

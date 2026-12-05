@@ -191,6 +191,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 - "Tasks are stuck because I disabled merge commits on main, we can only squash and merge". Asked whether `hq` should always squash or check what each repository allows, he chose: "Check what the repo allows and use that". `hq` reads the repository's merge methods before each merge and uses one it allows.
 
+2026-12-05:
+
+- "close the task, it works now", typed on cards, was taken as a new instruction. Each question, decision and review card offers Close task, which cancels the task at once. A typed answer that starts with a fixed phrase such as "close the task" or "cancel this task" does the same. Asked what happens to the work, he chose: "Do whatever cancelling a task does today".
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -268,6 +272,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq-tui` with no code and no passphrase on a machine `hq` lets in through Tailscale: it tries `hq`'s address first, and pairs only if `hq` turns it away
 - Each pull request `hq` opens titled with its task's id
 - A pull request merged by a method its repository allows, read with `gh repo view` before each merge, so a repository that allows only squash merges still merges
+- Close task on each question, decision and review card, and a typed answer that starts with a fixed phrase such as "close the task", cancel the task at once, with no worker turn and no checklist
 
 ### Tests
 

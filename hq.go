@@ -28,6 +28,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 	"uuid"
 
 	"go.temporal.io/api/enums/v1"
@@ -48,11 +49,13 @@ const (
 	orchestrator = "orchestrator"
 	device       = "device"
 
-	accept   = "Accept"
-	retry    = "Retry"
-	finished = "done"
-	asking   = "needs_decision"
-	nudge    = "hq restarted. If you were waiting on the user's answer, give the same result again and change nothing. " +
+	accept = "Accept"
+	retry  = "Retry"
+	// closeTask is the choice on a question, decision or review card that cancels its task at once.
+	closeTask = "Close task"
+	finished  = "done"
+	asking    = "needs_decision"
+	nudge     = "hq restarted. If you were waiting on the user's answer, give the same result again and change nothing. " +
 		"Otherwise finish the task and give your result."
 
 	workerRules = "You are a worker for hq, the user's task list. Do only what the task asks, inside this directory. " +
@@ -1576,7 +1579,10 @@ func (j *job) inquire(ctx context.Context, open []choice) error {
 				ID: uuid.New().String(), Kind: question, Session: j.task.ID, Dir: j.task.Dir, Repo: j.task.Repo,
 				Machine: j.task.Machine, Created: time.Now().UTC(), Subject: "Task: " + j.title + "\n\n" + text,
 			},
-			Choices: []choice{{Question: "Reply to the orchestrator", Options: asked.Options}}, done: make(chan string, 1),
+			Choices: []choice{{
+				Question: "Reply to the orchestrator", Options: append(slices.Clip(asked.Options), option{Label: closeTask}),
+			}},
+			done: make(chan string, 1),
 		}
 		j.site.mu.Lock()
 		// Checked under the lock that settle holds, so a canceled task never gains a card.
@@ -1591,7 +1597,10 @@ func (j *job) inquire(ctx context.Context, open []choice) error {
 			select {
 			case answer, answered := <-card.done:
 				// A card that was withdrawn unanswered went with its task.
-				if answered {
+				switch {
+				case answered && closing(answer):
+					_ = j.site.settle(j.task.ID, canceled, device)
+				case answered:
 					j.site.amend(j.task.ID, func(stored *entry) {
 						stored.Subject += "\n\nhq asked: " + asked.Question + "\nYou answered: " + answer
 						stored.Waited += time.Since(card.Created)
@@ -1953,6 +1962,9 @@ func (j *job) card(asked entry) *held {
 	for _, label := range j.at.Options {
 		options = append(options, option{Label: label})
 	}
+	if j.at.Kind == decision || j.at.Kind == review {
+		options = append(options, option{Label: closeTask})
+	}
 	heading := "Reply to the worker"
 	if j.at.Kind == approval {
 		heading = "Start this task?"
@@ -2025,6 +2037,11 @@ func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (
 func (j *job) follow(asked entry, answer string) position {
 	// Only the time the card was up counts: a restart shows it anew, and the time before is lost.
 	j.site.amend(j.task.ID, func(stored *entry) { stored.Waited += time.Since(asked.Created) })
+	// Closed from the card, the task is canceled as from the Tasks page, with no worker turn and no checklist.
+	if closing(answer) || j.at.Kind == approval && answer == cancel {
+		_ = j.site.settle(j.task.ID, canceled, device)
+		return position{Done: true}
+	}
 	// Retry on a review has the orchestrator check the same work again, with no turn of the worker's.
 	if j.at.Kind == review && answer == retry {
 		j.at.Phase, j.at.By, j.at.Reply, j.at.Streak = settling, orchestrator, "", 0
@@ -2033,10 +2050,6 @@ func (j *job) follow(asked entry, answer string) position {
 	// Approved, the task goes on to its worker like one from the form. Words the user typed are added as changes they
 	// asked for.
 	if j.at.Kind == approval {
-		if answer == cancel {
-			_ = j.site.settle(j.task.ID, canceled, device)
-			return position{Done: true}
-		}
 		j.site.amend(j.task.ID, func(stored *entry) {
 			stored.Pending = false
 			if answer != approve {
@@ -2062,6 +2075,21 @@ func (j *job) follow(asked entry, answer string) position {
 	}
 	j.at.Phase, j.at.By, j.at.Reply, j.at.Streak = settling, device, answer, 0
 	return j.at
+}
+
+// closing reports whether a card's answer plainly asks for its task to be closed: Close task, or typed words that start
+// with one of a fixed list of phrases.
+func closing(answer string) bool {
+	words := strings.TrimPrefix(strings.ToLower(flat(answer)), "please ")
+	for _, phrase := range []string{
+		"close task", "close the task", "close this task", "cancel task", "cancel the task", "cancel this task",
+	} {
+		rest, found := strings.CutPrefix(words, phrase)
+		if found && strings.TrimLeftFunc(rest, unicode.IsLetter) == rest {
+			return true
+		}
+	}
+	return false
 }
 
 // settle has the orchestrator settle the worker's result if it can, or carries out the user's answer to it. It returns
