@@ -579,6 +579,8 @@ Tell the orchestrator when a task is to begin, such as "run the upgrade tonight 
 
 Cancel on the Tasks page stops the worker and closes the task.
 
+Close task on a question, decision or review card does the same, at once. So does a typed answer on one of those cards that starts with "close the task", "close this task", "close task", "cancel the task", "cancel this task" or "cancel task", in any case and after an optional "please". No worker turn runs and no checklist is written. Any other typed answer goes on as before.
+
 The Chat page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. The page shows those exchanges above the box. Clear the conversation, above them, leaves every exchange up to the latest one shown out of the page and out of the orchestrator's prompt. Their files stay in `<store>/chat/`, so a principle stated in them is still kept and used, and `<store>/cleared` holds the time it cleared up to. It answers, it can add tasks, which start at once, and it can reorder them. When a message is unclear, or a task would need a guess to word, it adds no task and asks you what you mean. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
 
 ## How it works
