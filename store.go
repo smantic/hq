@@ -29,6 +29,8 @@ type entry struct {
 	Unblocks string `yaml:"unblocks,omitempty"`
 	// Pending marks a task an agent added with the token, until the user approves it. No worker starts it before then.
 	Pending bool `yaml:"pending,omitempty"`
+	// Moved names the task this one was moved from, in another directory, on the user's answer on its worker's card.
+	Moved string `yaml:"moved,omitempty"`
 	// Model is the one the orchestrator chose for a task's worker. Empty means the default.
 	Model string `yaml:"model,omitempty"`
 	// Start is when a task may next have a worker:

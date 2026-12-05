@@ -1939,6 +1939,29 @@ func TestMessageToTheOrchestratorAddsATask(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, await(t, later).status)
 }
 
+func TestOrchestratorIsToldWhatEachDirectoryHolds(t *testing.T) {
+	turns := agents(t)
+	hq, homelab := repository(t), repository(t)
+	commit(t, hq, "README.md", "# hq\n\nA command center for Claude workers.\n")
+	commit(t, homelab, "CLAUDE.md", "# homelab\n\nDeploys hq.\n")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// The orchestrator adds tasks only where a task from the form has been.
+	for _, dir := range []string{hq, homelab} {
+		id := assign(t, started, cookie, "Set the module up", dir)
+		run := next(t, turns)
+		require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+		stopped(t, run)
+	}
+
+	sent := say(started, cookie, uuid.New().String(), "Show the worker's last call on the Queue")
+	orchestrator := next(t, turns)
+	assert.Contains(t, orchestrator.stdin, "\n- "+hq+": # hq A command center for Claude workers.\n")
+	assert.Contains(t, orchestrator.stdin, "\n- "+homelab+": # homelab Deploys hq.\n")
+	orchestrator.print <- typed(`{"reply":"Which page?","tasks":[]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+}
+
 func TestOrchestratorCannotSendAWorkerToADirectoryNoTaskHasUsed(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)

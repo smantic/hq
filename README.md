@@ -397,6 +397,8 @@ Each card below has one line for each fact, so a new fact is a new line at the e
 - Your answer is added to the task's text under "Your answer to the worker's question:". The judge reads it as your own words, even for a task the orchestrator worded.
 - The orchestrator then writes the task's checklist again from your words with the answer in them, and the worker is given the new list with your answer.
 - A worker's rules tell it to ask this way, and to leave the test as it is, when the task cannot be done as asked or a test looks wrong.
+- When the worker says the task's code lives in another directory a task has used, the turn that writes the summary names it, and the card adds the option "Move this task to" that directory. That turn is shown each directory with the first lines of its README or CLAUDE.md.
+- Move closes this task as cancelled and adds the same task, with the answers you gave in its text, in the other directory. Its `approval` card says you moved it, and no worker starts it until you tap Approve. Its worker then runs in a new clone of that repository, and the orchestrator does not ask its start-up `question` cards again. If the task cannot be added there, the card shows again with the reason.
 
 #### `review`
 
@@ -578,6 +580,8 @@ Tell the orchestrator when a task is to begin, such as "run the upgrade tonight 
 Cancel on the Tasks page stops the worker and closes the task.
 
 The Chat page sends a message to the orchestrator: a Claude turn with no tools that sees your principles, the task list and the last ten exchanges. The page shows those exchanges above the box. Clear the conversation, above them, leaves every exchange up to the latest one shown out of the page and out of the orchestrator's prompt. Their files stay in `<store>/chat/`, so a principle stated in them is still kept and used, and `<store>/cleared` holds the time it cleared up to. It answers, it can add tasks, which start at once, and it can reorder them. When a message is unclear, or a task would need a guess to word, it adds no task and asks you what you mean. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot cancel a task or change its text.
+
+Each repository in the chat turn's list comes with the first five lines of its README.md, or of its CLAUDE.md when it has no README, cut to 300 characters, so a task goes to the repository whose code it changes and not to one that only deploys it.
 
 ## How it works
 
