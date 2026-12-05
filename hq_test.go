@@ -567,6 +567,7 @@ const pullRequest = "https://github.com/acme/greet/pull/1"
 // run watch fail with what it holds, and gh.offline makes that many calls of it find GitHub out of reach; gh.refused makes pr merge fail, and gh.clash makes the next one point main at the commit it names and fail as GitHub does on a conflict. gh.state.<task id> is the state of that task's pull request, which a merge marks merged.
 // gh.token is the GH_TOKEN its last call was started with. Every run is of workflow 11, and gh.base is how the latest run of it on another commit ended, with no run there unless it is given.
 // gh.moves lists commits already in bare, one a line: each run watch points main at the next, as another merge would, and one marked unstarted empties gh.runs too.
+// gh.methods is whether the repository allows a merge commit, a squash and a rebase, as repo view prints it; all three otherwise.
 func github(t *testing.T, bare string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -582,6 +583,7 @@ func github(t *testing.T, bare string) {
 		`if [ -s "$at.offline" ]; then n=$(cat "$at.offline"); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$at.offline"; printf "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n" >&2; exit 1; fi; fi`+"\n"+
 		`if [ -f "$at.unreadable" ]; then cat "$at.unreadable" >&2; exit 1; fi ;;`+"\n"+
 		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *workflowDatabaseId*) echo 11 ;; *) cat "$at.conclusion" 2>/dev/null || echo success ;; esac ;;`+"\n"+
+		`"repo view") cat "$at.methods" 2>/dev/null || echo "true true true" ;;`+"\n"+
 		`"pr merge") if [ -f "$at.clash" ]; then git --git-dir="`+bare+`" update-ref refs/heads/main "$(cat "$at.clash")"; rm "$at.clash"; echo "X Pull request acme/greet#1 is not mergeable: the merge commit cannot be cleanly created." >&2; exit 1; fi`+"\n"+
 		`if [ -f "$at.refused" ]; then cat "$at.refused" >&2; exit 1; fi; echo "MERGED `+pullRequest+`" > "$at.state.${3#hq/}" ;;`+"\n"+
 		"esac\n"), 0o700))
@@ -1797,6 +1799,31 @@ func TestMergeGitHubRefusesGetsNoTaskToUnblockIt(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/").body, "Pull request is not mergeable")
 	assert.Empty(t, fixFor(t, started, id))
 	assert.Empty(t, turns)
+}
+
+func TestRetryOnARefusedMergeMergesByAMethodTheRepositoryAllows(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.refused"), []byte("Merge commits are not allowed on this repository"), 0o600))
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(passed)
+	refused := waitForCard(t, started, cookie, "Not merged: GitHub refused to merge the pull request.")
+	// The repository now allows only squash merges, as one whose merge commits were turned off does.
+	require.NoError(t, os.Remove(filepath.Join(bare, "gh.refused")))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.methods"), []byte("false true false\n"), 0o600))
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {refused}, "q0": {"Retry"}}).status)
+
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(calls(t, bare), "pr merge hq/"+id+" --squash --match-head-commit ")
+	}, patience, tick)
+	assert.Equal(t, 2, strings.Count(calls(t, bare), "pr merge"))
 }
 
 func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
@@ -3985,6 +4012,49 @@ func TestPullRequestWithoutChecksIsMerged(t *testing.T) {
 				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
 			}, patience, tick)
 			assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+		})
+	}
+}
+
+func TestPullRequestIsMergedByAMethodTheRepositoryAllows(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// methods is whether the repository allows a merge commit, a squash and a rebase.
+		methods string
+		// flag is the method hq merges with, and card what it says when it finds none.
+		flag, card string
+	}{
+		{"MergeCommit", "true true true", "--merge", ""},
+		{"SquashOnly", "false true false", "--squash", ""},
+		{"RebaseOnly", "false false true", "--rebase", ""},
+		{"None", "false false false", "", "Not merged: hq could not read which merge methods the repository allows: false false false"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			worker.print <- typed(greetingDone)
+			review := waitForCard(t, started, cookie, "go test passes")
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), nil, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.methods"), []byte(test.methods+"\n"), 0o600))
+
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+			if test.card != "" {
+				waitForCard(t, started, cookie, test.card)
+				assert.Contains(t, calls(t, bare), "repo view acme/greet --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed ")
+				assert.NotContains(t, calls(t, bare), "pr merge")
+				return
+			}
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+			}, patience, tick)
+			assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" "+test.flag+" --match-head-commit ")
 		})
 	}
 }
