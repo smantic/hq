@@ -271,8 +271,10 @@ One line for each piece. A new piece is a new line at the end.
 - An MCP server at `POST /mcp`, behind the token, with two tools: `list_tasks`, the open tasks and the folders a new task can name, and `add_task`, which adds a task that waits for his approval
 - `hq-tui` with no code and no passphrase on a machine `hq` lets in through Tailscale: it tries `hq`'s address first, and pairs only if `hq` turns it away
 - Each pull request `hq` opens titled with its task's id
+- A decision card links its task's own pull request while it is open
 - A pull request merged by a method its repository allows, read with `gh repo view` before each merge, so a repository that allows only squash merges still merges
 - Close task on each question, decision and review card, and a typed answer that starts with a fixed phrase such as "close the task", cancel the task at once, with no worker turn and no checklist
+- A merge GitHub refuses for a conflict, after the orchestrator's or his Accept, merges `origin`'s branch into the work again with no card: a clash goes to the worker, and a clean merge is pushed, checked and merged. The webhook covers only work waiting on its card
 
 ### Tests
 

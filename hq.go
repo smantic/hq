@@ -1863,6 +1863,12 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 		}
 	case run.Status == asking:
 		next.Kind, next.Options, next.Artifacts = decision, run.Options, run.Artifacts
+		// A question links the task's own pull request while that is open, so earlier work can be read beside it.
+		if j.hosted != "" {
+			if state, link, _ := strings.Cut(j.pull(ctx), " "); state == "OPEN" {
+				next.Link = link
+			}
+		}
 	// Accept is offered only for work the worker itself calls finished.
 	case run.Status != finished:
 		next.Kind, next.Options, next.Cause = failure, []string{retry}, runFailed
@@ -2409,8 +2415,18 @@ func (m *merge) pass(ctx context.Context, number int) string {
 		if m.at.By == orchestrator {
 			_ = os.Remove(filepath.Join(m.site.asks, m.asked.ID+".md"))
 		}
+		said := err.Error() + "\n" + printed
+		// GitHub merges without the repository's own merge drivers, onto its branch as it is by then. hq merges that
+		// branch in again: what then clashes goes to the worker, and a clean merge is pushed, checked and merged.
+		if strings.Contains(said, "cannot be cleanly created") || strings.Contains(said, "has merge conflicts") ||
+			strings.Contains(said, "not up to date with the base branch") {
+			m.moved, m.at.Cause = true, conflicted
+			return "Not merged: GitHub still says the pull request conflicts with the repository's branch, after hq merged " +
+				"that branch into the work " + strconv.Itoa(unattended) + " times without a conflict.\n" + said
+		}
 		m.at.Cause = mergeRefused
-		return "Not merged: GitHub refused to merge the pull request.\n" + err.Error() + "\n" + printed
+		return "Not merged: GitHub refused to merge the pull request.\n" +
+			"Its reason is not a conflict, so a worker cannot put it right. GitHub said:\n" + said
 	}
 	return ""
 }
