@@ -1,9 +1,9 @@
-FROM golang:1.27.3-bookworm AS build
+FROM golang:1.27.4-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /out/hq ./cmd/hq
 
-FROM golang:1.27.3-bookworm
+FROM golang:1.27.4-bookworm
 ARG CLAUDE_VERSION=2.1.325
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git openssh-client curl ca-certificates make gcc \

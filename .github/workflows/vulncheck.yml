@@ -1,0 +1,24 @@
+name: vulncheck
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Daily, so an advisory published against code that has not changed still fails a run.
+  schedule:
+    - cron: "17 9 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Reports only vulnerabilities in code the module calls, in its dependencies and in the standard library.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
