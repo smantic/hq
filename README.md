@@ -105,6 +105,8 @@ The `Dockerfile` builds an image with `hq`, `claude`, `git`, `gh`, Go and `golan
 
 A push to `main` runs `go vet` and `go test -race`, then pushes the image to the home cluster's own registry over the tailnet (homelab's `docs/registry.md`), and for now to `ghcr.io/smantic/hq` too, tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
 
+Each push to `main`, each pull request and a daily run also check the code and its dependencies for known vulnerabilities with `govulncheck`, in `.github/workflows/vulncheck.yml`. A new advisory fails that check on `main` and on every pull request until a dependency or Go is updated, so until then no work merges without you.
+
 In the home cluster, Flux watches that registry and rolls out each new image by itself. A deploy restarts `hq` and ends any worker that runs beside it.
 
 ### Workers in a container of their own
