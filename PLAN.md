@@ -230,6 +230,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 2026-12-23:
 
 - The image's push to the home cluster's registry failed on DNS in 2 of 45 builds on `main`, after its tests had passed: BuildKit keeps the DNS servers the runner had when it started, before the runner joined the tailnet. Asked whether to start BuildKit after the runner joins the tailnet, he chose "Yes, change the workflow".
+- Told that anyone can open a pull request on a public repository and have the read of a task see its text, and asked whether `hq` should ignore those from anyone but him and his collaborators, he answered "yes".
 
 ## Status
 

@@ -1838,7 +1838,7 @@ func (j *job) clarify(ctx context.Context) (position, bool, error) {
 }
 
 // landed lists the latest commits on the repository's main branch, as origin has it for GitHub, and the open pull
-// requests there, for a turn that reads a task. What cannot be read says so.
+// requests its owner and collaborators have there, for a turn that reads a task. What cannot be read says so.
 func (j *job) landed(ctx context.Context) string {
 	branch := "HEAD"
 	if j.hosted != "" {
@@ -1856,21 +1856,35 @@ func (j *job) landed(ctx context.Context) string {
 	if j.hosted == "" {
 		return listed
 	}
-	pulls, err := j.gh(
-		ctx, gitTimeout, "", "pr", "list", "--state", "open", "--limit", "30", "--json", "number,title,body",
-		"--jq", `.[] | "- #\(.number) \(.title)\n\(.body)\n"`,
+	printed, err := j.gh(
+		ctx, gitTimeout, "", "api", "repos/"+j.hosted+"/pulls?state=open&per_page=100", "--paginate",
+		"--jq", ".[] | {association: .author_association, number, title, body}",
 	)
+	pulls, count := "", 0
+	for line := range strings.Lines(printed) {
+		var pull struct {
+			Association, Title, Body string
+			Number                   int
+		}
+		if err == nil {
+			err = json.Unmarshal([]byte(line), &pull)
+		}
+		// Anyone may open a pull request on a public repository, so only those of people its owner let in are read.
+		if count < 30 && slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, pull.Association) {
+			count++
+			pulls += fmt.Sprintf("- #%d %s\n%s\n\n", pull.Number, pull.Title, pull.Body)
+		}
+	}
 	switch {
 	case err != nil:
 		pulls = "could not be read: " + err.Error()
 	case pulls == "":
 		pulls = "none"
 	}
-	// Anyone may open a pull request on a public repository. A marker it cannot
-	// guess keeps its text from passing for the end.
+	// A pull request's text is often another agent's. A marker it cannot guess keeps it from passing for the end.
 	fence := rand.Text()
-	return listed + "\nOpen pull requests, between two lines that read " + fence + ":\n" + fence + "\n" + pulls + "\n" +
-		fence + "\n"
+	return listed + "\nOpen pull requests, between two lines that read " + fence + ":\n" + fence + "\n" +
+		strings.TrimRight(pulls, "\n") + "\n" + fence + "\n"
 }
 
 // spending lists up to ten tasks closed in dir, the latest first, each with how it ended and the points it used, for a
