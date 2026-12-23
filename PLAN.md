@@ -227,6 +227,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Asked whether `hq` should judge work before it pushes it, so the judge runs ahead of GitHub's checks, he answered "the builder should make CI work before any reviews happen". The checks stay first: a failure goes back to the worker before the judge or any card sees the work, and CI runs work no one has judged yet (Risk 4).
 - Work that changes a hidden file was not pushed before his Accept, so GitHub's checks ran on it only after his review. Asked whether `hq` should open its pull requests from `smantic-factory`'s fork, so CI runs before he reviews workflow changes, he chose "Yes, push from the fork": "Every task's pull request comes from smantic-factory's copy. GitHub runs its checks there with no secrets, so CI passes before any card. homelab needs one setting from your PC."
 
+2026-12-23:
+
+- The image's push to the home cluster's registry failed on DNS in 2 of 45 builds on `main`, after its tests had passed: BuildKit keeps the DNS servers the runner had when it started, before the runner joined the tailnet. Asked whether to start BuildKit after the runner joins the tailnet, he chose "Yes, change the workflow".
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
