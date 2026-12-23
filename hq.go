@@ -738,13 +738,14 @@ func serve(
 	if err != nil {
 		return err
 	}
+	var passer worker.Worker
 	if carrier != "" {
 		site.temporal, err = dial(carrier)
 		if err != nil {
 			return err
 		}
 		defer site.temporal.Close()
-		passer, err := site.passer(ctx)
+		passer, err = site.passer(ctx)
 		if err != nil {
 			return err
 		}
@@ -812,7 +813,11 @@ func serve(
 	failed := web.Serve(listener)
 	cancel()
 	<-stopped
-	// A worker left running would keep writing into the store after hq has gone.
+	// The steps in hand end first, as one that lands work starts more. A worker left running would keep writing into
+	// the store after hq has gone.
+	if passer != nil {
+		passer.Stop()
+	}
 	site.workers.Wait()
 	if !errors.Is(failed, http.ErrServerClosed) {
 		return fmt.Errorf("serve: %w", failed)
