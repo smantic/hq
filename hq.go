@@ -1866,7 +1866,11 @@ func (j *job) landed(ctx context.Context) string {
 	case pulls == "":
 		pulls = "none"
 	}
-	return listed + "\nOpen pull requests:\n" + pulls + "\n"
+	// Anyone may open a pull request on a public repository. A marker it cannot
+	// guess keeps its text from passing for the end.
+	fence := rand.Text()
+	return listed + "\nOpen pull requests, between two lines that read " + fence + ":\n" + fence + "\n" + pulls + "\n" +
+		fence + "\n"
 }
 
 // spending lists up to ten tasks closed in dir, the latest first, each with how it ended and the points it used, for a

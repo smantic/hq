@@ -2218,7 +2218,12 @@ func TestReadIsGivenWhatMainHoldsOnOriginAndTheOpenPullRequests(t *testing.T) {
 	read := next(t, checks)
 
 	assert.Contains(t, read.stdin, "\n\nThe latest commits on main, the latest first:\n- Classify typed answers\n- start\n")
-	assert.Contains(t, read.stdin, "\nOpen pull requests:\n- #82 Close a task from its card\nAdds Close task to each card.\n")
+	// Anyone may open a pull request on a public repository, so its text is held between markers it cannot guess.
+	_, rest, found := strings.Cut(read.stdin, "\nOpen pull requests, between two lines that read ")
+	require.True(t, found)
+	fence, listed, _ := strings.Cut(rest, ":\n")
+	assert.Len(t, fence, 26)
+	assert.True(t, strings.HasPrefix(listed, fence+"\n- #82 Close a task from its card\nAdds Close task to each card.\n"+fence+"\n"))
 	assert.Contains(t, calls(t, bare), "pr list --state open")
 	read.print <- typed(`{"questions":[]}`)
 }
