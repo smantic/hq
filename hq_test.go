@@ -2948,7 +2948,11 @@ func TestTwoTasksThatEachAddALineToTheEndOfAListInPlanBothMerge(t *testing.T) {
 
 	firstWorker.print <- typed(greetingDone)
 	next(t, turns).print <- typed(passed)
-	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+first+" ") }, patience, tick)
+	// The first merge is over once GitHub has marked its pull request merged, so the clash below meets the second.
+	require.Eventually(t, func() bool {
+		state, err := os.ReadFile(filepath.Join(bare, "gh.state."+first))
+		return err == nil && strings.HasPrefix(string(state), "MERGED ")
+	}, patience, tick)
 	// GitHub merges the first pull request into main, and, blind to merge drivers, finds the second conflicts with it.
 	require.NoError(t, exec.Command("git", "--git-dir", bare, "update-ref", "refs/heads/main", "refs/heads/hq/"+first).Run())
 	tip, err := exec.Command("git", "--git-dir", bare, "rev-parse", "main").Output()
