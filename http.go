@@ -884,7 +884,8 @@ func (s *server) decide(form url.Values, by, evidence string) error {
 	ask, label := s.open[at], picked(form, 0)
 	switch {
 	case by == device:
-	case ask.Kind == permission || ask.Cause == exhausted || reserved[[2]string{ask.Kind, label}]:
+	// Another agent's question goes back to an asker hq cannot check, so only the user answers it.
+	case ask.Kind == permission || ask.Cause == exhausted || ask.Dir == outside || reserved[[2]string{ask.Kind, label}]:
 		return errors.New("only the user may give this answer, with a tap on the Queue")
 	// What a card's close does is recorded as the user's, so the orchestrator closes a task with its own cancel.
 	case ends(ask.Kind, label):
