@@ -547,13 +547,15 @@ func (j *job) unblock(ctx context.Context, own string, mend bool) {
 			Budget float64 `json:"budget"`
 		}
 		fence := rand.Text()
-		_, err = j.consult(
+		var spent spend
+		spent, err = j.consult(
 			ctx,
 			"What the user wrote:\n"+j.wrote+"\n\nDirectories you may add the task in:\n- "+strings.Join(dirs(tasks), "\n- ")+
 				"\n\nWhat stopped the work, between two lines that read "+fence+":\n"+fence+"\n"+own+"\n"+fence+"\n\n"+
 				spending(tasks, j.task.Dir),
 			unblockSchema, rules, &fix,
 		)
+		j.refused = spent.Refused
 		// Only a directory the user has used may get the task, and only while the work it unblocks is still open.
 		fix.Text = strings.TrimSpace(fix.Text)
 		if err == nil && ctx.Err() == nil && fix.Text != "" && slices.Contains(dirs(tasks), filepath.Clean(fix.Dir)) {
@@ -617,13 +619,14 @@ func (j *job) answer(ctx context.Context, asked entry, card *held) string {
 		Why       string   `json:"why"`
 		Invalid   []string `json:"invalid"`
 	}
-	_, err := j.consult(
+	spent, err := j.consult(
 		ctx,
 		"Principles the user has stated:\n"+stated+"\n"+j.brief+"\n"+j.landed(ctx)+
 			"\nQuestions already answered for this task, oldest first:\n"+earlier+
 			"\nThe worker's question:\n"+j.at.Report+"\n\nOptions:\n- "+strings.Join(j.at.Options, "\n- ")+"\n\n"+answerAsk,
 		answerSchema, answerRules, &answer,
 	)
+	j.refused = spent.Refused
 	asked.Subject += "\n\n"
 	// Words are logged as the user's only when hq finds them in a principle or in what the user wrote.
 	if quoted(stated+j.wrote, answer.Quote) {

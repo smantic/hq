@@ -20,7 +20,8 @@ type job struct {
 	wrote, brief string
 	// lineage is the task and each it was moved from, whose answers are its own too.
 	lineage []string
-	// refused is when the usage limit that refused one of the orchestrator's turns in this step resets.
+	// refused is when the usage limit resets that refused a turn of this step deciding where the work goes: the judge, a
+	// test drive, an answer to the worker's question, or the turn that adds a task to unblock it.
 	refused time.Time
 }
 
@@ -135,9 +136,6 @@ func (j *job) consult(ctx context.Context, prompt, schema, rules string, result 
 		limited, "", "", filepath.Dir(j.site.chat), prompt, schema, result, slices.Concat(flags, silent, []string{rules})...,
 	)
 	j.charge(spent.Dollars)
-	if !spent.Refused.IsZero() {
-		j.refused = spent.Refused
-	}
 	return spent, err
 }
 

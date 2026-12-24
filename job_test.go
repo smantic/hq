@@ -44,13 +44,9 @@ func TestOrchestratorsTurnRefusedAtAUsageLimitRunsAgainOnceItResets(t *testing.T
 		worker.print <- typed(greetingDone)
 		resets := time.Now().Add(2 * time.Second).Truncate(time.Second).UTC()
 
-		// The limit refuses the judge, and then the turn that would add a task to unblock the work.
 		next(t, turns).print <- refusal(resets) + "\n" + refused
-		unblock := next(t, turns)
-		require.Contains(t, unblock.stdin, "\n\nDirectories you may add the task in:\n- ")
-		unblock.print <- refusal(resets) + "\n" + refused
 
-		// The task waits for the limit to reset, with no card and no task added, and is judged again then.
+		// The task waits for the limit to reset, with no card and no task added to unblock it, and is judged again then.
 		require.Eventually(t, func() bool {
 			return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
 		}, patience, tick)
@@ -87,6 +83,26 @@ func TestOrchestratorsTurnRefusedAtAUsageLimitRunsAgainOnceItResets(t *testing.T
 		assert.Contains(t, again.flags, "--resume\n"+id+"\n")
 		assert.Equal(t, "Period", again.stdin)
 	})
+	t.Run("RestartDuringTheWait", func(t *testing.T) {
+		turns, answers := advisers(t)
+		repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
+		started := start(t, store, home, "-temporal", address)
+		cookie := pair(t, started)
+		id := assign(t, started, cookie, greetingTask, repo)
+		begin(t, turns, id).print <- typed(greetingAsk)
+		resets := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
+		next(t, answers).print <- refusal(resets) + "\n" + refused
+		waiting := "starts " + resets.Local().Format("Jan 2 15:04")
+		require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, waiting) }, patience, tick)
+		require.Equal(t, 0, started.stop())
+
+		// The next hq takes the wait up where it was, and runs no turn before the limit resets.
+		again := start(t, store, home, "-temporal", address)
+		require.Eventually(t, func() bool { return strings.Contains(page(again, cookie, "/tasks").body, waiting) }, patience, tick)
+		assert.Contains(t, page(again, cookie, "/").body, "Nothing is waiting on you.")
+		assert.Empty(t, answers)
+		assert.Empty(t, turns)
+	})
 	t.Run("TurnThatWouldAddATaskToFixCI", func(t *testing.T) {
 		turns := agents(t)
 		// The script fails on every commit: the repository's branch as well as the work.
@@ -116,6 +132,21 @@ func TestOrchestratorsTurnRefusedAtAUsageLimitRunsAgainOnceItResets(t *testing.T
 		require.NoError(t, err)
 		assert.NotContains(t, string(stored), "sent: ")
 	})
+}
+
+func TestCardWhoseSummaryAUsageLimitRefusesComesAtOnce(t *testing.T) {
+	turns, summaries := scribes(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repository(t))
+	begin(t, turns, id).print <- typed(greetingAsk)
+	resets := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
+
+	next(t, summaries).print <- refusal(resets) + "\n" + `{"is_error":true,"result":"You've hit your limit"}`
+
+	// The question is the user's either way, so its card comes now, without a summary.
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
 }
 
 func TestChecklistStoredForATaskHqMadeIsDropped(t *testing.T) {
