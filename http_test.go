@@ -2770,6 +2770,20 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			want: "Not answered: only the user may give this answer, with a tap on the Queue",
 		},
 		{
+			name:    "AnswerToAnotherAgentsQuestion",
+			message: "Move the media stack to lime",
+			ask: func(t *testing.T, _, _ <-chan turn) (site, string, string, string) {
+				started := start(t, t.TempDir(), t.TempDir())
+				cookie := pair(t, started)
+				ask(started, outsideAsk)
+				return started, cookie, waitForCard(t, started, cookie, "Move the media stack to lime?"), "Move the media stack to lime?"
+			},
+			result: func(card string) string {
+				return `{"reply":"Moved.","answers":[{"card":"` + card + `","labels":["Move it"],"quote":"Move the media stack to lime"}]}`
+			},
+			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+		},
+		{
 			name:    "ApproveOnATaskAnAgentAdded",
 			message: "Start the task the agent added",
 			ask:     delegation,
