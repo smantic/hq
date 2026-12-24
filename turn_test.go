@@ -166,6 +166,13 @@ func TestTaskOnGitHubStartsFromWhatOriginHolds(t *testing.T) {
 	// The branch follows nothing on origin, so the worker is not told it is behind.
 	_, err = exec.Command("git", "-C", worker.dir, "rev-parse", "--abbrev-ref", "hq/"+id+"@{upstream}").Output()
 	require.Error(t, err)
+	// The clone's main is the one its work merges into, origin's and not the checkout's own, also after a fetch.
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "fetch", "-q", "origin").Run())
+	theirs, err := exec.Command("git", "-C", bare, "rev-parse", "main").Output()
+	require.NoError(t, err)
+	seen, err := exec.Command("git", "-C", worker.dir, "rev-parse", "refs/remotes/origin/main").Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(theirs), string(seen))
 }
 
 func TestWorkersQuestionPushesNothing(t *testing.T) {

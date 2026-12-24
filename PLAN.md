@@ -338,6 +338,8 @@ One line for each piece. A new piece is a new line at the end.
 - The cards of the Queue and Tasks pages fit a phone's screen whatever their text: each list takes the page's width, so a card's folded task line is cut short and a long word in a task's checklist wraps
 - `hq.go` and `hq_test.go` are split into files by subject, each code file with its own test file: `hq.go` starts `hq` and runs its server, and `job.go`, `git.go`, `turn.go`, `clarify.go`, `card.go`, `merge.go` and `run.go` each hold one part of a task's step. Tasks running side by side had added tests at the same place in `hq_test.go` and code to the same function in `hq.go`, so their merges conflicted. `CLAUDE.md` says where new code and tests go.
 - Checks that cannot run put up no card: a run pending past 30 minutes is cancelled and run again, a run is run again when a required check has no job of its name, and a pull request with no run is reopened, each twice; then work whose change touched `.github` goes back with cause `stalled`, and other work waits with no card on a task to fix CI or `hq` and has its checks run again once that task closes. `stuck` cards still on the Queue are checked again instead.
+- A worktree of a repository on GitHub sees GitHub's branches as its `origin/` branches, as the checkout last fetched them, also after a `git fetch` in the worktree, never the checkout's own branches, which can hold commits that were never pushed.
+- Work that fails the CI script goes back with the end of what it printed and the name of the file in the worktree, `.hq-scratch/ci.log`, that keeps all of it.
 
 ### Tests
 

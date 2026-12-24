@@ -626,8 +626,11 @@ func (m *merge) script(ctx context.Context) string {
 	if absent != nil {
 		return ""
 	}
+	// All it prints is kept in the worker's scratch directory, where the worker can search it. Only its end comes back.
 	printed, err := m.limited(
-		ctx, checksTimeout, cmp.Or(m.task.Machine, m.site.pool), m.tree, "", filepath.Join(m.tree, ciScript),
+		ctx, checksTimeout, cmp.Or(m.task.Machine, m.site.pool), m.tree, "", "sh", "-c",
+		`mkdir -p "$2" || exit; "$1" > "$2/ci.log" 2>&1; ended=$?; tail -c "$3" "$2/ci.log"; exit "$ended"`,
+		"sh", filepath.Join(m.tree, ciScript), filepath.Join(m.tree, scratch), strconv.Itoa(outputLimit),
 	)
 	switch {
 	case err == nil:
@@ -640,9 +643,8 @@ func (m *merge) script(ctx context.Context) string {
 	m.ran = "hq ran " + ciScript + " on the worker's commit: failed."
 	m.at.Checks = m.ran
 	m.at.Cause, m.back, m.red = checksFailed, true, true
-	output := printed + "\n" + err.Error()
-	return "Not merged: " + ciScript + " failed on the worker's commit, as it would in CI:\n" +
-		strings.ToValidUTF8(output[max(0, len(output)-outputLimit):], "")
+	return "Not merged: " + ciScript + " failed on the worker's commit, as it would in CI. All it printed is in " +
+		scratch + "/ci.log in the worker's worktree, and it ended:\n" + strings.ToValidUTF8(printed, "") + "\n" + err.Error()
 }
 
 // checks pushes the commit to the pull request, waits for the checks on GitHub that count and lists them for the card.

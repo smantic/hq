@@ -284,8 +284,11 @@ func (j *job) plant(ctx context.Context) error {
 		_, cloned = j.site.run(
 			context.WithoutCancel(ctx), cmp.Or(j.task.Machine, j.site.pool), "", "", "", "sh", "-c",
 			`rm -rf "$3.new" && git clone -q --no-local --branch "$1" "$2" "$3.new" && `+
+				// Work on GitHub merges into GitHub's branches, so the clone's origin branches are those, at each fetch too.
+				`{ [ -z "$4" ] || { git -C "$3.new" config remote.origin.fetch "+refs/remotes/$5/*:refs/remotes/origin/*" && `+
+				`git -C "$3.new" fetch -q --prune origin; }; } && `+
 				`git -C "$3.new" branch -q --unset-upstream && [ ! -e "$3" ] && mv "$3.new" "$3"`,
-			"sh", "hq/"+j.task.ID, j.task.Dir, j.tree,
+			"sh", "hq/"+j.task.ID, j.task.Dir, j.tree, j.hosted, origin,
 		)
 	}
 	if cloned != nil {

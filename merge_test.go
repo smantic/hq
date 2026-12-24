@@ -1609,7 +1609,9 @@ func TestCIScriptRunsOnTheWorkersCommitBeforeTheChecksAndTheJudge(t *testing.T) 
 			turns := agents(t)
 			// The script notes the token it was given and what it ran on, and prints a test's failure.
 			noted := filepath.Join(t.TempDir(), "noted")
-			repo, bare := scripted(t, "#!/bin/sh\necho \"token:$GH_TOKEN\" > "+noted+"\ncat greet.go >> "+noted+"\necho '--- FAIL: TestGreet'\n"+test.exit+"\n")
+			// What it prints after the failure is longer than what the worker is shown of it.
+			repo, bare := scripted(t, "#!/bin/sh\necho \"token:$GH_TOKEN\" > "+noted+"\ncat greet.go >> "+noted+"\necho '--- FAIL: TestGreet'\n"+
+				"yes ok | head -n 5000\n"+test.exit+"\n")
 			started := start(t, t.TempDir(), t.TempDir())
 			cookie := pair(t, started)
 			t.Setenv("GH_TOKEN", "secret")
@@ -1620,10 +1622,15 @@ func TestCIScriptRunsOnTheWorkersCommitBeforeTheChecksAndTheJudge(t *testing.T) 
 			worker.print <- typed(greetingDone)
 
 			if test.exit == "exit 1" {
-				// The worker is told what the script printed, with no card, no check on GitHub and no judge.
+				// The worker is told where all the script printed is kept, with no card, no check on GitHub and no judge.
 				again := next(t, turns)
 				assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
-					"Not merged: .github/scripts/ci failed on the worker's commit, as it would in CI:\n--- FAIL: TestGreet\n"))
+					"Not merged: .github/scripts/ci failed on the worker's commit, as it would in CI. "+
+					"All it printed is in .hq-scratch/ci.log in the worker's worktree, and it ended:\n"))
+				assert.Contains(t, again.stdin, "ok\nok\nsh: exit status 1")
+				kept, err := os.ReadFile(filepath.Join(worker.dir, ".hq-scratch", "ci.log"))
+				require.NoError(t, err)
+				assert.Equal(t, "--- FAIL: TestGreet\n"+strings.Repeat("ok\n", 5000), string(kept))
 				assert.Contains(t, again.stdin, "To debug this: read the log above from its first error")
 				assert.NotContains(t, calls(t, bare), "run list")
 				assert.NotContains(t, page(started, cookie, "/").body, "<article ")
