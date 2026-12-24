@@ -279,6 +279,7 @@ The key stays in `hq`'s own environment:
 - No program `hq` starts is given the key: no worker, no CI script, not even git. GitHub's token goes only to `git` and `gh`, and Bitwarden's only to `bws`.
 - As it starts, `hq` makes itself unreadable to the other programs of its user, as Linux allows. So a worker cannot read the key, or `hq`'s tokens, from `/proc` or from `hq`'s memory.
 - Keep the key out of every file a worker can read. The environment of a container, or of a service started by root, is where it goes.
+- Nor is any program `hq` starts given the certificate, the authority or the server name. A worker's test that starts `hq`, as `hq`'s own tests do, would take up a certificate without its key and stop.
 
 ### What the orchestrator settles without you
 
