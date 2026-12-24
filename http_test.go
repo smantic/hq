@@ -1239,10 +1239,16 @@ func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, told.status)
 	assert.Equal(t, "this device is not paired\n", told.body)
 	// A code that does not work says why, and where a new one comes from.
+	const refusal = "That code does not work. Each code works once, and a restart of hq ends it. " +
+		"For a new one, tap Pair another device on the Queue page of a paired device."
 	refused := page(started, "", "/pair?code=WRONG")
 	assert.Equal(t, http.StatusForbidden, refused.status)
-	assert.Equal(t, "That code does not work. Each code works once, and a restart of hq ends it. "+
-		"For a new one, tap Pair another device on the Queue page of a paired device.\n", refused.body)
+	assert.Equal(t, refusal+"\n", refused.body)
+	// A link opened in a browser shows the pairing page, with the code kept in its box and the reason beside it.
+	opened := request(context.Background(), http.MethodGet, started.url+"/pair?code=WRONG", "Accept", "text/html,application/xhtml+xml", "")
+	assert.Equal(t, http.StatusForbidden, opened.status)
+	assert.Contains(t, opened.body, `<input id="code" name="code" value="WRONG"`)
+	assert.Contains(t, opened.body, "</form>\n  <p class=\"error\" role=\"alert\">"+refusal+"</p>")
 	// The form submits the code the same way the printed link does.
 	assert.Equal(t, http.StatusOK, page(started, pair(t, started), "/").status)
 }

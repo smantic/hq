@@ -162,6 +162,8 @@ On an iPhone, add the page to the home screen first and pair inside the installe
 
 Pairing closes when the first device pairs. To add another (a desktop browser, a Chromebox), tap "Pair another device" at the bottom of the Queue page on a paired device, then scan the QR code that page now shows and tap "Pair this device" on the form it opens with the code filled in, or open `hq`'s address on the new device and enter the code under it. The code works once and is never printed, so a session that can read `hq`'s terminal cannot pair itself. It stays on the Queue page until it is used or `hq` restarts. Each device answers the same queue and turns on its own notifications.
 
+A pairing link whose code no longer works opens the pairing page with the code still in its box, and says beside it why it did not work and where a new code comes from.
+
 Devices are not named, so one cannot be removed alone. To unpair them all, stop `hq`, delete `~/.hq/device` and start it again.
 
 A device let in through Tailscale is let in for as long as Tailscale says it is yours. To shut it out, remove it from the tailnet.

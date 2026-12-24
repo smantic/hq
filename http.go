@@ -1310,8 +1310,14 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	// Two empty strings compare equal, so a closed server refuses before comparing.
 	if s.code == "" || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("code")), []byte(s.code)) != 1 {
-		http.Error(w, "That code does not work. Each code works once, and a restart of hq ends it. "+
-			"For a new one, tap Pair another device on the Queue page of a paired device.", http.StatusForbidden)
+		const refused = "That code does not work. Each code works once, and a restart of hq ends it. " +
+			"For a new one, tap Pair another device on the Queue page of a paired device."
+		// A link opened in a browser gets the pairing page, with the reason beside its box.
+		if strings.Contains(r.Header.Get("Accept"), "text/html") {
+			render(w, http.StatusForbidden, "pair", map[string]string{"Code": r.URL.Query().Get("code"), "Refused": refused})
+			return
+		}
+		http.Error(w, refused, http.StatusForbidden)
 		return
 	}
 	value, previous := rand.Text()+rand.Text(), maps.Clone(s.devices)
@@ -4129,7 +4135,7 @@ func stranger(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
 		return
 	}
-	render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
+	render(w, http.StatusUnauthorized, "pair", map[string]string{"Code": r.URL.Query().Get("code")})
 }
 
 // policy is the content security policy of every page.
