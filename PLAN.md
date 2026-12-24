@@ -352,6 +352,12 @@ One line for each piece. A new piece is a new line at the end.
 - A task `hq` makes to unblock work, or to fix its process for work, has no checklist, and one stored for it is dropped: the user's words it carries are for the work it serves, which it must not do, so that work's checklist could never be met. The judge holds it to its purpose. On 2026-12-24 ripper's first task to fix `hq`'s process was given the push task's six items.
 - A usage limit that refuses one of the orchestrator's turns while it settles a worker's result, such as the judge or its answer to the worker's question, puts up no card: the task waits for the reset, as a refused worker does, and the result is settled again then. Until 2026-12-24 every task that finished its work at the limit would have come to him as a card, and stayed one after the reset.
 - A card that a restart shows again sends no push. On 2026-12-24 ripper restarted 12 times, and each restart pushed every open card to his phone again.
+- His Accept is for the worker's files its card was made from, as well as for the card's list of files that would land. A commit since that changes them is checked as other work is and put to him on a new card: until he accepts that card, nothing of it merges, no hidden file of it is pushed, and his Accept does not stand through its conflicts.
+- A task an agent adds with the token goes only in a repository `hq` was started with or a task of his has used, on `hq`'s own machine. `hq` clones nothing and runs nothing on another machine for it, so the token cannot bring `hq`'s git, goals or workers anywhere new.
+- The orchestrator reads nothing of a task an agent added until he approves it, nor ever of one he cancels on its card: not in a chat or order turn, the review of `hq`'s work, the loops or its tools. Approved beside another open task, it gets an order turn as a task from the form does.
+- An answer to a question a card does not ask, or Allow or Deny on a card that is not a permission, is refused, so the Log keeps only answers that were given. A task the orchestrator moves to another repository on his words closes with `by: orchestrator`, as one it cancels does.
+- A card's text shows each control character, and each mark that turns text around, as a visible mark, on the Queue page and in `hq-tui`, so text from a worker or an agent cannot fake what a card asks or send commands to his terminal.
+- A card's picture or video is opened without waiting, so a pipe the worker left in its place is refused at once instead of holding the request open.
 
 ### Tests
 

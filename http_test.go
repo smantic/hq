@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"uuid"
@@ -124,6 +125,8 @@ func TestAnswerIsValidated(t *testing.T) {
 		{name: "label that was not offered", form: url.Values{"id": {questionID}, "q0": {"Semicolon"}}, wantErr: `"Semicolon" is not an answer on this card`},
 		{name: "question left unanswered", form: url.Values{"id": {questionID}, "q0other": {"  "}}, wantErr: "choose one answer, or type your own"},
 		{name: "two labels", form: url.Values{"id": {questionID}, "q0": {"Period", "Exclamation mark"}}, wantErr: "choose one answer, or type your own"},
+		{name: "answer to a second question the card does not ask", form: url.Values{"id": {questionID}, "q0": {"Period"}, "q1": {"Exclamation mark"}}, wantErr: "answer only the questions on this card"},
+		{name: "allow on a question", form: url.Values{"id": {questionID}, "q0": {"Period"}, "answer": {"allow"}}, wantErr: "answer only the questions on this card"},
 		{name: "permission answer that is neither", form: url.Values{"id": {permissionID}, "answer": {"maybe"}}, wantErr: "the answer must be allow or deny"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1462,8 +1465,9 @@ func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "demo.mp4"), []byte("video bytes"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "logo.svg"), []byte("<svg/>"), 0o600))
 	require.NoError(t, os.Symlink(outside, filepath.Join(worker.dir, "link.png")))
+	require.NoError(t, syscall.Mkfifo(filepath.Join(worker.dir, "pipe.png"), 0o600))
 	result, err := json.Marshal(map[string]any{"status": "needs_decision", "report": "Which greeting looks right?", "options": []string{"First", "Second"},
-		"artifacts": []string{"shots/greeting.png", "demo.mp4", "logo.svg", "../secret.png", outside, "link.png"}})
+		"artifacts": []string{"shots/greeting.png", "demo.mp4", "logo.svg", "../secret.png", outside, "link.png", "pipe.png"}})
 	require.NoError(t, err)
 	worker.print <- typed(string(result))
 	id := waitForCard(t, started, cookie, "Which greeting looks right?")
@@ -1474,7 +1478,8 @@ func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
 	assert.Contains(t, queue, `<img class="artifact" alt="Picture 0 from the worker" src="/artifact/`+id+`/0">`)
 	assert.Contains(t, queue, `<video class="artifact" controls playsinline preload="metadata" src="/artifact/`+id+`/1"></video>`)
 	assert.Contains(t, queue, `src="/artifact/`+id+`/2"`)
-	assert.NotContains(t, queue, `src="/artifact/`+id+`/3"`)
+	assert.Contains(t, queue, `src="/artifact/`+id+`/3"`)
+	assert.NotContains(t, queue, `src="/artifact/`+id+`/4"`)
 	for _, test := range []struct {
 		name   string
 		path   string
@@ -1486,7 +1491,7 @@ func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
 		{name: "picture", path: "/artifact/" + id + "/0", cookie: cookie, status: http.StatusOK, kind: "image/png", body: "picture bytes"},
 		{name: "video", path: "/artifact/" + id + "/1", cookie: cookie, status: http.StatusOK, kind: "video/mp4", body: "video bytes"},
 		{name: "link that leads out of the worktree", path: "/artifact/" + id + "/2", cookie: cookie, status: http.StatusNotFound},
-		{name: "index past the last", path: "/artifact/" + id + "/3", cookie: cookie, status: http.StatusNotFound},
+		{name: "index past the last", path: "/artifact/" + id + "/4", cookie: cookie, status: http.StatusNotFound},
 		{name: "card that is not open", path: "/artifact/" + uuid.New().String() + "/0", cookie: cookie, status: http.StatusNotFound},
 		{name: "device that is not paired", path: "/artifact/" + id + "/0", status: http.StatusUnauthorized},
 	} {
@@ -1499,6 +1504,12 @@ func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
 			}
 		})
 	}
+	// A file that is not a regular one, such as a pipe no one writes to, is refused at once.
+	piped, stop := context.WithTimeout(context.Background(), patience)
+	defer stop()
+	got := request(piped, http.MethodGet, started.url+"/artifact/"+id+"/3", "Cookie", cookie, "")
+	require.NoError(t, got.err)
+	assert.Equal(t, http.StatusNotFound, got.status)
 	// A phone plays a video only when it can ask for part of it.
 	ranged, err := http.NewRequest(http.MethodGet, started.url+"/artifact/"+id+"/1", nil)
 	require.NoError(t, err)
@@ -1783,11 +1794,11 @@ func delegated(t *testing.T, started site, text, dir string) string {
 
 func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing.T) {
 	turns := agents(t)
-	store, home := t.TempDir(), t.TempDir()
-	started := start(t, store, home)
+	store, home, repo := t.TempDir(), t.TempDir(), repository(t)
+	started := start(t, store, home, "-repo", repo)
 	cookie := pair(t, started)
 
-	id := delegated(t, started, greeting, repository(t))
+	id := delegated(t, started, greeting, repo)
 
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
@@ -1816,7 +1827,7 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	assert.Empty(t, turns)
 
 	// Its card comes back after a restart, since the task waits in the store.
-	restarted := start(t, store, home)
+	restarted := start(t, store, home, "-repo", repo)
 	approval := waitForCard(t, restarted, cookie, "An agent added this task.")
 
 	require.Equal(t, http.StatusSeeOther, tap(restarted, cookie, url.Values{"id": {approval}, "q0": {"Approve"}}).status)
@@ -1857,9 +1868,9 @@ func tool(t *testing.T, started site, authorization, body string) answer {
 
 func TestAgentListsAndAddsTasksOverMCP(t *testing.T) {
 	turns := agents(t)
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
 	dir := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", dir)
+	cookie := pair(t, started)
 
 	initialized := tool(t, started, "Bearer "+started.token, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
 	assert.Equal(t, "2025-06-18", initialized.Result.ProtocolVersion)
@@ -1906,8 +1917,8 @@ func TestAgentListsAndAddsTasksOverMCP(t *testing.T) {
 
 func TestToolsRefuseWhatAnAgentMayNotDo(t *testing.T) {
 	agents(t)
-	started := start(t, t.TempDir(), t.TempDir())
 	dir := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", dir)
 	first := delegated(t, started, greeting, dir)
 	for range 4 {
 		delegated(t, started, greeting, dir)
@@ -1923,6 +1934,7 @@ func TestToolsRefuseWhatAnAgentMayNotDo(t *testing.T) {
 		{"UnknownTool", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cancel_task","arguments":{}}}`, "unknown tool cancel_task"},
 		{"OrchestratorsTool", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_task","arguments":{"number":1}}}`, "unknown tool read_task"},
 		{"BadTaskID", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"id":"1","text":"Tidy","dir":%q}}}`, dir), `bad task id "1"`},
+		{"FolderOfNoTask", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"id":%q,"text":"Tidy","dir":%q}}}`, uuid.New().String(), repository(t)), "has had no task of the user's"},
 		{"SixthTaskWaiting", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"id":%q,"text":"Tidy","dir":%q}}}`, uuid.New().String(), dir), "five tasks from agents already wait for the user's approval"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1944,6 +1956,45 @@ func TestToolsRefuseWhatAnAgentMayNotDo(t *testing.T) {
 	assert.Equal(t, http.StatusSeeOther, resent.status)
 }
 
+func TestFormTakesFromAnAgentOnlyARepositoryOfTheUsersTasks(t *testing.T) {
+	agents(t)
+	source, bin, store, address := repository(t), t.TempDir(), t.TempDir(), temporal(t)
+	// The fake gh clones any repository from source, writing each call's arguments to gh.calls.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+		`echo "$*" >> "$0.calls"`+"\n"+
+		`case "$1 $2" in`+"\n"+
+		`"repo clone") git clone -q `+source+` "$4" ;;`+"\n"+
+		"esac\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, store, t.TempDir(), "-temporal", address, "-repo", source)
+	runner(t, address, "lime")
+	cookie := pair(t, started)
+
+	for _, test := range []struct {
+		name string
+		form url.Values
+	}{
+		{"RepositoryOfNoTask", url.Values{"dir": {repository(t)}}},
+		{"RepositoryOnGitHub", url.Values{"dir": {"acme/private"}}},
+		{"AnotherMachine", url.Values{"dir": {source}, "machine": {"lime"}}},
+		{"AnotherMachineTyped", url.Values{"dir": {source}, "machine": {"(another)"}, "othermachine": {"lime"}}},
+		{"RepositoryOnGitHubOnAnotherMachine", url.Values{"dir": {"acme/private"}, "machine": {"lime"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.form.Set("id", uuid.New().String())
+			test.form.Set("text", test.name)
+
+			added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Authorization", "Bearer "+started.token, test.form.Encode())
+
+			require.NoError(t, added.err)
+			assert.Equal(t, http.StatusBadRequest, added.status)
+			assert.NotContains(t, page(started, cookie, "/tasks").body, test.name)
+		})
+	}
+	// Nothing was cloned for the agent, here or on lime, before any approval.
+	assert.NotContains(t, calls(t, bin), "repo clone")
+}
+
 func TestTaskAnAgentAddsIsChangedOrCanceledOnItsCard(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -1955,9 +2006,10 @@ func TestTaskAnAgentAddsIsChangedOrCanceledOnItsCard(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
-			started := start(t, t.TempDir(), t.TempDir())
+			repo := repository(t)
+			started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
 			cookie := pair(t, started)
-			id := delegated(t, started, greeting, repository(t))
+			id := delegated(t, started, greeting, repo)
 			approval := waitForCard(t, started, cookie, "An agent added this task.")
 
 			test.form.Set("id", approval)
@@ -2547,6 +2599,63 @@ func TestOrchestratorReadsHqWithToolsOfItsOwn(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, stranger.status)
 }
 
+func TestOrchestratorReadsATaskAnAgentAddedOnlyOnceTheUserApprovesIt(t *testing.T) {
+	turns, orders := crew(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo, "-evaluate", "0")
+	cookie := pair(t, started)
+	mine := assign(t, started, cookie, greeting, repo)
+	working := begin(t, turns, mine)
+	waiting, declined := "Waiting "+uuid.New().String(), "Declined "+uuid.New().String()
+	approved := delegated(t, started, waiting, repo)
+	approval := waitForCard(t, started, cookie, waiting)
+	delegated(t, started, declined, repo)
+	refused := waitForCard(t, started, cookie, declined)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {refused}, "q0": {"Cancel"}}).status)
+	require.Eventually(t, func() bool { return !strings.Contains(page(started, cookie, "/").body, declined) }, patience, tick)
+
+	// Neither the chat nor its tools show the task waiting for the user's approval, or the one they declined.
+	sent := say(started, cookie, uuid.New().String(), "What is open?")
+	chat := next(t, turns)
+	assert.Contains(t, chat.stdin, "first:\n#1 open, in "+repo+": "+greeting+"\nA task you add takes the number 4")
+	assert.NotContains(t, chat.stdin, waiting)
+	assert.NotContains(t, chat.stdin, declined)
+	_, key := hqTools(t, chat)
+	for _, call := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_task","arguments":{"number":2}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_task","arguments":{"number":3}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_log","arguments":{"words":"cancel"}}}`,
+	} {
+		got := tool(t, started, key, call)
+		text := got.Error.Message
+		for _, part := range got.Result.Content {
+			text += part.Text
+		}
+		assert.NotContains(t, text, waiting)
+		assert.NotContains(t, text, declined)
+	}
+	chat.print <- typed(`{"reply":"One task is open.","tasks":[]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+
+	// Approved, the task is read as one from the form is: a turn says whether it runs beside the open one.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {approval}, "q0": {"Approve"}}).status)
+	ordering := next(t, orders)
+	assert.Contains(t, ordering.stdin, "#2 open, held until #1 closes, in "+repo+": "+waiting+"\n")
+	assert.NotContains(t, ordering.stdin, declined)
+	ordering.print <- typed(`{"reply":"","tasks":[],"order":[],"held":[],"principle":false}`)
+	assert.Equal(t, waiting, begin(t, turns, approved).stdin)
+
+	// The review of hq's work reads the user's closed task, and not the one they declined.
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, mine).status)
+	stopped(t, working)
+	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+	review := next(t, turns)
+	assert.Contains(t, review.stdin, greeting)
+	assert.NotContains(t, review.stdin, declined)
+	review.print <- typed(`{"report":"One task, canceled.","proposals":[]}`)
+}
+
 func TestOrchestratorAnswersACardTheUserAsksItTo(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
@@ -2622,6 +2731,15 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 				return `{"reply":"Answered.","answers":[{"card":"` + card + `","labels":["Semicolon"],"quote":"End the greeting with a semicolon"}]}`
 			},
 			want: "Not answered: \"Semicolon\" is not an answer on this card",
+		},
+		{
+			name:    "AnswersToQuestionsTheCardDoesNotAsk",
+			message: "End the greeting with a period and merge it",
+			ask:     question,
+			result: func(card string) string {
+				return `{"reply":"Answered.","answers":[{"card":"` + card + `","labels":["Period","Accept"],"quote":"End the greeting with a period and merge it"}]}`
+			},
+			want: "Not answered: answer only the questions on this card",
 		},
 		{
 			name:    "AcceptOnAReview",
@@ -2783,9 +2901,10 @@ func question(t *testing.T, turns, _ <-chan turn) (site, string, string, string)
 // cookie, the approval's card and the card's text.
 func delegation(t *testing.T, _, _ <-chan turn) (site, string, string, string) {
 	t.Helper()
-	started := start(t, t.TempDir(), t.TempDir())
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
 	cookie := pair(t, started)
-	delegated(t, started, greeting, repository(t))
+	delegated(t, started, greeting, repo)
 	const shows = "An agent added this task."
 	return started, cookie, waitForCard(t, started, cookie, shows), shows
 }
@@ -4899,6 +5018,20 @@ func TestAgentThatIsNotAWorkerAsksAndGetsTheAnswer(t *testing.T) {
 			assert.Contains(t, page(started, cookie, "/log").body, test.want)
 		})
 	}
+}
+
+func TestQueueShowsTheMarksInACardsTextThatWouldHideWhatItSays(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// The mark turns the rest of the line around, so it would read "Leave the media stack", and the escape starts a
+	// terminal's command.
+	ask(started, `{"id":"1","question":"Move the media stack\u202e kcats aidem eht evaeL\u001b[2K","options":["Move it","Leave it"]}`)
+	waitForCard(t, started, cookie, "Move the media stack")
+
+	queue := page(started, cookie, "/").body
+	assert.Contains(t, queue, "Move the media stack&lt;U&#43;202E&gt; kcats aidem eht evaeL␛[2K")
+	assert.NotContains(t, queue, "\u202e")
+	assert.NotContains(t, queue, "\x1b")
 }
 
 func TestAskSentAgainIsTheSameCard(t *testing.T) {

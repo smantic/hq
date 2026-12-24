@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode"
 	"uuid"
@@ -1031,7 +1032,7 @@ func (s *server) tools(w http.ResponseWriter, r *http.Request) {
 		}
 		reply["result"] = map[string]any{"tools": json.RawMessage(offered)}
 	case call.Method == toolCall && reader && call.Params.Name == "list_cards":
-		reply["result"] = toolResult(encoded(listCards(s.queued())))
+		reply["result"] = toolResult(encoded(listCards(s.queued(true))))
 	case call.Method == toolCall && reader && call.Params.Name == "read_task":
 		reply["result"] = toolResult(s.readTask(arguments.Number))
 	case call.Method == toolCall && reader && call.Params.Name == "search_log":
@@ -1137,7 +1138,7 @@ func encoded(value any) (string, error) {
 // readTask is one task as the orchestrator reads it: the task as stored, what its worker is doing now, its open cards,
 // and its latest entries in the Log, the newest first.
 func (s *server) readTask(number int) (string, error) {
-	cards, numbered, text := s.queued()
+	cards, numbered, text := s.queued(true)
 	id := ""
 	for candidate, at := range numbered {
 		if at == number {
@@ -1155,6 +1156,9 @@ func (s *server) readTask(number int) (string, error) {
 	err = errors.Join(err, failed)
 	if err != nil {
 		return "", err
+	}
+	if task.unapproved() {
+		return "", fmt.Errorf("task #%d waits for the user's approval, and is read once they approve it", number)
 	}
 	now := ""
 	if working {
@@ -1178,6 +1182,7 @@ func (s *server) searchLog(words string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	_, entries = told(tasks, entries)
 	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Kind == proposal && e.Answered.IsZero() })
 	found := searched(entries, tasks, words)
 	number := numbers(tasks)
@@ -1366,7 +1371,7 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		stranger(w, r)
 		return
 	}
-	cards, number, text := s.queued()
+	cards, number, text := s.queued(false)
 	s.mu.Lock()
 	key, code := s.vapidPublic, s.code
 	if s.devices[hash] != "" {
@@ -1434,22 +1439,54 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 }
 
 // queued is the Queue's cards as the user sees them, in the order of their tasks, with each task's number and text.
-func (s *server) queued() ([]*held, map[string]int, map[string]string) {
+// For the orchestrator it leaves out the cards of each task it reads nothing of.
+func (s *server) queued(orchestrator bool) ([]*held, map[string]int, map[string]string) {
 	s.mu.Lock()
 	cards, order := slices.Clone(s.open), slices.Clone(s.order)
 	cards = slices.DeleteFunc(cards, func(h *held) bool { return s.hidden(h.Kind, h.Session) })
 	// A card names its task by number and shows its text. A task file that cannot be read leaves both off every card.
 	tasks, _ := answered(s.tasks)
 	s.mu.Unlock()
+	if orchestrator {
+		hidden := withheld(tasks)
+		cards = slices.DeleteFunc(cards, func(h *held) bool { return hidden[h.Session] })
+	}
+	// A copy is shown: the card's own text is what its worker sent.
+	for at, card := range cards {
+		shown := *card
+		shown.Subject = visible(card.Subject)
+		cards[at] = &shown
+	}
 	// Cards follow the order of their tasks, the first-ranked task's card leading whatever its kind.
 	slices.SortStableFunc(cards, func(a, b *held) int {
 		return slices.Index(order, a.Session) - slices.Index(order, b.Session)
 	})
 	number, text := numbers(tasks), map[string]string{}
 	for _, task := range tasks {
-		text[task.ID] = task.Subject
+		text[task.ID] = visible(task.Subject)
 	}
 	return cards, number, text
+}
+
+// visible is text with each character that would change how the text around it is drawn shown as a mark instead: a
+// control character but a newline or a tab, which a terminal acts on, and one that turns text around, hiding its order.
+func visible(text string) string {
+	var shown strings.Builder
+	for _, character := range strings.ReplaceAll(text, "\r\n", "\n") {
+		switch {
+		case character == '\n' || character == '\t':
+			shown.WriteRune(character)
+		case character < ' ':
+			shown.WriteRune('␀' + character)
+		case character == 0x7f:
+			shown.WriteRune('␡')
+		case unicode.IsControl(character) || unicode.Is(unicode.Bidi_Control, character):
+			_, _ = fmt.Fprintf(&shown, "<U+%04X>", character)
+		default:
+			shown.WriteRune(character)
+		}
+	}
+	return shown.String()
 }
 
 // shownCard is one card as data, with its task's number and text. A choice's other answer is typed, as on the page.
@@ -1517,7 +1554,13 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	file, err := os.OpenInRoot(shown.tree, shown.path)
+	// Opened without waiting, so a pipe the worker left in the file's place is refused below instead of hanging.
+	root, err := os.OpenRoot(shown.tree)
+	var file *os.File
+	if err == nil {
+		file, err = root.OpenFile(shown.path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		_ = root.Close()
+	}
 	if err != nil {
 		http.Error(w, "the worker's file cannot be read: "+err.Error(), http.StatusNotFound)
 		return
@@ -2185,7 +2228,14 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		if machine == another {
 			machine = r.PostForm.Get("othermachine")
 		}
-		dir, err = s.folder(r.Context(), machine, dir)
+		// An agent's task names a repository hq has on its own machine, as over /mcp: nothing is cloned, and nothing
+		// runs on another machine, before the user's approval.
+		switch {
+		case agent && strings.TrimSpace(machine) != "":
+			err = errors.New("only a paired device may name another machine")
+		case !agent:
+			dir, err = s.folder(r.Context(), machine, dir)
+		}
 		if err == nil {
 			err = s.add(r.Context(), entry{
 				ID: r.PostForm.Get("id"), Subject: r.PostForm.Get("text"), Dir: dir, Machine: machine, Pending: agent,
@@ -2204,7 +2254,8 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 	several := len(s.order) > max(open, 1)
 	s.mu.Unlock()
 	// A task was added beside another open one, so there is an order to decide. The page does not wait for it.
-	if several {
+	// An agent's task is ordered once the user approves it.
+	if several && !agent {
 		s.workers.Go(func() { s.reorder(s.ctx) })
 	}
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
@@ -2412,14 +2463,18 @@ func (s *server) add(ctx context.Context, task entry) error {
 		return nil
 	}
 	// A task the user moved is not an agent's, and does not count toward that limit.
-	if task.Pending && task.Moved == "" {
+	if task.unapproved() {
 		tasks, failed := answered(s.tasks)
 		if failed != nil {
 			return failed
 		}
+		// The token adds a task only where the user has had one, so no git, goal or worker of hq's runs anywhere new.
+		if !slices.Contains(slices.Concat(s.repos, dirs(tasks)), task.Dir) {
+			return fmt.Errorf("%q has had no task of the user's: name a folder list_tasks gives", task.Dir)
+		}
 		// The token cannot flood the queue: at most five tasks from agents wait for the user's approval at once.
 		if len(slices.DeleteFunc(tasks, func(open entry) bool {
-			return !open.Pending || open.Moved != "" || !open.Answered.IsZero()
+			return !open.unapproved() || !open.Answered.IsZero()
 		})) >= 5 {
 			return errors.New("five tasks from agents already wait for the user's approval: add this one once one is answered")
 		}
@@ -2603,7 +2658,8 @@ func (s *server) orchestrate(ctx context.Context, said entry) {
 	// The turn names every task it holds back, so the rest may run beside the tasks ahead of them.
 	// A task added while the turn ran was not shown to it, so it stays held until a turn has seen it.
 	if failed == nil {
-		maps.DeleteFunc(s.held, func(id string, _ bool) bool { return slices.Contains(listed, id) })
+		hidden := withheld(seen.tasks)
+		maps.DeleteFunc(s.held, func(id string, _ bool) bool { return slices.Contains(listed, id) && !hidden[id] })
 		for _, number := range turn.Held {
 			if number >= 1 && number <= len(listed) && slices.Contains(s.order, listed[number-1]) {
 				s.held[listed[number-1]] = true
@@ -2843,6 +2899,9 @@ func (seen agenda) prompt(listed []string, message string) string {
 			continue
 		}
 		task, state := seen.tasks[at], stillOpen
+		if task.unapproved() {
+			continue
+		}
 		if seen.waiting[id] {
 			state = "open, waiting on the user"
 		}
@@ -2866,7 +2925,7 @@ func (seen agenda) prompt(listed []string, message string) string {
 		if task.Total > 0 {
 			used = fmt.Sprintf(", used %.1f points", task.Total)
 		}
-		if !task.Answered.IsZero() {
+		if !task.Answered.IsZero() && !task.unapproved() {
 			prompt.WriteString("- closed (" + task.Answer + "), in " + task.Dir + used + ": " + flat(task.Subject) + "\n")
 		}
 	}
@@ -2909,6 +2968,7 @@ func (s *server) evaluate(ctx context.Context, started func()) error {
 	if err != nil {
 		return fmt.Errorf("read the store for a review: %w", err)
 	}
+	tasks, logged = told(tasks, logged)
 	started = sync.OnceFunc(started)
 	wait := s.loops(ctx, looked, tasks, logged, principles(document, exchanges), started)
 	defer wait()
@@ -3945,6 +4005,10 @@ func (h *held) reply(form url.Values) (string, error) {
 			return envelope(map[string]any{"behavior": "deny", "message": "Denied by the user from the hq command center."})
 		}
 		return "", errors.New("the answer must be allow or deny")
+	}
+	// The Log keeps every answer the form holds, so one to a question the card does not ask would be logged and not given.
+	if form.Has("answer") || form.Has(field(len(h.Choices))) || form.Has(field(len(h.Choices))+"other") {
+		return "", errors.New("answer only the questions on this card")
 	}
 	for i, c := range h.Choices {
 		if strings.TrimSpace(form.Get(field(i)+"other")) == "" {
