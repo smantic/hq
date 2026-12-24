@@ -3,6 +3,7 @@ package hq_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,32 @@ func TestOrchestratorsTurnsForATaskCountAgainstItsBudget(t *testing.T) {
 
 	begin(t, turns, second)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 1.0 of 3 points</span>")
+}
+
+func TestChecklistStoredForATaskHqMadeIsDropped(t *testing.T) {
+	turns, lists := clerks(t)
+	repo, store := repository(t), t.TempDir()
+	blocked, fix := "6f9619ff-8b86-4d11-b42d-00c04fc964ff", "0b6a3c2e-5d1f-4e8a-9c7b-2f4e6d8a1b3c"
+	// A task hq made to fix its process for closed work, stored with the checklist of the user's words for that work.
+	require.NoError(t, os.MkdirAll(filepath.Join(store, "tasks"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(store, "tasks", blocked+".md"), []byte("---\nid: "+blocked+
+		"\nkind: task\ndir: "+repo+"\ncreated: 2026-12-24T04:23:54Z\nanswered: 2026-12-24T22:00:00Z\nby: device\n"+
+		"answer: Close task\ncriteria:\n- "+markItem+"\n---\n\n"+greetingTask+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(store, "tasks", fix+".md"), []byte("---\nid: "+fix+
+		"\nkind: task\ndir: "+repo+"\nunblocks: "+blocked+"\ncause: conflict\ncreated: 2026-12-24T21:40:06Z\n"+
+		"criteria:\n- "+markItem+"\n---\n\nCut the merge conflicts\n"), 0o600))
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+
+	// Its worker is given its own text alone, and the task keeps no checklist.
+	worker := begin(t, turns, fix)
+	assert.Equal(t, "Cut the merge conflicts", worker.stdin)
+	stored, err := os.ReadFile(filepath.Join(store, "tasks", fix+".md"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(stored), "criteria:")
+	// Only the closed work's checklist is on the Tasks page.
+	assert.Equal(t, 1, strings.Count(page(started, cookie, "/tasks").body, "<li>"+markItem+"</li>"))
+	assert.Empty(t, lists)
 }
 
 func TestTaskOnGitHubIsNamedByItsOwnerAndRepository(t *testing.T) {

@@ -58,6 +58,10 @@ var branchState = regexp.MustCompile(
 // list writes the task's checklist from what the user wrote and says whether it did. A turn that fails or gives none
 // leaves the one there was.
 func (j *job) list(ctx context.Context) bool {
+	// What the user wrote for a task hq made is their words for the work it serves, which it must not do itself.
+	if j.task.Unblocks != "" {
+		return false
+	}
 	var written struct {
 		Criteria []string `json:"criteria"`
 	}

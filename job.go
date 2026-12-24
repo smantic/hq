@@ -62,6 +62,11 @@ func (s *server) job(ctx context.Context, task entry, at position) *job {
 			worded = "The task the orchestrator made to fix hq's process for that work, which hq sent back three times " +
 				"in a row:\n" + task.Subject
 		}
+		// Such a task has no checklist: the judge holds it to its purpose. One stored for it is dropped.
+		if len(task.Criteria) > 0 {
+			s.amend(task.ID, func(stored *entry) { stored.Criteria = nil })
+			work.task.Criteria = nil
+		}
 	} else if task.Session != "" {
 		message, _ := load(s.chat, task.Session)
 		wrote, worded = message.Subject, "The task the orchestrator made from it:\n"+task.Subject

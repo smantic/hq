@@ -349,6 +349,7 @@ One line for each piece. A new piece is a new line at the end.
 - A worker that commits nothing gets no pull request, which GitHub would refuse, and its card's Accept closes the task with nothing merged.
 - When `hq` finds no `COMMANDMENTS.md`, or a blank one, the Queue page, the Principles page and the terminal UI say that no agent is given his commandments, and that the store's principles folder is to be linked to his dotfiles. On 2026-12-24 ripper's `hq` was found to have none: its link pointed at an old folder of one file per principle, which `hq` stopped reading on 2026-12-01, and nothing said so.
 - `hq` pulls the store's principles checkout, his dotfiles, when it starts and every hour, fast-forward only. A failed pull is said on the Queue page with git's words, and the agents keep the copy on the machine.
+- A task `hq` makes to unblock work, or to fix its process for work, has no checklist, and one stored for it is dropped: the user's words it carries are for the work it serves, which it must not do, so that work's checklist could never be met. The judge holds it to its purpose. On 2026-12-24 ripper's first task to fix `hq`'s process was given the push task's six items.
 
 ### Tests
 
