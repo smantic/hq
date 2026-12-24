@@ -137,7 +137,7 @@ func TestTerminalRejectsBadArguments(t *testing.T) {
 		{name: "no address", args: nil, wantErr: "usage: hq-tui"},
 		{name: "two addresses", args: []string{started.url, started.url}, wantErr: "usage: hq-tui"},
 		{name: "never paired", args: []string{started.url}, wantErr: "this terminal is not paired with " + started.url},
-		{name: "a wrong pairing code", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\n" + phrase + "\n", wantErr: "pairing failed: this pairing link is not valid"},
+		{name: "a wrong pairing code", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\n" + phrase + "\n", wantErr: "pairing failed: That code does not work."},
 		{name: "passphrases that differ", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\nsomething else\n", wantErr: "the two did not match"},
 		{name: "an empty passphrase", args: []string{"-pair", "WRONG", started.url}, typed: "\n\n", wantErr: "the passphrase was empty"},
 	} {

@@ -1282,7 +1282,8 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	// Two empty strings compare equal, so a closed server refuses before comparing.
 	if s.code == "" || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("code")), []byte(s.code)) != 1 {
-		http.Error(w, "this pairing link is not valid", http.StatusForbidden)
+		http.Error(w, "That code does not work. Each code works once, and a restart of hq ends it. "+
+			"For a new one, tap Pair another device on the Queue page of a paired device.", http.StatusForbidden)
 		return
 	}
 	value, previous := rand.Text()+rand.Text(), maps.Clone(s.devices)
@@ -1358,9 +1359,7 @@ func (s *server) save() error {
 func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	hash, ok := s.paired(r)
 	if !ok {
-		// An installed home-screen app has no address bar, so the pairing code is typed into this form.
-		// A scanned QR code opens it with the code already filled in, for the device's owner to confirm.
-		render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
+		stranger(w, r)
 		return
 	}
 	cards, number, text := s.queued()
@@ -1517,7 +1516,7 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	entries, err := answered(s.asks)
@@ -1631,7 +1630,7 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 // below the orchestrator's essay on them.
 func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	document, stated, essay, current, err := s.stated()
@@ -1798,7 +1797,7 @@ func (s *server) compose(ctx context.Context, document string, stated []entry) e
 // chatPage shows the conversation with the orchestrator, the latest exchange last.
 func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	s.mu.Lock()
@@ -1827,7 +1826,7 @@ func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
 // taskPage shows each repository's goals, the form for a new task, then the task list.
 func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	s.mu.Lock()
@@ -3959,6 +3958,16 @@ func stable(raw json.RawMessage) any {
 func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
+}
+
+// stranger answers a device that is not paired with the form that pairs it: an installed home-screen app has no address
+// bar to paste a link into. A scanned QR code fills in its code. The terminal UI asks for data, so it is told in words.
+func stranger(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Accept") == jsonType {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
 }
 
 func render(w http.ResponseWriter, status int, page string, data any) {

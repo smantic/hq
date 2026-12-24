@@ -1116,12 +1116,25 @@ func TestWorkerAndManifestAreServedWithoutTheCookie(t *testing.T) {
 func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 
-	shown := page(started, "", "/")
+	// Whichever page it opens, it is shown the form, with no tabs: none of them opens until it is paired.
+	for _, path := range []string{"/", "/tasks", "/workers", "/chat", "/log", "/principles"} {
+		shown := page(started, "", path)
 
-	assert.Equal(t, http.StatusUnauthorized, shown.status)
-	assert.Contains(t, shown.body, `<form method="get" action="/pair">`)
-	assert.Contains(t, shown.body, `name="code"`)
-	assert.NotContains(t, shown.body, "applicationServerKey")
+		assert.Equal(t, http.StatusUnauthorized, shown.status)
+		assert.Contains(t, shown.body, `<form method="get" action="/pair">`)
+		assert.Contains(t, shown.body, `name="code"`)
+		assert.NotContains(t, shown.body, "<nav")
+		assert.NotContains(t, shown.body, "applicationServerKey")
+	}
+	// The terminal UI asks for data, and is told in words.
+	told := request(context.Background(), http.MethodGet, started.url+"/tasks", "Accept", "application/json", "")
+	assert.Equal(t, http.StatusUnauthorized, told.status)
+	assert.Equal(t, "this device is not paired\n", told.body)
+	// A code that does not work says why, and where a new one comes from.
+	refused := page(started, "", "/pair?code=WRONG")
+	assert.Equal(t, http.StatusForbidden, refused.status)
+	assert.Equal(t, "That code does not work. Each code works once, and a restart of hq ends it. "+
+		"For a new one, tap Pair another device on the Queue page of a paired device.\n", refused.body)
 	// The form submits the code the same way the printed link does.
 	assert.Equal(t, http.StatusOK, page(started, pair(t, started), "/").status)
 }
