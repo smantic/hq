@@ -184,7 +184,7 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 		finding string
 		detail  string
 	}{
-		{"NothingCommitted", func(*testing.T, string) {}, "Not merged: the worker committed nothing.", "go test passes"},
+		{"NothingCommitted", func(*testing.T, string) {}, "Not merged: the work changes nothing, so there is nothing to merge. Accept closes the task as it is.", "go test passes"},
 		{"DiffTooLarge", func(t *testing.T, tree string) {
 			commit(t, tree, "greet.go", "package greet\n\n// "+strings.Repeat("long ", 25<<10)+"\n")
 		}, "Not merged: the diff is too large to judge.", "greet.go"},
@@ -2244,6 +2244,30 @@ func TestChecksAreWaitedForThroughAGitHubOutOfReach(t *testing.T) {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
 	}, 2*time.Minute, tick)
 	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+	assert.Empty(t, turns)
+}
+
+func TestAcceptOfWorkThatChangesNothingClosesTheTask(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+
+	// The worker finds the task done already, and commits nothing.
+	worker.print <- typed(greetingDone)
+	review := waitForCard(t, started, cookie, "Not merged: the work changes nothing, so there is nothing to merge. Accept closes the task as it is.")
+	assert.NotContains(t, page(started, cookie, "/").body, "Not pushed for review")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+	}, patience, tick)
+	// A branch with no commit of its own gets no pull request, so none is merged.
+	asked := calls(t, bare)
+	assert.NotContains(t, asked, "pr create")
+	assert.NotContains(t, asked, "pr merge")
 	assert.Empty(t, turns)
 }
 

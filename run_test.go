@@ -414,10 +414,11 @@ func TestWorkerLeftRunningOnAnotherMachineIsJoinedNotDoubled(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, added.status)
 	// hq joins that turn where it would have started one, which the turn's history records.
 	require.Eventually(t, func() bool { return joins(reached, id) == 1 }, patience, tick)
-	// What the turn prints is the task's result, and no second worker was started beside it.
+	// What the turn prints is the task's result, and no second worker was started beside it. The turn committed nothing,
+	// which its card says.
 	left.print <- typed(greetingDone)
 
-	waitForCard(t, started, cookie, "Not merged: this work is on lime")
+	waitForCard(t, started, cookie, "Not merged: the work changes nothing")
 	assert.Empty(t, turns)
 }
 

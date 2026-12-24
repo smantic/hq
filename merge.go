@@ -193,6 +193,14 @@ func (m *merge) pass(ctx context.Context) string {
 	if note != "" {
 		return note
 	}
+	// Work that changes nothing has nothing to test or merge. The user's Accept closes its task as it is.
+	if m.at.Shown == "" {
+		if m.at.By == orchestrator {
+			m.at.Cause = heldByRule
+			return "Not merged: the work changes nothing, so there is nothing to merge. Accept closes the task as it is."
+		}
+		return ""
+	}
 	// Each check runs before the judge, so work left to the user is work GitHub would merge. The worker's commit is the
 	// same on every pass, so its CI script runs until it has passed once.
 	if m.ran == "" {
@@ -498,10 +506,6 @@ func (m *merge) files(ctx context.Context) string {
 	if err != nil {
 		m.at.Cause = toolFailed
 		return "Not merged: " + err.Error()
-	}
-	if raw == "" {
-		m.at.Cause = heldByRule
-		return "Not merged: the worker committed nothing."
 	}
 	// The folder the store's principles are linked to holds the user's words whatever it is named, so it is found on disk.
 	top, err := m.git(ctx, m.task.Dir, "rev-parse", "--show-toplevel")

@@ -235,7 +235,7 @@ Give `hq` the Temporal UI's address with `-temporal-ui`, as in `-temporal-ui htt
 What to know:
 
 - A card that comes back is a new card. A tap on the page as it was before the restart is refused; reload it.
-- If `hq` stops in the instant between a merge landing and the task being closed, a GitHub repository's task finds its pull request merged and closes. Any other comes back with a card that says the worker committed nothing. Accept, twice, closes it.
+- If `hq` stops in the instant between a merge landing and the task being closed, a GitHub repository's task finds its pull request merged and closes. Any other comes back with a card that says the work changes nothing. Accept closes it.
 - A workflow that cannot be started when you add a task is started at the next restart of `hq`.
 - What Temporal holds decides what `hq` does next, a merge on your word included. Whoever Temporal takes calls from can forge it: see [Temporal that checks who calls it](#temporal-that-checks-who-calls-it).
 - The orchestrator's questions before a worker starts are asked inside the step of the worker's turn, so the Temporal UI shows that step while their cards wait on you.
@@ -694,6 +694,7 @@ A merge, yours or the orchestrator's, has the same steps:
 17. A squash merge is named by the worker's first commit, with the pull request's number after it, as GitHub names a squash of one commit. The pull request's own title is the task's id.
 18. When the CI script fails on the work, `hq` runs it on your branch too, in a clone of the commit the work was merged with, where workers run. If it fails there as well, the work waits with no card on a task to fix CI or `hq`, as in step 10. A task on another machine is not compared and goes back to its worker, as is work whose script could not be run on your branch.
 19. Work in one repository that checks stop this way waits on the one task open to fix them there, so a fault on your branch gets one task, not one for each task it stops.
+20. A worker that commits nothing gets no pull request, as GitHub opens none for a branch with no commit of its own. Its card says the work changes nothing, and Accept closes the task with nothing merged.
 
 When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch or the judge does not answer. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
 
@@ -812,7 +813,7 @@ An entry for work `hq` sent back or left to you, and for a failure, names its ca
 | `uncommitted` | The worker left files uncommitted. |
 | `conflict` | Your branch changed the same lines, or does not merge into the work. |
 | `moved` | Your repository is on no branch, or moved while the work was checked, or what would land changed since the card. |
-| `rule` | The rule in code keeps it for you: a link, a program, a hidden file, principles or goals, no Actions workflow or no run that passed, another machine, a diff too large, nothing committed, or a task `hq` proposed. |
+| `rule` | The rule in code keeps it for you: a link, a program, a hidden file, principles or goals, no Actions workflow or no run that passed, another machine, a diff too large, work that changes nothing, or a task `hq` proposed. |
 | `judge` | The judge did not pass it. |
 | `tools` | One of `hq`'s own tools failed, such as git, the judge's turn, the turn that reads a new task, or GitHub's checks. |
 | `push` | The work could not be pushed. |
@@ -866,7 +867,7 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 - Every repository with an `origin` gets these pushes, a shared one included, and its branch gets each merge.
 - A repository not on GitHub whose branch takes changes only through a pull request refuses the push. `hq` opens pull requests only on GitHub, so work there waits on a card until you merge the `hq/<task id>` branch yourself.
 - On GitHub, a branch rule that requires an approving review blocks every merge `hq` makes: its pull requests are opened with your token, so they are yours, and GitHub does not let you approve your own. Require the pull request and its checks, not a review.
-- If `hq` stops in the instant between the push and the task being closed, the task comes back with a card that says the worker committed nothing. Accept, twice, closes it.
+- If `hq` stops in the instant between the push and the task being closed, the task comes back with a card that says the work changes nothing. Accept closes it.
 - The link on a card is made from `origin`'s fetch address, and only for an address that is plainly GitHub's. If the remote has a separate push address, the link may not be where the branch went.
 - After a push that failed, the worker's next report pushes again. On GitHub, Accept does too. Elsewhere, Accept merges into your checkout.
 - Orchestrator turns over the task list run one at a time, so a message sent while tasks are being put in order waits for that turn.

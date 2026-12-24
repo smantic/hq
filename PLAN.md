@@ -346,6 +346,7 @@ One line for each piece. A new piece is a new line at the end.
 - No card offers an option that cannot be done: the orchestrator reads a worker's question against his branch's latest commits and the open pull requests, leaves off each option that cannot be done now or would lose or break work, and answers when one is left. Workers and the read are told to offer only such options. On GitHub, a card that asks a question is read again each time its branch moves, and changes or goes.
 - A squash merge on GitHub is named by the worker's first commit, so a squash of several commits does not put the task's id on the branch as the commit's title.
 - A CI script or check that fails on the repository's branch too, not only on the work, has the work wait with no card on a task to fix CI or `hq`, and tasks in one repository that it stops wait on that one task.
+- A worker that commits nothing gets no pull request, which GitHub would refuse, and its card's Accept closes the task with nothing merged.
 
 ### Tests
 
