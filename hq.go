@@ -1065,9 +1065,19 @@ func (s *server) resume() error {
 		close(s.reread)
 	})
 	// A pull request merged or closed on GitHub while hq was off, or whose delivery was lost, still closes its task.
+	// A principles folder that is a checkout of its own, such as the user's dotfiles, follows its origin.
 	s.workers.Go(func() {
 		for {
 			s.closed(s.ctx, "")
+			_, err := os.Stat(filepath.Join(s.principles, ".git"))
+			if err == nil {
+				bounded, stop := context.WithTimeout(s.ctx, time.Minute)
+				_, err = s.run(bounded, "", "", s.principles, "", "git", "pull", "--ff-only", "--quiet")
+				stop()
+				s.mu.Lock()
+				s.behind = err
+				s.mu.Unlock()
+			}
 			select {
 			case <-s.ctx.Done():
 				return

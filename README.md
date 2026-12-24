@@ -378,7 +378,7 @@ ln -sfT ~/dotfiles ~/hq-store/principles
 ```
 
 - A store that is linked somewhere else takes the same command: `-f` replaces the old link. Restart `hq` after it.
-- `git pull` in that checkout brings a changed document with no rebuild and no restart.
+- `hq` pulls that checkout when it starts and every hour, so a document changed on GitHub reaches it with no rebuild and no restart. A folder that is not a checkout of its own is not pulled. When a pull fails, for example over an edit made on this machine that GitHub's copy also changed, the Queue page and the terminal UI say so with git's words, and the agents follow the copy on this machine until a pull succeeds.
 - An edit on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
 - A rule that belongs to one machine, such as an employer's, stays out of the document. State it in chat, or put its file in `<store>/chat/`.
 - `hq` reads only `COMMANDMENTS.md` in that folder, whatever else the checkout holds. A folder without one, or with a blank one, has no document: the Queue page, the Principles page and the terminal UI then say that no agent is given your commandments, and the Principles page shows only the messages kept in chat.

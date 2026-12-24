@@ -1012,6 +1012,49 @@ func TestQueueSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
 	}
 }
 
+func TestPrinciplesCheckoutFollowsItsOriginOrSaysWhyNot(t *testing.T) {
+	const (
+		older  = "# Commandments\n\n1. **You must keep rule one.**\n"
+		newer  = older + "2. **You must keep rule two.**\n"
+		behind = "hq could not bring your commandments up to date with GitHub, so its agents follow the copy on this machine"
+	)
+	for _, test := range []struct {
+		name string
+		// edit is what the checkout's COMMANDMENTS.md says before hq starts, not committed, or empty for no edit.
+		edit string
+		want string
+		// stale is whether the Queue says the checkout could not follow its origin.
+		stale bool
+	}{
+		{name: "BehindItsOrigin", want: "You must keep rule two."},
+		{name: "EditedOnThisMachine", edit: older + "3. **You must keep rule three.**\n", want: "You must keep rule three.", stale: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// The user's dotfiles on GitHub are a bare repository, one commit ahead of the clone the store links to.
+			dotfiles, bare, checkout := repository(t), t.TempDir(), filepath.Join(t.TempDir(), "dotfiles")
+			commit(t, dotfiles, "COMMANDMENTS.md", older)
+			require.NoError(t, exec.Command("git", "init", "-q", "--bare", "-b", "main", bare).Run())
+			require.NoError(t, exec.Command("git", "-C", dotfiles, "push", "-q", bare, "main").Run())
+			require.NoError(t, exec.Command("git", "clone", "-q", bare, checkout).Run())
+			commit(t, dotfiles, "COMMANDMENTS.md", newer)
+			require.NoError(t, exec.Command("git", "-C", dotfiles, "push", "-q", bare, "main").Run())
+			if test.edit != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(checkout, "COMMANDMENTS.md"), []byte(test.edit), 0o600))
+			}
+			store := t.TempDir()
+			require.NoError(t, os.Symlink(checkout, filepath.Join(store, "principles")))
+
+			started := start(t, store, t.TempDir())
+			cookie := pair(t, started)
+
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/principles").body, test.want) &&
+					strings.Contains(page(started, cookie, "/").body, behind) == test.stale
+			}, patience, tick)
+		})
+	}
+}
+
 func TestSubscriptionThePushServiceDroppedBringsTheButtonBack(t *testing.T) {
 	for _, test := range []struct {
 		name       string

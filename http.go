@@ -458,6 +458,7 @@ type server struct {
 	// signIn is when the Claude sign-in on hq's machine ends, as its latest run said; zero until one says
 	signIn time.Time
 	warned time.Time // the end of the sign-in a push has gone out for
+	behind error     // why the last pull of the principles' checkout failed, nil once one succeeds
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
 	turn sync.Mutex
@@ -1374,10 +1375,15 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		ends = s.signIn.Local().Format("Jan 2 15:04")
 	}
 	document, unread := s.commandments()
+	behind := s.behind
 	s.mu.Unlock()
 	missing := ""
-	if document == "" || unread != nil {
+	switch {
+	case document == "" || unread != nil:
 		missing = noCommandments
+	case behind != nil:
+		missing = "hq could not bring your commandments up to date with GitHub, " +
+			"so its agents follow the copy on this machine: " + behind.Error()
 	}
 	if r.Header.Get("Accept") == jsonType {
 		w.Header().Set("Content-Type", jsonType)
