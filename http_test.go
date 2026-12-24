@@ -975,6 +975,86 @@ func TestQueueWarnsOnceBeforeTheClaudeSignInEnds(t *testing.T) {
 	}
 }
 
+func TestQueueSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
+	const missing = "hq finds no COMMANDMENTS.md in its store, so no agent working for you is given your commandments."
+	for _, test := range []struct {
+		name string
+		// document is the store's COMMANDMENTS.md, or empty when it has none.
+		document string
+		// gone is whether the folder the store links to is removed once hq has started.
+		gone bool
+		want bool
+	}{
+		{name: "NoDocument", want: true},
+		{name: "BlankDocument", document: "\n\n", want: true},
+		{name: "LinkThatPointsNowhere", gone: true, want: true},
+		{name: "Document", document: "# Commandments\n\n1. **You must follow the rules of the project you are in.**\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, rules := t.TempDir(), filepath.Join(t.TempDir(), "dotfiles")
+			require.NoError(t, os.Mkdir(rules, 0o700))
+			require.NoError(t, os.Symlink(rules, filepath.Join(store, "principles")))
+			if test.document != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(rules, "COMMANDMENTS.md"), []byte(test.document), 0o600))
+			}
+			started := start(t, store, t.TempDir())
+			cookie := pair(t, started)
+			if test.gone {
+				require.NoError(t, os.Remove(rules))
+			}
+
+			assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/").body, missing))
+			// A folder that is gone fails the Principles page instead, as the test of that says.
+			if !test.gone {
+				assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/principles").body, missing))
+			}
+		})
+	}
+}
+
+func TestPrinciplesCheckoutFollowsItsOriginOrSaysWhyNot(t *testing.T) {
+	const (
+		older  = "# Commandments\n\n1. **You must keep rule one.**\n"
+		newer  = older + "2. **You must keep rule two.**\n"
+		behind = "hq could not bring your commandments up to date with GitHub, so its agents follow the copy on this machine"
+	)
+	for _, test := range []struct {
+		name string
+		// edit is what the checkout's COMMANDMENTS.md says before hq starts, not committed, or empty for no edit.
+		edit string
+		want string
+		// stale is whether the Queue says the checkout could not follow its origin.
+		stale bool
+	}{
+		{name: "BehindItsOrigin", want: "You must keep rule two."},
+		{name: "EditedOnThisMachine", edit: older + "3. **You must keep rule three.**\n", want: "You must keep rule three.", stale: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// The user's dotfiles on GitHub are a bare repository, one commit ahead of the clone the store links to.
+			dotfiles, bare, checkout := repository(t), t.TempDir(), filepath.Join(t.TempDir(), "dotfiles")
+			commit(t, dotfiles, "COMMANDMENTS.md", older)
+			require.NoError(t, exec.Command("git", "init", "-q", "--bare", "-b", "main", bare).Run())
+			require.NoError(t, exec.Command("git", "-C", dotfiles, "push", "-q", bare, "main").Run())
+			require.NoError(t, exec.Command("git", "clone", "-q", bare, checkout).Run())
+			commit(t, dotfiles, "COMMANDMENTS.md", newer)
+			require.NoError(t, exec.Command("git", "-C", dotfiles, "push", "-q", bare, "main").Run())
+			if test.edit != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(checkout, "COMMANDMENTS.md"), []byte(test.edit), 0o600))
+			}
+			store := t.TempDir()
+			require.NoError(t, os.Symlink(checkout, filepath.Join(store, "principles")))
+
+			started := start(t, store, t.TempDir())
+			cookie := pair(t, started)
+
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/principles").body, test.want) &&
+					strings.Contains(page(started, cookie, "/").body, behind) == test.stale
+			}, patience, tick)
+		})
+	}
+}
+
 func TestSubscriptionThePushServiceDroppedBringsTheButtonBack(t *testing.T) {
 	for _, test := range []struct {
 		name       string
