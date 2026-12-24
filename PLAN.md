@@ -235,6 +235,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Shown the evening digest as a push on his lock screen: "On my lock screen, I only want to see very concise questions requiring my attention, full sentances." The digest is on the Log page and sends no push.
 - Shown a goal on the Tasks page marked "its check could not run": "I want only high level issues to be surfaced to me. If the checks could not run they should get fixed, right? Like my principles should tell you what needs to happen in this situation". A goal whose check cannot run gets a task, as one whose check fails does, and the Tasks page never says a check could not run.
 
+2026-12-24:
+
+- Asked whether an idea a loop finds should start as a task on its own, since on 2026-12-20 he chose a card per idea and on 2026-12-23 asked for only high-level issues, he chose "Ask me about each idea": "Each idea stays a card you add or dismiss, as you chose on Dec 20. Its work also comes to you before it merges."
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
