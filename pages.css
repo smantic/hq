@@ -92,7 +92,7 @@ form:has(> button[value=allow]) { grid-template-columns: repeat(2, minmax(0, 1fr
 button[value=deny] { order: -1; }
 /* Ending something sits apart from the answers, in the stop colour, and asks once more before it acts. */
 details.end { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); text-align: center; }
-main > details.end { margin-top: 0; padding-top: 0; border-top: 0; }
+main > details.end { margin-top: 24px; }
 details.end summary { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; color: var(--stop); font-weight: 600; text-decoration: underline; list-style: none; cursor: pointer; }
 details.end summary::-webkit-details-marker { display: none; }
 details.end form { text-align: left; }
@@ -108,11 +108,11 @@ main > .doing { margin: 8px 8px 0; color: var(--soft); }
 main > .review { justify-self: center; margin: 0; }
 .empty { color: var(--soft); text-align: center; padding: 40px 0; }
 details summary { color: var(--soft); min-height: 32px; }
-main > details > summary { display: flex; align-items: center; min-height: 52px; padding: 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); font-weight: 600; list-style: none; cursor: pointer; }
-main > details > summary::-webkit-details-marker { display: none; }
-main > details > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
-main > details[open] > summary { margin-bottom: 12px; }
-main > details[open] > summary::after { transform: rotate(45deg); }
+main > details:not(.end) > summary { display: flex; align-items: center; min-height: 52px; padding: 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); font-weight: 600; list-style: none; cursor: pointer; }
+main > details:not(.end) > summary::-webkit-details-marker { display: none; }
+main > details:not(.end) > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+main > details:not(.end)[open] > summary { margin-bottom: 12px; }
+main > details:not(.end)[open] > summary::after { transform: rotate(45deg); }
 main > details > article + article { margin-top: 12px; }
 .entry summary { color: var(--ink); list-style: none; cursor: pointer; }
 .entry summary::-webkit-details-marker { display: none; }
