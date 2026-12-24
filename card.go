@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -37,6 +38,8 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		base, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
 	}
 	pushed := j.listen(base)
+	// The card is what the task's position shows, so a restart that shows the same card again sends no second push.
+	told := digest(fmt.Sprint(j.at))
 	for shown := false; ; {
 		// The channel is taken before the task is read, so a close between the two still wakes this.
 		var changed chan struct{}
@@ -57,8 +60,9 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		}
 		j.site.mu.Unlock()
 		// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
-		if showing {
+		if showing && j.task.Pushed != told {
 			j.site.push(ctx, card.entry, cmp.Or(j.at.Summary, j.at.Report))
+			j.site.amend(j.task.ID, func(stored *entry) { stored.Pushed = told })
 		}
 		if changed != nil && !fix.Answered.IsZero() {
 			if next, goes := j.unblocked(asked, card, fix); goes {

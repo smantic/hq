@@ -351,6 +351,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq` pulls the store's principles checkout, his dotfiles, when it starts and every hour, fast-forward only. A failed pull is said on the Queue page with git's words, and the agents keep the copy on the machine.
 - A task `hq` makes to unblock work, or to fix its process for work, has no checklist, and one stored for it is dropped: the user's words it carries are for the work it serves, which it must not do, so that work's checklist could never be met. The judge holds it to its purpose. On 2026-12-24 ripper's first task to fix `hq`'s process was given the push task's six items.
 - A usage limit that refuses one of the orchestrator's turns while it settles a worker's result, such as the judge or its answer to the worker's question, puts up no card: the task waits for the reset, as a refused worker does, and the result is settled again then. Until 2026-12-24 every task that finished its work at the limit would have come to him as a card, and stayed one after the reset.
+- A card that a restart shows again sends no push. On 2026-12-24 ripper restarted 12 times, and each restart pushed every open card to his phone again.
 
 ### Tests
 

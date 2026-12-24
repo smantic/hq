@@ -239,6 +239,7 @@ What to know:
 - A workflow that cannot be started when you add a task is started at the next restart of `hq`.
 - What Temporal holds decides what `hq` does next, a merge on your word included. Whoever Temporal takes calls from can forge it: see [Temporal that checks who calls it](#temporal-that-checks-who-calls-it).
 - The orchestrator's questions before a worker starts are asked inside the step of the worker's turn, so the Temporal UI shows that step while their cards wait on you.
+- A card that comes back sends no push: your devices were told of it once. A question the orchestrator asks before a worker starts is read again at the restart, and its card is pushed again.
 
 ### Tasks on another machine
 
