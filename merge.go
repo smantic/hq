@@ -1,13 +1,19 @@
 package hq
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"image/png"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,8 +33,43 @@ const (
 	// ciScript is the script that runs a repository's CI. hq runs it on the worker's commit before GitHub's checks.
 	ciScript = ".github/scripts/ci"
 
+	// screensScript draws a repository's pages into the folder it is given, one picture a screen, and fails when a page
+	// does not work on a phone or for everyone. A change whose pictures differ shows on the pages.
+	screensScript = ".github/scripts/screens"
+	// The judge is shown at most this many parts of pages that changed, each picture within what Claude reads.
+	picturesLimit = 10
+	pictureBytes  = 512 << 10
+	pictureSide   = 2000
+	// The user grades this many changes that show before the judge decides them alone, once enough of their last grades
+	// agree with it. After that, the next one to show after this many merges by the judge alone is theirs again.
+	gradesNeeded = 10
+	agreesNeeded = 9
+	spotChecked  = 10
+	// The judge would have done this with a change the user graded. The Log shows it once they answer.
+	wouldMerge    = "The judge would have merged it. "
+	wouldSendBack = "The judge would have sent it back to the worker. "
+	gradeNote     = "Not merged: this change shows on the repository's pages. " +
+		"Grade it from the pictures, before and after: Accept merges it, and your own words send it back to the worker. " +
+		"The judge has given its verdict, which the Log shows once you answer, " +
+		"and it decides changes like this alone once it agrees with your grades."
+	// driveAsk ends the prompt of the agent that uses a change before the judge reads it again.
+	driveAsk   = "Use the change as the user would, and report what you saw.\n"
+	driveRules = "You test-drive one change for hq, the user's task list, " +
+		"in a copy of the repository made for you alone. " +
+		"Start the app with sample data, the way the repository's " + screensScript + " starts it to draw its pages. " +
+		"Use what the change touches as the user would: tap each answer on each card and form it changes, " +
+		"check that each answer does what it says and is one that works now, send each form empty and with wrong input, " +
+		"and load each page it changes while the app's server is down. " +
+		"Save a picture of each problem you find, as PNG, in " + scratch + "/drive in this directory. " +
+		"In report, say in short plain sentences what you did and what you saw, each problem first. " +
+		"You approve and merge nothing, and change no file outside this directory."
+	driveSchema = `{"type":"object","properties":{"report":{"type":"string"}},"required":["report"]}`
+	// A drive gets at most this many dollars, and this long.
+	driveDollars = 2.0
+	driveTimeout = 15 * time.Minute
+
 	judgeSchema = `{"type":"object","properties":{"meets":{"type":"boolean"},"nothing_extra":{"type":"boolean"},` +
-		`"low_risk":{"type":"boolean"},"certain":{"type":"boolean"},"why":{"type":"string"},` +
+		`"low_risk":{"type":"boolean"},"certain":{"type":"boolean"},"why":{"type":"string"},"drive":{"type":"boolean"},` +
 		`"criteria":{"type":"array","items":{"type":"object","properties":{"criterion":{"type":"string"},` +
 		`"met":{"type":"boolean"}},"required":["criterion","met"]}}},` +
 		`"required":["meets","nothing_extra","low_risk","certain","why","criteria"]}`
@@ -41,7 +82,7 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 	j.at.Waits = ""
 	// Note is why the orchestrator or the merge stopped short.
 	for number := 1; ; number++ {
-		merging.moved, j.at.Cause = false, ""
+		merging.moved, j.at.Cause, j.at.Verdict = false, "", ""
 		j.at.Note = merging.pass(ctx)
 		// Another merge that landed while this work was checked is no fault of the work's: it is checked again on top of it.
 		if !merging.moved || number == unattended {
@@ -127,6 +168,11 @@ type merge struct {
 	touched  []string
 	// ran is what the card says of hq's run of the repository's CI script on the worker's commit.
 	ran string
+	// drawn is set when the repository's screens script drew what would land, and changed names each picture of it that
+	// differs from the branch's. driven is the digest of the diff a test drive used, and drove what it reported.
+	drawn         bool
+	changed       []string
+	driven, drove string
 }
 
 // pass checks the work once against the repository's branch as it is now, and lands it. It returns why the work did
@@ -231,6 +277,9 @@ func (m *merge) vet(ctx context.Context) string {
 	}
 	if note == "" {
 		note = m.files(ctx)
+	}
+	if note == "" {
+		note = m.look(ctx)
 	}
 	if note == "" {
 		note = m.judge(ctx)
@@ -488,6 +537,125 @@ func (m *merge) files(ctx context.Context) string {
 	return ""
 }
 
+// look draws the repository's pages with its screens script on what would land and on the repository's branch, where
+// workers run, and lists the pictures that differ. It returns why the work does not land: the script failed on it.
+func (m *merge) look(ctx context.Context) string {
+	m.changed, m.drawn, m.at.Artifacts = nil, false, nil
+	_, absent := m.git(ctx, m.task.Dir, "cat-file", "-e", m.tip+":"+screensScript)
+	// Pictures are read from hq's own disk. Work the user accepted, and their word to merge it, is theirs already.
+	if absent != nil || m.task.Machine != "" || m.at.Accepted != "" || m.at.Merge != "" {
+		return ""
+	}
+	folder := filepath.Join(scratch, "screens")
+	ran, printed, err := m.draw(ctx, m.tip, filepath.Join(m.tree, folder, "after"))
+	switch {
+	case ctx.Err() != nil:
+		return m.halted(ctx.Err())
+	case !ran:
+		m.at.Cause, m.own = toolFailed, "hq could not draw the repository's pages: "+err.Error()
+		return "Not merged: " + m.own
+	case err != nil:
+		m.at.Cause, m.back = checksFailed, true
+		return "Not merged: " + screensScript + " failed on what would land, so a page does not work on a phone or " +
+			"for everyone, or could not be drawn. All it printed is in " + folder + "/after.log in the worker's worktree, " +
+			"and it ended:\n" + printed + "\n" + err.Error()
+	}
+	m.drawn = true
+	// A branch without the script, or where it fails, has no pictures, so each part of a page the work draws is new.
+	_, absent = m.git(ctx, m.task.Dir, "cat-file", "-e", m.head+":"+screensScript)
+	if absent == nil {
+		_, _, _ = m.draw(ctx, m.head, filepath.Join(m.tree, folder, "before"))
+	}
+	before, _ := m.pictures(filepath.Join(folder, "before"))
+	after, unfit := m.pictures(filepath.Join(folder, "after"))
+	if len(unfit) > 0 {
+		m.at.Cause, m.back = checksFailed, true
+		return "Not merged: " + screensScript + " drew files the judge cannot be shown: " + strings.Join(unfit, ", ") +
+			". Each must be a PNG picture of at most " + strconv.Itoa(pictureBytes>>10) + " KiB and " +
+			strconv.Itoa(pictureSide) + " pixels a side."
+	}
+	names := slices.Sorted(maps.Keys(after))
+	for name := range before {
+		if _, kept := after[name]; !kept {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if !bytes.Equal(before[name], after[name]) {
+			m.changed = append(m.changed, name)
+		}
+	}
+	if len(m.changed) > picturesLimit {
+		m.at.Cause = heldByRule
+		return "Not merged: the work changes " + strconv.Itoa(len(m.changed)) + " parts of the repository's pages, " +
+			"more than the judge is shown at once, so it is yours to look at."
+	}
+	// A card the work is left to the user on shows each part that changed, before and after.
+	for _, name := range m.changed {
+		if _, drawn := before[name]; drawn {
+			m.at.Artifacts = append(m.at.Artifacts, filepath.Join(folder, "before", name))
+		}
+		if _, drawn := after[name]; drawn {
+			m.at.Artifacts = append(m.at.Artifacts, filepath.Join(folder, "after", name))
+		}
+	}
+	return ""
+}
+
+// draw runs the screens script on commit in a clone made for it alone, where workers run, into folder. It returns
+// whether the script ran, and the end of what it printed, all of which is kept beside folder.
+func (m *merge) draw(ctx context.Context, commit, folder string) (bool, string, error) {
+	limited, stop := context.WithTimeout(ctx, checksTimeout)
+	defer stop()
+	ran, printed := false, ""
+	err := m.site.inClone(limited, m.task.Dir, commit, func(clone string) error {
+		var err error
+		ran = true
+		printed, err = m.site.run(
+			limited, m.site.pool, "", clone, "", "sh", "-c",
+			`rm -rf "$2" && mkdir -p "$2" || exit; "$1" "$2" > "$2.log" 2>&1; ended=$?; tail -c "$3" "$2.log"; exit "$ended"`,
+			"sh", filepath.Join(clone, screensScript), folder, strconv.Itoa(outputLimit),
+		)
+		return err
+	})
+	return ran, strings.ToValidUTF8(printed, ""), err
+}
+
+// pictures reads the PNG pictures in folder, inside the worktree, that the judge can be shown, by name, and names the
+// files it cannot show. The work's code drew them, so none is read through a link out of the worktree.
+func (m *merge) pictures(folder string) (map[string][]byte, []string) {
+	read, unfit := map[string][]byte{}, []string(nil)
+	tree, err := os.OpenRoot(m.tree)
+	if err != nil {
+		return read, nil
+	}
+	defer func() { _ = tree.Close() }()
+	listed, err := tree.Open(folder)
+	if err != nil {
+		return read, nil
+	}
+	entries, _ := listed.ReadDir(-1)
+	_ = listed.Close()
+	for _, found := range entries {
+		path := filepath.Join(folder, found.Name())
+		info, err := tree.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > pictureBytes {
+			unfit = append(unfit, found.Name())
+			continue
+		}
+		data, err := tree.ReadFile(path)
+		shape, unread := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil || unread != nil || shape.Width > pictureSide || shape.Height > pictureSide {
+			unfit = append(unfit, found.Name())
+			continue
+		}
+		read[found.Name()] = data
+	}
+	slices.Sort(unfit)
+	return read, unfit
+}
+
 // judge has the judge read the diff that would land, unless it passed that very diff in an earlier pass, and reads its
 // verdict: the work may merge, goes back to its worker, or is the user's to weigh.
 func (m *merge) judge(ctx context.Context) string {
@@ -514,43 +682,14 @@ func (m *merge) judge(ctx context.Context) string {
 		return ""
 	}
 	// The diff is another agent's text. A marker it cannot guess keeps it from passing for the end of the diff.
-	fence := rand.Text()
-	// Every answer must be true to merge, so a verdict with a part missing sends the work to the user.
-	var verdict struct {
-		Meets    *bool  `json:"meets"`
-		Exact    *bool  `json:"nothing_extra"`
-		Safe     *bool  `json:"low_risk"`
-		Certain  *bool  `json:"certain"`
-		Why      string `json:"why"`
-		Criteria []struct {
-			Met bool `json:"met"`
-		} `json:"criteria"`
-	}
-	prompt, criteria := m.brief, m.task.Criteria
-	if m.at.Accepted != "" {
-		prompt, criteria = prompt+resolvedAsk, nil
-	}
-	if len(criteria) > 0 {
-		prompt += "\nThe checklist the orchestrator wrote from it, which the worker was given:\n- " +
-			strings.Join(criteria, "\n- ") + "\n"
-	}
-	m.site.mu.Lock()
-	document, exchanges, err := m.site.said()
-	m.site.mu.Unlock()
-	// Work its judge could not hold to the user's principles is the user's to weigh.
+	heard, err := m.hear(ctx, diff, rand.Text())
+	// Work its judge could not hold to the user's principles and grades is the user's to weigh.
 	if err != nil {
 		m.at.Cause = toolFailed
-		return "Not merged: hq could not read your principles, so the judge could not hold the work to them: " + err.Error()
+		return "Not merged: " + err.Error()
 	}
-	if stated := principles(document, exchanges); stated != "" {
-		prompt += "\nPrinciples the user has stated:\n" + stated
-	}
-	prompt += m.recall(ctx, diff, fence)
-	// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
-	_, err = m.consult(
-		ctx, prompt+"\nThe diff, between two lines that read "+fence+":\n"+fence+"\n"+diff+"\n"+fence+"\n",
-		judgeSchema, judgeRules, &verdict,
-	)
+	var verdict judgement
+	_, err = m.consult(ctx, heard.prompt, judgeSchema, judgeRules, &verdict, heard.flags...)
 	if err != nil {
 		m.own = "the judge did not answer: " + err.Error()
 		m.at.Cause = toolFailed
@@ -561,6 +700,95 @@ func (m *merge) judge(ctx context.Context) string {
 		m.at.Cause = judgedNo
 		return "Not merged. The judge gave no full verdict: " + verdict.Why
 	}
+	// A change to what a page does is used before it is judged, once for each diff, where the repository draws its pages.
+	if verdict.Drive && m.drawn && m.driven != digest(diff) {
+		note := m.drive(ctx)
+		if note != "" {
+			return note
+		}
+		m.driven = digest(diff)
+		return m.judge(ctx)
+	}
+	return m.sentence(diff, heard, verdict)
+}
+
+// judgement is the judge's verdict on a change. Every answer must be true to merge, so a verdict with a part missing
+// sends the work to the user.
+type judgement struct {
+	Meets    *bool  `json:"meets"`
+	Exact    *bool  `json:"nothing_extra"`
+	Safe     *bool  `json:"low_risk"`
+	Certain  *bool  `json:"certain"`
+	Why      string `json:"why"`
+	Drive    bool   `json:"drive"`
+	Criteria []struct {
+		Met bool `json:"met"`
+	} `json:"criteria"`
+}
+
+// hearing is what the judge is shown of a change, the items its verdict marks, and whether the user grades it.
+type hearing struct {
+	prompt   string
+	flags    []string
+	criteria []string
+	due      bool
+}
+
+// hear is what the judge is shown of the diff, fenced by fence: what was asked, the user's principles, and for a
+// change that shows, the rules of their design standard, their grades and the pictures.
+func (m *merge) hear(ctx context.Context, diff, fence string) (hearing, error) {
+	heard := hearing{prompt: m.brief, criteria: m.task.Criteria}
+	if m.at.Accepted != "" {
+		heard.prompt, heard.criteria = heard.prompt+resolvedAsk, nil
+	}
+	if len(heard.criteria) > 0 {
+		heard.prompt += "\nThe checklist the orchestrator wrote from it, which the worker was given:\n- " +
+			strings.Join(heard.criteria, "\n- ") + "\n"
+	}
+	m.site.mu.Lock()
+	document, exchanges, err := m.site.said()
+	m.site.mu.Unlock()
+	if err != nil {
+		return hearing{}, fmt.Errorf(
+			"hq could not read your principles, so the judge could not hold the work to them: %w", err,
+		)
+	}
+	if stated := principles(document, exchanges); stated != "" {
+		heard.prompt += "\nPrinciples the user has stated:\n" + stated
+	}
+	// A change that shows is held to each rule of the user's design standard, in their words, and to their grades.
+	grades, merged, err := m.site.grading()
+	if err != nil {
+		return hearing{}, fmt.Errorf("hq could not read your grades of earlier changes: %w", err)
+	}
+	if rules := designRules(document); len(m.changed) > 0 && len(rules) > 0 {
+		heard.prompt += "\nThe rules of the user's design standard, which the checklist goes on with:\n- " +
+			strings.Join(rules, "\n- ") + "\n"
+		heard.criteria = append(slices.Clone(heard.criteria), rules...)
+	}
+	// A change that shows goes to the user to grade, with the judge's verdict kept from them, whenever that verdict would
+	// act alone: until the judge agrees with their grades, and now and then after.
+	if len(m.changed) > 0 {
+		heard.prompt += m.taste(grades)
+		heard.due = gradesDue(grades, merged)
+	}
+	heard.prompt += m.recall(ctx, diff, fence)
+	// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
+	heard.prompt += "\nThe diff, between two lines that read " + fence + ":\n" + fence + "\n" + diff + "\n" + fence + "\n"
+	driven := m.driven == digest(diff)
+	if driven {
+		heard.prompt += "\nAn agent hq started used the change in a copy of the repository. Its report, between two " +
+			"lines that read " + fence + ":\n" + fence + "\n" + m.drove + "\n" + fence + "\n"
+	}
+	if len(m.changed) > 0 || driven {
+		heard.prompt, heard.flags = m.shown(heard.prompt, driven), []string{"--input-format", "stream-json"}
+	}
+	return heard, nil
+}
+
+// sentence is what the judge's full verdict on the diff does with the work: it merges, goes back to its worker, or is
+// the user's to weigh or to grade. It returns why the work does not merge.
+func (m *merge) sentence(diff string, heard hearing, verdict judgement) string {
 	// A judge that cannot tell from the diff gives the worker no reason it could put right, so the user weighs the work.
 	if !*verdict.Certain {
 		m.at.Cause = judgedNo
@@ -569,35 +797,248 @@ func (m *merge) judge(ctx context.Context) string {
 	// Each item is matched to its verdict by place, and named in hq's own copy of its words. One with no verdict is not
 	// met.
 	unmet := ""
-	for at, item := range criteria {
+	for at, item := range heard.criteria {
 		if at >= len(verdict.Criteria) || !verdict.Criteria[at].Met {
 			unmet += "\n- " + item
 		}
 	}
-	if !*verdict.Meets || !*verdict.Exact || !*verdict.Safe || unmet != "" {
-		// Work that is wrong, does more than was asked or misses an item goes back to its worker, risky or not. Only
-		// right work that is risky is the user's to weigh.
-		m.back = !*verdict.Meets || !*verdict.Exact || unmet != ""
-		m.at.Cause = judgedNo
-		found := "Not merged. The judge: " + verdict.Why
-		if unmet != "" {
-			found += "\nNot met:" + unmet
+	if *verdict.Meets && *verdict.Exact && *verdict.Safe && unmet == "" {
+		if heard.due {
+			return m.grade(wouldMerge + verdict.Why)
 		}
-		if !m.back {
-			return found
-		}
-		// A second turn-down of the same diff, or for the same reason, is one the worker has not put right, so the user
-		// weighs it.
-		rejected, reason := digest(diff), cmp.Or(unmet, flat(verdict.Why))
-		if rejected == m.at.Rejected || reason != "" && reason == m.at.Reason {
-			m.back = false
-			found += "\n\nThe judge turned this work down before, with the same diff or for the same reason, " +
-				"so hq has not sent it back again."
-		}
-		m.at.Rejected, m.at.Reason, m.at.Since = rejected, reason, m.before
-		return found
+		m.reason, m.judged = "The judge: "+verdict.Why, digest(diff)
+		return ""
 	}
-	m.reason, m.judged = "The judge: "+verdict.Why, digest(diff)
+	// Work that is wrong, does more than was asked or misses an item goes back to its worker, risky or not. Only right
+	// work that is risky is the user's to weigh.
+	m.back = !*verdict.Meets || !*verdict.Exact || unmet != ""
+	m.at.Cause = judgedNo
+	found := verdict.Why
+	if unmet != "" {
+		found += "\nNot met:" + unmet
+	}
+	if !m.back {
+		return "Not merged. The judge: " + found
+	}
+	// A second turn-down of the same diff, or for the same reason, is one the worker has not put right, so the user
+	// weighs it.
+	rejected, reason := digest(diff), cmp.Or(unmet, flat(verdict.Why))
+	if rejected == m.at.Rejected || reason != "" && reason == m.at.Reason {
+		m.back = false
+		return "Not merged. The judge: " + found + "\n\nThe judge turned this work down before, with the same diff or " +
+			"for the same reason, so hq has not sent it back again."
+	}
+	if heard.due {
+		return m.grade(wouldSendBack + found)
+	}
+	m.at.Rejected, m.at.Reason, m.at.Since = rejected, reason, m.before
+	return "Not merged. The judge: " + found
+}
+
+// grade puts a change that shows to the user, who grades it from its pictures, and keeps what the judge would have
+// done until they answer.
+func (m *merge) grade(verdict string) string {
+	m.back, m.at.Cause, m.at.Verdict = false, graded, verdict
+	return gradeNote
+}
+
+// gradesDue reports whether the user grades the next change that shows: until enough of their last grades agree with
+// the judge, and once it has merged enough alone since their last.
+func gradesDue(grades []entry, merged int) bool {
+	agreed := 0
+	for _, done := range grades[max(0, len(grades)-gradesNeeded):] {
+		if strings.HasPrefix(done.Verdict, wouldMerge) == approved(done.Answer) {
+			agreed++
+		}
+	}
+	return len(grades) < gradesNeeded || agreed < agreesNeeded || merged >= spotChecked
+}
+
+// grading lists the user's grades of changes that showed on a repository's pages, oldest first, with how many changes
+// the judge has merged alone since the last of them. A Retry or a close is no grade.
+func (s *server) grading() ([]entry, int, error) {
+	s.mu.Lock()
+	logged, err := answered(s.asks)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, 0, err
+	}
+	slices.SortFunc(logged, func(a, b entry) int { return a.Answered.Compare(b.Answered) })
+	var grades []entry
+	merged := 0
+	for _, done := range logged {
+		does, _, _ := asks(done.Answer)
+		switch {
+		case done.Kind != review:
+		case done.Cause == graded && done.By == device && done.Answer != retry && does != closeTask:
+			grades, merged = append(grades, done), 0
+		case done.By == orchestrator && done.Answer == accept:
+			merged++
+		}
+	}
+	return grades, merged, nil
+}
+
+// approved reports an answer that merges the work as it stands.
+func approved(answer string) bool {
+	does, _, change := asks(answer)
+	return does == accept && change == ""
+}
+
+// taste is what the judge is shown of the user's last grades: each task in its words, and what the user did with it.
+func (m *merge) taste(grades []entry) string {
+	if len(grades) == 0 {
+		return ""
+	}
+	shown := "\nThe user's own grades of earlier changes that showed on the pages, newest first:\n"
+	for _, done := range slices.Backward(grades[max(0, len(grades)-gradesNeeded):]) {
+		m.site.mu.Lock()
+		task, _ := load(m.site.tasks, done.Session)
+		m.site.mu.Unlock()
+		answer := "They sent it back: " + flat(done.Answer)
+		if approved(done.Answer) {
+			answer = "They merged it."
+		}
+		// A grade outlives its task, which may have been removed.
+		if task.Subject != "" {
+			answer = "Task: " + flat(task.Subject) + " " + answer
+		}
+		shown += "- " + answer + "\n"
+	}
+	return shown
+}
+
+// designRules are the rules of the user's design standard, the bold words of each numbered item under their
+// document's heading designHeading, in their words.
+func designRules(document string) []string {
+	var rules []string
+	within := false
+	for line := range strings.Lines(document) {
+		if heading, found := strings.CutPrefix(line, "#"); found {
+			within = strings.EqualFold(strings.TrimSpace(strings.TrimLeft(heading, "#")), designHeading)
+			continue
+		}
+		if rule := designRule.FindStringSubmatch(line); within && rule != nil {
+			rules = append(rules, rule[1])
+		}
+	}
+	return rules
+}
+
+// designHeading heads the design standard in the user's document of principles.
+const designHeading = "Human-friendly design"
+
+// designRule matches a numbered item of the user's document and takes its bold words.
+var designRule = regexp.MustCompile(`^\d+\.\s+\*\*(.+?)\*\*`)
+
+// shown is the judge's prompt as a message of Claude Code's stream-json input, followed by each picture of a part of a
+// page that changed, before and after, and by each picture a test drive of the change kept.
+func (m *merge) shown(prompt string, driven bool) string {
+	type source struct {
+		Type      string `json:"type"`
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`
+	}
+	type part struct {
+		Type   string  `json:"type"`
+		Text   string  `json:"text,omitempty"`
+		Source *source `json:"source,omitempty"`
+	}
+	// The kind of a part that holds words.
+	const text = "text"
+	var parts []part
+	add := func(words string, picture []byte) {
+		parts = append(parts, part{Type: text, Text: words})
+		if picture != nil {
+			parts = append(parts,
+				part{Type: "image", Source: &source{"base64", "image/png", base64.StdEncoding.EncodeToString(picture)}})
+		}
+	}
+	add(prompt+"\nEach picture follows a line that names it.\n", nil)
+	folder := filepath.Join(scratch, "screens")
+	before, _ := m.pictures(filepath.Join(folder, "before"))
+	after, _ := m.pictures(filepath.Join(folder, "after"))
+	for _, name := range m.changed {
+		if picture, drawn := before[name]; drawn {
+			add("Before: "+name, picture)
+		}
+		if picture, drawn := after[name]; drawn {
+			add("After: "+name, picture)
+		}
+	}
+	if driven {
+		kept, _ := m.pictures(filepath.Join(scratch, "drive"))
+		names := slices.Sorted(maps.Keys(kept))
+		for _, name := range names[:min(len(names), picturesLimit)] {
+			add("From the test drive: "+name, kept[name])
+		}
+	}
+	type content struct {
+		Role    string `json:"role"`
+		Content []part `json:"content"`
+	}
+	line, _ := json.Marshal(struct {
+		Type    string  `json:"type"`
+		Message content `json:"message"`
+	}{"user", content{"user", parts}})
+	return string(line) + "\n"
+}
+
+// drive has an agent use the change in a clone of what would land, as the user would, within the task's budget, and
+// keeps its report and its pictures for the judge. It approves nothing. It returns why the work does not land.
+func (m *merge) drive(ctx context.Context) string {
+	m.site.mu.Lock()
+	allowed, unknown := m.site.budget(m.task.Dir)
+	stored, unread := load(m.site.tasks, m.task.ID)
+	m.site.mu.Unlock()
+	limit := driveDollars
+	if left, _ := remaining(allowed, stored); left > 0 && allowed.Rate > 0 {
+		limit = min(limit, max(left*allowed.Rate, 0.01))
+	}
+	used := stored.Budget > 0 && stored.Total >= stored.Budget || allowed.Share > 0 && allowed.Used >= allowed.Share
+	if errors.Join(unknown, unread) == nil && used {
+		m.at.Cause = heldByRule
+		return "Not merged: the judge asked to use the change before it decides, and the task or its repository has " +
+			"used its budget, so the change is yours to look at."
+	}
+	var drove struct {
+		Report string `json:"report"`
+	}
+	limited, stop := context.WithTimeout(ctx, driveTimeout)
+	defer stop()
+	folder := filepath.Join(m.tree, scratch, "drive")
+	err := m.site.inClone(limited, m.task.Dir, m.tip, func(clone string) error {
+		temporary, _ := json.Marshal(filepath.Join(clone, scratch))
+		_, made := m.site.run(limited, m.site.pool, "", clone, "", "mkdir", "-p", filepath.Join(scratch, "drive"))
+		spent, err := m.site.claude(
+			limited, m.site.pool, "", clone, m.brief+"\nThe files the change touches:\n"+m.at.Shown+"\n\n"+driveAsk,
+			driveSchema, &drove, modelFlag, cmp.Or(m.task.Model, workerModel), "--restricted",
+			toolsFlag, "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "auto", "--no-session-persistence",
+			"--max-budget-usd", strconv.FormatFloat(limit, 'f', 2, 64),
+			"--settings", `{"env":{"TMPDIR":`+string(temporary)+`}}`, "--append-system-prompt", driveRules,
+		)
+		m.charge(spent.Dollars)
+		// The drive's pictures go to the worktree, which outlives the clone.
+		_, copied := m.site.run(
+			context.WithoutCancel(limited), m.site.pool, "", "", "", "sh", "-c",
+			`rm -rf "$2" && mkdir -p "$2" && cp -R "$1/." "$2"`, "sh", filepath.Join(clone, scratch, "drive"), folder,
+		)
+		return errors.Join(made, err, copied)
+	})
+	if ctx.Err() != nil {
+		return m.halted(ctx.Err())
+	}
+	// A drive stopped at its budget still reports what it saw.
+	if err != nil && strings.TrimSpace(drove.Report) == "" {
+		m.at.Cause, m.own = toolFailed, "the test drive of the change did not run: "+err.Error()
+		return "Not merged: " + m.own
+	}
+	m.drove = strings.TrimSpace(drove.Report)
+	kept, _ := m.pictures(filepath.Join(scratch, "drive"))
+	names := slices.Sorted(maps.Keys(kept))
+	for _, name := range names[:min(len(names), picturesLimit)] {
+		m.at.Artifacts = append(m.at.Artifacts, filepath.Join(scratch, "drive", name))
+	}
 	return ""
 }
 

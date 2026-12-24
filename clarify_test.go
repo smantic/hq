@@ -27,7 +27,7 @@ func TestUnclearTaskFromTheFormIsAskedAboutBeforeItsWorkerStarts(t *testing.T) {
 
 	// The card names its task by number, with the task's text folded under it. Its own text is the question and
 	// the answer the orchestrator would give, which is the first of its options.
-	asked := waitForCard(t, started, cookie, "<pre>Which mark should the greeting end with?\n\nRecommended: Exclamation mark</pre>")
+	asked := waitForCard(t, started, cookie, "<pre tabindex=\"0\">Which mark should the greeting end with?\n\nRecommended: Exclamation mark</pre>")
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, `<header data-kind="question"><span>#1</span> <b>`)
 	assert.Contains(t, queue, `<details class="task"><summary>Task: `+greetingTask+`</summary></details>`)
@@ -115,7 +115,7 @@ func TestChoicesLeftToTheUserAreAskedOneAtATime(t *testing.T) {
 		`{"question":"Which greetings should change?","options":[],"quote":"","why":"","important":false}]}`)
 
 	// Only the first is put to the user, with its own push.
-	mark := waitForCard(t, started, cookie, "<pre>Which mark should the greeting end with?\n\nRecommended: Period</pre>")
+	mark := waitForCard(t, started, cookie, "<pre tabindex=\"0\">Which mark should the greeting end with?\n\nRecommended: Period</pre>")
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, "1 waiting on you")
 	assert.Contains(t, queue, `<button name="q0" value="Exclamation mark">`)
@@ -131,7 +131,7 @@ func TestChoicesLeftToTheUserAreAskedOneAtATime(t *testing.T) {
 	again := next(t, checks)
 	assert.Contains(t, again.stdin, "\n\nThe task:\n"+greetingTask+first+"\n\n")
 	again.print <- typed(`{"questions":[{"question":"Which greetings should change?","options":[],"quote":"","why":"","important":false}]}`)
-	which := waitForCard(t, started, cookie, "<pre>Which greetings should change?</pre>")
+	which := waitForCard(t, started, cookie, "<pre tabindex=\"0\">Which greetings should change?</pre>")
 	require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {which}, "q0other": {"Only the first one"}}).status)
@@ -247,13 +247,14 @@ func TestChoiceTheUsersOwnWordsSettleIsAnsweredForThemAndToldToTheWorker(t *test
 
 	// The worker starts with the answer and no card asks the user, though the choice is theirs: their words settle it.
 	// The answer is no part of what they wrote.
-	assert.Equal(t, greetingTask+"\n\nThe orchestrator answered these for the user:\nWhich mark should the greeting end with? Answer: Period", begin(t, turns, id).stdin)
+	assert.Equal(t, greetingTask+"\n\nThe orchestrator answered these for the user:\nWhich mark should the greeting end with? Answer: Period"+
+		"\n\nThe user's principles, which hold for this work as for all of theirs:\n- "+periodRule+"\n", begin(t, turns, id).stdin)
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	assert.NotContains(t, page(started, cookie, "/tasks").body, "The orchestrator answered")
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<span>question</span> <span>#1</span> <span>orchestrator</span>")
 	assert.Contains(t, log, `<p class="answer">Which mark should the greeting end with? Answer: Period</p>`)
-	assert.Contains(t, log, "<pre>Which mark should the greeting end with?\nEvidence, in your words: End every sentence a program prints with a period\nWhy: The principle says so.</pre>")
+	assert.Contains(t, log, "<pre tabindex=\"0\">Which mark should the greeting end with?\nEvidence, in your words: End every sentence a program prints with a period\nWhy: The principle says so.</pre>")
 }
 
 func TestDetailIsPickedByTheOrchestratorWithItsReasonOnTheLog(t *testing.T) {
@@ -270,7 +271,7 @@ func TestDetailIsPickedByTheOrchestratorWithItsReasonOnTheLog(t *testing.T) {
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<span>question</span> <span>#1</span> <span>orchestrator</span>")
 	assert.Contains(t, log, `<p class="answer">Which mark should the greeting end with? Answer: Period</p>`)
-	assert.Contains(t, log, "<pre>Which mark should the greeting end with?\nWhy: A period suits a plain greeting.</pre>")
+	assert.Contains(t, log, "<pre tabindex=\"0\">Which mark should the greeting end with?\nWhy: A period suits a plain greeting.</pre>")
 }
 
 func TestChoiceOnlyTheUserMayDecideIsLeftToThemUnlessTheirOwnWordsSettleIt(t *testing.T) {
@@ -312,14 +313,15 @@ func TestAnswerTheOrchestratorGaveIsDroppedWhenALaterReadDoesNotGiveIt(t *testin
 	next(t, checks).print <- typed(`{"questions":[` +
 		`{"question":"Which mark should the greeting end with?","options":["Period","Exclamation mark"],"quote":"with a period, never an exclamation mark","why":"","important":true},` +
 		`{"question":"Which greetings should change?","options":["All of them","Only the first"],"quote":"","why":"","important":true}]}`)
-	asked := waitForCard(t, started, cookie, "<pre>Which greetings should change?\n\nRecommended: All of them</pre>")
+	asked := waitForCard(t, started, cookie, "<pre tabindex=\"0\">Which greetings should change?\n\nRecommended: All of them</pre>")
 	assert.NotContains(t, page(started, cookie, "/").body, "Which mark should the greeting end with?")
 	assert.Contains(t, page(started, cookie, "/log").body, `<p class="answer">Which mark should the greeting end with? Answer: Period</p>`)
 
 	// Their reply changes the task. Read again with it, the orchestrator settles nothing, so the worker is not told the answer it gave before.
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0other": {"None, this once end it with an exclamation mark"}}).status)
 	next(t, checks).print <- typed(`{"questions":[]}`)
-	assert.Equal(t, greetingTask+"\n\nhq asked: Which greetings should change?\nYou answered: None, this once end it with an exclamation mark", begin(t, turns, id).stdin)
+	assert.Equal(t, greetingTask+"\n\nhq asked: Which greetings should change?\nYou answered: None, this once end it with an exclamation mark"+
+		"\n\nThe user's principles, which hold for this work as for all of theirs:\n- "+periodRule+"\n", begin(t, turns, id).stdin)
 	assert.NotContains(t, page(started, cookie, "/log").body, "<span>orchestrator</span>")
 }
 

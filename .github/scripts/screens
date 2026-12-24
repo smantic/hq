@@ -1,0 +1,8 @@
+#!/bin/sh
+# screens <folder>: draws each of hq's pages on a phone and a desktop into folder, one picture a screen, and fails when a
+# page does not work on a phone or for everyone. hq compares the pictures of two commits to tell a change that shows.
+set -eu
+mkdir -p "$1"
+folder=$(cd "$1" && pwd)
+cd "$(dirname "$0")/../.."
+SCREENS="$folder" exec go test -count=1 -run '^TestEveryPageWorksOnAPhoneAndForEveryone$' .

@@ -314,6 +314,17 @@ When the judge looks again at work it turned down, it is also shown its reason t
 
 The judge also reads your principles: the document and the messages kept as principles. Work that breaks one does not do what you asked, so it goes back to its worker with the principle named. Work that a principle leaves to you is risky, so it comes to you. When `hq` cannot read the document, the work comes to you with cause `tools`, since the judge could not hold it to them.
 
+### Changes that show on the pages
+
+The judge holds work that changes how a repository's pages look to the design standard in your principles. You grade such work until the judge agrees with you.
+
+- A repository draws its pages with `.github/scripts/screens <folder>`: one PNG picture for each part of each page, on a phone and on a desktop, with the same name on every commit and the same bytes for the same look. The script fails when a page does not work on a phone or for everyone, the last rule of the standard. In this repository it runs the test that draws every page (see [Test](#test)).
+- Before the judge, `hq` runs the script on what would land and on your branch, each in a clone of its own where workers run. A failure, or a picture larger than 512 KiB or 2000 pixels a side, goes back to the worker like a failed test, with all the script printed in `.hq-scratch/screens/after.log` in its worktree. Only work the orchestrator accepted on `hq`'s own machine is drawn.
+- The pictures whose bytes differ are the change that shows. With more than 10 of them, the work is your card. Otherwise the judge is shown each, before and after, beside the diff. It marks each rule of the `## Human-friendly design` section of `COMMANDMENTS.md` as an item of the checklist: the bold words of each numbered item under that heading. A rule not met sends the work back with that rule named, in your words.
+- When the judge says the change alters what a form, a card or a page does, and the pictures cannot show whether it works, an agent uses the change first. It runs in a clone of what would land, in auto mode, for at most $2 and 15 minutes, charged to the task, and saves pictures of what it finds in `.hq-scratch/drive`. The judge then looks again with its report, as data, and its pictures. The agent approves and merges nothing. When the task or its repository has used its budget, the work is your card instead.
+- Until you have graded 10 such changes, and while fewer than 9 of your last 10 grades did what the judge would have done, each change that shows comes to you on a `review` card with its pictures, before and after. The judge's verdict is kept from you. Accept merges the work, and your own words send it back. Once the judge agrees with you, it decides these alone. After it has merged 10 changes alone since your last grade, the next change that shows is yours again. A Retry or a close is no grade.
+- The judge is shown your last 10 grades: each task's words and what you did with it. Once you answer, the Log shows what the judge would have done, and the Principles page keeps the grade with its pictures.
+
 ### Commands a worker runs
 
 A worker runs in Claude Code's auto mode. Auto mode decides, call by call, whether a command is safe to run for the task, so there is no list of allowed commands. `hq` gives each worker three hooks that report to `hq`: `PermissionRequest`, `PermissionDenied` and `PreToolUse`. Each posts the hook's JSON to `POST /hook` with the token and the workers' key.
@@ -353,6 +364,10 @@ The Principles page shows `COMMANDMENTS.md`, the document of your principles, an
 Above the list, the orchestrator says in its own words how it understands your principles, as an essay. Read it to check it understood them, then edit a principle it misread, or tell it on the Chat page. It writes the essay only when you tap the button, which takes a few minutes, and `hq` keeps it in `<store>/essay` after a line with a digest of the principles it read. Loading the page never runs it. Once you add, edit or delete a principle, the page marks the essay as written before that change and offers the button again.
 
 A principle can also be a file put in `<store>/chat/` with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
+
+A worker is given your principles too, after the task, when its session starts.
+
+Below the principles, the page lists your grades of changes that showed on a repository's pages, newest first: the task, what you did, what the judge would have done, and the pictures you graded. `hq` keeps those pictures in `<store>/graded/`.
 
 ### Shared principles
 
@@ -500,6 +515,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - Text that asks only to merge is Accept. It ends with "merge", "accept", "approve", "squash and merge", "squash merge" or "rebase and merge", each alone or followed by "it", "this", "the pr", "this pr", "the pull request", "this pull request", "the work", "the fix", "the change" or "the changes", in any case and after an optional "please". Several can be joined by "and", "then", "and then" or a comma, as in "accept the fix then merge the pr". "for this task", "into main", "onto main", "on main", "to main", "after rebasing", "after a rebase", "please" and "now" may follow each one, and "rebase" may be among them: every merge brings the work up to date with your branch first. "squash and merge" and "squash merge" ask for a squash merge, and "rebase and merge" for a rebase merge, used when the repository allows that method, and otherwise the method Accept uses.
 - Text that asks for a change and then a merge, such as "Fix the title and then merge", sends the worker the change alone, which is added to the task's text. When its work passes the judge and the pull request's checks, it merges with no card, even where a rule would have left it to you, such as for a repository with no workflow. A file that merges only with you, such as a hidden file, still comes to you. Work that does not pass comes to you as any other. Words such as "do not merge" are not a merge and go to the worker whole.
 - The judge reads it as your own words, even for a task the orchestrator worded, so reworked work that does what you and the task asked can merge without you.
+- A card where you grade a change that shows on the pages shows each part of a page that changed, before and after, and has no Retry (see [Changes that show on the pages](#changes-that-show-on-the-pages)).
 
 #### `permission`
 
@@ -674,6 +690,7 @@ A merge, yours or the orchestrator's, has the same steps:
 13. A `review` card lists the checks: whether `hq`'s run of the CI script passed, then each check that counts and how it ended.
 14. A repository's CI script is `.github/scripts/ci`, run with no arguments. `hq` runs it in the worker's worktree, where the worker runs, without `hq`'s GitHub token, for at most 30 minutes. If it fails, the work goes back to the worker with the end of what it printed, with no card. In this repository it runs `go vet`, `go test -race`, `golangci-lint`, `.github/scripts/check-comments` and `deadcode -test ./...`, and `lint.yml` and `image.yml` call it for their steps, so `hq` checks a worker's commit as CI does.
 15. All the CI script prints is kept in `.hq-scratch/ci.log` in the worker's worktree, and the work goes back with the name of that file. So a worker can find a failing test's name there when the end of the log does not hold it.
+16. After the checks and before the judge, the orchestrator runs a repository's screens script, `.github/scripts/screens`, on what would land and on your branch (see [Changes that show on the pages](#changes-that-show-on-the-pages)).
 
 When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch or the judge does not answer. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
 
@@ -972,6 +989,10 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 - A secret `hq` makes is 26 random capital letters and digits. A worker cannot ask for another kind, such as a key pair, or for a token from another service.
 - While `bws` makes a secret, the value is on its command line, where `ps` shows it to every user of `hq`'s machine.
 - A worker may ask for any number of secrets, and each is made before you see its work. A secret whose work you never accept stays in your Bitwarden until you delete it.
+- The judge's marks of the design rules are a model's, like its other answers. Only the last rule, that a page works on a phone and for everyone, is checked in code, by the repository's own screens script, and `hq` checks only the size and kind of the pictures it draws.
+- The judge is shown your grades as words, each task and what you did with it, not their pictures.
+- The spot check counts every change the judge merged alone since your last grade, not only those that showed.
+- Pages of a repository on another machine are not drawn, so its work is judged from the diff alone.
 - Whether an option can be done is the orchestrator's call, made from the commits and pull requests it is shown. It cannot see a worker's uncommitted work.
 - In a repository not on GitHub, a card's question is not read again while it waits: `hq` hears of no change to your branch, so an option can stop holding while the card is open.
 - A push that lands while a card's question is read is seen only at the next push.
@@ -989,3 +1010,5 @@ The tests drive `hq.Run` and its HTTP interface the way a worker's hooks and a p
 On GitHub, each pull request and each push to `main` runs `golangci-lint` with the version the image has. The workflow is `.github/workflows/lint.yml`.
 
 The same workflow runs `.github/scripts/check-comments`, which fails on a comment over two lines or one naming a ticket, and `deadcode -test ./...`, which fails on a function nothing reaches.
+
+`TestEveryPageWorksOnAPhoneAndForEveryone` draws every page in Chromium, on a 320-pixel phone and a 1280-pixel desktop, with sample tasks and cards. It fails on what axe-core finds under WCAG 2.2 A and AA, such as contrast, target size and labels, on a page that scrolls sideways, and on a focus that shows no outline. It needs Chromium or Chrome on `PATH`. `.github/scripts/screens <folder>` runs it and saves the pictures there. Under the race detector the tests take longer than `go test`'s default ten minutes, so CI's script gives them twenty.

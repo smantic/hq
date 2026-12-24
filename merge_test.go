@@ -1,6 +1,12 @@
 package hq_test
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/png"
 	"net/http"
 	"net/url"
 	"os"
@@ -10,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1651,6 +1658,346 @@ func TestCIScriptRunsOnTheWorkersCommitBeforeTheChecksAndTheJudge(t *testing.T) 
 			assert.Equal(t, "token:\n"+greetingCode, string(ran))
 		})
 	}
+}
+
+// drawing makes a repository on GitHub whose screens script draws its pages from the pictures kept in base64 in pages.
+// It returns the repository, the bare repository behind its origin, and the picture of its queue on a phone.
+func drawing(t *testing.T) (string, string, []byte) {
+	t.Helper()
+	// A file named broken in pages fails the script, as a page that does not fit a phone would.
+	repo := repository(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".github", "workflows"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".github", "scripts"), 0o700))
+	commit(t, repo, ".github/workflows/ci.yml", "on: pull_request\n")
+	script := "#!/bin/sh\nset -e\n[ ! -e pages/broken ] || { echo 'queue: the Accept button is 20 pixels high'; exit 1; }\n" +
+		`for page in pages/*; do base64 -d "$page" > "$1/${page#pages/}"; done` + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".github", "scripts", "screens"), []byte(script), 0o700))
+	commit(t, repo, ".github/scripts/screens", script)
+	queue := paint(t, repo, "queue-phone-1.png", 200)
+	return repo, origin(t, repo, "git@github.com:acme/greet.git"), queue
+}
+
+// paint commits a picture of one shade of grey to the pages of a repository or a worktree, and returns the picture.
+func paint(t *testing.T, dir, name string, shade uint8) []byte {
+	t.Helper()
+	painted := grey(t, shade)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "pages"), 0o700))
+	commit(t, dir, filepath.Join("pages", name), base64.StdEncoding.EncodeToString(painted)+"\n")
+	return painted
+}
+
+// grey is a small PNG picture of one shade of grey.
+func grey(t *testing.T, shade uint8) []byte {
+	t.Helper()
+	picture := image.NewGray(image.Rect(0, 0, 4, 4))
+	for at := range picture.Pix {
+		picture.Pix[at] = shade
+	}
+	var encoded bytes.Buffer
+	require.NoError(t, png.Encode(&encoded, picture))
+	return encoded.Bytes()
+}
+
+// designed is a document of the user's principles with a design standard, whose rules the judge marks on a change that
+// shows. Only the items under the standard's own heading are its rules.
+const designed = "# Commandments\n\n## Design\n\n1. **You must assume the network will fail.** Design every process to be tried again.\n\n" +
+	"## Human-friendly design\n\n*Every screen is for the person using it.*\n\n" +
+	"2. **Show what the user came for first.** The rest can wait.\n" +
+	"3. **Say what is true, the same on every page.** A state has one name.\n\n## Words\n\n4. **You must write plainly.**\n"
+
+const (
+	// blueTask is a task whose work shows on the repository's pages.
+	blueTask = "Make the queue's buttons blue"
+	blueDone = `{"status":"done","report":"The queue's buttons are blue.","options":[]}`
+	// bluePassed passes the work and both rules of the design standard.
+	bluePassed = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"pages/queue-phone-1.png now draws blue buttons.",` +
+		`"criteria":[{"criterion":"first","met":true},{"criterion":"true","met":true}]}`
+	// gradeCard is what a card says when the user grades a change from its pictures.
+	gradeCard = "Grade it from the pictures, before and after: Accept merges it, and your own words send it back to the worker."
+)
+
+// shownToTheJudge is the judge's prompt as Claude Code's stream-json input reads it: words, and pictures in base64.
+type shownToTheJudge struct {
+	Type    string `json:"type"`
+	Message struct {
+		Role    string `json:"role"`
+		Content []struct {
+			Type   string `json:"type"`
+			Text   string `json:"text"`
+			Source struct {
+				Type      string `json:"type"`
+				MediaType string `json:"media_type"`
+				Data      string `json:"data"`
+			} `json:"source"`
+		} `json:"content"`
+	} `json:"message"`
+}
+
+func TestChangeThatShowsIsGradedByTheUserBeforeTheyAreToldTheJudgesVerdict(t *testing.T) {
+	turns := agents(t)
+	repo, bare, before := drawing(t)
+	store := t.TempDir()
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(designed), 0o600))
+	id := assign(t, started, cookie, blueTask, repo)
+	worker := begin(t, turns, id)
+	after := paint(t, worker.dir, "queue-phone-1.png", 60)
+	worker.print <- typed(blueDone)
+
+	// The judge is shown the rules of the design standard as items of its checklist, and the part of the page that
+	// changed, before and after, as pictures that follow the words.
+	judge := next(t, turns)
+	assert.Contains(t, judge.flags, "--input-format\nstream-json\n")
+	var shown shownToTheJudge
+	require.NoError(t, json.Unmarshal([]byte(judge.stdin), &shown))
+	assert.Equal(t, "user", shown.Type)
+	assert.Equal(t, "user", shown.Message.Role)
+	parts := shown.Message.Content
+	require.Len(t, parts, 5)
+	assert.Equal(t, "text", parts[0].Type)
+	assert.True(t, strings.HasPrefix(parts[0].Text, "What the user wrote:\n"+blueTask+"\n\nPrinciples the user has stated:\n"+designed+
+		"\nThe rules of the user's design standard, which the checklist goes on with:\n"+
+		"- Show what the user came for first.\n- Say what is true, the same on every page.\n\nThe diff, between two lines that read "))
+	assert.Contains(t, parts[0].Text, "+++ b/pages/queue-phone-1.png\n")
+	assert.NotContains(t, parts[0].Text, "The user's own grades")
+	assert.NotContains(t, parts[0].Text, "The queue's buttons are blue.")
+	assert.Equal(t, "Before: queue-phone-1.png", parts[1].Text)
+	assert.Equal(t, "image", parts[2].Type)
+	assert.Equal(t, "base64", parts[2].Source.Type)
+	assert.Equal(t, "image/png", parts[2].Source.MediaType)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(before), parts[2].Source.Data)
+	assert.Equal(t, "After: queue-phone-1.png", parts[3].Text)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(after), parts[4].Source.Data)
+	judge.print <- typed(bluePassed)
+
+	// The judge would merge it, but the user has graded no change that shows: it is theirs, with its pictures and
+	// without the verdict, and with no Retry, which could only bring the same card back.
+	graded := waitForCard(t, started, cookie, gradeCard)
+	queue := page(started, cookie, "/").body
+	assert.Contains(t, queue, `<figure><img class="artifact" alt="Before: queue phone 1" src="/artifact/`+graded+`/0"><figcaption>Before: queue phone 1</figcaption></figure>`)
+	assert.Contains(t, queue, `<figcaption>After: queue phone 1</figcaption>`)
+	assert.NotContains(t, queue, "would have merged")
+	assert.NotContains(t, queue, "now draws blue buttons")
+	assert.NotContains(t, queue, `value="Retry"`)
+	assert.Contains(t, queue, `value="Accept"`)
+	assert.Equal(t, before, []byte(page(started, cookie, "/artifact/"+graded+"/0").body))
+	assert.Equal(t, after, []byte(page(started, cookie, "/artifact/"+graded+"/1").body))
+	assert.NotContains(t, calls(t, bare), "pr merge")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {graded}, "q0": {"Accept"}}).status)
+
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	// Once they answer, the Log shows what the judge would have done, and the Principles page keeps the grade with its
+	// pictures as an example of their taste, after the worktree they were drawn in is gone.
+	assert.Contains(t, page(started, cookie, "/log").body,
+		"Kept from you until you answered: The judge would have merged it. pages/queue-phone-1.png now draws blue buttons.")
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(worker.dir)
+		return errors.Is(err, os.ErrNotExist)
+	}, patience, tick)
+	principles := page(started, cookie, "/principles").body
+	assert.Contains(t, principles, "<details class=\"task\"><summary>Task: Make the queue&#39;s buttons blue</summary></details>\n"+
+		"  <p class=\"answer\">You merged it.</p>\n  <p class=\"about\">The judge would have merged it. pages/queue-phone-1.png now draws blue buttons.</p>")
+	assert.Contains(t, principles, `<img class="artifact" alt="After: queue phone 1" src="/artifact/`+graded+`/1">`)
+	assert.Equal(t, before, []byte(page(started, cookie, "/artifact/"+graded+"/0").body))
+	assert.Equal(t, after, []byte(page(started, cookie, "/artifact/"+graded+"/1").body))
+	assert.Equal(t, http.StatusNotFound, page(started, cookie, "/artifact/"+graded+"/2").status)
+	assert.Empty(t, turns)
+}
+
+// grade puts the user's grade of an earlier change that showed in the Log, at its place in time: what the judge would
+// have done and what the user answered.
+func grade(t *testing.T, store string, at time.Time, verdict, answer string) {
+	t.Helper()
+	stored := "---\nid: x\nkind: review\nsession: \"\"\ndir: /old\ncreated: " + at.Format(time.RFC3339) + "\nanswered: " + at.Format(time.RFC3339) +
+		"\nby: device\nanswer: " + answer + "\ncause: graded\nverdict: " + verdict + "\n---\nAn earlier change.\n"
+	require.NoError(t, os.WriteFile(filepath.Join(store, "asks", uuid.New().String()+".md"), []byte(stored), 0o600))
+}
+
+func TestJudgeDecidesChangesThatShowAloneOnceItAgreesWithTheUsersGrades(t *testing.T) {
+	const (
+		merges   = "The judge would have merged it. Fine."
+		sendBack = "The judge would have sent it back to the worker. Too grey."
+	)
+	for _, test := range []struct {
+		name string
+		// grades are the user's grades so far, oldest first, each a verdict and the user's answer, and merged how many
+		// changes the judge merged alone after them.
+		grades [][2]string
+		merged int
+		// shows is whether the work changes a picture of the pages, and verdict the judge's.
+		shows   bool
+		verdict string
+		// outcome is what becomes of the work: merged, graded or sent back.
+		outcome string
+	}{
+		{"TenGradesThatAgree", agreeing(10), 0, true, bluePassed, "merged"},
+		{"TenGradesThatAgreeAndARuleNotMet", agreeing(10), 0, true,
+			`{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"The buttons say Done on one page and Finished on another.",` +
+				`"criteria":[{"criterion":"first","met":true},{"criterion":"true","met":false}]}`, "sent back"},
+		{"NineGrades", agreeing(9), 0, true, bluePassed, "graded"},
+		{"TwoOfTheLastTenDisagree", append(agreeing(8), [2]string{merges, "Make the buttons larger."}, [2]string{sendBack, "Accept"}), 0, true, bluePassed, "graded"},
+		{"TenMergedAloneSinceTheLastGrade", agreeing(10), 10, true, bluePassed, "graded"},
+		{"ChangeThatDoesNotShow", nil, 0, false, passed, "merged"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo, bare, _ := drawing(t)
+			store := t.TempDir()
+			started := start(t, store, t.TempDir())
+			cookie := pair(t, started)
+			require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(designed), 0o600))
+			at := time.Now().Add(-time.Hour)
+			for _, graded := range test.grades {
+				at = at.Add(time.Minute)
+				grade(t, store, at, graded[0], graded[1])
+			}
+			for range test.merged {
+				at = at.Add(time.Minute)
+				stored := "---\nid: x\nkind: review\nsession: \"\"\ndir: /old\ncreated: " + at.Format(time.RFC3339) + "\nanswered: " +
+					at.Format(time.RFC3339) + "\nby: orchestrator\nanswer: Accept\n---\nA change the judge merged.\n"
+				require.NoError(t, os.WriteFile(filepath.Join(store, "asks", uuid.New().String()+".md"), []byte(stored), 0o600))
+			}
+			id := assign(t, started, cookie, blueTask, repo)
+			worker := begin(t, turns, id)
+			if test.shows {
+				paint(t, worker.dir, "queue-phone-1.png", 60)
+			} else {
+				commit(t, worker.dir, "greet.go", greetingCode)
+			}
+			worker.print <- typed(blueDone)
+
+			judge := next(t, turns)
+			if test.shows {
+				// The judge is shown the user's last grades as their taste, newest first.
+				var shown shownToTheJudge
+				require.NoError(t, json.Unmarshal([]byte(judge.stdin), &shown))
+				assert.Contains(t, shown.Message.Content[0].Text, "\nThe user's own grades of earlier changes that showed on the pages, newest first:\n- They ")
+			} else {
+				// A change whose pictures are the same is judged from its words alone, as any other.
+				assert.NotContains(t, judge.flags, "--input-format")
+				assert.NotContains(t, judge.stdin, "design standard")
+			}
+			judge.print <- typed(test.verdict)
+
+			switch test.outcome {
+			case "merged":
+				require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+				assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			case "graded":
+				waitForCard(t, started, cookie, gradeCard)
+				assert.NotContains(t, calls(t, bare), "pr merge")
+			case "sent back":
+				// A rule the change breaks is named in the user's words, as an item of the checklist is.
+				again := next(t, turns)
+				assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
+					"Not merged. The judge: The buttons say Done on one page and Finished on another.\nNot met:\n- Say what is true, the same on every page."))
+			}
+		})
+	}
+}
+
+// agreeing is count grades in which the user did what the judge would have done, merging and sending back in turn.
+func agreeing(count int) [][2]string {
+	grades := make([][2]string, 0, count)
+	for at := range count {
+		if at%2 == 0 {
+			grades = append(grades, [2]string{"The judge would have merged it. Fine.", "Accept"})
+		} else {
+			grades = append(grades, [2]string{"The judge would have sent it back to the worker. Too grey.", "Make it darker."})
+		}
+	}
+	return grades
+}
+
+func TestChangeThatBreaksTheMachineChecksOfThePagesGoesBackToTheWorker(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// page is the file the work adds to the pages, and content what it decodes to.
+		page, content string
+		// told is how the worker is told.
+		told string
+	}{
+		{"PageBreaksRuleNine", "broken", "",
+			"Not merged: .github/scripts/screens failed on what would land, so a page does not work on a phone or for everyone, or could not be drawn. " +
+				"All it printed is in .hq-scratch/screens/after.log in the worker's worktree, and it ended:\nqueue: the Accept button is 20 pixels high\n"},
+		{"PictureTheJudgeCannotBeShown", "notes.txt", "Not a picture.\n",
+			"Not merged: .github/scripts/screens drew files the judge cannot be shown: notes.txt. " +
+				"Each must be a PNG picture of at most 512 KiB and 2000 pixels a side."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo, _, _ := drawing(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, blueTask, repo)
+			worker := begin(t, turns, id)
+			require.NoError(t, os.MkdirAll(filepath.Join(worker.dir, "pages"), 0o700))
+			commit(t, worker.dir, filepath.Join("pages", test.page), base64.StdEncoding.EncodeToString([]byte(test.content)))
+			worker.print <- typed(blueDone)
+
+			// No model is asked: the worker hears of it as of a failed test.
+			again := next(t, turns)
+			assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+			assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+test.told))
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+		})
+	}
+}
+
+func TestJudgeThatAsksToUseAChangeIsShownWhatAnAgentSawUsingIt(t *testing.T) {
+	const asked = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"drive":true,"why":"The form changed.",` +
+		`"criteria":[{"criterion":"first","met":true},{"criterion":"true","met":true}]}`
+	turns := agents(t)
+	repo, _, _ := drawing(t)
+	store := t.TempDir()
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(designed), 0o600))
+	id := assign(t, started, cookie, blueTask, repo)
+	worker := begin(t, turns, id)
+	paint(t, worker.dir, "queue-phone-1.png", 60)
+	worker.print <- typed(blueDone)
+	next(t, turns).print <- typed(asked)
+
+	// The agent uses the change in a copy of what would land, in auto mode, within a few dollars, and keeps no session.
+	drive := next(t, turns)
+	assert.NotEqual(t, worker.dir, drive.dir)
+	drawn, err := os.ReadFile(filepath.Join(drive.dir, "pages", "queue-phone-1.png"))
+	require.NoError(t, err)
+	kept, err := os.ReadFile(filepath.Join(worker.dir, "pages", "queue-phone-1.png"))
+	require.NoError(t, err)
+	assert.Equal(t, kept, drawn)
+	for _, flag := range []string{"--permission-mode\nauto\n", "--max-budget-usd\n2.00\n", "--no-session-persistence\n", "--restricted\n", "--tools\nRead,Edit,Write,Glob,Grep,Bash\n"} {
+		assert.Contains(t, drive.flags, flag)
+	}
+	assert.True(t, strings.HasPrefix(drive.stdin, "What the user wrote:\n"+blueTask+"\n"))
+	assert.True(t, strings.HasSuffix(drive.stdin, "Use the change as the user would, and report what you saw.\n"))
+	problem := grey(t, 10)
+	require.NoError(t, os.WriteFile(filepath.Join(drive.dir, ".hq-scratch", "drive", "empty-form.png"), problem, 0o600))
+	drive.print <- typed(`{"report":"Sending the form empty shows no message."}`)
+
+	// The judge looks again with the agent's report, fenced as data, and its picture.
+	again := next(t, turns)
+	var shown shownToTheJudge
+	require.NoError(t, json.Unmarshal([]byte(again.stdin), &shown))
+	parts := shown.Message.Content
+	require.Len(t, parts, 7)
+	_, fenced, found := strings.Cut(parts[0].Text, "\nAn agent hq started used the change in a copy of the repository. Its report, between two lines that read ")
+	require.True(t, found)
+	fence, report, _ := strings.Cut(fenced, ":\n")
+	assert.Equal(t, fence+"\nSending the form empty shows no message.\n"+fence+"\n\nEach picture follows a line that names it.\n", report)
+	assert.Equal(t, "From the test drive: empty-form.png", parts[5].Text)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(problem), parts[6].Source.Data)
+	again.print <- typed(bluePassed)
+
+	graded := waitForCard(t, started, cookie, gradeCard)
+	assert.Contains(t, page(started, cookie, "/").body, `<figcaption>From the test drive: empty form</figcaption>`)
+	assert.Equal(t, problem, []byte(page(started, cookie, "/artifact/"+graded+"/2").body))
+	_, err = os.Stat(drive.dir)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Empty(t, turns)
 }
 
 func TestChecksThatCountAreTheOnesTheBranchRequires(t *testing.T) {

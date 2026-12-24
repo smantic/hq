@@ -117,13 +117,13 @@ func (j *job) subject(parts ...string) string {
 	), "\n\n")
 }
 
-// consult runs one turn of the orchestrator's for the task, within chatTimeout, and counts what it cost against the
-// task's budget.
-func (j *job) consult(ctx context.Context, prompt, schema, rules string, result any) (spend, error) {
+// consult runs one turn of the orchestrator's for the task, within chatTimeout, with any flags given, and counts what
+// it cost against the task's budget.
+func (j *job) consult(ctx context.Context, prompt, schema, rules string, result any, flags ...string) (spend, error) {
 	limited, stop := context.WithTimeout(ctx, chatTimeout)
 	defer stop()
 	spent, err := j.site.claude(
-		limited, "", "", filepath.Dir(j.site.chat), prompt, schema, result, slices.Concat(silent, []string{rules})...,
+		limited, "", "", filepath.Dir(j.site.chat), prompt, schema, result, slices.Concat(flags, silent, []string{rules})...,
 	)
 	j.charge(spent.Dollars)
 	return spent, err

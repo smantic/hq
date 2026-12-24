@@ -500,7 +500,7 @@ func TestOrchestratorAnswersAWorkersQuestionTheUserNeedNotDecide(t *testing.T) {
 			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 			log := page(started, cookie, "/log").body
 			assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>orchestrator</span>")
-			assert.Contains(t, log, "<pre>Which mark should the greeting end with?\n\nWhy: A period suits a plain greeting.</pre>")
+			assert.Contains(t, log, "<pre tabindex=\"0\">Which mark should the greeting end with?\n\nWhy: A period suits a plain greeting.</pre>")
 		})
 	}
 }
@@ -690,7 +690,7 @@ func TestOrchestratorsOwnWordingOfATaskIsNotTheUsersWords(t *testing.T) {
 	require.Contains(t, resumed.flags, "--resume\n")
 	resumed.print <- ""
 	worker := next(t, turns)
-	assert.Equal(t, "End the greeting with an exclamation mark", worker.stdin)
+	assert.Equal(t, "End the greeting with an exclamation mark\n\nThe user's principles, which hold for this work as for all of theirs:\n- "+periodRule+"\n", worker.stdin)
 
 	// A quote of the orchestrator's wording is not logged as the user's: they never wrote "exclamation mark" for this task.
 	worker.print <- typed(greetingAsk)
@@ -700,7 +700,7 @@ func TestOrchestratorsOwnWordingOfATaskIsNotTheUsersWords(t *testing.T) {
 	finishing := next(t, turns)
 	assert.Equal(t, "Exclamation mark", finishing.stdin)
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<pre>Which mark should the greeting end with?\n\nWhy: The task names the mark.</pre>")
+	assert.Contains(t, log, "<pre tabindex=\"0\">Which mark should the greeting end with?\n\nWhy: The task names the mark.</pre>")
 
 	// The judge is shown the user's message beside that wording, so it can tell when the task asks for more than they did.
 	// The orchestrator's answer is not the user's words, and the judge is not shown it.
