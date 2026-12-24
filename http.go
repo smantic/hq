@@ -1894,13 +1894,8 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
 	number := numbers(tasks)
 	states := worded(tasks, number, waiting, queued)
-	// The repositories hq was started with come first, then those of earlier tasks, each once.
-	var offered []project
-	for _, dir := range slices.Concat(s.repos, dirs(tasks)) {
-		if !slices.ContainsFunc(offered, func(known project) bool { return known.Dir == dir }) {
-			offered = append(offered, project{dir, entry{Dir: dir, Repo: named(tasks, dir)}.Where()})
-		}
-	}
+	// The repositories hq was started with come first, then those of earlier tasks.
+	offered := projects(tasks, slices.Concat(s.repos, dirs(tasks)))
 	shelves := shelved(offered, read, tasks, states)
 	// Then the GitHub repositories its login owns or is a collaborator on, less those already cloned here.
 	// One gh cannot list leaves the list as it was.
@@ -1950,8 +1945,34 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// project is one repository as the Tasks page names it.
+// project is one repository as the pages name it.
 type project struct{ Dir, Name string }
+
+// projects names each folder once. Two folders of one GitHub repository are one project, the folder its latest task
+// used, so no page names a repository twice.
+func projects(tasks []entry, folders []string) []project {
+	latest := map[string]time.Time{}
+	for _, task := range tasks {
+		if task.Created.After(latest[task.Dir]) {
+			latest[task.Dir] = task.Created
+		}
+	}
+	var listed []project
+	for _, dir := range folders {
+		repo := named(tasks, dir)
+		found := project{dir, entry{Dir: dir, Repo: repo}.Where()}
+		at := slices.IndexFunc(listed, func(known project) bool {
+			return known.Dir == dir || repo != "" && known.Name == found.Name
+		})
+		switch {
+		case at < 0:
+			listed = append(listed, found)
+		case latest[dir].After(latest[listed[at].Dir]):
+			listed[at] = found
+		}
+	}
+	return listed
+}
 
 // status is how the Tasks page shows where a task or a goal stands: the state its colour is chosen by, and its words.
 type status struct{ State, Label string }
@@ -2097,21 +2118,24 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 			others = append(others, found)
 		}
 	}
-	// project is one repository as the page names it, with its share of the weekly limit as the user typed it.
-	type project struct{ Dir, Name, Share string }
-	var projects []project
-	for _, dir := range dirs(tasks) {
+	// shared is one repository with its share of the weekly limit as the user typed it.
+	type shared struct {
+		project
+		Share string
+	}
+	var budgets []shared
+	for _, known := range projects(tasks, dirs(tasks)) {
 		s.mu.Lock()
-		set, err := load(s.asks, shareID+digest(dir))
+		set, err := load(s.asks, shareID+digest(known.Dir))
 		s.mu.Unlock()
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		projects = append(projects, project{dir, entry{Dir: dir, Repo: named(tasks, dir)}.Where(), set.Answer})
+		budgets = append(budgets, shared{known, set.Answer})
 	}
 	// By name, so a repository keeps its place on the page.
-	slices.SortFunc(projects, func(a, b project) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(budgets, func(a, b shared) int { return strings.Compare(a.Name, b.Name) })
 	host, _ := os.Hostname()
 	render(w, http.StatusOK, "workers", struct {
 		Host      string
@@ -2121,10 +2145,10 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Working   []agent
 		Busy      int
 		Waiting   int
-		Projects  []project
+		Projects  []shared
 		Workflow  string
 	}{
-		cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy, projects,
+		cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy, budgets,
 		s.history,
 	})
 }

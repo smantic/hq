@@ -457,6 +457,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 - A task moved to another repository keeps its budget and what it used. So does a goal's next task: a goal's tasks share one budget.
 - The Tasks page shows what each task used, such as "used 3.2 of 10 points", or "used 3.2 points" for a task with no budget.
 - Points are what a task cost in dollars, at what a point had cost when it was spent. Until a run has said how much of the week it used, nothing counts toward a budget and no budget is held to.
+- A GitHub repository that tasks used in two folders shows once, here and in the list of repositories on the Tasks page, as the folder its latest task used. A share set before for the other folder still holds for its tasks.
 
 ### Cards
 
@@ -510,6 +511,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The orchestrator is given the latest commits of your branch and the repository's open pull requests. It leaves off the card each option that cannot be done now, would lose or break work, or goes against what you said. With one option left, it answers with it, unless only you can say whether it happens at all.
 - On GitHub, the orchestrator reads the question again each time the [webhook](#conflicts-github-tells-hq-of) says your branch moved. If it can now answer, the worker gets its answer and the card goes. If an option no longer holds, the card is shown again without it, as a new card with a push of its own. Otherwise the card stays as it is. A tap made while it reads is your answer.
 - When the orchestrator leaves the question to you, it marks the answer it would pick, if one fits, and the card says under Details why the question is yours to decide. When its turn fails, the card says so in plain words, with what went wrong after them.
+- A move is not offered to a directory that holds the same GitHub repository as the task's own, since the task would stay where it is.
 
 #### `review`
 

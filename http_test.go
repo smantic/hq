@@ -3096,6 +3096,30 @@ func TestTasksPageOffersTheGitHubRepositoriesItsLoginWorksInAndClonesOneWhenPick
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
 }
 
+func TestRepositoryInTwoFoldersIsNamedOnce(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// Two folders hold clones of one GitHub repository, and a task has run in each, the newer folder's last.
+	older, newer := repository(t), repository(t)
+	origin(t, older, "https://github.com/acme/greet")
+	origin(t, newer, "https://github.com/acme/greet")
+	first := assign(t, started, cookie, "First task", older)
+	begin(t, turns, first)
+	second := assign(t, started, cookie, "Second task", newer)
+	begin(t, turns, second)
+
+	// The task form and the budgets offer the repository once, as the folder its latest task used.
+	tasks := page(started, cookie, "/tasks").body
+	assert.Equal(t, 1, strings.Count(tasks, ">acme/greet</option>"))
+	assert.Contains(t, tasks, `<option value="`+newer+`">acme/greet</option>`)
+	workers := page(started, cookie, "/workers").body
+	assert.Equal(t, 1, strings.Count(workers, `<input type="hidden" name="dir"`))
+	assert.Contains(t, workers, `<label><span>acme/greet</span><input type="hidden" name="dir" value="`+newer+`">`)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
+}
+
 func TestTasksPageClonesAGitHubRepositoryOnceInTheHomeOfAnotherMachine(t *testing.T) {
 	turns := agents(t)
 	source, bin, store, home, address := repository(t), t.TempDir(), t.TempDir(), t.TempDir(), temporal(t)

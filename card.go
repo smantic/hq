@@ -498,14 +498,16 @@ func (j *job) leave(ctx context.Context, link string) (position, error) {
 	if err == nil {
 		j.at.Summary = flat(summary.Summary)
 	}
-	// The move is offered only to another directory a task has used here, so the turn cannot send the task somewhere new.
+	// The move is offered only to another repository a task has used here, so the turn cannot send the task somewhere new.
 	move := filepath.Clean(strings.TrimSpace(summary.Move))
-	if err == nil && summary.Move != "" && move != j.task.Dir && j.task.Machine == "" && slices.Contains(known, move) {
+	to := named(tasks, move)
+	other := move != j.task.Dir && (to == "" || to != j.task.Repo)
+	if err == nil && summary.Move != "" && other && j.task.Machine == "" && slices.Contains(known, move) {
 		// The option names the repository as every page does, and the move goes to the directory kept beside it.
 		j.at.Move = move
 		j.at.Options = append(slices.DeleteFunc(slices.Clone(j.at.Options), func(label string) bool {
 			return strings.HasPrefix(label, moveTo)
-		}), moveTo+entry{Dir: move, Repo: named(tasks, move)}.Where())
+		}), moveTo+entry{Dir: move, Repo: to}.Where())
 	}
 	return j.at, nil
 }

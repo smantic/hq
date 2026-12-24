@@ -364,6 +364,26 @@ func TestTaskMovedToAnotherDirectoryStartsItsNextWorkerThereWithTheEarlierAnswer
 	assert.Equal(t, greetingTask+"\n\nYour answer to the worker's question:\nPeriod", created.stdin)
 }
 
+func TestTaskIsNotMovedToAnotherFolderOfItsOwnRepository(t *testing.T) {
+	turns, summaries := scribes(t)
+	repo, other := repository(t), repository(t)
+	origin(t, repo, "https://github.com/acme/greet")
+	origin(t, other, "https://github.com/acme/greet")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	earlier := assign(t, started, cookie, "Set the module up", other)
+	setup := begin(t, turns, earlier)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, earlier).status)
+	stopped(t, setup)
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- typed(`{"status":"needs_decision","report":"The greeting is not in this folder.","options":["Stop here"]}`)
+
+	// The other folder holds the same repository, so moving there would change nothing the user can see.
+	next(t, summaries).print <- typed(`{"summary":"The greeting is elsewhere.","move":"` + other + `"}`)
+	waitForCard(t, started, cookie, "The greeting is not in this folder.")
+	assert.NotContains(t, page(started, cookie, "/").body, "Move this task to")
+}
+
 func TestChangesAskedForOnAReviewAreAddedToTheTask(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
