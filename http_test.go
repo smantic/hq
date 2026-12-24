@@ -3836,6 +3836,34 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/workers").body, "Use a period instead</p>\n    <p class=\"doing\">Thinking</p>")
 }
 
+func TestWorkersPageSaysAnAgentWaitsOnTheUserAsTheTasksPageDoes(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, "First task", repo)
+	worker := begin(t, turns, first)
+	begin(t, turns, assign(t, started, cookie, "Second task", repo))
+	asked := prompting(t, worker.flags, wants(first, worker.dir, "Bash", push))
+	prompt := waitForCard(t, started, cookie, "git push origin main")
+
+	// The first task's agent holds its slot, but it waits on the user's answer, not on its own work.
+	workers := page(started, cookie, "/workers").body
+	assert.Contains(t, workers, "<b>1</b> agent working, <b>1</b> waiting on you</p>")
+	assert.Contains(t, workers, `<header data-state="waiting"><span>#1</span> <b>`+filepath.Base(repo)+"</b> <span>waiting on you</span></header>\n"+
+		"    <p class=\"answer\">First task</p>\n    \n  </article>")
+	assert.Contains(t, workers, "Second task</p>\n    <p class=\"doing\">Thinking</p>")
+	assert.Regexp(t, `<span>#1</span> <b>[^<]+</b> <span>waiting on you</span>`, page(started, cookie, "/tasks").body)
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {"allow"}}).status)
+	finished(t, asked)
+
+	// Once answered, the agent is at work again.
+	workers = page(started, cookie, "/workers").body
+	assert.Contains(t, workers, "<b>2</b> agents working</p>")
+	assert.NotContains(t, workers, "waiting on you")
+}
+
 func TestSharesThatMakeTheWholeWeeklyLimitAreTaken(t *testing.T) {
 	agents(t)
 	repos := []string{repository(t), repository(t), repository(t)}

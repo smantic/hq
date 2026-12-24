@@ -1987,18 +1987,24 @@ func shelved(offered []project, read map[string][]goal, tasks []entry, states ma
 // its task, and the last call its hook sent hq.
 func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
 	doing := maps.Clone(s.doing)
+	// An agent whose task has a card on the Queue waits on the user there, as the Tasks page says.
+	waiting := map[string]bool{}
+	for _, card := range s.open {
+		waiting[card.Session] = true
+	}
 	s.mu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	number := numbers(tasks)
+	states := worded(tasks, number, waiting, nil)
 	byID := map[string]entry{}
 	for _, task := range tasks {
 		byID[task.ID] = task
@@ -2009,11 +2015,17 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Where  string
 		Task   string
 		Doing  string
+		Waits  bool
+		status
 	}
 	var working []agent
+	busy := 0
 	for id, taken := range doing {
+		if !waiting[id] {
+			busy++
+		}
 		working = append(working, agent{
-			id, number[id], byID[id].Where(), flat(byID[id].Subject), cmp.Or(taken.doing, "Thinking"),
+			id, number[id], byID[id].Where(), flat(byID[id].Subject), cmp.Or(taken.doing, "Thinking"), waiting[id], states[id],
 		})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
@@ -2069,9 +2081,11 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Machines  []machine
 		Unreached error
 		Working   []agent
+		Busy      int
+		Waiting   int
 		Projects  []project
 		Workflow  string
-	}{cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, projects, s.history})
+	}{cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy, projects, s.history})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
