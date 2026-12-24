@@ -135,6 +135,8 @@ article > .about { margin: 0; }
 .tools summary { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 10px; color: var(--soft); list-style: none; cursor: pointer; }
 .tools summary::-webkit-details-marker { display: none; }
 .tools details[open] summary { margin-bottom: 8px; background: var(--paper); color: var(--ink); }
+/* Deleting looks apart from editing, in the stop colour. */
+.tools .delete summary { margin-left: 12px; color: var(--stop); }
 #qr { display: block; margin: 12px auto; }
 /* A server's refusal shows above the tabs, in the failure colour, and leaves the page as it was. */
 .error { margin: 0; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
