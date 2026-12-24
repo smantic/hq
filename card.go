@@ -93,6 +93,11 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 // unblocked is where the work goes once the task made for it has closed, with true. Merged, the work goes on as Retry
 // has it, except that work held for a fix to hq's process is sent back. Otherwise, it is left on its card.
 func (j *job) unblocked(asked entry, card *held, fix entry) (position, bool) {
+	// Work whose checks could not run has them read again once the task to fix CI or hq closes, merged or not.
+	if fix.Cause == stalled {
+		j.at.Phase, j.at.Waits = settling, ""
+		return j.at, true
+	}
 	if fix.Answer != accept {
 		return position{}, false
 	}
@@ -465,7 +470,10 @@ func (j *job) unblock(ctx context.Context, own string, mend bool) {
 	}
 	// A task that fixes hq's process carries the cause the work was sent back for, which tells it from one that unblocks.
 	rules, cause := unblockRules, ""
-	if mend {
+	switch {
+	case mend && j.at.Cause == stalled:
+		rules, cause = stallRules, stalled
+	case mend:
 		rules, cause = mendRules, j.at.Cause
 	}
 	j.site.mu.Lock()
@@ -505,6 +513,9 @@ func (j *job) unblock(ctx context.Context, own string, mend bool) {
 // added is what the card says of the task hq added for the work, and of what happens once it merges.
 func (j *job) added(text, cause string) string {
 	switch {
+	case cause == stalled:
+		return "\n\nhq added a task to fix CI or hq for this: " + text +
+			"\nOnce it closes, hq runs this work's checks again."
 	case cause != "":
 		return "\n\nhq added a task to fix its process for this: " + text +
 			"\nOnce it merges, hq sends this back to the worker. If it is sent back again after that, it comes to you."

@@ -598,12 +598,16 @@ func github(t *testing.T, bare string) {
 		`"pr view") case "$*" in *mergeable*) cat "$at.mergeable" 2>/dev/null || echo "MERGEABLE CLEAN" ;; *) cat "$at.state.$(task "$3")" 2>/dev/null || { echo "no pull requests found" >&2; exit 1; } ;; esac ;;`+"\n"+
 		// gh.methods says whether a merge commit, a squash and a rebase are allowed, as repo view prints it.
 		`"repo view") cat "$at.methods" 2>/dev/null || echo "true true true" ;;`+"\n"+
+		// A cancel of a run changes nothing here: the watch that follows it ends at once.
+		`"run cancel") ;;`+"\n"+
 		// gh.runs lists the commit's Actions runs, 7 otherwise; gh.base is how the latest run of workflow 11 on another
 		// commit ended, with no run there unless it is given.
 		`"run list") case "$*" in *--workflow*) cat "$at.base" 2>/dev/null ;; *) cat "$at.runs" 2>/dev/null || echo 7 ;; esac ;;`+"\n"+
+		// gh.pending is how many more times the run is still going when watched. Each rerun takes one off.
+		`"run rerun") n=$(cat "$at.pending" 2>/dev/null || echo 0); [ "$n" -eq 0 ] || echo $((n - 1)) > "$at.pending" ;;`+"\n"+
 		// gh.conclusion is how the run ended, success otherwise, gh.jobs each of its jobs and how it ended, one job named
-		// test that ended the same way otherwise, and gh.log what --log-failed prints.
-		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *workflowDatabaseId*) echo 11 ;; *) ended=$(cat "$at.conclusion" 2>/dev/null || echo success); echo "$ended"; cat "$at.jobs" 2>/dev/null || printf 'test\t%s\n' "$ended" ;; esac ;;`+"\n"+
+		// test that ended the same way otherwise, and gh.log what --log-failed prints. gh.pending keeps it in_progress.
+		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *workflowDatabaseId*) echo 11 ;; *) if [ "$(cat "$at.pending" 2>/dev/null || echo 0)" -gt 0 ]; then echo in_progress; else echo completed; fi; ended=$(cat "$at.conclusion" 2>/dev/null || echo success); echo "$ended"; cat "$at.jobs" 2>/dev/null || printf 'test\t%s\n' "$ended" ;; esac ;;`+"\n"+
 		// gh.moves lists commits already in bare: each watch points main at the next, as another merge would, and one
 		// marked unstarted empties gh.runs too.
 		`"run watch") if [ -s "$at.moves" ]; then line=$(head -n 1 "$at.moves"); git --git-dir="`+bare+`" update-ref refs/heads/main "${line%% *}"; tail -n +2 "$at.moves" > "$at.moves.next"; mv "$at.moves.next" "$at.moves"; case "$line" in *" unstarted") : > "$at.runs" ;; esac; fi`+"\n"+

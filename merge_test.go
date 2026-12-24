@@ -191,7 +191,7 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(tree, ".github"), 0o700))
 			commit(t, tree, ".github/check.go", "package check\n")
 		}, "Not merged: .github/check.go is a hidden file or in a hidden directory, where CI workflows live, and those are not pushed unread",
-			"No check on GitHub has run: the work is not on GitHub."},
+			".github/check.go | 1 "},
 		{"LinkNamedLikeSource", func(t *testing.T, tree string) {
 			require.NoError(t, os.Symlink("/etc/passwd", filepath.Join(tree, "users.go")))
 			require.NoError(t, exec.Command("git", "-C", tree, "add", "users.go").Run())
@@ -1659,9 +1659,6 @@ func TestChecksThatCountAreTheOnesTheBranchRequires(t *testing.T) {
 			"Not merged: the checks on the pull request did not pass: run 7 ended failure.\n", ""},
 		{"NoneRequiredAndAllPass", "", "lint\tsuccess\nimage\tsuccess\n", "success", "",
 			"Checks on GitHub. The repository&#39;s branch requires none, so each that ran counts:\n- image: success\n- lint: success"},
-		{"RequiredThatDoesNotRun", "image\n", "lint\tsuccess\n", "success", "",
-			"Not merged: the repository&#39;s branch requires image, and no check by that name ran on the pull request. " +
-				"hq reads only the checks of GitHub Actions. It looks stuck."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -1685,9 +1682,7 @@ func TestChecksThatCountAreTheOnesTheBranchRequires(t *testing.T) {
 				return
 			}
 			// Work the judge leaves to the user has passed its checks first, and its card lists them.
-			if !strings.Contains(test.card, "stuck") {
-				next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":false,"certain":true,"why":"greet.go is read by the sign-in page."}`)
-			}
+			next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":false,"certain":true,"why":"greet.go is read by the sign-in page."}`)
 			waitForCard(t, started, cookie, test.card)
 			assert.Contains(t, calls(t, bare), "api repos/acme/greet/branches/main ")
 			assert.NotContains(t, calls(t, bare), "pr merge")
@@ -1742,11 +1737,102 @@ func TestChecksThatNeverStartAreStartedByReopeningThePullRequest(t *testing.T) {
 
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr reopen") }, time.Minute, tick)
 	judge := next(t, turns)
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	asked := calls(t, bare)
 	assert.Contains(t, asked, "pr close hq/"+id+" --repo acme/greet\npr reopen hq/"+id+" --repo acme/greet\n")
 	assert.Contains(t, asked, "run watch 7")
 	judge.print <- typed(passed)
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+}
+
+func TestChecksThatCannotRunPutUpNoCard(t *testing.T) {
+	const (
+		pending = "Not merged: the checks on the pull request were still going after 30m0s, each of the 3 times hq ran them."
+		missing = "Not merged: the repository's branch requires image, and no check by that name ran on the pull request, each of the 3 times hq ran them."
+	)
+	for _, test := range []struct {
+		name string
+		// files are the fake gh's files the test starts with, and workflow whether the worker's change touches .github.
+		files    map[string]string
+		workflow bool
+		// outcome is what hq does: retry, so that the checks pass and the judge runs; fix, a task to fix CI or hq; or
+		// back, a send-back to the worker. finding is what the fix's turn or the worker is told.
+		outcome, finding string
+		// reruns is how many times hq runs run 7 again.
+		reruns int
+	}{
+		{"PendingOnceIsRunAgain", map[string]string{"gh.pending": "1"}, false, "retry", "", 1},
+		{"UnreadableIsReadAgain", map[string]string{"gh.offline": "1"}, false, "retry", "", 0},
+		{"PendingThroughEachRetryGetsAFix", map[string]string{"gh.pending": "9"}, false, "fix", pending, 2},
+		{"RequiredThatNeverRunsGetsAFix", map[string]string{"gh.required": "image\n", "gh.jobs": "lint\tsuccess\n"}, false, "fix", missing, 2},
+		{"PendingAfterTheWorkersWorkflowChangeGoesBack", map[string]string{"gh.pending": "9"}, true, "back", pending, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns := agents(t)
+			repo, bare := hub(t)
+			for name, content := range test.files {
+				require.NoError(t, os.WriteFile(filepath.Join(bare, name), []byte(content), 0o600))
+			}
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greet.go", greetingCode)
+			if test.workflow {
+				commit(t, worker.dir, ".github/workflows/ci.yml", "on: push\n")
+			}
+
+			worker.print <- typed(greetingDone)
+			// A change to .github is pushed only on the user's Accept.
+			if test.workflow {
+				review := waitForCard(t, started, cookie, ".github/workflows/ci.yml is a hidden file")
+				require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+			}
+
+			turn := next(t, turns)
+			asked := calls(t, bare)
+			assert.Equal(t, test.reruns, strings.Count(asked, "run rerun 7 "))
+			if test.files["gh.pending"] != "" {
+				assert.Equal(t, test.reruns, strings.Count(asked, "run cancel 7 "))
+			}
+			require.Eventually(t, func() bool { return !strings.Contains(page(started, cookie, "/").body, "<article ") }, patience, tick)
+			switch test.outcome {
+			case "retry":
+				// The checks ran once hq ran them again, so the judge reads the work and it merges.
+				assert.Contains(t, turn.stdin, "The diff")
+				turn.print <- typed(passed)
+				require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+			case "back":
+				assert.Contains(t, turn.flags, "--resume\n"+id+"\n")
+				assert.True(t, strings.HasPrefix(turn.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+test.finding))
+				assert.Contains(t, turn.stdin, "To debug this: your change touched .github")
+				assert.Empty(t, fixFor(t, started, id))
+			case "fix":
+				// The orchestrator words a task to fix CI or hq, and the work waits on it with no card.
+				assert.Contains(t, turn.flags, "the fault is in the repository's CI or in hq")
+				assert.Contains(t, turn.stdin, test.finding)
+				turn.print <- typed(`{"text":"Make the checks on pull requests run","dir":"` + repo + `"}`)
+				require.Eventually(t, func() bool { return fixFor(t, started, id) != "" }, patience, tick)
+				fix := fixFor(t, started, id)
+				stored, err := os.ReadFile(filepath.Join(started.store, "tasks", fix+".md"))
+				require.NoError(t, err)
+				assert.Contains(t, string(stored), "cause: stalled\n")
+				begin(t, turns, fix)
+				assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+				assert.Contains(t, page(started, cookie, "/log").body, "Waiting, with no card, on a task to fix CI or hq. Not merged")
+
+				// Once the fix closes, the work's checks run again, and pass now.
+				for _, name := range []string{"gh.pending", "gh.required"} {
+					_ = os.Remove(filepath.Join(bare, name))
+				}
+				require.Equal(t, http.StatusSeeOther, cancel(started, cookie, fix).status)
+				next(t, turns).print <- typed(passed)
+				require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+				assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			}
+		})
+	}
 }
 
 func TestChecksAreWaitedForThroughAGitHubOutOfReach(t *testing.T) {
