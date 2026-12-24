@@ -5038,8 +5038,10 @@ func TestReviewChecksEachProposalThatHasWaitedMoreThanThreeDays(t *testing.T) {
 	}
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, `<p class="answer">Withdrawn: The commit script.sh replaced it.</p>`)
-	assert.Contains(t, log, "Withdrawn, in "+repo+": Drop the old script\nThe commit script.sh replaced it.")
-	assert.Contains(t, log, "Still happens, in "+repo+": Add a lint step\nNow: Work sent back for lint, 5 of 12 tasks")
+	// The Log names each proposal's repository, as every page does, and no folder.
+	assert.Contains(t, log, "Withdrawn, in "+filepath.Base(repo)+": Drop the old script\nThe commit script.sh replaced it.")
+	assert.Contains(t, log, "Still happens, in "+filepath.Base(repo)+": Add a lint step\nNow: Work sent back for lint, 5 of 12 tasks")
+	assert.Contains(t, log, "Not verified, in "+filepath.Base(repo)+": Fix the flaky test\nNo task since ran the test.")
 	assert.Empty(t, turns)
 }
 
@@ -5097,7 +5099,11 @@ func TestReviewProposesToCloseAnOpenTaskALaterDecisionGoesAgainst(t *testing.T) 
 			assert.Contains(t, queue, `<button name="q0" value="Keep it">Keep it<small>Keeps the task. Its other cards come back.</small></button>`)
 			// The task's own question is hidden until the user answers the card that proposes to close it.
 			assert.Empty(t, card(queue, "Which key should SOPS use?"))
-			assert.Contains(t, page(started, cookie, "/log").body, "Proposed to close, in "+repo+": Encrypt the secrets into git with SOPS")
+			// The card and the Log name the repository and the decision's day in words.
+			day := time.Now().UTC().Format("Jan 2")
+			assert.Contains(t, queue, "Your decision of "+day+" goes against this open task")
+			assert.Contains(t, page(started, cookie, "/log").body, "Proposed to close, in "+filepath.Base(repo)+
+				": Encrypt the secrets into git with SOPS\nIt goes against the decision of "+day+":")
 
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {closing}, "q0": {test.answer}}).status)
 			require.Eventually(t, func() bool {

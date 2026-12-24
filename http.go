@@ -3613,12 +3613,12 @@ func closings(tasks []entry, later map[string][]ruling, found []contradiction, n
 			Machine: task.Machine,
 			Created: now,
 			By:      orchestrator,
-			Subject: "Your decision of " + made.day.Format(time.DateOnly) + " goes against this open task, so the " +
+			Subject: "Your decision of " + made.day.Format("Jan 2") + " goes against this open task, so the " +
 				"review proposes to close it. Its questions wait until you answer.\n\nDecision: " + made.text +
 				"\n\nWhy: " + strings.TrimSpace(against.Why),
 		})
-		told += "\n\nProposed to close, in " + task.Dir + ": " + cut(task.Subject) + "\nIt goes against the decision of " +
-			made.day.Format(time.DateOnly) + ": " + cut(made.text)
+		told += "\n\nProposed to close, in " + task.Where() + ": " + cut(task.Subject) +
+			"\nIt goes against the decision of " + made.day.Format("Jan 2") + ": " + cut(made.text)
 	}
 	return cards, told
 }
@@ -3636,13 +3636,13 @@ func (s *server) recheck(stale []entry, verdicts []verdict, now time.Time) strin
 		switch word.Verdict {
 		case "happens":
 			offer.Stops, offer.Unverified = cmp.Or(strings.TrimSpace(word.Stops), offer.Stops), ""
-			told += "\n\nStill happens, in " + offer.Dir + ": " + cut(offer.Subject) + "\nNow: " + offer.Stops
+			told += "\n\nStill happens, in " + offer.Where() + ": " + cut(offer.Subject) + "\nNow: " + offer.Stops
 		case "fixed":
 			offer.Answered, offer.By, offer.Answer = now, orchestrator, "Withdrawn: "+cmp.Or(why, "it is fixed.")
-			told += "\n\nWithdrawn, in " + offer.Dir + ": " + cut(offer.Subject) + "\n" + why
+			told += "\n\nWithdrawn, in " + offer.Where() + ": " + cut(offer.Subject) + "\n" + why
 		default:
 			offer.Unverified = cmp.Or(why, "The review did not say.")
-			told += "\n\nNot verified, in " + offer.Dir + ": " + cut(offer.Subject) + "\n" + offer.Unverified
+			told += "\n\nNot verified, in " + offer.Where() + ": " + cut(offer.Subject) + "\n" + offer.Unverified
 		}
 		if write(s.asks, offer) != nil {
 			continue
