@@ -869,7 +869,7 @@ func subscribe(started site, cookie, body string) reply {
 
 // pushKey reads the key the queue page hands to the browser when it offers notifications.
 func pushKey(queue string) string {
-	_, rest, _ := strings.Cut(queue, `applicationServerKey: "`)
+	_, rest, _ := strings.Cut(queue, `data-key="`)
 	key, _, _ := strings.Cut(rest, `"`)
 	return key
 }
@@ -1168,7 +1168,7 @@ func TestQueueOffersNotificationsUntilTheDeviceSubscribes(t *testing.T) {
 
 	after := page(started, cookie, "/").body
 	assert.NotContains(t, after, `id="notify"`)
-	assert.NotContains(t, after, "applicationServerKey")
+	assert.NotContains(t, after, `data-key=`)
 }
 
 func TestSubscribeIsValidated(t *testing.T) {
@@ -1209,7 +1209,7 @@ func TestWorkerAndManifestAreServedWithoutTheCookie(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, worker.status)
 	assert.Contains(t, worker.body, "showNotification(card.title")
-	assert.Contains(t, worker.body, "clients.openWindow(event.notification.data)")
+	assert.Contains(t, worker.body, "self.addEventListener('notificationclick'")
 	assert.Equal(t, http.StatusOK, manifest.status)
 	var app map[string]string
 	require.NoError(t, json.Unmarshal([]byte(manifest.body), &app))
@@ -1229,7 +1229,7 @@ func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
 		assert.Contains(t, shown.body, `<form method="get" action="/pair">`)
 		assert.Contains(t, shown.body, `name="code"`)
 		assert.NotContains(t, shown.body, "<nav")
-		assert.NotContains(t, shown.body, "applicationServerKey")
+		assert.NotContains(t, shown.body, `data-key=`)
 	}
 	// The terminal UI asks for data, and is told in words.
 	told := request(context.Background(), http.MethodGet, started.url+"/tasks", "Accept", "application/json", "")
