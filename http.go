@@ -1539,7 +1539,7 @@ var causeWords = map[string]string{
 	leftUncommitted: "work left uncommitted", conflicted: "conflict", movedOn: "branch moved",
 	heldByRule: "held by a rule", judgedNo: "judge said no", toolFailed: "a tool failed", pushFailed: "push failed",
 	checksFailed: "checks failed", mergeRefused: "GitHub refused the merge", budgetSpent: "share used",
-	exhausted: "budget used", runFailed: "run failed", wentQuiet: "worker went quiet", stalled: "checks could not run",
+	exhausted: "budget used", runFailed: "run failed", wentQuiet: "worker went quiet", stalled: "checks broken",
 	graded: "graded by you",
 }
 
