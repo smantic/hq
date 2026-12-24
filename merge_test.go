@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -2332,6 +2333,46 @@ func TestPullRequestIsMergedByAMethodTheRepositoryAllows(t *testing.T) {
 				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
 			}, patience, tick)
 			assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" "+test.flag+" --match-head-commit ")
+		})
+	}
+}
+
+func TestSquashedWorkIsTitledByTheWorkersFirstCommit(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// methods is whether the repository allows a merge commit, a squash and a rebase.
+		methods string
+		// subject is what hq names the merge, empty when GitHub names it.
+		subject string
+	}{
+		{"Squash", "false true false", " --subject greeting.txt (#1)"},
+		{"MergeCommit", "true true true", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			// Two commits, the second a fix-up, which GitHub would squash under the pull request's title.
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			commit(t, worker.dir, "farewell.txt", "Bye!\n")
+			worker.print <- typed(greetingDone)
+			review := waitForCard(t, started, cookie, "go test passes")
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), nil, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.methods"), []byte(test.methods+"\n"), 0o600))
+
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+			}, patience, tick)
+			merged := regexp.MustCompile("(?m)^pr merge hq/" + id + " --[a-z]+ --match-head-commit [0-9a-f]+(.*) --repo acme/greet$").
+				FindStringSubmatch(calls(t, bare))
+			require.Len(t, merged, 2)
+			assert.Equal(t, test.subject, merged[1])
 		})
 	}
 }

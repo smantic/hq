@@ -242,12 +242,24 @@ func (m *merge) pass(ctx context.Context) string {
 	if m.hosted == "" {
 		return m.forward(ctx)
 	}
+	return m.finish(ctx, method)
+}
+
+// finish merges the pull request on GitHub by method. It returns why GitHub did not merge it.
+func (m *merge) finish(ctx context.Context, method string) string {
 	// The merge names the commit the checks passed on, so one the worker pushed since is not merged unchecked. It is
 	// never cut off by a cancel.
-	printed, err := m.gh(
-		context.WithoutCancel(ctx), gitTimeout, "",
-		"pr", "merge", m.label, method, "--match-head-commit", m.tip,
-	)
+	merging := []string{"pr", "merge", m.label, method, "--match-head-commit", m.tip}
+	// GitHub titles a squash of several commits with the pull request's title, the task's id. The worker's first commit
+	// names the change instead, as it does when it is the only one.
+	titles, _ := m.git(ctx, m.task.Dir, "log", "--no-merges", "--reverse", "--format=%s", m.head+".."+m.before)
+	if title, _, _ := strings.Cut(titles, "\n"); method == squash && title != "" {
+		if m.task.Pull != 0 {
+			title += " (#" + strconv.Itoa(m.task.Pull) + ")"
+		}
+		merging = append(merging, "--subject", title)
+	}
+	printed, err := m.gh(context.WithoutCancel(ctx), gitTimeout, "", merging...)
 	if err != nil && !strings.HasPrefix(m.pull(ctx), "MERGED ") {
 		if m.at.By == orchestrator {
 			_ = os.Remove(filepath.Join(m.site.asks, m.asked.ID+".md"))
