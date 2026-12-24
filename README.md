@@ -360,6 +360,7 @@ The Principles page shows `COMMANDMENTS.md`, the document of your principles, an
 
 - An edit replaces the words. If the rule was stated in chat, the orchestrator's reply to the old words goes with them.
 - A delete removes the file.
+- The document shows formatted from its Markdown, under "Your commandments": headings, lists, bold and links. HTML in it is left out, a link that would run a script goes nowhere, and no page of `hq` loads a picture from another site.
 
 Above the list, the orchestrator says in its own words how it understands your principles, as an essay. Read it to check it understood them, then edit a principle it misread, or tell it on the Chat page. It writes the essay only when you tap the button, which takes a few minutes, and `hq` keeps it in `<store>/essay` after a line with a digest of the principles it read. Loading the page never runs it. Once you add, edit or delete a principle, the page marks the essay as written before that change and offers the button again.
 

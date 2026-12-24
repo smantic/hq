@@ -35,6 +35,7 @@ import (
 
 	"github.com/SherClockHolmes/webpush-go"
 	"github.com/skip2/go-qrcode"
+	"github.com/yuin/goldmark"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 )
@@ -1653,7 +1654,10 @@ func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	}
 	document, stated, essay, current, err := s.stated()
 	grades, _, unread := s.grading()
-	err = errors.Join(err, unread)
+	// The document is Markdown, shown formatted. Raw HTML in it is left out, and a link that could run a script is not
+	// made.
+	var formatted bytes.Buffer
+	err = errors.Join(err, unread, goldmark.Convert([]byte(document), &formatted))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1678,12 +1682,13 @@ func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	}
 	render(w, http.StatusOK, "principles", struct {
 		Document   string
+		Formatted  template.HTML
 		Missing    string
 		Principles []entry
 		Essay      string
 		Current    bool
 		Grades     []grade
-	}{document, missing, stated, essay, current, shown})
+	}{document, template.HTML(formatted.String()), missing, stated, essay, current, shown})
 }
 
 // stated gives the document and the messages kept as principles, oldest first,
@@ -4014,8 +4019,8 @@ func render(w http.ResponseWriter, status int, page string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// No other page may frame this one and place its own button under a tap.
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	// No other page may frame this one and place its own button under a tap, and no picture comes from elsewhere.
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; img-src 'self'")
 	w.WriteHeader(status)
 	_, _ = w.Write(out.Bytes())
 }

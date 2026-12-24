@@ -467,12 +467,12 @@ func TestAnswerFromAnotherPageIsRefused(t *testing.T) {
 	assert.JSONEq(t, allowed, await(t, held).body)
 }
 
-func TestPagesRefuseToBeFramed(t *testing.T) {
+func TestPagesRefuseFramesAndPicturesFromElsewhere(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	unpaired, err := client.Get(started.url + "/")
 	require.NoError(t, err)
 	require.NoError(t, unpaired.Body.Close())
-	assert.Equal(t, "frame-ancestors 'none'", unpaired.Header.Get("Content-Security-Policy"))
+	assert.Equal(t, "frame-ancestors 'none'; img-src 'self'", unpaired.Header.Get("Content-Security-Policy"))
 	cookie := pair(t, started)
 
 	for _, path := range []string{"/", "/log", "/tasks", "/workers", "/chat", "/principles"} {
@@ -483,7 +483,7 @@ func TestPagesRefuseToBeFramed(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, response.Body.Close())
 		require.Equal(t, http.StatusOK, response.StatusCode)
-		assert.Equal(t, "frame-ancestors 'none'", response.Header.Get("Content-Security-Policy"))
+		assert.Equal(t, "frame-ancestors 'none'; img-src 'self'", response.Header.Get("Content-Security-Policy"))
 	}
 }
 
@@ -3342,8 +3342,8 @@ func TestDocumentOfPrinciplesIsShownWithItsControlAndReachesTheOrchestrator(t *t
 	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(sleepFile), 0o600))
 
 	listed := page(started, cookie, "/principles").body
-	assert.Contains(t, listed, "<pre>"+sleepRule+"</pre>")
-	assert.Contains(t, listed, `<header><span>COMMANDMENTS.md</span></header>`)
+	assert.Contains(t, listed, `<div class="document"><p>`+sleepRule+"</p>\n</div>")
+	assert.Contains(t, listed, `<header><span>Your commandments</span></header>`)
 	assert.Contains(t, listed, `<summary aria-label="Edit the document" title="Edit"><svg `)
 	assert.Contains(t, listed, `<textarea name="document" required aria-label="The document">`+sleepRule+`</textarea>`)
 	// The document is changed as a whole, and the page has nothing that removes it.
@@ -3357,6 +3357,23 @@ func TestDocumentOfPrinciplesIsShownWithItsControlAndReachesTheOrchestrator(t *t
 	assert.Contains(t, asked.stdin, "\nConversation so far:\n\nMessage from the user:\nWhat do you go by?\n")
 	asked.print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+}
+
+func TestDocumentOfPrinciplesIsShownFormatted(t *testing.T) {
+	store := t.TempDir()
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	document := "# Commandments\n\n## Authority\n\n*I decide. You act.*\n\n1. **You must follow the rules.** Where none, these are.\n" +
+		"2. **You must ask.**\n\n<script>alert(1)</script>\n\n[run](javascript:alert(1)) and [read](https://example.com/rules).\n"
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(document), 0o600))
+
+	listed := page(started, cookie, "/principles").body
+
+	assert.Contains(t, listed, `<div class="document"><h1>Commandments</h1>`+"\n"+`<h2>Authority</h2>`+"\n"+`<p><em>I decide. You act.</em></p>`+"\n"+
+		`<ol>`+"\n"+`<li><strong>You must follow the rules.</strong> Where none, these are.</li>`+"\n"+`<li><strong>You must ask.</strong></li>`+"\n"+`</ol>`)
+	// HTML in the document is left out, and a link that would run a script goes nowhere. A link to a page still works.
+	assert.NotContains(t, listed, "<script>alert")
+	assert.Contains(t, listed, `<a href="">run</a> and <a href="https://example.com/rules">read</a>`)
 }
 
 func TestPrincipleIsEditedFromThePage(t *testing.T) {
@@ -3380,7 +3397,7 @@ func TestPrincipleIsEditedFromThePage(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, local.status)
 
 	listed := page(started, cookie, "/principles").body
-	assert.Contains(t, listed, "<pre>"+calmer+"</pre>")
+	assert.Contains(t, listed, `<div class="document"><p>`+calmer+"</p>\n</div>")
 	assert.Contains(t, listed, "<pre>"+sharper+"</pre>")
 	assert.NotContains(t, listed, sleepRule)
 	assert.NotContains(t, listed, said)
@@ -3431,7 +3448,7 @@ func TestPrincipleIsDeletedFromThePage(t *testing.T) {
 	assert.Equal(t, http.StatusSeeOther, spared.status)
 
 	listed := page(started, cookie, "/principles").body
-	assert.Contains(t, listed, "<pre>"+sleepRule+"</pre>")
+	assert.Contains(t, listed, `<div class="document"><p>`+sleepRule+"</p>\n</div>")
 	assert.NotContains(t, listed, said)
 	assert.FileExists(t, filepath.Join(store, "principles", "COMMANDMENTS.md"))
 	assert.NoFileExists(t, filepath.Join(store, "chat", message+".md"))
@@ -3565,7 +3582,7 @@ func TestPrincipleFormIsValidated(t *testing.T) {
 		})
 	}
 	listed := page(started, cookie, "/principles").body
-	assert.Contains(t, listed, "<pre>"+sleepRule+"</pre>")
+	assert.Contains(t, listed, `<div class="document"><p>`+sleepRule+"</p>\n</div>")
 	assert.Contains(t, listed, "<pre>"+said+"</pre>")
 	assert.NotContains(t, listed, "Merge everything.")
 	unchanged, err := os.ReadFile(filepath.Join(store, "chat", question+".md"))
