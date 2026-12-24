@@ -2022,7 +2022,14 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		if machine == another {
 			machine = r.PostForm.Get("othermachine")
 		}
-		dir, err = s.folder(r.Context(), machine, dir)
+		// An agent's task names a repository hq has on its own machine, as over /mcp: nothing is cloned, and nothing
+		// runs on another machine, before the user's approval.
+		switch {
+		case agent && strings.TrimSpace(machine) != "":
+			err = errors.New("only a paired device may name another machine")
+		case !agent:
+			dir, err = s.folder(r.Context(), machine, dir)
+		}
 		if err == nil {
 			err = s.add(r.Context(), entry{
 				ID: r.PostForm.Get("id"), Subject: r.PostForm.Get("text"), Dir: dir, Machine: machine, Pending: agent,
@@ -2253,6 +2260,10 @@ func (s *server) add(ctx context.Context, task entry) error {
 		tasks, failed := answered(s.tasks)
 		if failed != nil {
 			return failed
+		}
+		// The token adds a task only where the user has had one, so no git, goal or worker of hq's runs anywhere new.
+		if !slices.Contains(slices.Concat(s.repos, dirs(tasks)), task.Dir) {
+			return fmt.Errorf("%q has had no task of the user's: name a folder list_tasks gives", task.Dir)
 		}
 		// The token cannot flood the queue: at most five tasks from agents wait for the user's approval at once.
 		if len(slices.DeleteFunc(tasks, func(open entry) bool {

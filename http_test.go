@@ -1516,11 +1516,11 @@ func delegated(t *testing.T, started site, text, dir string) string {
 
 func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing.T) {
 	turns := agents(t)
-	store, home := t.TempDir(), t.TempDir()
-	started := start(t, store, home)
+	store, home, repo := t.TempDir(), t.TempDir(), repository(t)
+	started := start(t, store, home, "-repo", repo)
 	cookie := pair(t, started)
 
-	id := delegated(t, started, greeting, repository(t))
+	id := delegated(t, started, greeting, repo)
 
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
@@ -1547,7 +1547,7 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	assert.Empty(t, turns)
 
 	// Its card comes back after a restart, since the task waits in the store.
-	restarted := start(t, store, home)
+	restarted := start(t, store, home, "-repo", repo)
 	approval := waitForCard(t, restarted, cookie, "An agent added this task.")
 
 	require.Equal(t, http.StatusSeeOther, tap(restarted, cookie, url.Values{"id": {approval}, "q0": {"Approve"}}).status)
@@ -1588,9 +1588,9 @@ func tool(t *testing.T, started site, authorization, body string) answer {
 
 func TestAgentListsAndAddsTasksOverMCP(t *testing.T) {
 	turns := agents(t)
-	started := start(t, t.TempDir(), t.TempDir())
-	cookie := pair(t, started)
 	dir := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", dir)
+	cookie := pair(t, started)
 
 	initialized := tool(t, started, "Bearer "+started.token, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
 	assert.Equal(t, "2025-06-18", initialized.Result.ProtocolVersion)
@@ -1637,8 +1637,8 @@ func TestAgentListsAndAddsTasksOverMCP(t *testing.T) {
 
 func TestToolsRefuseWhatAnAgentMayNotDo(t *testing.T) {
 	agents(t)
-	started := start(t, t.TempDir(), t.TempDir())
 	dir := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", dir)
 	first := delegated(t, started, greeting, dir)
 	for range 4 {
 		delegated(t, started, greeting, dir)
@@ -1654,6 +1654,7 @@ func TestToolsRefuseWhatAnAgentMayNotDo(t *testing.T) {
 		{"UnknownTool", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cancel_task","arguments":{}}}`, "unknown tool cancel_task"},
 		{"OrchestratorsTool", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_task","arguments":{"number":1}}}`, "unknown tool read_task"},
 		{"BadTaskID", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"id":"1","text":"Tidy","dir":%q}}}`, dir), `bad task id "1"`},
+		{"FolderOfNoTask", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"id":%q,"text":"Tidy","dir":%q}}}`, uuid.New().String(), repository(t)), "has had no task of the user's"},
 		{"SixthTaskWaiting", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"id":%q,"text":"Tidy","dir":%q}}}`, uuid.New().String(), dir), "five tasks from agents already wait for the user's approval"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1675,6 +1676,45 @@ func TestToolsRefuseWhatAnAgentMayNotDo(t *testing.T) {
 	assert.Equal(t, http.StatusSeeOther, resent.status)
 }
 
+func TestFormTakesFromAnAgentOnlyARepositoryOfTheUsersTasks(t *testing.T) {
+	agents(t)
+	source, bin, store, address := repository(t), t.TempDir(), t.TempDir(), temporal(t)
+	// The fake gh clones any repository from source, writing each call's arguments to gh.calls.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+		`echo "$*" >> "$0.calls"`+"\n"+
+		`case "$1 $2" in`+"\n"+
+		`"repo clone") git clone -q `+source+` "$4" ;;`+"\n"+
+		"esac\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, store, t.TempDir(), "-temporal", address, "-repo", source)
+	runner(t, address, "lime")
+	cookie := pair(t, started)
+
+	for _, test := range []struct {
+		name string
+		form url.Values
+	}{
+		{"RepositoryOfNoTask", url.Values{"dir": {repository(t)}}},
+		{"RepositoryOnGitHub", url.Values{"dir": {"acme/private"}}},
+		{"AnotherMachine", url.Values{"dir": {source}, "machine": {"lime"}}},
+		{"AnotherMachineTyped", url.Values{"dir": {source}, "machine": {"(another)"}, "othermachine": {"lime"}}},
+		{"RepositoryOnGitHubOnAnotherMachine", url.Values{"dir": {"acme/private"}, "machine": {"lime"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.form.Set("id", uuid.New().String())
+			test.form.Set("text", test.name)
+
+			added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Authorization", "Bearer "+started.token, test.form.Encode())
+
+			require.NoError(t, added.err)
+			assert.Equal(t, http.StatusBadRequest, added.status)
+			assert.NotContains(t, page(started, cookie, "/tasks").body, test.name)
+		})
+	}
+	// Nothing was cloned for the agent, here or on lime, before any approval.
+	assert.NotContains(t, calls(t, bin), "repo clone")
+}
+
 func TestTaskAnAgentAddsIsChangedOrCanceledOnItsCard(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -1686,9 +1726,10 @@ func TestTaskAnAgentAddsIsChangedOrCanceledOnItsCard(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
-			started := start(t, t.TempDir(), t.TempDir())
+			repo := repository(t)
+			started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
 			cookie := pair(t, started)
-			id := delegated(t, started, greeting, repository(t))
+			id := delegated(t, started, greeting, repo)
 			approval := waitForCard(t, started, cookie, "An agent added this task.")
 
 			test.form.Set("id", approval)
@@ -2514,9 +2555,10 @@ func question(t *testing.T, turns, _ <-chan turn) (site, string, string, string)
 // cookie, the approval's card and the card's text.
 func delegation(t *testing.T, _, _ <-chan turn) (site, string, string, string) {
 	t.Helper()
-	started := start(t, t.TempDir(), t.TempDir())
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
 	cookie := pair(t, started)
-	delegated(t, started, greeting, repository(t))
+	delegated(t, started, greeting, repo)
 	const shows = "An agent added this task."
 	return started, cookie, waitForCard(t, started, cookie, shows), shows
 }

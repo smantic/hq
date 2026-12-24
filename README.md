@@ -612,6 +612,8 @@ The card says that an agent added the task and that `hq` cannot check which agen
 
 At most five tasks from agents wait for your approval at once. A sixth is refused, with a reply of 400, until you answer one.
 
+An agent's task goes only in a repository that `hq` was started with or that a task of yours has used: the folders `list_tasks` gives. It cannot name another machine, and `hq` clones nothing for it. Any other folder, or a machine, is refused with a reply of 400.
+
 ### Tasks over MCP
 
 An agent can also read and add tasks through the Model Context Protocol, at `/mcp` on `hq`'s address, with the same token. For Claude Code:
@@ -691,6 +693,7 @@ What protects your checkout:
 - Nothing lands if the repository is on no branch, as in the middle of a rebase, or if its branch or commit changed while the work was checked.
 - Your Accept is for the list of files on the card. If the list has changed since, for example because you switched branches, you get a new card with the new list first.
 - For GitHub the repository's branch changes only through the pull request's merge, which GitHub's own branch rules can refuse. For another `origin`, `hq` pushes the branch only as the last step of a merge. Before that the only pushes are to `hq/<task id>`: the worker's commits, and on GitHub `hq`'s merge of the repository's branch into them once that branch has moved past them.
+- Your Accept is also for the worker's files the card was made from. If the worker has changed them since, `hq` checks the work as it now is and gives you a new card for it. Nothing of it merges until you accept that card.
 
 If a step fails, the next card shows git's message, and the task's branch is put back to the worker's own commits.
 

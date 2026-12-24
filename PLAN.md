@@ -342,6 +342,8 @@ One line for each piece. A new piece is a new line at the end.
 - A worktree of a repository on GitHub sees GitHub's branches as its `origin/` branches, as the checkout last fetched them, also after a `git fetch` in the worktree, never the checkout's own branches, which can hold commits that were never pushed.
 - Work that fails the CI script goes back with the end of what it printed and the name of the file in the worktree, `.hq-scratch/ci.log`, that keeps all of it.
 - No card offers an option that cannot be done: the orchestrator reads a worker's question against his branch's latest commits and the open pull requests, leaves off each option that cannot be done now or would lose or break work, and answers when one is left. Workers and the read are told to offer only such options. On GitHub, a card that asks a question is read again each time its branch moves, and changes or goes.
+- His Accept is for the worker's files its card was made from, as well as for the card's list of files that would land. A commit since that changes them is checked as other work is and put to him on a new card: until he accepts that card, nothing of it merges, no hidden file of it is pushed, and his Accept does not stand through its conflicts.
+- A task an agent adds with the token goes only in a repository `hq` was started with or a task of his has used, on `hq`'s own machine. `hq` clones nothing and runs nothing on another machine for it, so the token cannot bring `hq`'s git, goals or workers anywhere new.
 
 ### Tests
 
