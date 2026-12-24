@@ -45,9 +45,10 @@ var pagesHTML string
 
 var pages = template.Must(template.New("pages").Funcs(template.FuncMap{"points": points}).Parse(pagesHTML))
 
-// static holds what a browser fetches without the device cookie: the push worker and the home-screen manifest.
+// static holds what a browser fetches without the device cookie: the pages' style and script, the push worker and
+// the home-screen manifest.
 //
-//go:embed sw.js manifest.json
+//go:embed pages.css pages.js sw.js manifest.json
 var static embed.FS
 
 const (
@@ -487,8 +488,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /chat", s.talk)
 	mux.HandleFunc("POST /principles", s.revise)
 	mux.HandleFunc("POST /log", s.review)
-	mux.Handle("GET /sw.js", http.FileServerFS(static))
-	mux.Handle("GET /manifest.json", http.FileServerFS(static))
+	for _, name := range []string{"/pages.css", "/pages.js", "/sw.js", "/manifest.json"} {
+		mux.Handle("GET "+name, http.FileServerFS(static))
+	}
 	mux.HandleFunc("GET /pair", s.pair)
 	mux.HandleFunc("GET /log", s.logPage)
 	mux.HandleFunc("GET /principles", s.principlePage)
@@ -4049,6 +4051,10 @@ func stranger(w http.ResponseWriter, r *http.Request) {
 	render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
 }
 
+// policy is the content security policy of every page.
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+	"manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
 func render(w http.ResponseWriter, status int, page string, data any) {
 	var out bytes.Buffer
 	err := pages.ExecuteTemplate(&out, page, data)
@@ -4057,8 +4063,8 @@ func render(w http.ResponseWriter, status int, page string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// No other page may frame this one and place its own button under a tap, and no picture comes from elsewhere.
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; img-src 'self'")
+	// A page runs, shows and sends only what hq itself serves, and no other page may frame it.
+	w.Header().Set("Content-Security-Policy", policy)
 	w.WriteHeader(status)
 	_, _ = w.Write(out.Bytes())
 }

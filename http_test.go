@@ -38,6 +38,7 @@ import (
 
 	chrome "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/network"
+	chromepage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -468,12 +469,15 @@ func TestAnswerFromAnotherPageIsRefused(t *testing.T) {
 	assert.JSONEq(t, allowed, await(t, held).body)
 }
 
-func TestPagesRefuseFramesAndPicturesFromElsewhere(t *testing.T) {
+func TestPagesRunShowAndSendOnlyWhatHqServes(t *testing.T) {
+	// Scripts, styles, pictures, connections and forms reach hq alone, and no other page may frame one of hq's.
+	policy := "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+		"manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 	started := start(t, t.TempDir(), t.TempDir())
 	unpaired, err := client.Get(started.url + "/")
 	require.NoError(t, err)
 	require.NoError(t, unpaired.Body.Close())
-	assert.Equal(t, "frame-ancestors 'none'; img-src 'self'", unpaired.Header.Get("Content-Security-Policy"))
+	assert.Equal(t, policy, unpaired.Header.Get("Content-Security-Policy"))
 	cookie := pair(t, started)
 
 	for _, path := range []string{"/", "/log", "/tasks", "/workers", "/chat", "/principles"} {
@@ -484,7 +488,7 @@ func TestPagesRefuseFramesAndPicturesFromElsewhere(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, response.Body.Close())
 		require.Equal(t, http.StatusOK, response.StatusCode)
-		assert.Equal(t, "frame-ancestors 'none'; img-src 'self'", response.Header.Get("Content-Security-Policy"))
+		assert.Equal(t, policy, response.Header.Get("Content-Security-Policy"))
 	}
 }
 
@@ -553,8 +557,13 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	next(t, turns).print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 	tab := browser(t, started, cookie)
+	// Each page records what its content security policy refused, from before its first line runs.
+	_, err = chromedp.Call(tab, chromepage.AddScriptToEvaluateOnNewDocument, chromepage.AddScriptToEvaluateOnNewDocumentParams{
+		Source: `window.refused = []; document.addEventListener("securitypolicyviolation", event => refused.push(event.violatedDirective + " " + event.blockedURI))`,
+	})
+	require.NoError(t, err)
 	// The same look draws the same bytes: no time shows on a picture, and no folder this run made.
-	plain := `<style>time { font-size: 0 !important } time::after { content: "Dec 24 12:00"; font-size: 13px }</style>`
+	plain := `time { font-size: 0 !important } time::after { content: "Dec 24 12:00"; font-size: 13px }`
 	folders := regexp.QuoteMeta(filepath.Dir(store)) + `/\d+`
 	pictures := map[string][]byte{}
 	for _, shown := range pages {
@@ -575,6 +584,9 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 					))
 					require.NoError(t, err)
 					assert.Empty(t, violations)
+					refused, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`refused`))
+					require.NoError(t, err)
+					assert.Empty(t, refused)
 					overflow, err := chromedp.Run(tab, chromedp.Evaluate[int](`document.documentElement.scrollWidth - innerWidth`))
 					require.NoError(t, err)
 					assert.LessOrEqual(t, overflow, 0)
@@ -594,7 +606,7 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 			}
 			// A page longer than the screen is drawn a screen at a time, as a phone shows it.
 			height, err := chromedp.Run(tab, chromedp.Evaluate[int](`document.activeElement.blur(); `+
-				`document.head.insertAdjacentHTML("beforeend", `+strconv.Quote(plain)+`); `+
+				`const plain = new CSSStyleSheet(); plain.replaceSync(`+strconv.Quote(plain)+`); document.adoptedStyleSheets = [plain]; `+
 				`for (const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); walk.nextNode();) `+
 				`walk.currentNode.nodeValue = walk.currentNode.nodeValue.replace(new RegExp(`+strconv.Quote(folders)+`, "g"), "/home/you"); `+
 				`document.documentElement.scrollHeight`))
@@ -1415,7 +1427,8 @@ func TestTapOnANotificationOpensOnlyHqsOwnPages(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	tab := browser(t, started, cookie)
-	require.NoError(t, chromedp.Do(tab, chromedp.Navigate(started.url+"/")))
+	// The worker's own address, as the browser runs it, and without the pages' policy, which forbids running text.
+	require.NoError(t, chromedp.Do(tab, chromedp.Navigate(started.url+"/sw.js")))
 	for _, test := range []struct {
 		name, address, opened string
 	}{

@@ -850,6 +850,8 @@ The reply to a `PermissionRequest` decides whether a tool runs, so a worker's ho
 
 A page that answers, subscribes or opens pairing must be `hq`'s own. The cookie alone is not enough: another page on a sibling port or host of the same site sends it too, so `hq` refuses any post the browser does not mark same-origin, and no page may frame it.
 
+Each page runs only the script `hq` serves at `/pages.js` and draws only with `/pages.css`, as its content security policy says. No script or style written into a page runs, and a page loads, connects to and sends forms to `hq` alone.
+
 A permission card shows the whole tool input: a shell command first, then every other field.
 
 A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is also its worker's Claude session id, so a worker is resumed by task id alone. Open means it has no `answered` time; closing writes `answer: Accept` or `answer: cancel`, and `by: device` or `by: orchestrator`. Each turn of a worker is one `claude -p --restricted` run that returns a typed result; the orchestrator settles that result or `hq` turns it into a card. A message to the orchestrator is a file in `<store>/chat/`, of kind `chat` or `principle`.
