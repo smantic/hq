@@ -368,7 +368,7 @@ func (m *merge) resolution(ctx context.Context) string {
 	marked, _, err := m.merged(ctx, m.at.Accepted, m.head)
 	changed := ""
 	if err == nil {
-		changed, err = m.git(ctx, m.task.Dir, "diff", "--name-only", "--no-renames", marked, m.tip)
+		changed, err = m.git(ctx, m.task.Dir, "diff", "--name-only", "--no-renames", "-z", marked, m.tip)
 	}
 	if err == nil {
 		m.resolved, err = m.git(ctx, m.task.Dir, "diff", "--text", "--no-ext-diff", "--no-textconv", marked, m.tip)
@@ -378,7 +378,7 @@ func (m *merge) resolution(ctx context.Context) string {
 		return "Not merged: hq could not read how the worker resolved the conflict: " + err.Error()
 	}
 	extra := ""
-	for _, path := range strings.Split(changed, "\n") {
+	for _, path := range strings.Split(changed, "\x00") {
 		if path != "" {
 			m.touched = append(m.touched, path)
 		}

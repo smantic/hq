@@ -53,9 +53,9 @@ func (j *job) merged(ctx context.Context, before, head string) (string, string, 
 	ours, _ := j.git(ctx, j.task.Dir, "show", before+":.gitattributes")
 	printed, err := j.limited(
 		ctx, gitTimeout, j.task.Machine, j.task.Dir, theirs+"\n"+ours+"\n", "git", "-c", "core.attributesFile=/dev/stdin",
-		"merge-tree", "--write-tree", "--name-only", "--no-messages", before, head,
+		"merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", before, head,
 	)
-	written, clashing, _ := strings.Cut(printed, "\n")
+	written, clashing, _ := strings.Cut(strings.ReplaceAll(strings.TrimSuffix(printed, "\x00"), "\x00", "\n"), "\n")
 	switch {
 	case err != nil && clashing != "":
 		return written, clashing, nil
