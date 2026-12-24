@@ -292,7 +292,7 @@ The key stays in `hq`'s own environment:
 | leaves a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card, even when the judge also calls the work risky | that has happened three times in a row since you last replied and once more after a task to fix `hq`'s process merged (see [Work sent back three times in a row](#work-sent-back-three-times-in-a-row)) |
 | asks for a new secret | has `hq` make it in your Bitwarden and tells the worker only its id, with no card (see [Secrets a worker asks for](#secrets-a-worker-asks-for)) | `hq` cannot make it, and always for the work that uses it, before it merges |
 
-Every answer, every merge and every send-back it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted or its own reason, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
+Every answer, every merge and every send-back it makes is on the Log page marked "by the orchestrator", with the question or the report, its answer, your words it quoted or its own reason, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
 
 The judge is a Claude turn with no tools. It reads what you wrote, the task's checklist, your principles and the diff, as the bytes that would land, and never the worker's report. All three of its answers must be yes, it must say it is certain, and it must mark each item of the checklist met; a verdict with one missing counts as no. Work with an item not met goes back to the worker with that item named, in the checklist's own words. The diff is another agent's text, so it is handed over between two marker lines made for that turn.
 
@@ -489,7 +489,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - Anyone can open a pull request on a public repository, so the turn is given only those opened by the repository's owner, a member of the organization that owns it or a collaborator, the latest 30. Their text is handed over between two marker lines made for that turn.
 - An answer is added to the task's text as you give it. If `hq` restarts while the card is open, the task is read again with the answers so far and only what is still open is asked.
 - A detail, a choice that is not yours to decide, is not asked: the orchestrator picks the answer it recommends. Nor is a choice your own words settle: the turn must quote those words, from a principle or the task, and `hq` checks the quote as it does for a worker's question.
-- The orchestrator's answer to such a choice is on the Log page, marked `orchestrator`, with its reason and any words of yours it quoted. The worker starts with it. It is not added to the task's text, and the judge does not read it.
+- The orchestrator's answer to such a choice is on the Log page, marked "by the orchestrator", with its reason and any words of yours it quoted. The worker starts with it. It is not added to the task's text, and the judge does not read it.
 - Each read replaces the answers the read before it gave, so the worker is not told an answer your reply has changed.
 - A task that leaves nothing open gets no card.
 - The turn is told to word each question plainly and to say what its answer changes.
@@ -764,7 +764,7 @@ Its tools read `hq` and change nothing. `list_cards` lists the Queue's cards wit
 
 Ask it to answer a card, such as "end #3's greeting with a period", and it answers with one of the card's own options. Ask it to cancel a task, and it cancels it. Each answer, task and cancel quotes the words of your message that ask for it, and `hq` checks in code that they are yours. One whose words are not yours, or whose card or task is not there, is not done, and the reply says so. Words that name tasks by number, such as "#3", must name the task the answer or cancel is for. Allow on a permission, Accept on a review, Approve on a task an agent added, Add task on a proposal and points for a task that used its budget stay your own taps. To close a task it cancels it, and never answers Close task or Cancel on its card.
 
-An answer the orchestrator gives on your words is on the Log page marked `orchestrator`, with the words it quoted. A task it cancels has `by: orchestrator` in its file in `<store>/tasks/`.
+An answer the orchestrator gives on your words is on the Log page marked "by the orchestrator", with the words it quoted. A task it cancels has `by: orchestrator` in its file in `<store>/tasks/`.
 
 A message still waiting for its reply when `hq` stops is answered at the next start, in the order sent. A turn run again for one message adds each of its tasks once, in the words it first gave, and gives no answer or cancel twice.
 
@@ -826,6 +826,8 @@ An entry for work `hq` sent back or left to you, and for a failure, names its ca
 | `failed` | The worker's run gave no usable result. |
 | `quiet` | The worker made no call for the time `-quiet` sets. |
 | `spent` | The task used its budget. |
+
+On the page each cause shows in a few words, such as "judge said no" for `judge` and "a tool failed" for `tools`, in the entry and in the list. An entry also says who answered: "by you" or "by the orchestrator".
 
 A Log entry of a task shows the task's number. The search box also finds an entry by that number, typed as `#2`, or by a word of the first line of the task's text.
 

@@ -57,7 +57,7 @@ func TestWorkThatPassesItsTestsAndTheJudgeIsMergedWithoutACard(t *testing.T) {
 	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<span>review</span> <span>#1</span> <span>orchestrator</span>")
+	assert.Contains(t, log, "<span>review</span> <span>#1</span> <span>by the orchestrator</span>")
 	assert.Contains(t, log, `<p class="answer">Accept</p>`)
 	assert.Contains(t, log, "The greeting ends with an exclamation mark. go test passes.\n\ngreet.go | 3 ")
 	assert.Contains(t, log, "The judge: greet.go now ends the greeting with an exclamation mark.")
@@ -271,7 +271,7 @@ func TestAcceptOnAReviewMergesTheWorkIntoTheRepository(t *testing.T) {
 	merged, err := os.ReadFile(filepath.Join(repo, "greeting.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "Hello!\n", string(merged))
-	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>device</span>")
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>by you</span>")
 }
 
 func TestWorkThatUsesASecretHqMadeMergesOnlyOnTheUsersAccept(t *testing.T) {
@@ -1098,7 +1098,7 @@ func TestWorkItsWorkerCanPutRightGoesBackToIt(t *testing.T) {
 			log := page(started, cookie, "/log").body
 			// The advice is for the worker. The log keeps only why the work was sent back.
 			assert.NotContains(t, log, "To debug this")
-			assert.Contains(t, log, "<span>review</span> <span>#1</span> <span>orchestrator</span>")
+			assert.Contains(t, log, "<span>review</span> <span>#1</span> <span>by the orchestrator</span>")
 			assert.Contains(t, log, `<p class="answer">Sent back to the worker. Not merged`)
 			assert.NotContains(t, calls(t, bare), "pr merge")
 		})
@@ -1554,7 +1554,7 @@ func TestCheckThatFailsOnTheRepositorysBranchTooIsNotSentBack(t *testing.T) {
 				// Retry runs the checks again with no turn of the worker's, and the card it answers is logged with its cause.
 				require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Retry"}}).status)
 				require.Eventually(t, func() bool {
-					return strings.Contains(page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>device</span> <span>checks</span>")
+					return strings.Contains(page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>by you</span> <span>checks failed</span>")
 				}, patience, tick)
 				waitForCard(t, started, cookie, "The same check fails on the repository&#39;s branch too")
 				assert.Empty(t, turns)
@@ -2508,7 +2508,7 @@ func TestWorkThatMissesAnItemOfItsChecklistGoesBackToTheWorker(t *testing.T) {
 			assert.Contains(t, again.flags, "--resume\n"+id+"\n")
 			assert.Contains(t, again.stdin, "Not merged. The judge: greet.go also renames the package.\nNot met:\n- "+aloneItem)
 			assert.NotContains(t, again.stdin, markItem)
-			assert.Contains(t, page(started, cookie, "/log").body, "<span>orchestrator</span> <span>judge</span>")
+			assert.Contains(t, page(started, cookie, "/log").body, "<span>by the orchestrator</span> <span>judge said no</span>")
 			_, err := os.Stat(filepath.Join(repo, "greet.go"))
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
@@ -2527,7 +2527,7 @@ func TestTaskKeepsWhatItTook(t *testing.T) {
 	worker.print <- typed(greetingDone)
 	again := next(t, turns)
 	assert.Contains(t, again.stdin, "the worker left files uncommitted")
-	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>orchestrator</span> <span>uncommitted</span>")
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>by the orchestrator</span> <span>work left uncommitted</span>")
 	require.NoError(t, os.Remove(filepath.Join(worker.dir, "notes.txt")))
 	again.print <- typed(greetingAsk)
 	decision := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
@@ -2547,6 +2547,6 @@ func TestTaskKeepsWhatItTook(t *testing.T) {
 	assert.Regexp(t, "\nrules: [0-9a-f]{12}\n", stored)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>3 turns</span> <span>sent back 1</span> <span>waited on you ")
 	// The merge itself names no cause: nothing stopped it.
-	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>orchestrator</span> <time>")
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>by the orchestrator</span> <time>")
 	assert.Empty(t, turns)
 }

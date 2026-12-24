@@ -143,7 +143,7 @@ func TestChoicesLeftToTheUserAreAskedOneAtATime(t *testing.T) {
 	last.print <- typed(`{"questions":[]}`)
 	assert.Equal(t, answered, begin(t, turns, id).stdin)
 	log := page(started, cookie, "/log").body
-	assert.Equal(t, 2, strings.Count(log, "<span>question</span> <span>#1</span> <span>device</span>"))
+	assert.Equal(t, 2, strings.Count(log, "<span>question</span> <span>#1</span> <span>by you</span>"))
 	assert.Contains(t, log, `<p class="answer">Only the first one</p>`)
 	assert.Contains(t, log, `<p class="answer">Period</p>`)
 }
@@ -256,7 +256,7 @@ func TestChoiceTheUsersOwnWordsSettleIsAnsweredForThemAndToldToTheWorker(t *test
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	assert.NotContains(t, page(started, cookie, "/tasks").body, "The orchestrator answered")
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<span>question</span> <span>#1</span> <span>orchestrator</span>")
+	assert.Contains(t, log, "<span>question</span> <span>#1</span> <span>by the orchestrator</span>")
 	assert.Contains(t, log, `<p class="answer">Which mark should the greeting end with? Answer: Period</p>`)
 	assert.Contains(t, log, "<pre>Which mark should the greeting end with?\nEvidence, in your words: End every sentence a program prints with a period\nWhy: The principle says so.</pre>")
 }
@@ -273,7 +273,7 @@ func TestDetailIsPickedByTheOrchestratorWithItsReasonOnTheLog(t *testing.T) {
 	assert.Equal(t, greetingTask+"\n\nThe orchestrator answered these for the user:\nWhich mark should the greeting end with? Answer: Period", begin(t, turns, id).stdin)
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<span>question</span> <span>#1</span> <span>orchestrator</span>")
+	assert.Contains(t, log, "<span>question</span> <span>#1</span> <span>by the orchestrator</span>")
 	assert.Contains(t, log, `<p class="answer">Which mark should the greeting end with? Answer: Period</p>`)
 	assert.Contains(t, log, "<pre>Which mark should the greeting end with?\nWhy: A period suits a plain greeting.</pre>")
 }
@@ -300,7 +300,7 @@ func TestChoiceOnlyTheUserMayDecideIsLeftToThemUnlessTheirOwnWordsSettleIt(t *te
 
 			waitForCard(t, started, cookie, `<p class="lead">Which mark should the greeting end with?</p>`,
 				`<button name="q0" value="Period" class="recommended">Period <em>Recommended</em></button>`)
-			assert.NotContains(t, page(started, cookie, "/log").body, "<span>orchestrator</span>")
+			assert.NotContains(t, page(started, cookie, "/log").body, "<span>by the orchestrator</span>")
 			assert.Empty(t, turns)
 		})
 	}
@@ -328,7 +328,7 @@ func TestAnswerTheOrchestratorGaveIsDroppedWhenALaterReadDoesNotGiveIt(t *testin
 	next(t, checks).print <- typed(`{"questions":[]}`)
 	assert.Equal(t, greetingTask+"\n\nhq asked: Which greetings should change?\nYou answered: None, this once end it with an exclamation mark"+
 		"\n\nThe user's principles, which hold for this work as for all of theirs:\n- "+periodRule+"\n", begin(t, turns, id).stdin)
-	assert.NotContains(t, page(started, cookie, "/log").body, "<span>orchestrator</span>")
+	assert.NotContains(t, page(started, cookie, "/log").body, "<span>by the orchestrator</span>")
 }
 
 func TestTaskTheOrchestratorCouldNotReadWaitsForRetry(t *testing.T) {

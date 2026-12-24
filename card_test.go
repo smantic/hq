@@ -443,7 +443,7 @@ func TestOrchestratorAnswersAWorkersQuestionFromAPrinciple(t *testing.T) {
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>open</span>")
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>orchestrator</span>")
+	assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>by the orchestrator</span>")
 	assert.Contains(t, log, `<p class="answer">Period</p>`)
 	assert.Contains(t, log, "Which mark should the greeting end with?\n\nEvidence, in your words: End every sentence a program prints with a period\nWhy: The principle names the period.")
 }
@@ -468,7 +468,7 @@ func TestOrchestratorAnswersAWorkersQuestionFromTheDocumentOfPrinciples(t *testi
 	again := next(t, turns)
 	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
 	assert.Equal(t, "Period", again.stdin)
-	assert.Contains(t, page(started, cookie, "/log").body, "<span>decision</span> <span>#1</span> <span>orchestrator</span>")
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>decision</span> <span>#1</span> <span>by the orchestrator</span>")
 }
 
 func TestOrchestratorAnswersAWorkersQuestionTheUserNeedNotDecide(t *testing.T) {
@@ -503,7 +503,7 @@ func TestOrchestratorAnswersAWorkersQuestionTheUserNeedNotDecide(t *testing.T) {
 			assert.Equal(t, "Period", again.stdin)
 			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 			log := page(started, cookie, "/log").body
-			assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>orchestrator</span>")
+			assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>by the orchestrator</span>")
 			assert.Contains(t, log, "<pre>Which mark should the greeting end with?\n\nWhy: A period suits a plain greeting.</pre>")
 		})
 	}

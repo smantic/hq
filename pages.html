@@ -333,27 +333,28 @@ document.getElementById('notify').onclick = async () => {
 <form method="get" action="/log">
   <input type="search" name="q" value="{{.Query}}" aria-label="Search the log" placeholder="Search the log">
   <button>Search</button>
-  {{if .Causes}}<select name="cause" aria-label="Cause"><option value="">Any cause</option>{{range .Causes}}<option{{if eq . $.Cause}} selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+  {{if .Causes}}<select name="cause" aria-label="Cause"><option value="">Any cause</option>{{range .Causes}}<option value="{{.}}"{{if eq . $.Cause}} selected{{end}}>{{or (index $.Words .) .}}</option>{{end}}</select>{{end}}
 </form>
 {{with .Reviewed}}<p class="notice" role="status">{{.}}</p>{{end}}
 <form method="post" action="/log">
-  <button name="review" value="1">Look for improvements now<small>The orchestrator reviews the tasks closed since its last review, and the design and UX, readable code and security loops read each repository with goals that changed. This takes a few minutes.</small></button>
+  <button name="review" value="1" class="quiet">Look for improvements now</button>
+  <p class="about">The orchestrator reviews the tasks closed since its last review, and reads each repository whose goals changed for ideas on design, code and security. It takes a few minutes.</p>
 </form>
 {{if .Newer}}<a class="review" href="{{.Newer}}">Newer entries</a>{{end}}
 {{range .Entries}}
 <article>
   <details class="entry">
     <summary>
-      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}} <span>{{.By}}</span>{{with .Cause}} <span>{{.}}</span>{{end}} <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}}{{if eq .By "device"}} <span>by you</span>{{else if eq .By "orchestrator"}} <span>by the orchestrator</span>{{else if .By}} <span>by {{.By}}</span>{{end}}{{with .Cause}} <span>{{or (index $.Words .) .}}</span>{{end}} <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
       <p class="answer">{{.Answer}}</p>
-      <p class="about">{{printf "%.80s" .Subject}}</p>
+      <p class="about">{{printf "%.80s" .Lead}}</p>
     </summary>
     <pre>{{.Subject}}</pre>
     {{with .Verdict}}<p class="about">Kept from you until you answered: {{.}}</p>{{end}}
   </details>
 </article>
 {{else}}
-<p class="empty">{{if or .Query .Cause}}No entry matches your search.{{else}}No answers yet.{{end}}</p>
+<p class="empty">{{if or .Query .Cause}}No entry matches your search. Try other words, or Any cause.{{else}}Nothing is logged yet. Your answers to cards, the answers the orchestrator gives for you, digests and reviews show here.{{end}}</p>
 {{end}}
 {{if .Older}}<a class="review" href="{{.Older}}">Older entries</a>{{end}}
 </main>
@@ -370,7 +371,8 @@ document.getElementById('notify').onclick = async () => {
   {{if not .Current}}
   <p class="about">{{if .Essay}}Written before your latest change to the principles.{{else}}The orchestrator has not written about your principles yet.{{end}}</p>
   <form method="post" action="/principles">
-    <button name="essay" value="1">{{if .Essay}}Have it write them again{{else}}Have it write them in its own words{{end}}<small>This takes a few minutes.</small></button>
+    <button name="essay" value="1" class="quiet">{{if .Essay}}Have it write them again{{else}}Have it write them in its own words{{end}}</button>
+    <p class="about">This takes a few minutes.</p>
   </form>
   {{end}}
 </article>
