@@ -1616,20 +1616,22 @@ func TestWorkerThatCannotGiveAResultRaisesAFailureCard(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 
+	halted, unfinished := "The worker&#39;s run stopped before it gave a result.", "The worker stopped without finishing its work or asking you anything."
 	for _, test := range []struct {
 		name    string
 		printed string
-		wantErr string
+		// lead is the card's first line, in plain words, and wantErr what went wrong, below it.
+		lead, wantErr string
 		// triaged is set when the failure is hq's own, so the orchestrator is asked for a task to put it right.
 		triaged bool
 	}{
-		{name: "the run exits with an error", printed: "", wantErr: "exit status 22", triaged: true},
-		{name: "the run reports an error", printed: `{"is_error":true,"result":"The API returned an error"}`, wantErr: "The API returned an error"},
-		{name: "the run gives no typed result", printed: `{"is_error":false,"result":"Just prose"}`, wantErr: "claude gave no typed result: Just prose"},
-		{name: "the run prints something that is not JSON", printed: "Segmentation fault", wantErr: "read claude output"},
-		{name: "the typed result has the wrong shape", printed: typed(`{"status":7}`), wantErr: "read claude result"},
-		{name: "the typed result is null", printed: typed("null"), wantErr: "claude gave no typed result"},
-		{name: "the worker reports neither done nor a question", printed: typed(`{"status":"blocked","report":"Waiting on CI","options":[]}`), wantErr: "Waiting on CI"},
+		{name: "the run exits with an error", printed: "", lead: halted, wantErr: "exit status 22", triaged: true},
+		{name: "the run reports an error", printed: `{"is_error":true,"result":"The API returned an error"}`, lead: halted, wantErr: "The API returned an error"},
+		{name: "the run gives no typed result", printed: `{"is_error":false,"result":"Just prose"}`, lead: halted, wantErr: "claude gave no typed result: Just prose"},
+		{name: "the run prints something that is not JSON", printed: "Segmentation fault", lead: halted, wantErr: "read claude output"},
+		{name: "the typed result has the wrong shape", printed: typed(`{"status":7}`), lead: halted, wantErr: "read claude result"},
+		{name: "the typed result is null", printed: typed("null"), lead: halted, wantErr: "claude gave no typed result"},
+		{name: "the worker reports neither done nor a question", printed: typed(`{"status":"blocked","report":"Waiting on CI","options":[]}`), lead: unfinished, wantErr: "Waiting on CI"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			id := assign(t, started, cookie, test.name, repo)
@@ -1644,6 +1646,7 @@ func TestWorkerThatCannotGiveAResultRaisesAFailureCard(t *testing.T) {
 
 			queue := page(started, cookie, "/").body
 			assert.Contains(t, queue, failureHeading)
+			assert.Contains(t, queue, `<p class="lead">`+test.lead+`</p>`)
 			assert.Contains(t, queue, test.wantErr)
 			assert.Contains(t, queue, `<button name="q0" value="Retry">Retry<small>Runs the step that stopped again.</small></button>`)
 			assert.NotContains(t, queue, `value="Accept"`)

@@ -556,13 +556,16 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 	var exit *exec.ExitError
 	switch {
 	case failed != nil:
-		next.Kind, next.Report, next.Options, next.Cause = failure, failed.Error(), []string{retry}, runFailed
+		next.Kind, next.Options, next.Cause = failure, []string{retry}, runFailed
+		next.Report = "The worker's run stopped before it gave a result.\n\nWhat went wrong: " + failed.Error()
 		// A program that exited badly, git or claude, is hq's own failure. A spent share and what the worker returned
 		// are not.
 		if errors.Is(failed, errBudget) {
 			next.Cause = budgetSpent
+			next.Report = "The worker's run was stopped at this repository's share of your weekly limit, and hq could not " +
+				"read when the week ends."
 		} else if errors.As(cmp.Or(run.fault, failed), &exit) {
-			next.Own = "the worker's turn failed: " + next.Report
+			next.Own = "the worker's turn failed: " + failed.Error()
 		}
 	// A secret is the worker's to use, not to see, and its work comes to the user before it merges.
 	case run.Status == asksSecret:
@@ -570,7 +573,8 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 		if err == nil {
 			return position{Turn: told, Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since}
 		}
-		next.Kind, next.Report, next.Options, next.Cause = failure, err.Error(), []string{retry}, toolFailed
+		next.Kind, next.Options, next.Cause = failure, []string{retry}, toolFailed
+		next.Report = "hq could not make the secret the worker asked for.\n\nWhat went wrong: " + err.Error()
 	case run.Status == asking:
 		next.Kind, next.Options, next.Artifacts = decision, run.Options, run.Artifacts
 		// A question links the task's own pull request while that is open, so earlier work can be read beside it.
@@ -582,7 +586,7 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 	// Accept is offered only for work the worker itself calls finished.
 	case run.Status != finished:
 		next.Kind, next.Options, next.Cause = failure, []string{retry}, runFailed
-		next.Report = fmt.Sprintf("the worker returned status %q: %s", run.Status, run.Report)
+		next.Report = "The worker stopped without finishing its work or asking you anything.\n\nIts report: " + run.Report
 	}
 	// Finished work goes to the task's own branch on origin, where it can be read and reviewed. A worker cannot push;
 	// hq does.
