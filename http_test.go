@@ -1606,6 +1606,11 @@ func TestCancelStopsTheWorkerAndClosesTheTask(t *testing.T) {
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greeting, repository(t))
 	worker := begin(t, turns, id)
+	// Cancelling sits apart from the task's text, and asks once more before it acts.
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<details class="end">
+    <summary>Cancel this task</summary>
+    <form method="post" action="/tasks"><p>Its worker stops, and its cards leave the Queue.</p>`+
+		`<button name="cancel" value="`+id+`" class="stop">Cancel task #1</button></form>`)
 
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
 
@@ -3150,7 +3155,11 @@ func TestClearedConversationLeavesThePageAndThePromptAndKeepsItsPrinciples(t *te
 	asked := say(started, cookie, last, "What is open?")
 	next(t, turns).print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, asked).status)
-	assert.Contains(t, page(started, cookie, "/chat").body, `<button name="clear" value="`+last+`" class="quiet">Clear the conversation</button>`)
+	// Clearing sits apart from the box, and asks once more before it acts.
+	assert.Contains(t, page(started, cookie, "/chat").body, `<details class="end">
+  <summary>Clear the conversation</summary>
+  <form method="post" action="/chat"><p>The messages leave this page and the orchestrator's view. A principle stated in them is still kept.</p>`+
+		`<button name="clear" value="`+last+`" class="stop">Clear the conversation</button></form>`)
 
 	clear := url.Values{"clear": {last}}.Encode()
 	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, started.url+"/chat", "Cookie", cookie, clear).status)

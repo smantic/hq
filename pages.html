@@ -71,7 +71,14 @@
   /* A pair of choices sits side by side, the main one on the right where the thumb lands. */
   form:has(> button[value=allow]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   button[value=deny] { order: -1; }
-  button[name=cancel] { justify-self: end; width: auto; min-height: 44px; padding: 0 12px; border: 0; background: none; color: var(--soft); }
+  /* Ending something sits apart from the answers, in the stop colour, and asks once more before it acts. */
+  details.end { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); text-align: center; }
+  main > details.end { margin-top: 0; padding-top: 0; border-top: 0; }
+  details.end summary { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; color: var(--stop); font-weight: 600; text-decoration: underline; list-style: none; cursor: pointer; }
+  details.end summary::-webkit-details-marker { display: none; }
+  details.end form { text-align: left; }
+  details.end p { margin: 0; color: var(--soft); font-size: 14px; }
+  button.stop { background: var(--stop); border-color: var(--stop); color: #fff; }
   article header a { font-size: 13px; font-weight: 600; text-decoration: none; }
   .answer { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
   .reply { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -108,19 +115,17 @@
   .tools summary { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 10px; color: var(--soft); list-style: none; cursor: pointer; }
   .tools summary::-webkit-details-marker { display: none; }
   .tools details[open] summary { margin-bottom: 8px; background: var(--paper); color: var(--ink); }
-  .tools button[name=delete] { background: var(--stop); border-color: var(--stop); }
   #qr { display: block; margin: 12px auto; }
   /* A server's refusal shows above the tabs, in the failure colour, and leaves the page as it was. */
   .toast { position: fixed; z-index: 2; left: 12px; right: 12px; bottom: calc(var(--bar) + 12px); max-width: 40rem; margin: 0 auto; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; box-shadow: 0 4px 12px rgb(20 22 27 / 12%); cursor: pointer; }
   .notice { margin: 0; padding: 12px 16px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-back); color: var(--green); font-weight: 600; }
   /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
-  [data-page=Chat] main > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
+  [data-page=Chat] #exchanges > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
   [data-page=Chat] article .answer { justify-self: end; max-width: 82%; margin: 0; padding: 10px 14px; border-radius: 18px 18px 6px 18px; background: var(--go); color: #fff; font-weight: 500; }
   [data-page=Chat] article .reply, [data-page=Chat] article .empty { justify-self: start; max-width: 88%; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 18px 18px 18px 6px; background: var(--card); text-align: left; }
   [data-page=Chat] main > form:has(textarea) { position: sticky; bottom: var(--bar); grid-template-columns: minmax(0, 1fr) auto; align-items: end; padding: 10px 0; background: var(--paper); }
   [data-page=Chat] main > form:has(textarea) textarea { min-height: 48px; max-height: 40vh; field-sizing: content; border-radius: 24px; background: var(--card); resize: none; }
   [data-page=Chat] main > form button { width: auto; padding: 0 20px; border-radius: 24px; }
-  [data-page=Chat] main > form:first-child { justify-items: end; }
   /* A wide screen has room for the tabs along the top. */
   @media (min-width: 48rem) {
     :root { --bar: 0px; }
@@ -366,7 +371,7 @@ document.getElementById('notify').onclick = async () => {
       <summary aria-label="Delete this principle" title="Delete"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></summary>
       <form method="post" action="/principles">
         <input type="hidden" name="id" value="{{.ID}}">
-        <button name="delete" value="1">Delete this principle</button>
+        <button name="delete" value="1" class="stop">Delete this principle</button>
       </form>
     </details>
   </div>
@@ -437,7 +442,10 @@ document.getElementById('notify').onclick = async () => {
   {{with .Unread}}<p class="unread">{{.}}</p>{{end}}
   <pre>{{.Subject}}</pre>
   {{template "criteria" .}}
-  <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
+  <details class="end">
+    <summary>Cancel this task</summary>
+    <form method="post" action="/tasks"><p>Its worker stops, and its cards leave the Queue.</p><button name="cancel" value="{{.ID}}" class="stop">Cancel task #{{index $.Number .ID}}</button></form>
+  </details>
 </article>
 {{else}}
 <p class="empty">No open tasks.</p>
@@ -508,7 +516,10 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "chat"}}{{template "head" "Chat"}}
 <main>
-{{with .Last}}<form method="post" action="/chat"><button name="clear" value="{{.}}" class="quiet">Clear the conversation</button></form>{{end}}
+{{with .Last}}<details class="end">
+  <summary>Clear the conversation</summary>
+  <form method="post" action="/chat"><p>The messages leave this page and the orchestrator's view. A principle stated in them is still kept.</p><button name="clear" value="{{.}}" class="stop">Clear the conversation</button></form>
+</details>{{end}}
 <div id="exchanges" data-live>
 {{range .Exchanges}}
 <article>
