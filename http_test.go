@@ -192,7 +192,7 @@ func TestRepeatedTapGetsTheSameResult(t *testing.T) {
 	}
 
 	// The recorded answer is still the first one.
-	assert.Contains(t, page(started, cookie, "/log").body, `<p class="answer">allow</p>`)
+	assert.Contains(t, page(started, cookie, "/log").body, `<p class="answer">Allow</p>`)
 }
 
 func TestAbandonedHookRemovesItsCard(t *testing.T) {
@@ -421,7 +421,7 @@ func TestSecondDeviceAnswersBesideTheFirst(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie2, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	assert.JSONEq(t, allowed, await(t, held).body)
 	assert.Empty(t, card(page(started, cookie1, "/").body, "git push origin main"))
-	assert.Contains(t, page(started, cookie1, "/log").body, `<p class="answer">allow</p>`)
+	assert.Contains(t, page(started, cookie1, "/log").body, `<p class="answer">Allow</p>`)
 }
 
 func TestPairingAgainReplacesTheBrowsersOldCookie(t *testing.T) {
@@ -2161,9 +2161,11 @@ func TestWorkersPermissionPromptIsAnsweredFromTheQueue(t *testing.T) {
 		name      string
 		answer    string
 		wantReply string
+		// wantLogged is the answer as the Log shows it, in the words of its button.
+		wantLogged string
 	}{
-		{name: "Allow", answer: "allow", wantReply: allowed},
-		{name: "Deny", answer: "deny", wantReply: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied by the user from the hq command center."}}}`},
+		{name: "Allow", answer: "allow", wantReply: allowed, wantLogged: "Allow"},
+		{name: "Deny", answer: "deny", wantReply: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied by the user from the hq command center."}}}`, wantLogged: "Deny"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -2197,7 +2199,7 @@ func TestWorkersPermissionPromptIsAnsweredFromTheQueue(t *testing.T) {
 			assert.Empty(t, card(page(started, cookie, "/").body, "git push origin main"))
 			log := page(started, cookie, "/log").body
 			assert.Contains(t, log, "<span>permission</span> <span>#1</span> <span>by you</span>")
-			assert.Contains(t, log, `<p class="answer">`+test.answer+`</p>`)
+			assert.Contains(t, log, `<p class="answer">`+test.wantLogged+`</p>`)
 			// The prompt is the user's to answer: no orchestrator turn was spent on it.
 			assert.Empty(t, turns)
 			worker.print <- typed(doneResult)
@@ -2221,9 +2223,11 @@ func TestCallAutoModeBlockedIsAnsweredFromTheQueue(t *testing.T) {
 		answer    string
 		wantReply string
 		wantRun   string
+		// wantLogged is the answer as the Log shows it, in the words of its button.
+		wantLogged string
 	}{
-		{name: "Allow", answer: "allow", wantReply: retry, wantRun: runs},
-		{name: "Deny", answer: "deny"},
+		{name: "Allow", answer: "allow", wantReply: retry, wantRun: runs, wantLogged: "Allow"},
+		{name: "Deny", answer: "deny", wantLogged: "Deny"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -2252,7 +2256,7 @@ func TestCallAutoModeBlockedIsAnsweredFromTheQueue(t *testing.T) {
 			assert.Equal(t, test.wantReply, got.stdout)
 			log := page(started, cookie, "/log").body
 			assert.Contains(t, log, "<span>permission</span> <span>#1</span> <span>by you</span>")
-			assert.Contains(t, log, `<p class="answer">`+test.answer+`</p>`)
+			assert.Contains(t, log, `<p class="answer">`+test.wantLogged+`</p>`)
 			// The Allow is for the call on the card: another call is still auto mode's, and the same call runs once.
 			assert.Empty(t, finished(t, prompting(t, worker.flags, event("PreToolUse", id, worker.dir, `{"command":"git push --force origin main","description":"Publish the branch"}`))).stdout)
 			assert.Equal(t, test.wantRun, finished(t, prompting(t, worker.flags, event("PreToolUse", id, worker.dir, push))).stdout)
