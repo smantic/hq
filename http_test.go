@@ -5020,6 +5020,53 @@ func TestGoalIsWorkedOnUntilItsCheckPasses(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestGoalsTaskThatNoWorkerStartedClosesOnceTheGoalIsMet(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// read is the orchestrator's read of the goal's task, before its worker starts.
+		read string
+		// state is where the goal stands once other work has met it.
+		state string
+	}{
+		{"WaitingOnAQuestion", `{"questions":[{"question":"Which mark should the greeting end with?",` +
+			`"options":["Exclamation mark","Period"],"quote":"","why":"","important":true}]}`, "met"},
+		// Work a worker has begun is never thrown away: it goes on to its review.
+		{"WorkerStarted", `{"questions":[]}`, "open"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns, checks := readers(t)
+			repo, counted := repository(t), filepath.Join(t.TempDir(), "read")
+			goals(t, repo, counted, greetingGoal)
+			started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
+			cookie := pair(t, started)
+			readings(t, counted, 1)
+			next(t, checks).print <- typed(test.read)
+			if test.read == `{"questions":[]}` {
+				goalWorker(t, turns)
+			} else {
+				waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+			}
+			// Other work meets the goal while its task is open.
+			id := assign(t, started, cookie, greetingTask, repo)
+			next(t, checks).print <- typed(`{"questions":[]}`)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greet.go", greetingCode)
+
+			finish(t, started, cookie, worker)
+
+			// The merge has the goals read again, and the check passes. No task is added for the goal.
+			readings(t, counted, 2)
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, `<p class="answer">The greeting ends with an exclamation mark</p>
+    <header data-state="`+test.state+`"><span>#1</span> <span>`+test.state+`</span></header>`)
+			}, patience, tick)
+			assert.NotContains(t, page(started, cookie, "/").body, "Which mark should the greeting end with?")
+			assert.Empty(t, checks)
+			assert.Empty(t, turns)
+		})
+	}
+}
+
 func TestTasksPageShowsWhereEachGoalStands(t *testing.T) {
 	turns := agents(t)
 	repo, counted := repository(t), filepath.Join(t.TempDir(), "read")

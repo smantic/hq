@@ -85,6 +85,8 @@ const (
 	// rejected is how a task closes whose pull request was closed on GitHub without merging, and gitHub who closed it.
 	rejected = "reject"
 	gitHub   = "github"
+	// goalMet is how a task hq added for a goal closes when the goal's check passes before any worker started it.
+	goalMet = "met"
 	// stillOpen is the word for a task that has not closed, and inLine the state of one that waits for a worker.
 	stillOpen = "open"
 	inLine    = "queued"
@@ -2957,6 +2959,7 @@ var endings = map[ending]string{
 	{rejected, gitHub}:       "closed on GitHub without merging",
 	{canceled, device}:       "canceled by you",
 	{canceled, orchestrator}: "canceled by the orchestrator, on your word",
+	{goalMet, orchestrator}:  "closed by hq before any work, as its goal was met",
 }
 
 // digest logs on the Log, with no push, each task closed since the last digest and the goal it met, each loop that ran
@@ -3479,6 +3482,13 @@ func (s *server) round(ctx context.Context, dir string) {
 			tries, last = tries+1, tried
 		}
 		check := checked.FindStringSubmatch(words)
+		// A task no worker has started is not needed once its goal's check passes, so hq closes it with its cards.
+		_, unstarted := os.Stat(filepath.Join(s.trees, last.ID, ".git"))
+		if tries > 0 && last.Answered.IsZero() && check != nil && unstarted != nil &&
+			s.passes(ctx, dir, commit, check[1]) && s.settle(last.ID, goalMet, orchestrator) == nil {
+			read = append(read, goal{Words: heading, Met: true, Last: last.ID})
+			continue
+		}
 		if tries > 0 && (last.Answered.IsZero() || last.Answer == canceled || check == nil) {
 			read = append(read, goal{Words: heading, Met: check == nil && last.Answer == accept, Last: last.ID})
 			continue

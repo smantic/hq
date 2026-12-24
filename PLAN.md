@@ -508,6 +508,7 @@ His decisions of 2026-12-20, in this order. Each step is proven on ripper with a
 - **The worker boundary and secrets** are proven on ripper on 2026-12-24: with Temporal taking calls only with a certificate, the live check that a worker can neither read `hq`'s keys nor reach Temporal passed, and task #97 asked for a new secret, which `hq` made in his Bitwarden. His one Accept merged the work, and txfee.io's API has read its admin key from Bitwarden since.
 - **`hq`'s own goals.md** holds the ten goals, each heading in his words. Each check runs the tests that prove the goal and passes only when every one of them ran and passed, so a renamed or failing test makes the goal unmet again.
 - A program `hq` starts, a worker's tests and the CI script included, is given none of Temporal's settings, so a test that starts `hq` passes on ripper as it does on GitHub.
+- A goal's task that no worker has started closes, with its cards, once the goal's check passes, so no card asks about a goal that is already met.
 
 ### Smaller pieces
 

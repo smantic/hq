@@ -762,9 +762,10 @@ Check: `grep -q ! greet.go`
 
 `hq` reads the goals when it starts, and again each time work in that repository merges. It reads them from the commit new tasks start from: for a repository on GitHub, `origin`'s copy of the branch your checkout is on, and otherwise your checkout's own commit. It takes the goals in the order of the file:
 
-1. A goal whose last task is still open, or one you canceled, is left as it is.
+1. A goal whose last task is still open and has had a worker, or one you canceled, is left as it is.
 2. A goal with a check has its check run. If it passes, the goal is met. If it fails, `hq` adds a task for the goal.
 3. A goal with no check is met once a task for it has merged. Until then, `hq` adds one.
+4. A goal whose last task is open but has had no worker yet, such as one waiting on your answer to a question, has its check run. If it passes, `hq` closes that task with its cards, and the goal is met. Otherwise the task is left as it is.
 
 A task for a goal is added like one from the Tasks page, and needs no Approve: `goals.md` holds your words for it. Its text is the goal as written, from its heading on, and the judge holds the work to those words. A goal's next task starts from the last one's text, which holds your answers to its cards.
 
