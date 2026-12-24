@@ -96,6 +96,7 @@
   .task summary { cursor: pointer; white-space: pre-wrap; overflow-wrap: anywhere; }
   .task:not([open]) summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .about { color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
+  .ask { font-weight: 600; }
   /* A share sits beside its repository's name, the number lined up on the right. */
   .shares label { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto; gap: 8px; align-items: center; font-weight: 600; overflow-wrap: anywhere; }
   .shares input { text-align: right; }
@@ -237,6 +238,7 @@ document.getElementById('notify').onclick = async () => {
 <article id="{{.ID}}">
   <header data-kind="{{.Kind}}">{{with index $.Number .Session}}<span>#{{.}}</span> {{end}}<b>{{.Where}}</b> <time>waiting {{.Waiting}}</time></header>
   {{if ne .Kind "approval"}}{{with index $.Tasks .Session}}<details class="task"><summary>Task: {{.}}</summary></details>{{end}}{{end}}
+  {{with .Ask}}<p class="ask">{{.}}</p>{{end}}
   <pre>{{.Subject}}</pre>
   {{with .Stops}}<p class="about">When it is done, this should stop: {{.}}</p>{{end}}
   {{with .Budget}}<p class="about">If you add it, it may use {{.}} points.</p>{{end}}

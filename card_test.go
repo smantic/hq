@@ -246,7 +246,7 @@ func TestReviewCardLeadsWithASummaryOfTheChange(t *testing.T) {
 	}, patience, tick)
 }
 
-func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
+func TestDecisionCardLeadsWithASummary(t *testing.T) {
 	turns, summaries := scribes(t)
 	repo := repository(t)
 	started := start(t, t.TempDir(), t.TempDir())
@@ -264,7 +264,8 @@ func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
 
 	decision := waitForCard(t, started, cookie, "In short: Pick the mark the greeting ends with.\n\nWhich mark should the greeting end with?")
 	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
-	assert.Equal(t, "Pick the mark the greeting ends with.", device.open(t, device.received()[0].body)["body"])
+	// The summary stays on the card: the push asks its question alone.
+	assert.Equal(t, map[string]string{"title": fallback, "url": "/?" + decision + "#" + decision}, device.open(t, device.received()[0].body))
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {decision}, "q0": {"Period"}}).status)
 	assert.Equal(t, "Period", strings.TrimSpace(next(t, turns).stdin))
 }
@@ -442,6 +443,25 @@ func TestOrchestratorAnswersAWorkersQuestionFromAPrinciple(t *testing.T) {
 	assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>orchestrator</span>")
 	assert.Contains(t, log, `<p class="answer">Period</p>`)
 	assert.Contains(t, log, "Which mark should the greeting end with?\n\nEvidence, in your words: End every sentence a program prints with a period\nWhy: The principle names the period.")
+}
+
+func TestCardTheOrchestratorSettlesSendsNoPush(t *testing.T) {
+	turns, answers := advisers(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	id := assign(t, started, cookie, greetingTask, repository(t))
+
+	begin(t, turns, id).print <- typed(greetingAsk)
+	next(t, answers).print <- typed(`{"answer":"Period","quote":"","why":"A period suits a greeting."}`)
+	// The worker's next question is left to the user, and its push is the only one.
+	next(t, turns).print <- needs(t, "Should the greeting name the user?", "Yes", "No")
+	next(t, answers).print <- typed(`{"answer":"","quote":"","why":"Only you can say."}`)
+	asked := waitForCard(t, started, cookie, "Should the greeting name the user?")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	assert.Equal(t, map[string]string{"title": fallback, "url": "/?" + asked + "#" + asked}, device.open(t, device.received()[0].body))
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>decision</span> <span>#1</span> <span>orchestrator</span>")
 }
 
 func TestOrchestratorAnswersAWorkersQuestionFromTheDocumentOfPrinciples(t *testing.T) {

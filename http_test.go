@@ -723,7 +723,7 @@ func TestPushIsSignedForThePushServiceAndSealedForTheDevice(t *testing.T) {
 
 	_, held, id := asking(t, turns, started, cookie, repo)
 
-	require.Len(t, device.received(), 1)
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
 	sent := device.received()[0]
 	assert.Equal(t, "3600", sent.header.Get("TTL"))
 	assert.Equal(t, "high", sent.header.Get("Urgency"))
@@ -739,35 +739,61 @@ func TestPushIsSignedForThePushServiceAndSealedForTheDevice(t *testing.T) {
 	require.NoError(t, json.Unmarshal(claims, &signed))
 	assert.Equal(t, phoneOrigin, signed["sub"])
 	assert.Equal(t, device.service.URL, signed["aud"])
-	assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · permission", "body": "Bash: git push origin main", "url": "/?" + id + "#" + id}, device.open(t, sent.body))
+	assert.Equal(t, map[string]string{"title": fallback, "url": "/?" + id + "#" + id}, device.open(t, sent.body))
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	await(t, held)
 }
 
-func TestPushCarriesTheFirstLineOfWhatWasAsked(t *testing.T) {
+// fallback is the push for a card whose question could not be written.
+const fallback = "Will you answer a card waiting on hq's Queue?"
+
+func TestPushCarriesOnlyTheCardsQuestion(t *testing.T) {
+	const good = "Should the blog post go live today?"
 	for _, test := range []struct {
-		name     string
-		report   string
-		wantBody string
+		name string
+		// written is what each turn that writes the card's question gives.
+		written []string
+		want    string
 	}{
-		{name: "a report of two lines", report: "Blog draft ready.\nPublish it?", wantBody: "Blog draft ready."},
-		// A long first line is cut to 100 characters, counted as characters and not bytes.
-		{name: "a long line", report: strings.Repeat("é", 150) + "?", wantBody: strings.Repeat("é", 99) + "…"},
+		{name: "a short question", written: []string{good}, want: good},
+		// A question that names a pull request is written once more.
+		{name: "one that names a pull request", written: []string{"Should hq merge #88, which publishes the post?", good}, want: good},
+		{name: "one that is no question", written: []string{"The blog draft is ready.", good}, want: good},
+		{name: "one that names a branch", written: []string{"Should the blog branch be merged into main?", good}, want: good},
+		{name: "one of two sentences", written: []string{"The draft is ready. Publish it?", good}, want: good},
+		{name: "one too long", written: []string{"Should hq publish the blog post that the worker wrote and checked for you this morning?", good}, want: good},
+		{name: "two that will not do", written: []string{"Review pull request 88?", "Should hq land commit abc1234?"}, want: fallback},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			turns := agents(t)
+			turns, writers := fakes(t, questionAsk)
 			repo := repository(t)
 			started := start(t, t.TempDir(), t.TempDir())
 			cookie := pair(t, started)
 			device := newPhone(t, http.StatusCreated)
 			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 
-			begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- needs(t, test.report, "Yes")
+			const report = "Blog draft ready.\nIt is in posts/draft.md, on the hq branch.\nPublish it?"
+			begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- needs(t, report, "Yes")
+			for _, written := range test.written {
+				asked := next(t, writers)
+				// The turn reads the card's whole text and the task, as data.
+				assert.Contains(t, asked.stdin, report)
+				assert.Contains(t, asked.stdin, greeting)
+				encoded, err := json.Marshal(map[string]string{"question": written})
+				require.NoError(t, err)
+				asked.print <- typed(string(encoded))
+			}
 
-			waitForCard(t, started, cookie, test.report[:10])
 			require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
-			assert.Equal(t, filepath.Base(repo)+" · decision", device.open(t, device.received()[0].body)["title"])
-			assert.Equal(t, test.wantBody, device.open(t, device.received()[0].body)["body"])
+			id := card(page(started, cookie, "/").body, "Blog draft ready.")
+			// The push shows the question alone, one full sentence: no repository, kind or text of the card.
+			assert.Equal(t, map[string]string{"title": test.want, "url": "/?" + id + "#" + id}, device.open(t, device.received()[0].body))
+			assert.True(t, strings.HasSuffix(test.want, "?"))
+			assert.Empty(t, writers)
+			// The card asks the same question and keeps all it says.
+			queue := page(started, cookie, "/").body
+			assert.Contains(t, queue, `<p class="ask">`+html.EscapeString(test.want)+`</p>`)
+			assert.Contains(t, queue, html.EscapeString(report))
 		})
 	}
 }
@@ -801,7 +827,7 @@ func TestQueueWarnsOnceBeforeTheClaudeSignInEnds(t *testing.T) {
 			signIns := func() int {
 				count := 0
 				for _, sent := range device.received() {
-					if device.open(t, sent.body)["title"] == "hq · sign-in" {
+					if device.open(t, sent.body)["title"] == "Will you sign in to Claude on hq's machine before "+test.ends.Local().Format("Jan 2")+"?" {
 						count++
 					}
 				}
@@ -853,8 +879,10 @@ func TestSubscriptionThePushServiceDroppedBringsTheButtonBack(t *testing.T) {
 			_, held, id := asking(t, turns, started, cookie, repository(t))
 
 			// The card is on the queue whatever the push service said.
-			require.Len(t, device.received(), 1)
-			assert.Equal(t, test.wantButton, strings.Contains(page(started, cookie, "/").body, `id="notify"`))
+			require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+			require.Eventually(t, func() bool {
+				return test.wantButton == strings.Contains(page(started, cookie, "/").body, `id="notify"`)
+			}, patience, tick)
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "answer": {"deny"}}).status)
 			await(t, held)
 		})
@@ -876,10 +904,10 @@ func TestPushGoesToEveryDeviceThatSubscribed(t *testing.T) {
 
 	_, held, id := asking(t, agents(t), started, cookie1, repo)
 
-	require.Len(t, device1.received(), 1)
-	require.Len(t, device2.received(), 1)
-	assert.Equal(t, filepath.Base(repo)+" · permission", device1.open(t, device1.received()[0].body)["title"])
-	assert.Equal(t, filepath.Base(repo)+" · permission", device2.open(t, device2.received()[0].body)["title"])
+	require.Eventually(t, func() bool { return len(device1.received()) == 1 }, patience, tick)
+	require.Eventually(t, func() bool { return len(device2.received()) == 1 }, patience, tick)
+	assert.Equal(t, fallback, device1.open(t, device1.received()[0].body)["title"])
+	assert.Equal(t, fallback, device2.open(t, device2.received()[0].body)["title"])
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie2, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	await(t, held)
 }
@@ -895,9 +923,8 @@ func TestSubscriptionOneDeviceLostLeavesTheOthersPush(t *testing.T) {
 
 	_, held, id := asking(t, agents(t), started, cookie1, repository(t))
 
-	require.Len(t, gone.received(), 1)
-	require.Len(t, kept.received(), 1)
-	assert.Contains(t, page(started, cookie1, "/").body, `id="notify"`)
+	require.Eventually(t, func() bool { return len(gone.received()) == 1 && len(kept.received()) == 1 }, patience, tick)
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie1, "/").body, `id="notify"`) }, patience, tick)
 	assert.NotContains(t, page(started, cookie2, "/").body, `id="notify"`)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie2, url.Values{"id": {id}, "answer": {"deny"}}).status)
 	await(t, held)
@@ -1750,9 +1777,9 @@ func TestWorkersPermissionPromptIsAnsweredFromTheQueue(t *testing.T) {
 
 			asked := prompting(t, worker.flags, wants(id, worker.dir, "Bash", push))
 			prompt := waitForCard(t, started, cookie, "git push origin main")
-			// Nobody sits at a worker's terminal, so the push goes with the card, and says what the worker wants to run.
-			require.Len(t, device.received(), 1)
-			assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · permission", "body": "Bash: git push origin main", "url": "/?" + prompt + "#" + prompt},
+			// Nobody sits at a worker's terminal, so the push goes with the card, and asks its question.
+			require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+			assert.Equal(t, map[string]string{"title": fallback, "url": "/?" + prompt + "#" + prompt},
 				device.open(t, device.received()[0].body))
 			queue := page(started, cookie, "/").body
 			assert.Contains(t, queue, `<header data-kind="permission"><span>#1</span> <b>`+filepath.Base(repo)+"</b>")
@@ -1810,8 +1837,8 @@ func TestCallAutoModeBlockedIsAnsweredFromTheQueue(t *testing.T) {
 
 			blocked := prompting(t, worker.flags, event("PermissionDenied", id, worker.dir, push))
 			prompt := waitForCard(t, started, cookie, "git push origin main")
-			require.Len(t, device.received(), 1)
-			assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · permission", "body": "Bash: git push origin main", "url": "/?" + prompt + "#" + prompt},
+			require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+			assert.Equal(t, map[string]string{"title": fallback, "url": "/?" + prompt + "#" + prompt},
 				device.open(t, device.received()[0].body))
 			assert.Contains(t, page(started, cookie, "/").body, "<pre>Bash: git push origin main\nPublish the branch\n\nAuto mode blocked this: Pushing to the default branch\n\n"+
 				"Allow lets the worker run this once. Deny keeps it from running, and the worker goes on without it.</pre>")
@@ -1938,8 +1965,8 @@ func TestWorkersCardIsPushedAtOnce(t *testing.T) {
 
 	review := waitForCard(t, started, cookie, "go test passes")
 	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
-	// The push names the repository and the kind, and carries the worker's report.
-	assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · review", "body": "The greeting ends with an exclamation mark. go test passes.", "url": "/?" + review + "#" + review},
+	// The push asks the card's question, and the worker's report stays on the card.
+	assert.Equal(t, map[string]string{"title": fallback, "url": "/?" + review + "#" + review},
 		device.open(t, device.received()[0].body))
 }
 
@@ -4552,8 +4579,8 @@ func TestAgentThatIsNotAWorkerAsksAndGetsTheAnswer(t *testing.T) {
 			got := await(t, held)
 			assert.Equal(t, http.StatusOK, got.status)
 			assert.Equal(t, test.want, got.body)
-			require.Len(t, device.received(), 1)
-			assert.Equal(t, map[string]string{"title": "outside · decision", "body": "Move the media stack to lime?", "url": "/?" + id + "#" + id}, device.open(t, device.received()[0].body))
+			require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+			assert.Equal(t, map[string]string{"title": fallback, "url": "/?" + id + "#" + id}, device.open(t, device.received()[0].body))
 			assert.Contains(t, page(started, cookie, "/log").body, test.want)
 		})
 	}
@@ -4581,7 +4608,7 @@ func TestAskSentAgainIsTheSameCard(t *testing.T) {
 	again := ask(started, outsideAsk)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0": {"Move it"}}).status)
 	assert.Equal(t, "Move it", await(t, again).body)
-	assert.Len(t, device.received(), 1)
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
 	assert.Equal(t, 1, strings.Count(page(started, cookie, "/log").body, "Move the media stack to lime?"))
 
 	// Once answered, it replies at once, from the next hq on the same store too.
@@ -4893,8 +4920,8 @@ func TestTailnetDeviceKeepsItsNotificationsUntilItPairsWithACode(t *testing.T) {
 	worker := begin(t, turns, task)
 	held := hold(context.Background(), t, second, wants(task, worker.dir, "Bash", push))
 	id := waitForCard(t, second, cookie, "git push origin main")
-	require.Len(t, device.received(), 1)
-	assert.Equal(t, filepath.Base(repo)+" · permission", device.open(t, device.received()[0].body)["title"])
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	assert.Equal(t, fallback, device.open(t, device.received()[0].body)["title"])
 	require.Equal(t, http.StatusSeeOther, tap(second, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	await(t, held)
 	// Paired with a code as well, the laptop is stored by its cookie alone, so it is not notified twice.

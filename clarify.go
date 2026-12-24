@@ -235,7 +235,7 @@ func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
 	}
 	j.site.open = append(j.site.open, card)
 	j.site.mu.Unlock()
-	j.site.push(ctx, card.entry, text)
+	j.site.push(ctx, card)
 	shown := "A card on the queue asks the user this now:\n" + asked.Question + "\nIts options:\n"
 	for _, offered := range asked.Options {
 		shown += "- " + offered.Label + "\n"

@@ -58,7 +58,7 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		j.site.mu.Unlock()
 		// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
 		if showing {
-			j.site.push(ctx, card.entry, cmp.Or(j.at.Summary, j.at.Report))
+			j.site.push(ctx, card)
 		}
 		if changed != nil && !fix.Answered.IsZero() {
 			if next, goes := j.unblocked(asked, card, fix); goes {

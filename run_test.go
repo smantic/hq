@@ -38,7 +38,7 @@ func TestClaudeIsStartedWithoutHqsTokensAndCannotReadThem(t *testing.T) {
 	cookie := pair(t, started)
 	for _, name := range []string{
 		"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "BWS_ACCESS_TOKEN",
-		"TEMPORAL_TLS_CLIENT_KEY_DATA",
+		"TEMPORAL_TLS_CLIENT_KEY_DATA", "TEMPORAL_TLS_CLIENT_CERT_DATA", "TEMPORAL_TLS_SERVER_CA_CERT_DATA", "TEMPORAL_TLS_SERVER_NAME",
 	} {
 		t.Setenv(name, "secret")
 	}
