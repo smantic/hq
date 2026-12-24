@@ -446,7 +446,9 @@ func (j *job) watch(ctx, turn context.Context, end context.CancelFunc) string {
 		}
 		j.site.mu.Unlock()
 		if raise {
-			j.site.push(ctx, card.entry, "The worker has made no call for "+j.site.quiet.String()+".")
+			j.site.push(
+				ctx, card.entry, "The worker has made no call for "+j.site.quiet.String()+": should hq run its turn again?",
+			)
 		}
 		var timer <-chan time.Time
 		var answer <-chan string

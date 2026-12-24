@@ -704,8 +704,15 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	}
 	ask.Subject += "\n\nAllow lets the worker run this once. " +
 		"Deny keeps it from running, and the worker goes on without it."
+	// Input that is no object names no command, and the alert names the tool instead.
+	var called struct{ Command string }
+	_ = json.Unmarshal(event.Input, &called)
+	wants := "Can the worker use " + event.Tool + "?"
+	if called.Command != "" {
+		wants = "Can the worker run " + flat(called.Command) + "?"
+	}
 	// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
-	s.push(r.Context(), ask.entry, describe(event.Tool, event.Input))
+	s.push(r.Context(), ask.entry, wants)
 	s.hold(w, r, ask)
 }
 
@@ -764,15 +771,24 @@ func (s *server) push(ctx context.Context, card entry, asked string) {
 	if quiet {
 		return
 	}
-	// Only the first line of what was asked is sent, cut short: enough to judge it from the lock screen.
+	// The lock screen shows a short question: the first one in the first line of what was asked, or that line and
+	// then the question its kind of card asks, which opens the card's legend.
 	line, _, _ := strings.Cut(strings.TrimSpace(asked), "\n")
+	end := "."
+	if asks, _, found := strings.Cut(legends[card.Kind], "? "); found {
+		end = ". " + asks + "?"
+	}
+	if at := strings.Index(line+" ", "? "); at >= 0 {
+		line, end = line[:at], "?"
+	}
+	line = strings.TrimRight(line, ".!:;, ")
 	if brief := []rune(line); len(brief) > pushBrief {
-		line = strings.TrimSpace(string(brief[:pushBrief-1])) + "…"
+		line, end = strings.TrimSpace(string(brief[:pushBrief-1]))+"…", strings.TrimPrefix(end, ".")
 	}
 	// A map of strings always encodes.
 	message, _ := json.Marshal(map[string]string{
-		"title": card.Where() + " · " + card.Kind,
-		"body":  line,
+		"title": card.Where(),
+		"body":  strings.TrimPrefix(line+end, ". "),
 		"url":   "/?" + card.ID + "#" + card.ID,
 	})
 	// Every subscribed device is tried: one that fails does not keep the push from the rest.

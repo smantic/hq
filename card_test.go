@@ -307,12 +307,14 @@ func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
 	assert.Contains(t, summary.stdin, "The card asks for a decision.")
 	assert.Contains(t, summary.stdin, "Which mark should the greeting end with?")
 	assert.Contains(t, summary.stdin, "Its options:\n- Exclamation mark\n- Period\n")
-	summary.print <- typed(`{"summary":"Pick the mark the greeting ends with."}`)
+	summary.print <- typed(`{"summary":"Should the greeting end with an exclamation mark or a period? It ends with the one you pick."}`)
 
-	decision := waitForCard(t, started, cookie, `<p class="lead">Pick the mark the greeting ends with.</p>`,
+	decision := waitForCard(t, started, cookie,
+		`<p class="lead">Should the greeting end with an exclamation mark or a period? It ends with the one you pick.</p>`,
 		`<details class="more"><summary>Details</summary><p class="text">Which mark should the greeting end with?`)
 	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
-	assert.Equal(t, "Pick the mark the greeting ends with.", device.open(t, device.received()[0].body)["body"])
+	// The alert asks only the summary's question.
+	assert.Equal(t, "Should the greeting end with an exclamation mark or a period?", device.open(t, device.received()[0].body)["body"])
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {decision}, "q0": {"Period"}}).status)
 	assert.Equal(t, "Period", strings.TrimSpace(next(t, turns).stdin))
 }

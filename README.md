@@ -187,11 +187,11 @@ A device on the tailnet is stored in `~/.hq/device` by its Tailscale node, as `t
 
 Tap "Turn on notifications" on the Queue page. `hq` then sends a push the moment a worker's card arrives: nobody sits at a worker's terminal.
 
-A push names the task's repository and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, or the card's summary, or the worker's report when there is no summary. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
+A push names the task's repository, for example "shop", and asks one short question, which shows on the lock screen. It is the first question in the first line of what was asked: "Can the worker run git push origin main?" for a command, or the question a card's summary opens with. A first line that asks nothing, such as the worker's report when there is no summary, is followed by the question its card asks, such as "Accept this work?". What was asked is cut to 100 characters. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
 
 A tap on a notification opens only a page of `hq`'s own. A notification that names any other address opens the Queue.
 
-The Claude sign-in on the machine `hq` runs on ends on a set date, and using it does not move that date. Each run of `claude` there says when it ends. From ten days before, the Queue page says at the top when it ends and that you should sign in again on that machine, and `hq` sends one push, "hq · sign-in", for that date. `hq` keeps the date only in memory and learns it again at the next run after a restart.
+The Claude sign-in on the machine `hq` runs on ends on a set date, and using it does not move that date. Each run of `claude` there says when it ends. From ten days before, the Queue page says at the top when it ends and that you should sign in again on that machine, and `hq` sends one push for that date, which asks whether you can sign in again before then. `hq` keeps the date only in memory and learns it again at the next run after a restart.
 
 Nothing else pushes: your lock screen is for what needs you. A task that closes, a goal that is met and what a review of `hq`'s work found are told in one digest each evening, at 6 PM in `hq`'s time zone, on the Log page. A task the review proposes is a card, and pushes as one. The digest's entry counts what happened since the last digest, such as "3 tasks closed, 1 goal met, 1 review ran". Under that it lists each task that closed, newest first, with how it closed and the goal it met, then each review of `hq`'s work with the start of what it found and how many tasks it proposed. With nothing to tell, no digest is logged.
 
@@ -465,7 +465,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 
 ### Cards
 
-A `decision` or `review` card leads with two sentences that say what you are asked to decide and what each answer leads to, and the worker's own text follows under Details. A Claude turn with no tools writes them. It reads what you wrote, the card's text and its options. For a review it also reads the worker's diff, unless the diff is over 100 KB. If that turn fails, the card leads with the worker's own first lines. The Log keeps the two sentences after "In short:".
+A `decision` or `review` card leads with a question, what you are asked to decide, and a sentence on what each answer leads to, and the worker's own text follows under Details. A Claude turn with no tools writes them. It reads what you wrote, the card's text and its options. For a review it also reads the worker's diff, unless the diff is over 100 KB. If that turn fails, the card leads with the worker's own first lines. The Log keeps them after "In short:".
 
 Each card below has one line for each fact, so a new fact is a new line at the end of its card.
 
