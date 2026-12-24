@@ -2926,14 +2926,14 @@ func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
 	begin(t, turns, assign(t, started, cookie, "First task", picked))
 
 	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option><option value="(another)">Another repository…</option></select>`)
+	assert.Contains(t, tasks, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+filepath.Base(picked)+`</option><option value="(another)">Another repository…</option></select>`)
 	assert.Contains(t, tasks, `<input name="otherdir"`)
 	// The box beside the list is read only when the list's last choice is picked.
 	ignored := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Second task"}, "dir": {picked}, "otherdir": {"/not/a/repository"}}.Encode())
 	require.Equal(t, http.StatusSeeOther, ignored.status)
 	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Third task"}, "dir": {"(another)"}, "otherdir": {typed}}.Encode())
 	require.Equal(t, http.StatusSeeOther, added.status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+picked+`</option><option value="`+typed+`">`+typed+`</option><option value="(another)">Another repository…</option></select>`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+filepath.Base(picked)+`</option><option value="`+typed+`">`+filepath.Base(typed)+`</option><option value="(another)">Another repository…</option></select>`)
 }
 
 func TestTasksPageOffersTheGitHubRepositoriesItsLoginWorksInAndClonesOneWhenPicked(t *testing.T) {
@@ -2958,8 +2958,8 @@ func TestTasksPageOffersTheGitHubRepositoriesItsLoginWorksInAndClonesOneWhenPick
 	first := assign(t, started, cookie, "First task", "acme/greet")
 	begin(t, turns, first)
 	require.NoError(t, exec.Command("git", "-C", clone, "rev-parse", "--git-dir").Run())
-	// Once cloned, the repository is listed by its folder, and picking it again uses that folder.
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+clone+`">`+clone+`</option><optgroup label="On GitHub"><option value="acme/shop">acme/shop</option></optgroup>`)
+	// Once cloned, the repository is listed by its folder's name, and picking it again uses that folder.
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+clone+`">greet</option><optgroup label="On GitHub"><option value="acme/shop">acme/shop</option></optgroup>`)
 	second := assign(t, started, cookie, "Second task", "acme/greet")
 	begin(t, turns, second)
 	made, err := os.ReadFile(filepath.Join(bin, "gh.calls"))
@@ -3630,7 +3630,7 @@ func TestShareIsSetForEachRepositoryOnTheWorkersPage(t *testing.T) {
 	started := start(t, store, t.TempDir())
 	cookie := pair(t, started)
 	begin(t, turns, assign(t, started, cookie, greeting, repo))
-	row := `<label><span>` + repo + `</span><input type="hidden" name="dir" value="` + repo + `"><input type="hidden" name="shown" value="%s"><input name="share" value="%s"`
+	row := `<label><span>` + filepath.Base(repo) + `</span><input type="hidden" name="dir" value="` + repo + `"><input type="hidden" name="shown" value="%s"><input name="share" value="%s"`
 	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "", ""))
 	assert.NotContains(t, page(started, cookie, "/tasks").body, "Budgets")
 
@@ -3652,7 +3652,7 @@ func TestShareIsSetForEachRepositoryOnTheWorkersPage(t *testing.T) {
 	// Left empty, the repository has no share and its workers run with no cap.
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "20", "").status)
 	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "", ""))
-	assert.Contains(t, page(started, cookie, "/log").body, "No share of the weekly limit for the workers in "+repo+": they run with no cap.")
+	assert.Contains(t, page(started, cookie, "/log").body, "No share of the weekly limit for the workers in "+filepath.Base(repo)+": they run with no cap.")
 }
 
 func TestShareFormIsValidated(t *testing.T) {

@@ -1860,7 +1860,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	var offered []project
 	for _, dir := range slices.Concat(s.repos, dirs(tasks)) {
 		if !slices.ContainsFunc(offered, func(known project) bool { return known.Dir == dir }) {
-			offered = append(offered, project{dir, cmp.Or(named(tasks, dir), dir)})
+			offered = append(offered, project{dir, entry{Dir: dir, Repo: named(tasks, dir)}.Where()})
 		}
 	}
 	shelves := shelved(offered, read, tasks, states)
@@ -2070,7 +2070,7 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		projects = append(projects, project{dir, cmp.Or(named(tasks, dir), dir), set.Answer})
+		projects = append(projects, project{dir, entry{Dir: dir, Repo: named(tasks, dir)}.Where(), set.Answer})
 	}
 	// By name, so a repository keeps its place on the page.
 	slices.SortFunc(projects, func(a, b project) int { return strings.Compare(a.Name, b.Name) })
@@ -2253,7 +2253,7 @@ func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
 // allot stores the share of the weekly limit the user set for one repository, and frees the tasks that waited
 // for the old one to renew. The caller holds the lock.
 func (s *server) allot(tasks []entry, dir, share string) error {
-	name := cmp.Or(named(tasks, dir), dir)
+	name := entry{Dir: dir, Repo: named(tasks, dir)}.Where()
 	subject := share + "% of the weekly limit for the workers in " + name + "."
 	if share == "" {
 		subject = "No share of the weekly limit for the workers in " + name + ": they run with no cap."
