@@ -106,8 +106,9 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 		// A tool that ignored the request to stop is still in the group.
 		_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
 	}
+	// What the command printed to its error output says why it failed, when it printed anything.
 	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if errors.As(err, &exit) && strings.TrimSpace(string(exit.Stderr)) != "" {
 		return string(printed), fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(string(exit.Stderr)))
 	}
 	if err != nil {

@@ -356,7 +356,8 @@ func TestTaskWhoseReaderWasKilledIsReadAgain(t *testing.T) {
 	for range 3 {
 		next(t, checks).print <- "exit:143"
 	}
-	failed := waitForCard(t, started, cookie, `<p class="lead">The orchestrator could not read the task before its worker started.</p>`, "What went wrong: claude was killed each of the 3 times it was tried: claude: exit status 143")
+	// The reason ends with the run's own words, and a run that printed none adds no colon.
+	failed := waitForCard(t, started, cookie, `<p class="lead">The orchestrator could not read the task before its worker started.</p>`, "What went wrong: claude was killed each of the 3 times it was tried: claude: exit status 143</p>")
 	assert.Empty(t, checks)
 	assert.Empty(t, turns)
 
