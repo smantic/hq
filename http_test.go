@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -28,12 +29,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"uuid"
 
+	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
@@ -154,7 +158,7 @@ func TestLogEntryLeadsWithTheStartOfWhatWasAsked(t *testing.T) {
 	assert.Contains(t, log, "<summary>")
 	assert.Contains(t, log, `<p class="answer">Yes, staging only.</p>`)
 	assert.Contains(t, log, `<p class="about">`+asked[:80]+`</p>`)
-	assert.Contains(t, log, "<pre>"+asked+"\n\nThe orchestrator left this to you: Only you can say.</pre>")
+	assert.Contains(t, log, "<pre tabindex=\"0\">"+asked+"\n\nThe orchestrator left this to you: Only you can say.</pre>")
 	next(t, turns)
 }
 
@@ -483,6 +487,145 @@ func TestPagesRefuseToBeFramed(t *testing.T) {
 	}
 }
 
+// axe is axe-core, the accessibility checker, as Deque publishes it.
+//
+//go:embed testdata/axe.min.js
+var axe string
+
+// pages lists each page of hq's with the name its pictures take.
+var pages = []struct{ path, name string }{
+	{"/", "queue"}, {"/tasks", "tasks"}, {"/workers", "workers"}, {"/log", "log"}, {"/chat", "chat"}, {"/principles", "principles"},
+}
+
+// screens are the sizes each page is drawn at: a phone as narrow as WCAG's rule on reflow asks a page to fit, and a laptop.
+var screens = []struct {
+	name          string
+	width, height int64
+	scale         float64
+}{
+	{"phone", 320, 640, 2},
+	{"desktop", 1280, 800, 1},
+}
+
+// drawn runs hq with what its pages hold most days: tasks, a question, a prompt, work left to the user, a message and
+// principles. It opens each page in Chromium at each size, checks it when checked is set, and returns its pictures.
+func drawn(t *testing.T, checked bool) map[string][]byte {
+	t.Helper()
+	turns := agents(t)
+	store := t.TempDir()
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	commandments := "# Commandments\n"
+	for rule := range 30 {
+		commandments += fmt.Sprintf("\n%d. **You must keep rule %d.** It binds in every task, every project and every language.\n", rule+1, rule+1)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(commandments), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(store, "chat", uuid.New().String()+".md"), []byte("---\nkind: principle\ncreated: 2026-01-02T03:04:05Z\nanswered: 2026-01-02T03:04:05Z\nby: import\n---\n\n"+sleepFile), 0o600))
+	begin(t, turns, assign(t, started, cookie, greeting, named(t, "greet"))).print <- typed(askResult)
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	asking(t, turns, started, cookie, named(t, "shop"))
+	reviewed := begin(t, turns, assign(t, started, cookie, greetingTask, named(t, "notes")))
+	commit(t, reviewed.dir, "greet.go", greetingCode)
+	// A report longer than a card shows at once is scrolled inside it.
+	report, err := json.Marshal(map[string]any{"status": "done", "report": strings.Repeat("go test ./... passes.\n", 40), "options": []string{}})
+	require.NoError(t, err)
+	reviewed.print <- typed(string(report))
+	waitForCard(t, started, cookie, "no GitHub Actions workflow checks this work")
+	sent := say(started, cookie, uuid.New().String(), "Keep every page usable on a phone.")
+	next(t, turns).print <- typed(noted)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	name, value, _ := strings.Cut(cookie, "=")
+
+	// Drawn without a GPU, each part of a page whole before it is shown, so the same page gives the same pixels.
+	browser, closed := chromedp.NewExecAllocator(context.Background(), append(chromedp.DefaultExecAllocatorOptions[:], chromedp.NoSandbox,
+		chromedp.DisableGPU, chromedp.Flag("disable-partial-raster", true), chromedp.Flag("run-all-compositor-stages-before-draw", true),
+		chromedp.Flag("force-color-profile", "srgb"), chromedp.Flag("font-render-hinting", "none"), chromedp.Flag("disable-lcd-text", true),
+	)...)
+	defer closed()
+	tab, stop := chromedp.NewContext(browser)
+	defer stop()
+	_, err = chromedp.Call(tab, network.SetCookie, network.SetCookieParams{Name: name, Value: value, URL: started.url})
+	require.NoError(t, err)
+	// The same look draws the same bytes: no time shows on a picture, and no folder this run made.
+	plain := `<style>time { font-size: 0 !important } time::after { content: "Dec 24 12:00"; font-size: 13px }</style>`
+	folders := regexp.QuoteMeta(filepath.Dir(store)) + `/\d+`
+	pictures := map[string][]byte{}
+	for _, shown := range pages {
+		for _, size := range screens {
+			require.NoError(t, chromedp.Do(tab,
+				chromedp.EmulateViewport(size.width, size.height, chromedp.EmulateScale(size.scale)),
+				chromedp.Navigate(started.url+shown.path),
+			))
+			if checked {
+				t.Run(shown.name+" on a "+size.name, func(t *testing.T) {
+					_, err := chromedp.Run(tab, chromedp.Evaluate[bool](axe+";true"))
+					require.NoError(t, err)
+					violations, err := chromedp.Run(tab, chromedp.Evaluate[[]string](
+						`axe.run({runOnly: {type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]}})`+
+							`.then(found => [...found.violations, ...found.incomplete.filter(rule => rule.id === "color-contrast")]`+
+							`.map(rule => rule.id + ": " + rule.nodes.map(node => node.target.join(" ")).join(", ")))`,
+						chromedp.EvalAwaitPromise,
+					))
+					require.NoError(t, err)
+					assert.Empty(t, violations)
+					overflow, err := chromedp.Run(tab, chromedp.Evaluate[int](`document.documentElement.scrollWidth - innerWidth`))
+					require.NoError(t, err)
+					assert.LessOrEqual(t, overflow, 0)
+					// Each place the Tab key lands shows that it has the focus.
+					var unseen []string
+					for range 40 {
+						require.NoError(t, chromedp.Do(tab, chromedp.KeyEvent("\t")))
+						at, err := chromedp.Run(tab, chromedp.Evaluate[string](`document.activeElement === document.body || `+
+							`getComputedStyle(document.activeElement).outlineStyle !== "none" ? "" : document.activeElement.outerHTML.slice(0, 80)`))
+						require.NoError(t, err)
+						if at != "" {
+							unseen = append(unseen, at)
+						}
+					}
+					assert.Empty(t, unseen)
+				})
+			}
+			// A page longer than the screen is drawn a screen at a time, as a phone shows it.
+			height, err := chromedp.Run(tab, chromedp.Evaluate[int](`document.activeElement.blur(); `+
+				`document.head.insertAdjacentHTML("beforeend", `+strconv.Quote(plain)+`); `+
+				`for (const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); walk.nextNode();) `+
+				`walk.currentNode.nodeValue = walk.currentNode.nodeValue.replace(new RegExp(`+strconv.Quote(folders)+`, "g"), "/home/you"); `+
+				`document.documentElement.scrollHeight`))
+			require.NoError(t, err)
+			for at := 0; at*int(size.height) < height; at++ {
+				_, err := chromedp.Run(tab, chromedp.Evaluate[bool](fmt.Sprintf(`scrollTo(0, %d); `, at*int(size.height))+
+					`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`, chromedp.EvalAwaitPromise))
+				require.NoError(t, err)
+				picture, err := chromedp.Run(tab, chromedp.CaptureScreenshot())
+				require.NoError(t, err)
+				pictures[fmt.Sprintf("%s-%s-%d.png", shown.name, size.name, at+1)] = picture
+			}
+		}
+	}
+	return pictures
+}
+
+func TestEveryPageWorksOnAPhoneAndForEveryone(t *testing.T) {
+	pictures := drawn(t, true)
+
+	// hq tells a change that shows on a page by its pictures, so a second hq with the same tasks draws the same ones.
+	again := drawn(t, false)
+	digests := func(pictures map[string][]byte) map[string]string {
+		sums := map[string]string{}
+		for name, picture := range pictures {
+			sums[name] = fmt.Sprintf("%x", sha256.Sum256(picture))
+		}
+		return sums
+	}
+	assert.Equal(t, digests(pictures), digests(again))
+	// SCREENS names the folder .github/scripts/screens keeps the pictures in.
+	if folder := os.Getenv("SCREENS"); folder != "" {
+		for name, picture := range pictures {
+			require.NoError(t, os.WriteFile(filepath.Join(folder, name), picture, 0o600))
+		}
+	}
+}
+
 func TestQueueRendersWhileCardsAreAnswered(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
@@ -615,7 +758,7 @@ func TestPermissionCardShowsEveryInputField(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			held := hold(context.Background(), t, started, wants(id, worker.dir, test.tool, test.input))
-			prompt := waitForCard(t, started, cookie, "<pre>"+test.tool)
+			prompt := waitForCard(t, started, cookie, "<pre tabindex=\"0\">"+test.tool)
 
 			shown := html.UnescapeString(page(started, cookie, "/").body)
 
@@ -1104,7 +1247,7 @@ func TestAcceptingAWorkersReviewClosesTheTask(t *testing.T) {
 	// The card names its task by number and folds its text, then says what the worker did, and what each answer does.
 	assert.Contains(t, queue, `<header data-kind="review"><span>#1</span> <b>`+filepath.Base(repo)+"</b>")
 	assert.Contains(t, queue, `<details class="task"><summary>Task: `+greeting+`</summary></details>`)
-	assert.Contains(t, queue, "<pre>The greeting ends with an exclamation mark. go test passes.")
+	assert.Contains(t, queue, "<pre tabindex=\"0\">The greeting ends with an exclamation mark. go test passes.")
 	assert.Contains(t, queue, reviewHeading)
 	assert.Contains(t, queue, `<button name="q0" value="Accept">Accept<small>Merges the pull request and closes the task.</small></button>`)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
@@ -1526,7 +1669,7 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
 	assert.Contains(t, tasks, "<span>added by an agent</span>")
 	// The card's text is the task itself, so its task is not folded under the number as well.
-	waitForCard(t, started, cookie, "<pre>An agent added this task. hq cannot check which agent it is. No worker starts it until you approve it.\n\n"+greeting+"</pre>")
+	waitForCard(t, started, cookie, "<pre tabindex=\"0\">An agent added this task. hq cannot check which agent it is. No worker starts it until you approve it.\n\n"+greeting+"</pre>")
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, `<header data-kind="approval"><span>#1</span> <b>`)
 	assert.NotContains(t, queue, `<details class="task">`)
@@ -1757,7 +1900,7 @@ func TestWorkersPermissionPromptIsAnsweredFromTheQueue(t *testing.T) {
 			queue := page(started, cookie, "/").body
 			assert.Contains(t, queue, `<header data-kind="permission"><span>#1</span> <b>`+filepath.Base(repo)+"</b>")
 			assert.Contains(t, queue, `<details class="task"><summary>Task: `+greeting+`</summary></details>`)
-			assert.Contains(t, queue, "<pre>Bash: git push origin main\nPublish the branch\n\n"+
+			assert.Contains(t, queue, "<pre tabindex=\"0\">Bash: git push origin main\nPublish the branch\n\n"+
 				"Allow lets the worker run this once. Deny keeps it from running, and the worker goes on without it.</pre>")
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
 
@@ -1813,7 +1956,7 @@ func TestCallAutoModeBlockedIsAnsweredFromTheQueue(t *testing.T) {
 			require.Len(t, device.received(), 1)
 			assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · permission", "body": "Bash: git push origin main", "url": "/?" + prompt + "#" + prompt},
 				device.open(t, device.received()[0].body))
-			assert.Contains(t, page(started, cookie, "/").body, "<pre>Bash: git push origin main\nPublish the branch\n\nAuto mode blocked this: Pushing to the default branch\n\n"+
+			assert.Contains(t, page(started, cookie, "/").body, "<pre tabindex=\"0\">Bash: git push origin main\nPublish the branch\n\nAuto mode blocked this: Pushing to the default branch\n\n"+
 				"Allow lets the worker run this once. Deny keeps it from running, and the worker goes on without it.</pre>")
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
 
@@ -4087,7 +4230,7 @@ func TestDigestTellsWhatClosedSinceTheLastOne(t *testing.T) {
 	}, patience, tick)
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<b>hq</b> <span>digest</span>")
-	assert.Contains(t, log, "<pre>#2 "+filepath.Base(repo)+" canceled by you: "+greeting+"\n\n"+
+	assert.Contains(t, log, "<pre tabindex=\"0\">#2 "+filepath.Base(repo)+" canceled by you: "+greeting+"\n\n"+
 		"#1 "+filepath.Base(repo)+" merged on your Accept: The greeting is in French\nGoal met: The greeting is in French</pre>")
 	later := assign(t, started, cookie, greeting, repo)
 	worker = begin(t, turns, later)
@@ -4103,7 +4246,7 @@ func TestDigestTellsWhatClosedSinceTheLastOne(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">1 task closed</p>`)
 	}, patience, tick)
-	assert.Contains(t, page(started, cookie, "/log").body, "<pre>#3 "+filepath.Base(repo)+" canceled by you: "+greeting+"</pre>")
+	assert.Contains(t, page(started, cookie, "/log").body, "<pre tabindex=\"0\">#3 "+filepath.Base(repo)+" canceled by you: "+greeting+"</pre>")
 }
 
 func TestDigestTellsOfEachReviewOfHqsWork(t *testing.T) {

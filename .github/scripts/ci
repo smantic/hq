@@ -9,7 +9,8 @@ for step in "$@"; do
 	echo "== $step"
 	case "$step" in
 	vet) go vet ./... ;;
-	test) go test -race ./... ;;
+	# Under the race detector the tests take longer than go test's default limit of ten minutes.
+	test) go test -race -timeout 20m ./... ;;
 	lint) golangci-lint run ./... ;;
 	comments) .github/scripts/check-comments ;;
 	deadcode)

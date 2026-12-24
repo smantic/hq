@@ -340,6 +340,13 @@ func (j *job) session(ctx context.Context, limit float64) (result, error) {
 		if unread == nil {
 			first += "\n\nThe orchestrator answered these for the user:\n" + settled.Answer
 		}
+		// The user's principles hold for every change, and the judge holds the work to them.
+		j.site.mu.Lock()
+		document, exchanges, unread := j.site.said()
+		j.site.mu.Unlock()
+		if stated := principles(document, exchanges); unread == nil && stated != "" {
+			first += "\n\nThe user's principles, which hold for this work as for all of theirs:\n" + stated
+		}
 		if len(j.task.Criteria) > 0 {
 			first += checklist + strings.Join(j.task.Criteria, "\n- ")
 		}
