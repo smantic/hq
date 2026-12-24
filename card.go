@@ -266,7 +266,12 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 		})
 		j.site.mu.Lock()
 		j.site.hand()
+		several := len(j.site.order) > 1
 		j.site.mu.Unlock()
+		// The orchestrator reads the task only now, so it orders the task beside the others now.
+		if several {
+			j.site.workers.Go(func() { j.site.reorder(j.site.ctx) })
+		}
 		return position{Turn: j.at.Turn}
 	}
 	// A move adds the same task, with the answers in its text, in the other directory, where it waits for the user's
@@ -281,7 +286,11 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 			j.at.Note = "Not moved: " + err.Error()
 			return j.at
 		}
-		_ = j.site.settle(j.task.ID, canceled, device)
+		// The task closes as canceled by whoever the Log says gave the answer: the user, or the orchestrator on their words.
+		j.site.mu.Lock()
+		given, _ := load(j.site.asks, asked.ID)
+		j.site.mu.Unlock()
+		_ = j.site.settle(j.task.ID, canceled, cmp.Or(given.By, device))
 		return position{Done: true}
 	}
 	// Changes the user asks for on a review, and their answer to the worker's question, become part of the task, which
