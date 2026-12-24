@@ -193,6 +193,14 @@ func (m *merge) pass(ctx context.Context) string {
 	if note != "" {
 		return note
 	}
+	// Work that changes nothing has nothing to test or merge. The user's Accept closes its task as it is.
+	if m.at.Shown == "" {
+		if m.at.By == orchestrator {
+			m.at.Cause = heldByRule
+			return "Not merged: the work changes nothing, so there is nothing to merge. Accept closes the task as it is."
+		}
+		return ""
+	}
 	// Each check runs before the judge, so work left to the user is work GitHub would merge. The worker's commit is the
 	// same on every pass, so its CI script runs until it has passed once.
 	if m.ran == "" {
@@ -242,12 +250,24 @@ func (m *merge) pass(ctx context.Context) string {
 	if m.hosted == "" {
 		return m.forward(ctx)
 	}
+	return m.finish(ctx, method)
+}
+
+// finish merges the pull request on GitHub by method. It returns why GitHub did not merge it.
+func (m *merge) finish(ctx context.Context, method string) string {
 	// The merge names the commit the checks passed on, so one the worker pushed since is not merged unchecked. It is
 	// never cut off by a cancel.
-	printed, err := m.gh(
-		context.WithoutCancel(ctx), gitTimeout, "",
-		"pr", "merge", m.label, method, "--match-head-commit", m.tip,
-	)
+	merging := []string{"pr", "merge", m.label, method, "--match-head-commit", m.tip}
+	// GitHub titles a squash of several commits with the pull request's title, the task's id. The worker's first commit
+	// names the change instead, as it does when it is the only one.
+	titles, _ := m.git(ctx, m.task.Dir, "log", "--no-merges", "--reverse", "--format=%s", m.head+".."+m.before)
+	if title, _, _ := strings.Cut(titles, "\n"); method == squash && title != "" {
+		if m.task.Pull != 0 {
+			title += " (#" + strconv.Itoa(m.task.Pull) + ")"
+		}
+		merging = append(merging, "--subject", title)
+	}
+	printed, err := m.gh(context.WithoutCancel(ctx), gitTimeout, "", merging...)
 	if err != nil && !strings.HasPrefix(m.pull(ctx), "MERGED ") {
 		if m.at.By == orchestrator {
 			_ = os.Remove(filepath.Join(m.site.asks, m.asked.ID+".md"))
@@ -486,10 +506,6 @@ func (m *merge) files(ctx context.Context) string {
 	if err != nil {
 		m.at.Cause = toolFailed
 		return "Not merged: " + err.Error()
-	}
-	if raw == "" {
-		m.at.Cause = heldByRule
-		return "Not merged: the worker committed nothing."
 	}
 	// The folder the store's principles are linked to holds the user's words whatever it is named, so it is found on disk.
 	top, err := m.git(ctx, m.task.Dir, "rev-parse", "--show-toplevel")
@@ -1083,9 +1099,28 @@ func (m *merge) script(ctx context.Context) string {
 	}
 	m.ran = "hq ran " + ciScript + " on the worker's commit: failed."
 	m.at.Checks = m.ran
-	m.at.Cause, m.back, m.red = checksFailed, true, true
-	return "Not merged: " + ciScript + " failed on the worker's commit, as it would in CI. All it printed is in " +
+	note := "Not merged: " + ciScript + " failed on the worker's commit, as it would in CI. All it printed is in " +
 		scratch + "/ci.log in the worker's worktree, and it ended:\n" + strings.ToValidUTF8(printed, "") + "\n" + err.Error()
+	// A script that fails on the repository's branch too is no fault of the work's, and waits on a task to fix it. It
+	// runs there in a clone, where workers run. One that could not run there says nothing either way.
+	failing := false
+	_, absent = m.git(ctx, m.task.Dir, "cat-file", "-e", m.head+":"+ciScript)
+	if absent == nil && m.task.Machine == "" {
+		_ = m.site.inClone(ctx, m.task.Dir, m.head, func(clone string) error {
+			_, err := m.limited(
+				ctx, checksTimeout, m.site.pool, clone, "", "sh", "-c", `"$1" > /dev/null 2>&1`, "sh",
+				filepath.Join(clone, ciScript),
+			)
+			failing = err != nil && ctx.Err() == nil && !offline(err)
+			return nil
+		})
+	}
+	if failing {
+		m.at.Cause = stalled
+		return note + "\nIt fails on the repository's branch too, at " + m.head + "."
+	}
+	m.at.Cause, m.back, m.red = checksFailed, true, true
+	return note
 }
 
 // checks pushes the commit to the pull request, waits for the checks on GitHub that count and lists them for the card.
@@ -1374,7 +1409,7 @@ func (m *merge) reach(ctx context.Context, limit time.Duration, args ...string) 
 }
 
 // blame says whose a failed run is. It is the worker's to put right, with the end of the log of the steps that failed,
-// unless the same workflow fails on the repository's branch too, which leaves the work to the user.
+// unless the same workflow fails on the repository's branch too, where the work waits on a task to fix it.
 func (m *merge) blame(ctx context.Context, run, conclusion string) string {
 	failed, lost := m.gh(ctx, gitTimeout, "", "run", "view", run, "--log-failed")
 	// A line is job, step and time, then the text. Past the first error come only cleanup steps, which would fill the
@@ -1410,8 +1445,8 @@ func (m *merge) blame(ctx context.Context, run, conclusion string) string {
 			"--json", "conclusion", "--jq", ".[].conclusion",
 		)
 		if err == nil && slices.Contains([]string{"failure", "timed_out", "startup_failure"}, base) {
-			return found + "The same check fails on the repository's branch too, " +
-				"so hq has not sent this back to the worker.\n" + tail
+			m.at.Cause = stalled
+			return found + "The same check fails on the repository's branch too, at " + m.head + ".\n" + tail
 		}
 	}
 	m.back, m.red = true, true

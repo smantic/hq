@@ -139,6 +139,51 @@ func TestWorkHqCouldNotMergeGetsOneTaskToUnblockIt(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestWorkThatOneFaultOfCIStopsWaitsOnOneTaskToFixIt(t *testing.T) {
+	turns := agents(t)
+	// The script fails on every commit until broken is removed, as a fault on the repository's branch would.
+	broken := filepath.Join(t.TempDir(), "broken")
+	require.NoError(t, os.WriteFile(broken, nil, 0o600))
+	repo, bare := scripted(t, "#!/bin/sh\n[ ! -e "+broken+" ] || exit 1\n")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, greetingTask, repo)
+	greeter := begin(t, turns, first)
+	second := assign(t, started, cookie, "Say goodbye", repo)
+	parter := begin(t, turns, second)
+
+	commit(t, greeter.dir, "greet.go", greetingCode)
+	greeter.print <- typed(greetingDone)
+	fixing := next(t, turns)
+	assert.Contains(t, fixing.flags, "the fault is in the repository's CI or in hq")
+	fixing.print <- typed(`{"text":"Make the CI script pass on main","dir":"` + repo + `"}`)
+	require.Eventually(t, func() bool { return fixFor(t, started, first) != "" }, patience, tick)
+	fix := fixFor(t, started, first)
+	begin(t, turns, fix)
+
+	// The second task stopped by the same fault waits on the same task to fix it, with no orchestrator turn to word another.
+	commit(t, parter.dir, "farewell.txt", "Bye!\n")
+	parter.print <- typed(greetingDone)
+	require.Eventually(t, func() bool {
+		return strings.Count(page(started, cookie, "/log").body, "Waiting, with no card, on a task to fix CI or hq.") == 2
+	}, patience, tick)
+	tasks, err := os.ReadDir(filepath.Join(started.store, "tasks"))
+	require.NoError(t, err)
+	assert.Len(t, tasks, 3)
+	assert.Empty(t, turns)
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+
+	// Once the fix closes, both works are checked again, pass, and merge.
+	require.NoError(t, os.Remove(broken))
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, fix).status)
+	next(t, turns).print <- typed(passed)
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		asked := calls(t, bare)
+		return strings.Contains(asked, "pr merge hq/"+first+" ") && strings.Contains(asked, "pr merge hq/"+second+" ")
+	}, patience, tick)
+}
+
 func TestWorkHqCouldNotMergeIsLeftToTheUserWhenNoTaskWouldUnblockIt(t *testing.T) {
 	for _, test := range []struct {
 		name   string

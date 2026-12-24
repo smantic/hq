@@ -67,7 +67,8 @@ func TestClaudeIsStartedWithoutHqsTokensAndCannotReadThem(t *testing.T) {
 func TestCIScriptIsStartedWithoutTemporalsSettings(t *testing.T) {
 	turns := agents(t)
 	// A test that starts hq, as hq's own do, would take up a certificate without its key and stop at once.
-	repo, _ := scripted(t, "#!/bin/sh\necho \"settings:$TEMPORAL_TLS_CLIENT_CERT_DATA$TEMPORAL_TLS_CLIENT_KEY_DATA"+
+	// The repository's branch has no greet.go, so only the work fails the script.
+	repo, _ := scripted(t, "#!/bin/sh\n[ -e greet.go ] || exit 0\necho \"settings:$TEMPORAL_TLS_CLIENT_CERT_DATA$TEMPORAL_TLS_CLIENT_KEY_DATA"+
 		"$TEMPORAL_TLS_SERVER_CA_CERT_DATA$TEMPORAL_TLS_SERVER_NAME.\"\nexit 1\n")
 	for _, name := range []string{
 		"TEMPORAL_TLS_CLIENT_CERT_DATA", "TEMPORAL_TLS_CLIENT_KEY_DATA", "TEMPORAL_TLS_SERVER_CA_CERT_DATA",
@@ -413,10 +414,11 @@ func TestWorkerLeftRunningOnAnotherMachineIsJoinedNotDoubled(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, added.status)
 	// hq joins that turn where it would have started one, which the turn's history records.
 	require.Eventually(t, func() bool { return joins(reached, id) == 1 }, patience, tick)
-	// What the turn prints is the task's result, and no second worker was started beside it.
+	// What the turn prints is the task's result, and no second worker was started beside it. The turn committed nothing,
+	// which its card says.
 	left.print <- typed(greetingDone)
 
-	waitForCard(t, started, cookie, "Not merged: this work is on lime")
+	waitForCard(t, started, cookie, "Not merged: the work changes nothing")
 	assert.Empty(t, turns)
 }
 

@@ -136,6 +136,10 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 					"Push or fetch in " + j.task.Dir + " first",
 			)
 		}
+		// A worker that committed nothing has nothing to push, and GitHub opens no pull request for it.
+		if err == nil && own == "" {
+			return "", "", nil
+		}
 		// What a merge brought in is the user's, so the worker's change is read from the commit that was merged in last.
 		if parents := strings.Fields(merge); len(parents) == 3 {
 			fork = parents[2]
