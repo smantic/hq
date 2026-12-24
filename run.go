@@ -75,11 +75,12 @@ func (j *job) limited(
 // githubTools are the programs hq gives a GitHub token: its own git and gh, which push, check and merge.
 var githubTools = []string{"git", "gh"}
 
-// given names each variable that may hold one of hq's secrets, and the only programs hq starts with it. No program
-// is given the key to Temporal: only hq itself talks to Temporal.
+// given names each variable that holds one of hq's secrets or settings, and the only programs hq starts with it. No
+// program is given Temporal's: only hq itself talks to Temporal, and a cert without its key stops any that would.
 var given = map[string][]string{
 	"GH_TOKEN": githubTools, "GITHUB_TOKEN": githubTools, "GH_ENTERPRISE_TOKEN": githubTools,
 	"GITHUB_ENTERPRISE_TOKEN": githubTools, "BWS_ACCESS_TOKEN": {"bws"}, "TEMPORAL_TLS_CLIENT_KEY_DATA": nil,
+	"TEMPORAL_TLS_CLIENT_CERT_DATA": nil, "TEMPORAL_TLS_SERVER_CA_CERT_DATA": nil, "TEMPORAL_TLS_SERVER_NAME": nil,
 }
 
 // run runs one command in dir to its end, with input on stdin, and returns what it printed.

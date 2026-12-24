@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,12 @@ func TestReadIsGivenWhatMainHoldsOnOriginAndTheOpenPullRequests(t *testing.T) {
 
 	read := next(t, checks)
 
-	assert.Contains(t, read.stdin, "\n\nThe latest commits on main, the latest first:\n- Classify typed answers\n- start\n")
+	// Each commit is listed with its short hash, so an answer that names one can be checked against main.
+	first, err := exec.Command("git", "--git-dir="+bare, "rev-parse", "--short", "main~1").Output()
+	require.NoError(t, err)
+	assert.Contains(t, read.stdin, "\n\nThe latest commits on main, the latest first:\n- "+
+		strings.TrimSpace(string(merged))[:len(strings.TrimSpace(string(first)))]+" Classify typed answers\n- "+
+		strings.TrimSpace(string(first))+" start\n")
 	// Only the owner's and collaborators' are read, and their text is held between markers it cannot guess.
 	_, rest, found := strings.Cut(read.stdin, "\nOpen pull requests, between two lines that read ")
 	require.True(t, found)
@@ -83,11 +89,14 @@ func TestReadOfARepositoryNotOnGitHubIsGivenItsCommits(t *testing.T) {
 	_, checks := readers(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	assign(t, started, cookie, greetingTask, repository(t))
+	repo := repository(t)
+	assign(t, started, cookie, greetingTask, repo)
 
 	read := next(t, checks)
 
-	assert.Contains(t, read.stdin, "\n\nThe latest commits on main, the latest first:\n- start\n\n")
+	first, err := exec.Command("git", "-C", repo, "rev-parse", "--short", "main").Output()
+	require.NoError(t, err)
+	assert.Contains(t, read.stdin, "\n\nThe latest commits on main, the latest first:\n- "+strings.TrimSpace(string(first))+" start\n\n")
 	assert.NotContains(t, read.stdin, "Open pull requests")
 	read.print <- typed(`{"questions":[]}`)
 }
@@ -152,6 +161,74 @@ func TestCanceledTaskLosesItsQuestionCard(t *testing.T) {
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	assert.Empty(t, checks)
 	assert.Empty(t, turns)
+}
+
+func TestQuestionIsReadAgainWhenItsBranchMoves(t *testing.T) {
+	const asked = `{"questions":[{"question":"Which mark should the greeting end with?",` +
+		`"options":["Exclamation mark","Period","Question mark"],"quote":"","why":"","important":true}]}`
+	for _, test := range []struct {
+		name  string
+		again string
+		shown []string
+	}{
+		{"NoLongerOpen", `{"questions":[]}`, nil},
+		{"OptionNoLongerHolds", `{"questions":[{"question":"Which mark should the greeting end with?",` +
+			`"options":["Exclamation mark","Period"],"quote":"","why":"","important":true}]}`, []string{"Exclamation mark", "Period"}},
+		{"StillTheSame", asked, []string{"Exclamation mark", "Period", "Question mark"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns, checks := readers(t)
+			repo := repository(t)
+			origin(t, repo, "git@github.com:acme/greet.git")
+			home := t.TempDir()
+			started := start(t, t.TempDir(), home)
+			cookie := pair(t, started)
+			device := newPhone(t, http.StatusCreated)
+			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+			id := assign(t, started, cookie, greetingTask, repo)
+			next(t, checks).print <- typed(asked)
+			first := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+			require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+			commit(t, repo, "notes.txt", "Written while the question waited.\n")
+			require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+
+			assert.Equal(t, http.StatusNoContent, deliver(started, "push", pushedTo, signing(t, home)).status)
+
+			// The task is read again against the branch as it is now, with the card that asks it.
+			again := next(t, checks)
+			assert.Contains(t, again.stdin, "A card on the queue asks the user this now:\n"+
+				"Which mark should the greeting end with?\nIts options:\n- Exclamation mark\n- Period\n- Question mark\n")
+			again.print <- typed(test.again)
+			switch len(test.shown) {
+			case 0:
+				// Nothing is left to ask, so the worker starts.
+				assert.Equal(t, greetingTask, begin(t, turns, id).stdin)
+				assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+				assert.Len(t, device.received(), 1)
+				return
+			case 2:
+				// A card whose options changed is a new card with a push of its own, and a tap on the old one is refused.
+				require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
+				assert.Equal(t, http.StatusConflict, tap(started, cookie, url.Values{"id": {first}, "q0": {"Period"}}).status)
+			default:
+				// Read once more at the next push, so the read before it has ended with the same card.
+				assert.Equal(t, http.StatusNoContent, deliver(started, "push", pushedTo, signing(t, home)).status)
+				next(t, checks).print <- typed(asked)
+				assert.Equal(t, first, card(page(started, cookie, "/").body, "Which mark should the greeting end with?"))
+				assert.Len(t, device.received(), 1)
+			}
+			queue := page(started, cookie, "/").body
+			for _, option := range []string{"Exclamation mark", "Period", "Question mark"} {
+				button := `<button name="q0" value="` + option + `">`
+				if slices.Contains(test.shown, option) {
+					assert.Contains(t, queue, button)
+				} else {
+					assert.NotContains(t, queue, button)
+				}
+			}
+			assert.Empty(t, turns)
+		})
+	}
 }
 
 func TestChoiceTheUsersOwnWordsSettleIsAnsweredForThemAndToldToTheWorker(t *testing.T) {

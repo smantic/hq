@@ -64,6 +64,28 @@ func TestClaudeIsStartedWithoutHqsTokensAndCannotReadThem(t *testing.T) {
 	}, patience, tick)
 }
 
+func TestCIScriptIsStartedWithoutTemporalsSettings(t *testing.T) {
+	turns := agents(t)
+	// A test that starts hq, as hq's own do, would take up a certificate without its key and stop at once.
+	repo, _ := scripted(t, "#!/bin/sh\necho \"settings:$TEMPORAL_TLS_CLIENT_CERT_DATA$TEMPORAL_TLS_CLIENT_KEY_DATA"+
+		"$TEMPORAL_TLS_SERVER_CA_CERT_DATA$TEMPORAL_TLS_SERVER_NAME.\"\nexit 1\n")
+	for _, name := range []string{
+		"TEMPORAL_TLS_CLIENT_CERT_DATA", "TEMPORAL_TLS_CLIENT_KEY_DATA", "TEMPORAL_TLS_SERVER_CA_CERT_DATA",
+		"TEMPORAL_TLS_SERVER_NAME",
+	} {
+		t.Setenv(name, "hq's")
+	}
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+
+	worker.print <- typed(greetingDone)
+
+	assert.Contains(t, next(t, turns).stdin, "and it ended:\nsettings:.\nsh: exit status 1")
+}
+
 func TestTaskOnAnotherMachineRunsThroughItsRunnerAndMergesOnATap(t *testing.T) {
 	turns := agents(t)
 	repo, address := repository(t), temporal(t)
