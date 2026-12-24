@@ -747,7 +747,7 @@ func (c *console) detail(width int) string {
 	text.WriteString("\n")
 	for at, choice := range c.choices() {
 		shown := choice
-		if c.question < len(card.Recommended) && card.Recommended[c.question] != "" && choice == card.Recommended[c.question] {
+		if c.question < len(card.Recommended) && choice == card.Recommended[c.question] {
 			shown += " · Recommended"
 		}
 		row := "  " + shown

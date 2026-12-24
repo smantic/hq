@@ -1483,7 +1483,8 @@ func listCards(cards []*held, number map[string]int, text map[string]string) []s
 			for _, offered := range asked.Options {
 				labels, does = append(labels, offered.Label), append(does, offered.Does)
 			}
-			listed.Questions, listed.Recommended = append(listed.Questions, asked.Question), append(listed.Recommended, asked.Recommended)
+			listed.Questions = append(listed.Questions, asked.Question)
+			listed.Recommended = append(listed.Recommended, asked.Recommended)
 			listed.Options, listed.Does = append(listed.Options, labels), append(listed.Does, does)
 		}
 		list = append(list, listed)
@@ -1535,10 +1536,11 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 
 // causeWords says each cause in a few plain words, on the Log page's entries and its filter.
 var causeWords = map[string]string{
-	leftUncommitted: "work left uncommitted", conflicted: "conflict", movedOn: "branch moved", heldByRule: "held by a rule",
-	judgedNo: "judge said no", toolFailed: "a tool failed", pushFailed: "push failed", checksFailed: "checks failed",
-	mergeRefused: "GitHub refused the merge", budgetSpent: "share used", exhausted: "budget used", runFailed: "run failed",
-	wentQuiet: "worker went quiet", stalled: "checks could not run", graded: "graded by you",
+	leftUncommitted: "work left uncommitted", conflicted: "conflict", movedOn: "branch moved",
+	heldByRule: "held by a rule", judgedNo: "judge said no", toolFailed: "a tool failed", pushFailed: "push failed",
+	checksFailed: "checks failed", mergeRefused: "GitHub refused the merge", budgetSpent: "share used",
+	exhausted: "budget used", runFailed: "run failed", wentQuiet: "worker went quiet", stalled: "checks could not run",
+	graded: "graded by you",
 }
 
 func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
@@ -2121,7 +2123,10 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Waiting   int
 		Projects  []project
 		Workflow  string
-	}{cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy, projects, s.history})
+	}{
+		cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy, projects,
+		s.history,
+	})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.

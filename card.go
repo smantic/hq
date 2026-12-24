@@ -271,7 +271,8 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 	}
 	// A move adds the same task, with the answers in its text, in the other directory, where it waits for the user's
 	// approval. This one then closes.
-	if j.at.Kind == decision && j.at.Move != "" && strings.HasPrefix(answer, moveTo) && slices.Contains(j.at.Options, answer) {
+	moving := j.at.Move != "" && strings.HasPrefix(answer, moveTo) && slices.Contains(j.at.Options, answer)
+	if j.at.Kind == decision && moving {
 		err := j.site.add(ctx, entry{
 			ID: uuid.New().String(), Subject: j.task.Subject, Dir: j.at.Move, Model: j.task.Model, Session: j.task.Session,
 			Moved: j.task.ID, Pending: true, Budget: j.task.Budget, Total: j.task.Total,
