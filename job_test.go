@@ -30,6 +30,93 @@ func TestOrchestratorsTurnsForATaskCountAgainstItsBudget(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 1.0 of 3 points</span>")
 }
 
+func TestOrchestratorsTurnRefusedAtAUsageLimitRunsAgainOnceItResets(t *testing.T) {
+	const refused = `{"is_error":true,"result":"You've hit your limit"}`
+	t.Run("Judge", func(t *testing.T) {
+		turns := agents(t)
+		repo, _ := hub(t)
+		started := start(t, t.TempDir(), t.TempDir())
+		cookie := pair(t, started)
+		id := assign(t, started, cookie, greetingTask, repo)
+		worker := begin(t, turns, id)
+		commit(t, worker.dir, "greet.go", greetingCode)
+		worker.print <- typed(greetingDone)
+		resets := time.Now().Add(2 * time.Second).Truncate(time.Second).UTC()
+
+		// The limit refuses the judge, and then the turn that would add a task to unblock the work.
+		next(t, turns).print <- refusal(resets) + "\n" + refused
+		unblock := next(t, turns)
+		require.Contains(t, unblock.stdin, "\n\nDirectories you may add the task in:\n- ")
+		unblock.print <- refusal(resets) + "\n" + refused
+
+		// The task waits for the limit to reset, with no card and no task added, and is judged again then.
+		require.Eventually(t, func() bool {
+			return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
+		}, patience, tick)
+		assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+		judge := next(t, turns)
+		assert.Contains(t, judge.stdin, "diff --git a/greet.go b/greet.go\n")
+		judge.print <- typed(passed)
+		require.Eventually(t, func() bool {
+			stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+			return err == nil && strings.Contains(string(stored), "by: orchestrator\nanswer: Accept\n")
+		}, patience, tick)
+		tasks, err := os.ReadDir(filepath.Join(started.store, "tasks"))
+		require.NoError(t, err)
+		assert.Len(t, tasks, 1)
+		assert.Empty(t, turns)
+	})
+	t.Run("AnswerToAWorkersQuestion", func(t *testing.T) {
+		turns, answers := advisers(t)
+		started := start(t, t.TempDir(), t.TempDir())
+		cookie := pair(t, started)
+		id := assign(t, started, cookie, greetingTask, repository(t))
+		begin(t, turns, id).print <- typed(greetingAsk)
+		resets := time.Now().Add(2 * time.Second).Truncate(time.Second).UTC()
+
+		next(t, answers).print <- refusal(resets) + "\n" + refused
+
+		// The question waits for the limit to reset, with no card, and the orchestrator answers it then.
+		require.Eventually(t, func() bool {
+			return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
+		}, patience, tick)
+		assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+		next(t, answers).print <- typed(`{"answer":"Period","quote":"","why":"A period suits a plain greeting."}`)
+		again := next(t, turns)
+		assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+		assert.Equal(t, "Period", again.stdin)
+	})
+	t.Run("TurnThatWouldAddATaskToFixCI", func(t *testing.T) {
+		turns := agents(t)
+		// The script fails on every commit: the repository's branch as well as the work.
+		repo, _ := scripted(t, "#!/bin/sh\necho '--- FAIL: TestStart'\nexit 1\n")
+		started := start(t, t.TempDir(), t.TempDir())
+		cookie := pair(t, started)
+		id := assign(t, started, cookie, greetingTask, repo)
+		worker := begin(t, turns, id)
+		commit(t, worker.dir, "greet.go", greetingCode)
+		worker.print <- typed(greetingDone)
+		resets := time.Now().Add(2 * time.Second).Truncate(time.Second).UTC()
+
+		next(t, turns).print <- refusal(resets) + "\n" + refused
+
+		// The work is not sent back for it: it waits for the limit to reset, and the task to fix CI is added then.
+		require.Eventually(t, func() bool {
+			return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
+		}, patience, tick)
+		fixing := next(t, turns)
+		assert.Contains(t, fixing.flags, "the fault is in the repository's CI or in hq")
+		fixing.print <- typed(`{"text":"Make TestStart pass on main","dir":"` + repo + `"}`)
+		require.Eventually(t, func() bool { return fixFor(t, started, id) != "" }, patience, tick)
+		begin(t, turns, fixFor(t, started, id))
+		assert.Contains(t, page(started, cookie, "/log").body, "Waiting, with no card, on a task to fix CI or hq.")
+		assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+		stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+		require.NoError(t, err)
+		assert.NotContains(t, string(stored), "sent: ")
+	})
+}
+
 func TestChecklistStoredForATaskHqMadeIsDropped(t *testing.T) {
 	turns, lists := clerks(t)
 	repo, store := repository(t), t.TempDir()

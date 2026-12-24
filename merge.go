@@ -109,6 +109,10 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 	stall := j.at.Cause == stalled
 	if stall && !merging.back && ctx.Err() == nil {
 		j.unblock(ctx, j.at.Note, true)
+		// What the turn a usage limit refused would have decided is decided once the limit resets.
+		if !j.refused.IsZero() {
+			return j.at, nil
+		}
 		asked.Answer = "Waiting, with no card, on a task to fix CI or hq. " + j.at.Note
 		if j.at.Waits != "" && write(j.site.asks, asked) == nil {
 			j.at.Phase = waiting
@@ -1034,6 +1038,9 @@ func (m *merge) drive(ctx context.Context) string {
 			"--settings", `{"env":{"TMPDIR":`+string(temporary)+`}}`, "--append-system-prompt", driveRules,
 		)
 		m.charge(spent.Dollars)
+		if !spent.Refused.IsZero() {
+			m.refused = spent.Refused
+		}
 		// The drive's pictures go to the worktree, which outlives the clone.
 		_, copied := m.site.run(
 			context.WithoutCancel(limited), m.site.pool, "", "", "", "sh", "-c",

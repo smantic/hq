@@ -1297,7 +1297,20 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	if at.Phase == waiting {
 		return work.wait(ctx, asked)
 	}
-	return work.settle(ctx, asked)
+	next, err := work.settle(ctx, asked)
+	// A usage limit that refused one of the orchestrator's turns stopped nothing of the work's. As a worker refused there
+	// does, the task waits in line for the reset, and its result is settled again then.
+	if err == nil && !work.refused.IsZero() {
+		_, err = work.hold(ctx, work.refused, false)
+		if err == nil {
+			err = work.queue(ctx)
+		}
+		if err == nil {
+			work.site.free(task.ID)
+		}
+		return at, err
+	}
+	return next, err
 }
 
 // squash is gh's flag for a squash merge.
