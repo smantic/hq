@@ -3266,15 +3266,16 @@ func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
 	picked, typed := repository(t), repository(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	// With no task yet there is nothing to pick, so the path is typed. Without -temporal there is no other machine to name.
+	// With no task yet there is nothing to pick, so the repository is typed, and the box says in words what it takes.
+	// Without -temporal there is no other machine to name.
 	first := page(started, cookie, "/tasks").body
-	assert.Contains(t, first, `<input name="dir" required`)
+	assert.Contains(t, first, `<input name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub"`)
 	assert.NotContains(t, first, `name="machine"`)
 	begin(t, turns, assign(t, started, cookie, "First task", picked))
 
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+filepath.Base(picked)+`</option><option value="(another)">Another repository…</option></select>`)
-	assert.Contains(t, tasks, `<input name="otherdir"`)
+	assert.Contains(t, tasks, `<input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub"`)
 	// The box beside the list is read only when the list's last choice is picked.
 	ignored := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Second task"}, "dir": {picked}, "otherdir": {"/not/a/repository"}}.Encode())
 	require.Equal(t, http.StatusSeeOther, ignored.status)

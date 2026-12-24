@@ -220,9 +220,9 @@
     <textarea name="text" required aria-label="New task" placeholder="New task, in your words"></textarea>
     {{if or .Dirs .GitHub}}
     <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.Dir}}">{{.Name}}</option>{{end}}{{with .GitHub}}<optgroup label="On GitHub">{{range .}}<option value="{{.}}">{{.}}</option>{{end}}</optgroup>{{end}}<option value="(another)">Another repository…</option></select>
-    <input name="otherdir" aria-label="Another repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
+    <input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub" autocapitalize="off" autocomplete="off">
     {{else}}
-    <input name="dir" required aria-label="Repository directory" placeholder="/full/path/to/repository" autocapitalize="off" autocomplete="off">
+    <input name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub" autocapitalize="off" autocomplete="off">
     {{end}}
     {{if .Remote}}
     {{if .Machines}}
