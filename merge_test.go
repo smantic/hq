@@ -843,18 +843,22 @@ func TestResolutionOfAConflictAfterTheUsersAccept(t *testing.T) {
 func TestResolutionOfAConflictAfterTheUsersAcceptOfWorkARuleHeld(t *testing.T) {
 	for _, test := range []struct {
 		name string
+		// protected is the file the rule holds the work for.
+		protected string
 		// clash is set when the repository's branch also changes the protected file, so the worker resolves it too.
 		clash bool
 	}{
-		{"ThatLeavesTheProtectedFileAloneMergesWithNoNewCard", false},
-		{"ThatChangesTheProtectedFileAsksTheUserAgain", true},
+		{"ThatLeavesTheProtectedFileAloneMergesWithNoNewCard", ".github/notes.txt", false},
+		{"ThatChangesTheProtectedFileAsksTheUserAgain", ".github/notes.txt", true},
+		// git prints this name between quotes, with its accent escaped, unless it is asked not to.
+		{"ThatChangesAProtectedFileWithAnAccentInItsNameAsksTheUserAgain", ".github/nötes.txt", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			identity(t)
 			turns := agents(t)
 			repo, bare := hub(t)
 			commit(t, repo, "greeting.txt", "Hello\n")
-			commit(t, repo, ".github/notes.txt", "Notes\n")
+			commit(t, repo, test.protected, "Notes\n")
 			require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
 			// The work goes to the login's fork, where a hidden file may be pushed before anyone reads it.
 			fork := t.TempDir()
@@ -867,15 +871,15 @@ func TestResolutionOfAConflictAfterTheUsersAcceptOfWorkARuleHeld(t *testing.T) {
 			id := assign(t, started, cookie, greetingTask, repo)
 			worker := begin(t, turns, id)
 			commit(t, worker.dir, "greeting.txt", "Hello!\n")
-			commit(t, worker.dir, ".github/notes.txt", "Notes!\n")
+			commit(t, worker.dir, test.protected, "Notes!\n")
 			worker.print <- typed(greetingDone)
 			// The rule holds the work for its hidden file, and the judge is not asked.
-			review := waitForCard(t, started, cookie, ".github/notes.txt is a link, a program, a hidden file")
+			review := waitForCard(t, started, cookie, test.protected+" is a link, a program, a hidden file")
 			assert.Empty(t, turns)
 			later := ahead(t, bare)
 			landed := later("greeting.txt", "Good day\n")
 			if test.clash {
-				landed = later(".github/notes.txt", "Good notes\n")
+				landed = later(test.protected, "Good notes\n")
 			}
 			require.NoError(t, exec.Command("git", "--git-dir", bare, "update-ref", "refs/heads/main", landed).Run())
 
@@ -884,9 +888,9 @@ func TestResolutionOfAConflictAfterTheUsersAcceptOfWorkARuleHeld(t *testing.T) {
 			told := next(t, turns)
 			assert.Contains(t, told.flags, "--resume\n"+id+"\n")
 			if test.clash {
-				assert.Contains(t, told.stdin, "with conflicts in:\n.github/notes.txt\ngreeting.txt\n")
-				require.NoError(t, os.WriteFile(filepath.Join(told.dir, ".github", "notes.txt"), []byte("Good notes!\n"), 0o600))
-				require.NoError(t, exec.Command("git", "-C", told.dir, "add", ".github/notes.txt").Run())
+				assert.Contains(t, told.stdin, "with conflicts in:\n"+test.protected+"\ngreeting.txt\n")
+				require.NoError(t, os.WriteFile(filepath.Join(told.dir, test.protected), []byte("Good notes!\n"), 0o600))
+				require.NoError(t, exec.Command("git", "-C", told.dir, "add", test.protected).Run())
 			}
 			commit(t, told.dir, "greeting.txt", "Good day!\n")
 			if !test.clash {
@@ -899,7 +903,7 @@ func TestResolutionOfAConflictAfterTheUsersAcceptOfWorkARuleHeld(t *testing.T) {
 			if test.clash {
 				// The resolution changed the protected file, so what the user accepted of it no longer stands, and the judge is
 				// not asked.
-				waitForCard(t, started, cookie, ".github/notes.txt is a link, a program, a hidden file")
+				waitForCard(t, started, cookie, test.protected+" is a link, a program, a hidden file")
 				assert.Empty(t, turns)
 				assert.NotContains(t, calls(t, bare), "pr merge ")
 				return
