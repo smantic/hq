@@ -1,3 +1,4 @@
 # Tasks running side by side add lines at the same places in these files. Union keeps both sides' lines, so those merges never conflict.
 PLAN.md merge=union
 README.md merge=union
+testdata/axe.min.js linguist-vendored
