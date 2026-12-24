@@ -623,6 +623,7 @@ A reply of 303 means the task was added. The task is on the Tasks page at once, 
 - Approve starts it like a task from the Tasks page: the orchestrator reads it and may ask you what it means, then its worker starts.
 - Your own text approves it too, and is added to the task as changes you asked for.
 - Cancel closes it.
+- The orchestrator never reads a task you cancel here: not in the chat, its review of `hq`'s work or its tools.
 
 The card says that an agent added the task and that `hq` cannot check which agent, so the agent should say who it is in the text. The card is in the log once answered. A task that waits for you stays waiting across a restart, and its card comes back. An agent cannot cancel a task, and sending the same form again adds nothing.
 

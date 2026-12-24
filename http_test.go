@@ -2542,6 +2542,63 @@ func TestOrchestratorReadsHqWithToolsOfItsOwn(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, stranger.status)
 }
 
+func TestOrchestratorReadsATaskAnAgentAddedOnlyOnceTheUserApprovesIt(t *testing.T) {
+	turns, orders := crew(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo, "-evaluate", "0")
+	cookie := pair(t, started)
+	mine := assign(t, started, cookie, greeting, repo)
+	working := begin(t, turns, mine)
+	waiting, declined := "Waiting "+uuid.New().String(), "Declined "+uuid.New().String()
+	approved := delegated(t, started, waiting, repo)
+	approval := waitForCard(t, started, cookie, waiting)
+	delegated(t, started, declined, repo)
+	refused := waitForCard(t, started, cookie, declined)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {refused}, "q0": {"Cancel"}}).status)
+	require.Eventually(t, func() bool { return !strings.Contains(page(started, cookie, "/").body, declined) }, patience, tick)
+
+	// Neither the chat nor its tools show the task waiting for the user's approval, or the one they declined.
+	sent := say(started, cookie, uuid.New().String(), "What is open?")
+	chat := next(t, turns)
+	assert.Contains(t, chat.stdin, "first:\n#1 open, in "+repo+": "+greeting+"\nA task you add takes the number 4")
+	assert.NotContains(t, chat.stdin, waiting)
+	assert.NotContains(t, chat.stdin, declined)
+	_, key := hqTools(t, chat)
+	for _, call := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_task","arguments":{"number":2}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_task","arguments":{"number":3}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_log","arguments":{"words":"cancel"}}}`,
+	} {
+		got := tool(t, started, key, call)
+		text := got.Error.Message
+		for _, part := range got.Result.Content {
+			text += part.Text
+		}
+		assert.NotContains(t, text, waiting)
+		assert.NotContains(t, text, declined)
+	}
+	chat.print <- typed(`{"reply":"One task is open.","tasks":[]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+
+	// Approved, the task is read as one from the form is: a turn says whether it runs beside the open one.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {approval}, "q0": {"Approve"}}).status)
+	ordering := next(t, orders)
+	assert.Contains(t, ordering.stdin, "#2 open, held until #1 closes, in "+repo+": "+waiting+"\n")
+	assert.NotContains(t, ordering.stdin, declined)
+	ordering.print <- typed(`{"reply":"","tasks":[],"order":[],"held":[],"principle":false}`)
+	assert.Equal(t, waiting, begin(t, turns, approved).stdin)
+
+	// The review of hq's work reads the user's closed task, and not the one they declined.
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, mine).status)
+	stopped(t, working)
+	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+	review := next(t, turns)
+	assert.Contains(t, review.stdin, greeting)
+	assert.NotContains(t, review.stdin, declined)
+	review.print <- typed(`{"report":"One task, canceled.","proposals":[]}`)
+}
+
 func TestOrchestratorAnswersACardTheUserAsksItTo(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())

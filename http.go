@@ -1028,7 +1028,7 @@ func (s *server) tools(w http.ResponseWriter, r *http.Request) {
 		}
 		reply["result"] = map[string]any{"tools": json.RawMessage(offered)}
 	case call.Method == toolCall && reader && call.Params.Name == "list_cards":
-		reply["result"] = toolResult(encoded(listCards(s.queued())))
+		reply["result"] = toolResult(encoded(listCards(s.queued(true))))
 	case call.Method == toolCall && reader && call.Params.Name == "read_task":
 		reply["result"] = toolResult(s.readTask(arguments.Number))
 	case call.Method == toolCall && reader && call.Params.Name == "search_log":
@@ -1134,7 +1134,7 @@ func encoded(value any) (string, error) {
 // readTask is one task as the orchestrator reads it: the task as stored, what its worker is doing now, its open cards,
 // and its latest entries in the Log, the newest first.
 func (s *server) readTask(number int) (string, error) {
-	cards, numbered, text := s.queued()
+	cards, numbered, text := s.queued(true)
 	id := ""
 	for candidate, at := range numbered {
 		if at == number {
@@ -1152,6 +1152,9 @@ func (s *server) readTask(number int) (string, error) {
 	err = errors.Join(err, failed)
 	if err != nil {
 		return "", err
+	}
+	if task.unapproved() {
+		return "", fmt.Errorf("task #%d waits for the user's approval, and is read once they approve it", number)
 	}
 	now := ""
 	if working {
@@ -1175,6 +1178,7 @@ func (s *server) searchLog(words string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	_, entries = told(tasks, entries)
 	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Kind == proposal && e.Answered.IsZero() })
 	found := searched(entries, tasks, words)
 	number := numbers(tasks)
@@ -1364,7 +1368,7 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
 		return
 	}
-	cards, number, text := s.queued()
+	cards, number, text := s.queued(false)
 	s.mu.Lock()
 	key, code := s.vapidPublic, s.code
 	if s.devices[hash] != "" {
@@ -1432,13 +1436,18 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 }
 
 // queued is the Queue's cards as the user sees them, in the order of their tasks, with each task's number and text.
-func (s *server) queued() ([]*held, map[string]int, map[string]string) {
+// For the orchestrator it leaves out the cards of each task it reads nothing of.
+func (s *server) queued(orchestrator bool) ([]*held, map[string]int, map[string]string) {
 	s.mu.Lock()
 	cards, order := slices.Clone(s.open), slices.Clone(s.order)
 	cards = slices.DeleteFunc(cards, func(h *held) bool { return s.hidden(h.Kind, h.Session) })
 	// A card names its task by number and shows its text. A task file that cannot be read leaves both off every card.
 	tasks, _ := answered(s.tasks)
 	s.mu.Unlock()
+	if orchestrator {
+		hidden := withheld(tasks)
+		cards = slices.DeleteFunc(cards, func(h *held) bool { return hidden[h.Session] })
+	}
 	// Cards follow the order of their tasks, the first-ranked task's card leading whatever its kind.
 	slices.SortStableFunc(cards, func(a, b *held) int {
 		return slices.Index(order, a.Session) - slices.Index(order, b.Session)
@@ -2151,7 +2160,8 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 	several := len(s.order) > max(open, 1)
 	s.mu.Unlock()
 	// A task was added beside another open one, so there is an order to decide. The page does not wait for it.
-	if several {
+	// An agent's task is ordered once the user approves it.
+	if several && !agent {
 		s.workers.Go(func() { s.reorder(s.ctx) })
 	}
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
@@ -2359,7 +2369,7 @@ func (s *server) add(ctx context.Context, task entry) error {
 		return nil
 	}
 	// A task the user moved is not an agent's, and does not count toward that limit.
-	if task.Pending && task.Moved == "" {
+	if task.unapproved() {
 		tasks, failed := answered(s.tasks)
 		if failed != nil {
 			return failed
@@ -2370,7 +2380,7 @@ func (s *server) add(ctx context.Context, task entry) error {
 		}
 		// The token cannot flood the queue: at most five tasks from agents wait for the user's approval at once.
 		if len(slices.DeleteFunc(tasks, func(open entry) bool {
-			return !open.Pending || open.Moved != "" || !open.Answered.IsZero()
+			return !open.unapproved() || !open.Answered.IsZero()
 		})) >= 5 {
 			return errors.New("five tasks from agents already wait for the user's approval: add this one once one is answered")
 		}
@@ -2554,7 +2564,8 @@ func (s *server) orchestrate(ctx context.Context, said entry) {
 	// The turn names every task it holds back, so the rest may run beside the tasks ahead of them.
 	// A task added while the turn ran was not shown to it, so it stays held until a turn has seen it.
 	if failed == nil {
-		maps.DeleteFunc(s.held, func(id string, _ bool) bool { return slices.Contains(listed, id) })
+		hidden := withheld(seen.tasks)
+		maps.DeleteFunc(s.held, func(id string, _ bool) bool { return slices.Contains(listed, id) && !hidden[id] })
 		for _, number := range turn.Held {
 			if number >= 1 && number <= len(listed) && slices.Contains(s.order, listed[number-1]) {
 				s.held[listed[number-1]] = true
@@ -2794,6 +2805,9 @@ func (seen agenda) prompt(listed []string, message string) string {
 			continue
 		}
 		task, state := seen.tasks[at], stillOpen
+		if task.unapproved() {
+			continue
+		}
 		if seen.waiting[id] {
 			state = "open, waiting on the user"
 		}
@@ -2817,7 +2831,7 @@ func (seen agenda) prompt(listed []string, message string) string {
 		if task.Total > 0 {
 			used = fmt.Sprintf(", used %.1f points", task.Total)
 		}
-		if !task.Answered.IsZero() {
+		if !task.Answered.IsZero() && !task.unapproved() {
 			prompt.WriteString("- closed (" + task.Answer + "), in " + task.Dir + used + ": " + flat(task.Subject) + "\n")
 		}
 	}
@@ -2860,6 +2874,7 @@ func (s *server) evaluate(ctx context.Context, started func()) error {
 	if err != nil {
 		return fmt.Errorf("read the store for a review: %w", err)
 	}
+	tasks, logged = told(tasks, logged)
 	started = sync.OnceFunc(started)
 	wait := s.loops(ctx, looked, tasks, logged, principles(document, exchanges), started)
 	defer wait()

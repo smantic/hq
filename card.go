@@ -263,7 +263,12 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 		})
 		j.site.mu.Lock()
 		j.site.hand()
+		several := len(j.site.order) > 1
 		j.site.mu.Unlock()
+		// The orchestrator reads the task only now, so it orders the task beside the others now.
+		if several {
+			j.site.workers.Go(func() { j.site.reorder(j.site.ctx) })
+		}
 		return position{Turn: j.at.Turn}
 	}
 	// A move adds the same task, with the answers in its text, in the other directory, where it waits for the user's
