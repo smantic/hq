@@ -1985,7 +1985,7 @@ func worded(tasks []entry, number map[string]int, waiting map[string]bool, queue
 		ahead, waits := queued[task.ID]
 		switch {
 		case !task.Answered.IsZero():
-			states[task.ID] = status{"closed", task.Answer}
+			states[task.ID] = status{"closed", cmp.Or(endings[ending{task.Answer, task.By}], task.Answer)}
 		case waiting[task.ID]:
 			states[task.ID] = status{"waiting", "waiting on you"}
 		case waits && task.Start.After(time.Now()):
@@ -3112,7 +3112,7 @@ func (s *server) improve(
 	return true
 }
 
-// ending is how a task closed, as the digest words it: its answer and who gave it.
+// ending is how a task closed, as the Tasks page and the digest word it: its answer and who gave it.
 type ending struct{ Answer, By string }
 
 var endings = map[ending]string{
@@ -3121,8 +3121,8 @@ var endings = map[ending]string{
 	{accept, gitHub}:         "merged on GitHub",
 	{rejected, gitHub}:       "closed on GitHub without merging",
 	{canceled, device}:       "canceled by you",
-	{canceled, orchestrator}: "canceled by the orchestrator, on your word",
-	{goalMet, orchestrator}:  "closed by hq before any work, as its goal was met",
+	{canceled, orchestrator}: "canceled on your word in Chat",
+	{goalMet, orchestrator}:  "goal met before any work",
 }
 
 // digest logs on the Log, with no push, each task closed since the last digest and the goal it met, each loop that ran

@@ -61,7 +61,7 @@ func TestTaskOnGitHubIsNamedByItsOwnerAndRepository(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
 	stopped(t, stopping)
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>1 turn</span> <span>cancel</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>1 turn</span> <span>canceled by you</span>")
 	}, patience, tick)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<b>acme/shop</b>")
 }

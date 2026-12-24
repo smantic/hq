@@ -346,7 +346,7 @@ func TestTaskMovedToAnotherDirectoryStartsItsNextWorkerThereWithTheEarlierAnswer
 
 	// The task closes, and its copy in the other directory waits for the user's approval before a worker starts.
 	approval := waitForCard(t, started, cookie, "You moved this task here from "+filepath.Base(repo)+", with the answers you gave there.")
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>cancel</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>canceled by you</span>")
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>moved from #2</span>")
 	assert.Empty(t, turns)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {approval}, "q0": {"Approve"}}).status)
@@ -1114,7 +1114,7 @@ func TestCardClosesItsTaskWithNoWorkerTurnAndNoChecklist(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.answer).status)
 
 			require.Eventually(t, func() bool {
-				return strings.Contains(page(started, cookie, "/tasks").body, "<span>cancel</span>")
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>canceled ")
 			}, patience, tick)
 			stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
 			require.NoError(t, err)
@@ -1143,7 +1143,7 @@ func TestAnswerThatDoesNotAskToCloseTheTaskGoesToTheChecklistAndTheWorker(t *tes
 	list.print <- typed(`{"criteria":["` + periodItem + `"]}`)
 	again := next(t, turns)
 	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
-	assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>cancel</span>")
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>canceled ")
 }
 
 func TestReviewAnswerThatAsksOnlyToMergeIsAccept(t *testing.T) {
@@ -1170,7 +1170,7 @@ func TestReviewAnswerThatAsksOnlyToMergeIsAccept(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0other": {test}}).status)
 
 			require.Eventually(t, func() bool {
-				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 			}, patience, tick)
 			for _, name := range []string{"greeting.txt", "notes.txt"} {
 				_, err := os.Stat(filepath.Join(repo, name))
@@ -1231,7 +1231,7 @@ func TestReviewAnswerThatAsksForAChangeThenAMergeMergesWithNoCard(t *testing.T) 
 			next(t, turns).print <- typed(passed)
 
 			require.Eventually(t, func() bool {
-				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 			}, patience, tick)
 			if test.github {
 				assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" "+test.flag+" --match-head-commit ")
@@ -1263,7 +1263,7 @@ func TestReviewAnswerThatOnlyMentionsAMergeGoesToTheWorker(t *testing.T) {
 	commit(t, resumed.dir, "greeting.txt", "Hello.\n")
 	resumed.print <- typed(greetingDone)
 	waitForCard(t, started, cookie, "Not merged: no GitHub Actions workflow checks this work")
-	assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>Accept</span>")
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>merged ")
 }
 
 // showQuestion has the orchestrator's read of the task ask what it means on a question card, and returns the card's id.

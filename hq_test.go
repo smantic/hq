@@ -772,7 +772,7 @@ func TestOpenTaskIsAskedAgainAfterARestart(t *testing.T) {
 	review := waitForCard(t, started, cookie, "go test passes")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	open := assign(t, started, cookie, "End the greeting with punctuation", repo)
 	begin(t, turns, open).print <- typed(askResult)
@@ -1261,7 +1261,7 @@ func TestPullRequestMergedWhileHQWasDownClosesItsTaskAtStart(t *testing.T) {
 
 	// No delivery came, so the check hq makes at each start found the merge and closed the task.
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(second, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(second, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	assert.NotContains(t, page(second, cookie, "/").body, "<article ")
 }

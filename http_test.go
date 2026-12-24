@@ -1354,7 +1354,7 @@ func TestAcceptingAWorkersReviewClosesTheTask(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
 	assert.Empty(t, card(page(started, cookie, "/").body, "go test passes"))
@@ -1735,7 +1735,7 @@ func TestCancelStopsTheWorkerAndClosesTheTask(t *testing.T) {
 
 	stopped(t, worker)
 	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, "<span>cancel</span>")
+	assert.Contains(t, tasks, "<span>canceled by you</span>")
 	assert.Contains(t, tasks, "No open tasks.")
 	assert.Empty(t, turns)
 }
@@ -1966,7 +1966,7 @@ func TestTaskAnAgentAddsIsChangedOrCanceledOnItsCard(t *testing.T) {
 			if test.want == "" {
 				// The task closes once its step has taken the answer, just after the tap returns.
 				require.Eventually(t, func() bool {
-					return strings.Contains(page(started, cookie, "/tasks").body, "<span>cancel</span>")
+					return strings.Contains(page(started, cookie, "/tasks").body, "<span>canceled ")
 				}, patience, tick)
 				assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
 				assert.Empty(t, turns)
@@ -2587,7 +2587,7 @@ func TestOrchestratorCancelsATaskTheUserAsksItTo(t *testing.T) {
 	stopped(t, worker)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "No open tasks.")
-	assert.Contains(t, tasks, "<span>cancel</span>")
+	assert.Contains(t, tasks, "<span>canceled on your word in Chat</span>")
 	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "by: orchestrator\nanswer: cancel\n")
@@ -3915,7 +3915,7 @@ func TestTasksAndWorkersPagesLinkEachTaskToItsWorkflow(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
 	stopped(t, worker)
 	// A closed task keeps its link, though Temporal may have let the workflow go.
-	assert.Regexp(t, `<span>cancel</span> <time>[^<]+</time> `+regexp.QuoteMeta(link), page(started, cookie, "/tasks").body)
+	assert.Regexp(t, `<span>canceled by you</span> <time>[^<]+</time> `+regexp.QuoteMeta(link), page(started, cookie, "/tasks").body)
 }
 
 func TestPagesLinkNoWorkflowWithoutTheTemporalUI(t *testing.T) {
@@ -5018,8 +5018,8 @@ func TestPullRequestClosedOnGitHubClosesItsTask(t *testing.T) {
 		state  string
 		closed string
 	}{
-		{"Merged", "MERGED", "<span>Accept</span>"},
-		{"ClosedUnmerged", "CLOSED", "<span>reject</span>"},
+		{"Merged", "MERGED", "<span>merged on GitHub</span>"},
+		{"ClosedUnmerged", "CLOSED", "<span>closed on GitHub without merging</span>"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			identity(t)
@@ -5358,7 +5358,7 @@ func TestGoalIsWorkedOnUntilItsCheckPasses(t *testing.T) {
 	}, patience, tick)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "No open tasks.")
-	assert.Equal(t, 2, strings.Count(tasks, "<span>Accept</span>"))
+	assert.Equal(t, 2, strings.Count(tasks, "<span>merged "))
 	assert.Empty(t, turns)
 }
 
