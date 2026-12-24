@@ -483,7 +483,8 @@ func TestTaskThatUsedItsBudgetAsksForMore(t *testing.T) {
 			asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 
-			spent := waitForCard(t, started, cookie, "This task has used its budget: 2.0 of 2 points. Recommended: add 2 points")
+			spent := waitForCard(t, started, cookie, `<p class="lead">This task has used its budget: 2 of 2 points. Add points, and its worker goes on.`,
+				`<button name="q0" value="Add 2 points" class="recommended">Add 2 points <em>Recommended</em></button>`)
 			assert.Empty(t, turns)
 			test.answer.Set("id", spent)
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.answer).status)
@@ -519,7 +520,7 @@ func TestWorkerStoppedAtItsBudgetAsksForMore(t *testing.T) {
 	run.print <- "stopped:" + limits(0.22, week) + "\n" + limits(0.298, week) + "\n" + `{"is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":4.9}`
 
 	// The task has used its budget, by Claude Code's count, and asks for more rather than waiting for the week.
-	waitForCard(t, started, cookie, "This task has used its budget: 10.0 of 10 points.")
+	waitForCard(t, started, cookie, "This task has used its budget: 10 of 10 points.")
 	assert.NotContains(t, page(started, cookie, "/tasks").body, "starts ")
 	assert.Empty(t, turns)
 }
@@ -547,7 +548,7 @@ func TestRunOfASessionStartedAfreshCountsInFull(t *testing.T) {
 
 	last := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 	require.NotEqual(t, latest, last)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 4.0 points</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 4 points</span>")
 }
 
 func TestFreshSessionThatCouldNotStartLeavesTheCostOfTheSessionAsItWas(t *testing.T) {
@@ -574,7 +575,7 @@ func TestFreshSessionThatCouldNotStartLeavesTheCostOfTheSessionAsItWas(t *testin
 
 	last := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 	require.NotEqual(t, asked, last)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 3.0 points</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 3 points</span>")
 }
 
 func TestWorkerRunsOnOpusByDefault(t *testing.T) {

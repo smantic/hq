@@ -35,6 +35,7 @@ import (
 
 	"github.com/SherClockHolmes/webpush-go"
 	"github.com/skip2/go-qrcode"
+	"github.com/yuin/goldmark"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 )
@@ -42,7 +43,7 @@ import (
 //go:embed pages.html
 var pagesHTML string
 
-var pages = template.Must(template.New("pages").Parse(pagesHTML))
+var pages = template.Must(template.New("pages").Funcs(template.FuncMap{"points": points}).Parse(pagesHTML))
 
 // static holds what a browser fetches without the device cookie: the push worker and the home-screen manifest.
 //
@@ -298,10 +299,13 @@ var reserved = map[[2]string]bool{{review, accept}: true, {approval, approve}: t
 // errUsed answers a form whose id has already stored something else.
 var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
 
-// choice is the question on a worker's card and the options it offers, each its own submit button.
+// choice is the question on a worker's card and the options it offers, each its own submit button. Recommended is the
+// label of the one the card marks, and Why, on a question read from a task, the orchestrator's reason for its first.
 type choice struct {
-	Question string
-	Options  []option
+	Question    string
+	Options     []option
+	Recommended string
+	Why         string
 }
 
 type option struct {
@@ -877,13 +881,12 @@ func (s *server) decide(form url.Values, by, evidence string) error {
 		return errSettled
 	}
 	ask, label := s.open[at], picked(form, 0)
-	does, _, _ := asks(label)
 	switch {
 	case by == device:
 	case ask.Kind == permission || ask.Cause == exhausted || reserved[[2]string{ask.Kind, label}]:
 		return errors.New("only the user may give this answer, with a tap on the Queue")
 	// What a card's close does is recorded as the user's, so the orchestrator closes a task with its own cancel.
-	case does == closeTask || ask.Kind == approval && label == cancel:
+	case ends(ask.Kind, label):
 		return errors.New("to close a task, cancel it by its number")
 	}
 	reply, err := ask.reply(form)
@@ -1283,7 +1286,8 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	// Two empty strings compare equal, so a closed server refuses before comparing.
 	if s.code == "" || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("code")), []byte(s.code)) != 1 {
-		http.Error(w, "this pairing link is not valid", http.StatusForbidden)
+		http.Error(w, "That code does not work. Each code works once, and a restart of hq ends it. "+
+			"For a new one, tap Pair another device on the Queue page of a paired device.", http.StatusForbidden)
 		return
 	}
 	value, previous := rand.Text()+rand.Text(), maps.Clone(s.devices)
@@ -1359,9 +1363,7 @@ func (s *server) save() error {
 func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	hash, ok := s.paired(r)
 	if !ok {
-		// An installed home-screen app has no address bar, so the pairing code is typed into this form.
-		// A scanned QR code opens it with the code already filled in, for the device's owner to confirm.
-		render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
+		stranger(w, r)
 		return
 	}
 	cards, number, text := s.queued()
@@ -1463,7 +1465,9 @@ type shownCard struct {
 	Questions []string   `json:"questions,omitempty"`
 	Options   [][]string `json:"options,omitempty"`
 	Does      [][]string `json:"does,omitempty"`
-	Artifacts int        `json:"artifacts,omitempty"`
+	// Recommended is the label of the answer each question's card marks, empty for none.
+	Recommended []string `json:"recommended,omitempty"`
+	Artifacts   int      `json:"artifacts,omitempty"`
 }
 
 // listCards gives the terminal UI and the orchestrator's tools the cards as data.
@@ -1480,6 +1484,7 @@ func listCards(cards []*held, number map[string]int, text map[string]string) []s
 				labels, does = append(labels, offered.Label), append(does, offered.Does)
 			}
 			listed.Questions = append(listed.Questions, asked.Question)
+			listed.Recommended = append(listed.Recommended, asked.Recommended)
 			listed.Options, listed.Does = append(listed.Options, labels), append(listed.Does, does)
 		}
 		list = append(list, listed)
@@ -1529,9 +1534,18 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", info.ModTime(), file)
 }
 
+// causeWords says each cause in a few plain words, on the Log page's entries and its filter.
+var causeWords = map[string]string{
+	leftUncommitted: "work left uncommitted", conflicted: "conflict", movedOn: "branch moved",
+	heldByRule: "held by a rule", judgedNo: "judge said no", toolFailed: "a tool failed", pushFailed: "push failed",
+	checksFailed: "checks failed", mergeRefused: "GitHub refused the merge", budgetSpent: "share used",
+	exhausted: "budget used", runFailed: "run failed", wentQuiet: "worker went quiet", stalled: "checks broken",
+	graded: "graded by you",
+}
+
 func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	entries, err := answered(s.asks)
@@ -1586,9 +1600,10 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		Number       map[string]int
 		Query, Cause string
 		Causes       []string
+		Words        map[string]string
 		Newer, Older string
 		Reviewed     string
-	}{entries[from:min(from+logged, len(entries))], number, query, cause, causes, newer, older, reviewed})
+	}{entries[from:min(from+logged, len(entries))], number, query, cause, causes, causeWords, newer, older, reviewed})
 }
 
 // searched keeps the entries that, or whose task's number and first line, hold every word of query, in any letter case.
@@ -1604,7 +1619,7 @@ func searched(entries, tasks []entry, query string) []entry {
 				task = "#" + strconv.Itoa(number[e.Session]) + "\n" + title[e.Session]
 			}
 			return !strings.Contains(strings.ToLower(strings.Join(
-				[]string{e.Where(), e.Kind, e.By, e.Cause, e.Answer, e.Subject, task},
+				[]string{e.Where(), e.Kind, e.By, e.Cause, causeWords[e.Cause], e.Answer, e.Subject, task},
 				"\n",
 			)), word)
 		})
@@ -1645,12 +1660,15 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 // below the orchestrator's essay on them.
 func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	document, stated, essay, current, err := s.stated()
 	grades, _, unread := s.grading()
-	err = errors.Join(err, unread)
+	// The document is Markdown, shown formatted. Raw HTML in it is left out, and a link that could run a script is not
+	// made.
+	var formatted bytes.Buffer
+	err = errors.Join(err, unread, goldmark.Convert([]byte(document), &formatted))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1675,12 +1693,13 @@ func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	}
 	render(w, http.StatusOK, "principles", struct {
 		Document   string
+		Formatted  template.HTML
 		Missing    string
 		Principles []entry
 		Essay      string
 		Current    bool
 		Grades     []grade
-	}{document, missing, stated, essay, current, shown})
+	}{document, template.HTML(formatted.String()), missing, stated, essay, current, shown})
 }
 
 // stated gives the document and the messages kept as principles, oldest first,
@@ -1817,7 +1836,7 @@ func (s *server) compose(ctx context.Context, document string, stated []entry) e
 // chatPage shows the conversation with the orchestrator, the latest exchange last.
 func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	s.mu.Lock()
@@ -1846,7 +1865,7 @@ func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
 // taskPage shows each repository's goals, the form for a new task, then the task list.
 func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	s.mu.Lock()
@@ -1875,13 +1894,8 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
 	number := numbers(tasks)
 	states := worded(tasks, number, waiting, queued)
-	// The repositories hq was started with come first, then those of earlier tasks, each once.
-	var offered []project
-	for _, dir := range slices.Concat(s.repos, dirs(tasks)) {
-		if !slices.ContainsFunc(offered, func(known project) bool { return known.Dir == dir }) {
-			offered = append(offered, project{dir, cmp.Or(named(tasks, dir), dir)})
-		}
-	}
+	// The repositories hq was started with come first, then those of earlier tasks.
+	offered := projects(tasks, slices.Concat(s.repos, dirs(tasks)))
 	shelves := shelved(offered, read, tasks, states)
 	// Then the GitHub repositories its login owns or is a collaborator on, less those already cloned here.
 	// One gh cannot list leaves the list as it was.
@@ -1931,8 +1945,34 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// project is one repository as the Tasks page names it.
+// project is one repository as the pages name it.
 type project struct{ Dir, Name string }
+
+// projects names each folder once. Two folders of one GitHub repository are one project, the folder its latest task
+// used, so no page names a repository twice.
+func projects(tasks []entry, folders []string) []project {
+	latest := map[string]time.Time{}
+	for _, task := range tasks {
+		if task.Created.After(latest[task.Dir]) {
+			latest[task.Dir] = task.Created
+		}
+	}
+	var listed []project
+	for _, dir := range folders {
+		repo := named(tasks, dir)
+		found := project{dir, entry{Dir: dir, Repo: repo}.Where()}
+		at := slices.IndexFunc(listed, func(known project) bool {
+			return known.Dir == dir || repo != "" && known.Name == found.Name
+		})
+		switch {
+		case at < 0:
+			listed = append(listed, found)
+		case latest[dir].After(latest[listed[at].Dir]):
+			listed[at] = found
+		}
+	}
+	return listed
+}
 
 // status is how the Tasks page shows where a task or a goal stands: the state its colour is chosen by, and its words.
 type status struct{ State, Label string }
@@ -2006,18 +2046,24 @@ func shelved(offered []project, read map[string][]goal, tasks []entry, states ma
 // its task, and the last call its hook sent hq.
 func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
 	doing := maps.Clone(s.doing)
+	// An agent whose task has a card on the Queue waits on the user there, as the Tasks page says.
+	waiting := map[string]bool{}
+	for _, card := range s.open {
+		waiting[card.Session] = true
+	}
 	s.mu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	number := numbers(tasks)
+	states := worded(tasks, number, waiting, nil)
 	byID := map[string]entry{}
 	for _, task := range tasks {
 		byID[task.ID] = task
@@ -2028,11 +2074,17 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Where  string
 		Task   string
 		Doing  string
+		Waits  bool
+		status
 	}
 	var working []agent
+	busy := 0
 	for id, taken := range doing {
+		if !waiting[id] {
+			busy++
+		}
 		working = append(working, agent{
-			id, number[id], byID[id].Where(), flat(byID[id].Subject), cmp.Or(taken.doing, "Thinking"),
+			id, number[id], byID[id].Where(), flat(byID[id].Subject), cmp.Or(taken.doing, "Thinking"), waiting[id], states[id],
 		})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
@@ -2066,21 +2118,24 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 			others = append(others, found)
 		}
 	}
-	// project is one repository as the page names it, with its share of the weekly limit as the user typed it.
-	type project struct{ Dir, Name, Share string }
-	var projects []project
-	for _, dir := range dirs(tasks) {
+	// shared is one repository with its share of the weekly limit as the user typed it.
+	type shared struct {
+		project
+		Share string
+	}
+	var budgets []shared
+	for _, known := range projects(tasks, dirs(tasks)) {
 		s.mu.Lock()
-		set, err := load(s.asks, shareID+digest(dir))
+		set, err := load(s.asks, shareID+digest(known.Dir))
 		s.mu.Unlock()
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		projects = append(projects, project{dir, cmp.Or(named(tasks, dir), dir), set.Answer})
+		budgets = append(budgets, shared{known, set.Answer})
 	}
 	// By name, so a repository keeps its place on the page.
-	slices.SortFunc(projects, func(a, b project) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(budgets, func(a, b shared) int { return strings.Compare(a.Name, b.Name) })
 	host, _ := os.Hostname()
 	render(w, http.StatusOK, "workers", struct {
 		Host      string
@@ -2088,9 +2143,14 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Machines  []machine
 		Unreached error
 		Working   []agent
-		Projects  []project
+		Busy      int
+		Waiting   int
+		Projects  []shared
 		Workflow  string
-	}{cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, projects, s.history})
+	}{
+		cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy, budgets,
+		s.history,
+	})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
@@ -2258,7 +2318,7 @@ func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
 // allot stores the share of the weekly limit the user set for one repository, and frees the tasks that waited
 // for the old one to renew. The caller holds the lock.
 func (s *server) allot(tasks []entry, dir, share string) error {
-	name := cmp.Or(named(tasks, dir), dir)
+	name := entry{Dir: dir, Repo: named(tasks, dir)}.Where()
 	subject := share + "% of the weekly limit for the workers in " + name + "."
 	if share == "" {
 		subject = "No share of the weekly limit for the workers in " + name + ": they run with no cap."
@@ -3979,6 +4039,16 @@ func digest(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// stranger answers a device that is not paired with the form that pairs it: an installed home-screen app has no address
+// bar to paste a link into. A scanned QR code fills in its code. The terminal UI asks for data, so it is told in words.
+func stranger(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Accept") == jsonType {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
+}
+
 func render(w http.ResponseWriter, status int, page string, data any) {
 	var out bytes.Buffer
 	err := pages.ExecuteTemplate(&out, page, data)
@@ -3987,8 +4057,8 @@ func render(w http.ResponseWriter, status int, page string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// No other page may frame this one and place its own button under a tap.
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	// No other page may frame this one and place its own button under a tap, and no picture comes from elsewhere.
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; img-src 'self'")
 	w.WriteHeader(status)
 	_, _ = w.Write(out.Bytes())
 }
