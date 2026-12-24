@@ -524,6 +524,9 @@ type position struct {
 	Rejected, Reason string
 	// Since is the worker's commit that verdict was on, so the next judge can be shown what changed after it.
 	Since string
+	// Tree is the worker's files, as the commit the last check of the work read holds them, and so as its card shows
+	// them. The user's Accept is for those files alone.
+	Tree string
 	// Merge is the user's word on a review card to merge, with a change or without: Accept, or gh's flag for the method
 	// they named. A change's work then merges with no card once it passes; work left to them on a card drops it.
 	Merge string

@@ -1018,6 +1018,34 @@ func TestMovedTaskKeepsItsBudget(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(page(started, cookie, "/tasks").body, "<span>used 0 of 6 points</span>"))
 }
 
+func TestTaskTheOrchestratorMovesOnTheUsersWordsClosesAsItsCancel(t *testing.T) {
+	turns, apart := fakes(t, summaryAsk, clarifyAsk)
+	repo, other := repository(t), repository(t)
+	store := t.TempDir()
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	earlier := assign(t, started, cookie, "Set the module up", other)
+	next(t, apart).print <- typed(`{"questions":[]}`)
+	setup := next(t, turns)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, earlier).status)
+	stopped(t, setup)
+	id := assign(t, started, cookie, greetingTask, repo)
+	next(t, apart).print <- typed(`{"questions":[]}`)
+	begin(t, turns, id).print <- typed(`{"status":"needs_decision","report":"The greeting is not in this repository: it is in hq.","options":["Stop here"]}`)
+	next(t, apart).print <- typed(`{"summary":"The greeting is in hq.","move":"` + other + `"}`)
+	move := waitForCard(t, started, cookie, "The greeting is not in this repository")
+
+	sent := say(started, cookie, uuid.New().String(), "Move the greeting task to "+other)
+	next(t, turns).print <- typed(`{"reply":"Moved.","tasks":[],"answers":[{"card":"` + move + `","labels":["Move this task to ` + filepath.Base(other) + `"],"quote":"Move the greeting task"}]}`)
+	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+
+	// The task closes as one the orchestrator cancels by its number does, and its copy waits for the user's approval.
+	waitForCard(t, started, cookie, "You moved this task here from "+filepath.Base(repo)+", with the answers you gave there.")
+	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "by: orchestrator\nanswer: cancel\n")
+}
+
 func TestTaskToUnblockWorkHasTheBudgetTheOrchestratorGave(t *testing.T) {
 	_, started, cookie, id, asked := unblocking(t)
 	repo := strings.TrimPrefix(strings.Split(asked.stdin, "\n")[4], "- ")

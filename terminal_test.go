@@ -200,6 +200,25 @@ func TestTerminalAnswersACard(t *testing.T) {
 	}
 }
 
+func TestTerminalShowsTheMarksInACardsTextThatWouldRedrawTheScreen(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	// The question sets the clipboard, then turns the rest of its line around. The first answer sets the clipboard too.
+	held := ask(started, `{"id":"1","question":"\u001b]52;c;ZXZpbA==\u0007Move the media stack \u202eto lime?","options":["Move it\u001b]52;c;b3B0aW9u\u0007","Leave it"]}`)
+	console := terminal(t, started)
+	console.screen.shows(t, "␛]52;c;ZXZpbA==␇Move the media stack <U+202E>to lime?")
+
+	console.press(t, enter)
+	console.screen.shows(t, "Move it␛]52;c;b3B0aW9u␇")
+	assert.NotContains(t, console.screen.String(), "\x1b]52")
+	assert.NotContains(t, console.screen.String(), "\u202e")
+
+	// The answer is the agent's own option, as it sent it.
+	console.press(t, enter)
+	answered := await(t, held)
+	require.NoError(t, answered.err)
+	assert.Equal(t, "Move it\x1b]52;c;b3B0aW9u\x07", answered.body)
+}
+
 func TestTerminalShowsACardsTaskAndWhatEachAnswerDoes(t *testing.T) {
 	_, checks := readers(t)
 	started := start(t, t.TempDir(), t.TempDir())

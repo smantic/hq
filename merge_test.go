@@ -599,6 +599,36 @@ func TestAcceptShowsTheNewListWhenWhatWouldLandHasChanged(t *testing.T) {
 	}
 }
 
+func TestAcceptShowsTheWorkAgainWhenItHasChangedSinceTheCard(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	review := waitForCard(t, started, cookie, "go test passes")
+	// Something left running in the worktree rewrites the commit. The card's list of files reads the same.
+	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "greeting.txt"), []byte("Howdy!\n"), 0o600))
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+		"-c", "commit.gpgsign=false", "commit", "-q", "--amend", "-a", "--no-edit").Run())
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+	again := waitForCard(t, started, cookie, "Not merged: the work has changed since this card was made.")
+	_, err := os.Stat(filepath.Join(repo, "greeting.txt"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	// A second accept is for the work as it now stands.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {again}, "q0": {"Accept"}}).status)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+	}, patience, tick)
+	landed, err := os.ReadFile(filepath.Join(repo, "greeting.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "Howdy!\n", string(landed))
+}
+
 func TestWorkThatCannotBeMergedStaysOnItsBranch(t *testing.T) {
 	for _, test := range []struct {
 		name string

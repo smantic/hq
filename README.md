@@ -475,6 +475,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The answer the orchestrator recommends is marked Recommended on its own button.
 - Close this task sits apart under the answers, in red. Tap it, then Close task #3 under it: two taps, so it is not tapped by mistake. Cancel on an `approval` card sits apart the same way.
 - Enter in the box for your own answer sends what you typed, as Send does. With the box empty it sends nothing, and says to pick an answer.
+- A character in a card's text that would change how the rest is drawn shows as a mark: a control character as its picture, such as ␛ for an escape, and one that turns text around by its code, such as <U+202E>. So text from a worker or an agent cannot hide what the card asks, or act on your terminal. In `hq-tui` an answer shows so too, and goes back as the card gave it.
 
 #### `question`
 
@@ -631,10 +632,13 @@ A reply of 303 means the task was added. The task is on the Tasks page at once, 
 - Approve starts it like a task from the Tasks page: the orchestrator reads it and may ask you what it means, then its worker starts.
 - Your own text approves it too, and is added to the task as changes you asked for.
 - Cancel closes it.
+- The orchestrator never reads a task you cancel here: not in the chat, its review of `hq`'s work or its tools.
 
 The card says that an agent added the task and that `hq` cannot check which agent, so the agent should say who it is in the text. The card is in the log once answered. A task that waits for you stays waiting across a restart, and its card comes back. An agent cannot cancel a task, and sending the same form again adds nothing.
 
 At most five tasks from agents wait for your approval at once. A sixth is refused, with a reply of 400, until you answer one.
+
+An agent's task goes only in a repository that `hq` was started with or that a task of yours has used: the folders `list_tasks` gives. It cannot name another machine, and `hq` clones nothing for it. Any other folder, or a machine, is refused with a reply of 400.
 
 ### Tasks over MCP
 
@@ -720,6 +724,7 @@ What protects your checkout:
 - Nothing lands if the repository is on no branch, as in the middle of a rebase, or if its branch or commit changed while the work was checked.
 - Your Accept is for the list of files on the card. If the list has changed since, for example because you switched branches, you get a new card with the new list first.
 - For GitHub the repository's branch changes only through the pull request's merge, which GitHub's own branch rules can refuse. For another `origin`, `hq` pushes the branch only as the last step of a merge. Before that the only pushes are to `hq/<task id>`: the worker's commits, and on GitHub `hq`'s merge of the repository's branch into them once that branch has moved past them.
+- Your Accept is also for the worker's files the card was made from. If the worker has changed them since, `hq` checks the work as it now is and gives you a new card for it. Nothing of it merges until you accept that card.
 
 If a step fails, the next card shows git's message, and the task's branch is put back to the worker's own commits.
 
@@ -773,6 +778,8 @@ Ask it to answer a card, such as "end #3's greeting with a period", and it answe
 An answer the orchestrator gives on your words is on the Log page marked "by the orchestrator", with the words it quoted. A task it cancels has `by: orchestrator` in its file in `<store>/tasks/`.
 
 A message still waiting for its reply when `hq` stops is answered at the next start, in the order sent. A turn run again for one message adds each of its tasks once, in the words it first gave, and gives no answer or cancel twice.
+
+A task it moves to another repository, with the move a worker's card offers, also closes with `by: orchestrator` in its file. Its copy there waits for your Approve.
 
 ### Goals
 
@@ -1013,6 +1020,7 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 - A push that lands while a card's question is read is seen only at the next push.
 - On GitHub, each push to your branch costs one turn of the orchestrator's for each card of that task that asks a question, and the turn counts against the task's budget.
 - A card an agent outside `hq` raises through `POST /ask` shows the options it sent. `hq` knows nothing of the work they are about, so it cannot check them.
+- A card shows only a picture or video that is a plain file in the worktree. A link out of the worktree, a pipe or any other kind of file is refused with a 404.
 
 ## Test
 

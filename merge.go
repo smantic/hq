@@ -157,6 +157,9 @@ type merge struct {
 	// back is set when the reason the work did not land is one its worker can put right. red is set when that reason is
 	// the pull request's checks or a conflict, which go back to the worker even from the user's own tap.
 	back, red bool
+	// accepted is set when the user's Accept is for the worker's files this pass merges. Only then does it stand through
+	// a conflict, and push hidden files.
+	accepted bool
 	// own is set when one of hq's own tools stopped the merge: what hq wrote of it and what the tool said, never the
 	// worker's text.
 	own string
@@ -187,6 +190,15 @@ func (m *merge) pass(ctx context.Context) string {
 	if note != "" {
 		return note
 	}
+	// The user's Accept is for the worker's files their card was made from. A commit since that changes them is checked
+	// as other work is, and put to them on a new card.
+	tree, err := m.git(ctx, m.task.Dir, "rev-parse", m.before+"^{tree}")
+	if err != nil {
+		m.at.Cause = toolFailed
+		return "Not merged: " + err.Error()
+	}
+	m.accepted = m.at.By == device && tree == m.at.Tree
+	m.at.Tree = tree
 	// The repository's branch goes into the work first, so what is listed, tested and judged is what lands.
 	shown := m.at.Shown
 	note = m.combine(ctx)
@@ -218,10 +230,9 @@ func (m *merge) pass(ctx context.Context) string {
 			return note
 		}
 	}
-	// The user accepted a list of files. When the repository has moved since, they are shown the new list first.
-	if m.at.By == device && m.at.Shown != shown {
-		m.at.Cause = movedOn
-		return "Not merged: what would land has changed since this card was made. Accept again if the list above is right."
+	note = m.stale(shown)
+	if note != "" {
+		return note
 	}
 	if m.at.By == orchestrator {
 		note = m.vet(ctx)
@@ -284,6 +295,22 @@ func (m *merge) finish(ctx context.Context, method string) string {
 		m.at.Cause = mergeRefused
 		return "Not merged: GitHub refused to merge the pull request.\n" +
 			"Its reason is not a conflict, so a worker cannot put it right. GitHub said:\n" + said
+	}
+	return ""
+}
+
+// stale is why the user's Accept does not stand, when what they accepted has changed since their card: the worker's
+// files, or the list of files that would land, which moves with the repository's branch.
+func (m *merge) stale(shown string) string {
+	switch {
+	case m.at.By != device:
+		return ""
+	case !m.accepted:
+		m.at.Cause = movedOn
+		return "Not merged: the work has changed since this card was made. Accept again if it is right."
+	case m.at.Shown != shown:
+		m.at.Cause = movedOn
+		return "Not merged: what would land has changed since this card was made. Accept again if the list above is right."
 	}
 	return ""
 }
@@ -407,7 +434,7 @@ func (m *merge) combine(ctx context.Context) string {
 		m.back, m.red = true, true
 		m.at.Cause = conflicted
 		// The user's Accept stands while the worker resolves this, and any conflict after it, alone.
-		if m.at.By == device {
+		if m.accepted {
 			m.at.Accepted, m.at.Conflicts = m.before, nil
 		}
 		if m.at.Accepted != "" {
@@ -1127,7 +1154,7 @@ func (m *merge) script(ctx context.Context) string {
 // It returns why the work does not merge: a push or check that failed, checks that could not run, or a moved branch.
 func (m *merge) checks(ctx context.Context, pushed string) string {
 	var err error
-	_, m.link, err = m.publish(ctx, pushed, m.at.By == device)
+	_, m.link, err = m.publish(ctx, pushed, m.accepted)
 	if err != nil {
 		m.at.Cause = pushFailed
 		m.at.Checks = m.ran
