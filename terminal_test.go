@@ -232,6 +232,14 @@ func TestTerminalFollowsTheQueueLive(t *testing.T) {
 	console.screen.shows(t, "Nothing is waiting on you.", "Move the media stack to lime?")
 }
 
+func TestTerminalSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+
+	console := terminal(t, started)
+
+	console.screen.shows(t, "hq finds no COMMANDMENTS.md")
+}
+
 func TestTerminalAddsATask(t *testing.T) {
 	agents(t)
 	repo := repository(t)

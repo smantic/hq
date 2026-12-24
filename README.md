@@ -381,7 +381,7 @@ ln -sfT ~/dotfiles ~/hq-store/principles
 - `git pull` in that checkout brings a changed document with no rebuild and no restart.
 - An edit on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
 - A rule that belongs to one machine, such as an employer's, stays out of the document. State it in chat, or put its file in `<store>/chat/`.
-- `hq` reads only `COMMANDMENTS.md` in that folder, whatever else the checkout holds. A folder without one has no document, and the page shows only the messages kept in chat.
+- `hq` reads only `COMMANDMENTS.md` in that folder, whatever else the checkout holds. A folder without one, or with a blank one, has no document: the Queue page, the Principles page and the terminal UI then say that no agent is given your commandments, and the Principles page shows only the messages kept in chat.
 - `git checkout`, `stash` or `reset --hard` in that checkout changes the principles in force at once. If the link points nowhere, the page shows the error and the orchestrator answers and allows nothing until it is back.
 - A change inside the folder the link points to, whatever it is called, never merges without you. Neither does a change to a file named `COMMANDMENTS.md` in any repository. If the link points nowhere, nothing merges without you.
 - The link names your whole dotfiles checkout, so no change to your dotfiles merges without you.

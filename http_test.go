@@ -975,6 +975,43 @@ func TestQueueWarnsOnceBeforeTheClaudeSignInEnds(t *testing.T) {
 	}
 }
 
+func TestQueueSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
+	const missing = "hq finds no COMMANDMENTS.md in its store, so no agent working for you is given your commandments."
+	for _, test := range []struct {
+		name string
+		// document is the store's COMMANDMENTS.md, or empty when it has none.
+		document string
+		// gone is whether the folder the store links to is removed once hq has started.
+		gone bool
+		want bool
+	}{
+		{name: "NoDocument", want: true},
+		{name: "BlankDocument", document: "\n\n", want: true},
+		{name: "LinkThatPointsNowhere", gone: true, want: true},
+		{name: "Document", document: "# Commandments\n\n1. **You must follow the rules of the project you are in.**\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, rules := t.TempDir(), filepath.Join(t.TempDir(), "dotfiles")
+			require.NoError(t, os.Mkdir(rules, 0o700))
+			require.NoError(t, os.Symlink(rules, filepath.Join(store, "principles")))
+			if test.document != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(rules, "COMMANDMENTS.md"), []byte(test.document), 0o600))
+			}
+			started := start(t, store, t.TempDir())
+			cookie := pair(t, started)
+			if test.gone {
+				require.NoError(t, os.Remove(rules))
+			}
+
+			assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/").body, missing))
+			// A folder that is gone fails the Principles page instead, as the test of that says.
+			if !test.gone {
+				assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/principles").body, missing))
+			}
+		})
+	}
+}
+
 func TestSubscriptionThePushServiceDroppedBringsTheButtonBack(t *testing.T) {
 	for _, test := range []struct {
 		name       string
