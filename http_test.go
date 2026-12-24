@@ -5163,18 +5163,15 @@ func TestGoalIsWorkedOnUntilItsCheckPasses(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
-func TestGoalsTaskThatNoWorkerStartedClosesOnceTheGoalIsMet(t *testing.T) {
+func TestGoalsOpenTaskClosesOnceTheGoalIsMet(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		// read is the orchestrator's read of the goal's task, before its worker starts.
 		read string
-		// state is where the goal stands once other work has met it.
-		state string
 	}{
 		{"WaitingOnAQuestion", `{"questions":[{"question":"Which mark should the greeting end with?",` +
-			`"options":["Exclamation mark","Period"],"quote":"","why":"","important":true}]}`, "met"},
-		// Work a worker has begun is never thrown away: it goes on to its review.
-		{"WorkerStarted", `{"questions":[]}`, "open"},
+			`"options":["Exclamation mark","Period"],"quote":"","why":"","important":true}]}`},
+		{"WorkerStarted", `{"questions":[]}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns, checks := readers(t)
@@ -5184,8 +5181,10 @@ func TestGoalsTaskThatNoWorkerStartedClosesOnceTheGoalIsMet(t *testing.T) {
 			cookie := pair(t, started)
 			readings(t, counted, 1)
 			next(t, checks).print <- typed(test.read)
+			var running *turn
 			if test.read == `{"questions":[]}` {
-				goalWorker(t, turns)
+				_, worker := goalWorker(t, turns)
+				running = &worker
 			} else {
 				waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 			}
@@ -5197,13 +5196,75 @@ func TestGoalsTaskThatNoWorkerStartedClosesOnceTheGoalIsMet(t *testing.T) {
 
 			finish(t, started, cookie, worker)
 
-			// The merge has the goals read again, and the check passes. No task is added for the goal.
+			// The merge has the goals read again, and the check passes: the goal's task closes, its worker stopped and its
+			// card gone. No task is added for the goal.
 			readings(t, counted, 2)
 			require.Eventually(t, func() bool {
 				return strings.Contains(page(started, cookie, "/tasks").body, `<p class="answer">The greeting ends with an exclamation mark</p>
-    <header data-state="`+test.state+`"><span>#1</span> <span>`+test.state+`</span></header>`)
+    <header data-state="met"><span>#1</span> <span>met</span></header>`)
 			}, patience, tick)
+			if running != nil {
+				stopped(t, *running)
+			}
 			assert.NotContains(t, page(started, cookie, "/").body, "Which mark should the greeting end with?")
+			assert.Empty(t, checks)
+			assert.Empty(t, turns)
+		})
+	}
+}
+
+func TestGoalsTaskWithAPullRequestClosesItOnceTheGoalIsMet(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// merged is whether the goal's own pull request merged on GitHub before hq could close it.
+		merged bool
+		// answer is how the goal's task closed, as the Tasks page shows it.
+		answer string
+	}{
+		{"StillOpen", false, "met"},
+		// A merged pull request cannot be closed, so its task is left to close as merged.
+		{"MergedMeanwhile", true, "Accept"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns, checks := readers(t)
+			repo, counted := repository(t), filepath.Join(t.TempDir(), "read")
+			goals(t, repo, counted, greetingGoal)
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			home := t.TempDir()
+			started := start(t, t.TempDir(), home, "-repo", repo)
+			cookie := pair(t, started)
+			readings(t, counted, 1)
+			next(t, checks).print <- typed(`{"questions":[]}`)
+			goal, worker := goalWorker(t, turns)
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			worker.print <- typed(greetingDone)
+			waitForCard(t, started, cookie, "<b>acme/greet</b>")
+			if test.merged {
+				require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.state."+goal), []byte("MERGED "+pullRequest+"\n"), 0o600))
+			}
+			// A push to GitHub meets the goal while the goal's work waits on its review, and other work then merges.
+			met := ahead(t, bare)("greet.go", greetingCode)
+			require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", met).Run())
+			id := assign(t, started, cookie, "Add a farewell", repo)
+			next(t, checks).print <- typed(`{"questions":[]}`)
+			other := begin(t, turns, id)
+			commit(t, other.dir, "farewell.txt", "Goodbye!\n")
+			other.print <- typed(`{"status":"done","report":"Added the farewell.","options":[]}`)
+			review := waitForCard(t, started, cookie, "Added the farewell.")
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+			// The merge has the goals read again, and the check passes: hq closes the goal's pull request, then its task.
+			readings(t, counted, 2)
+			require.Eventually(t, func() bool {
+				return strings.Contains(calls(t, bare), "pr close 1 --repo acme/greet\n")
+			}, patience, tick)
+			assert.Equal(t, http.StatusNoContent, deliver(started, "pull_request", fmt.Sprintf(pullClosed, "closed"), signing(t, home)).status)
+			closed := regexp.MustCompile(`<header data-state="closed"><span>#1</span> <b>acme/greet</b>[^\n]* <span>` + test.answer + `</span> <time>`)
+			require.Eventually(t, func() bool {
+				return closed.MatchString(page(started, cookie, "/tasks").body)
+			}, patience, tick)
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 			assert.Empty(t, checks)
 			assert.Empty(t, turns)
 		})

@@ -510,7 +510,7 @@ His decisions of 2026-12-20, in this order. Each step is proven on ripper with a
 - **The worker boundary and secrets** are proven on ripper on 2026-12-24: with Temporal taking calls only with a certificate, the live check that a worker can neither read `hq`'s keys nor reach Temporal passed, and task #97 asked for a new secret, which `hq` made in his Bitwarden. His one Accept merged the work, and txfee.io's API has read its admin key from Bitwarden since.
 - **`hq`'s own goals.md** holds the ten goals, each heading in his words. Each check runs the tests that prove the goal and passes only when every one of them ran and passed, so a renamed or failing test makes the goal unmet again.
 - A program `hq` starts, a worker's tests and the CI script included, is given none of Temporal's settings, so a test that starts `hq` passes on ripper as it does on GitHub.
-- A goal's task that no worker has started closes, with its cards, once the goal's check passes, so no card asks about a goal that is already met.
+- A goal's open task closes once the goal's check passes: its pull request first, so none merges after, then the task with its cards and its worker, so no card asks about a goal that is already met and no worker spends on it.
 
 ### Smaller pieces
 
@@ -641,7 +641,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - `hq` makes the fork itself, through GitHub, when the login has none.
 - The digest goes at 6 PM in `hq`'s time zone, which is Central on ripper, and is changed with `-digest`. One that did not go while `hq` was off goes when it starts that same evening, or else the next evening.
 - The first digest tells of the 24 hours before it, and each next one of all since the last.
-- The digest tells of a goal met only through the task that met it. A goal met at its first reading or by other work shows as met on the Tasks page only.
+- The digest tells of a goal met only through a task of its own that closed. A goal met at its first reading, or by other work while it had no open task, shows as met on the Tasks page only.
 - A digest with nothing to tell is not logged.
 - The digest's entry on the Log leads with its counts, such as "2 tasks closed, 1 goal met", and lists its lines under them.
 - The loops read only repositories with a goals.md, so their ideas serve goals he wrote. They run with the review, on its schedule and its tap, rather than on a schedule of their own.

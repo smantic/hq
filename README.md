@@ -779,10 +779,10 @@ Check: `grep -q ! greet.go`
 
 `hq` reads the goals when it starts, and again each time work in that repository merges. It reads them from the commit new tasks start from: for a repository on GitHub, `origin`'s copy of the branch your checkout is on, and otherwise your checkout's own commit. It takes the goals in the order of the file:
 
-1. A goal whose last task is still open and has had a worker, or one you canceled, is left as it is.
+1. A goal whose last task you canceled is left as it is.
 2. A goal with a check has its check run. If it passes, the goal is met. If it fails, `hq` adds a task for the goal.
 3. A goal with no check is met once a task for it has merged. Until then, `hq` adds one.
-4. A goal whose last task is open but has had no worker yet, such as one waiting on your answer to a question, has its check run. If it passes, `hq` closes that task with its cards, and the goal is met. Otherwise the task is left as it is.
+4. A goal whose last task is still open has its check run. If it passes, other work met the goal, so `hq` closes that task's pull request and then the task, with its cards, and stops its worker. The goal is met. A pull request that will not close, as when it merged meanwhile, leaves the task to close by its own merge. With no check, or a check that fails, the task is left as it is.
 
 A task for a goal is added like one from the Tasks page, and needs no Approve: `goals.md` holds your words for it. Its text is the goal as written, from its heading on, and the judge holds the work to those words. A goal's next task starts from the last one's text, which holds your answers to its cards.
 
@@ -966,7 +966,7 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 - A change to `goals.md` made outside `hq`, such as a push to GitHub, is read at the next merge in that repository or the next start.
 - A task for a goal whose words then change runs on until it closes. The new words get a task of their own beside it.
 - A goal whose check never passes gets a new task each time the last one merges, until the goal's budget is used and its task asks you for more.
-- The digest tells of a goal met only through the task that met it. A goal met at its first reading, or by work that was not its own task, is shown as met on the Tasks page but not in the digest.
+- The digest tells of a goal met only through a task of its own that closed: the one that met it, or the one `hq` closed once other work met it. A goal met at its first reading, or by other work while it had no open task, is shown as met on the Tasks page but not in the digest.
 - The digest has no list of releases: a merged task is the release, and the digest lists each one.
 - The Tasks page shows each goal as of its repository's last reading, at the start and after each merge there. A goal met by a push to GitHub shows as met only after the next reading.
 - A check such as `go test` runs code that workers wrote, as their own tests do. It runs where they run, without the token.
