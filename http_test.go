@@ -5081,6 +5081,30 @@ func TestAskSentAgainIsTheSameCard(t *testing.T) {
 	assert.Contains(t, page(next, cookie, "/").body, "Nothing is waiting on you.")
 }
 
+func TestAskTakenBackLeavesTheQueue(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	held := ask(started, outsideAsk)
+	id := waitForCard(t, started, cookie, "Move the media stack to lime?")
+
+	// Another body takes nothing back, so no caller can take back a card that is not its own.
+	other := request(context.Background(), http.MethodDelete, started.url+"/ask", "Authorization",
+		"Bearer "+started.token, `{"id":"2","question":"Move the media stack to lime?"}`)
+	require.NoError(t, other.err)
+	assert.Equal(t, http.StatusNoContent, other.status)
+	assert.Equal(t, id, waitForCard(t, started, cookie, "Move the media stack to lime?"))
+
+	// The same body takes it back. The caller still waiting is told it was not answered, and nothing is logged.
+	back := request(context.Background(), http.MethodDelete, started.url+"/ask", "Authorization",
+		"Bearer "+started.token, outsideAsk)
+	require.NoError(t, back.err)
+	assert.Equal(t, http.StatusNoContent, back.status)
+	assert.Equal(t, http.StatusServiceUnavailable, await(t, held).status)
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+	assert.Equal(t, http.StatusConflict, tap(started, cookie, url.Values{"id": {id}, "q0": {"Move it"}}).status)
+	assert.NotContains(t, page(started, cookie, "/log").body, "Move the media stack to lime?")
+}
+
 func TestAskCannotNameAWorkersCard(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
@@ -5103,24 +5127,27 @@ func TestAskRejectsWhatItCannotRaise(t *testing.T) {
 
 	for _, test := range []struct {
 		name       string
+		method     string
 		header     string
 		value      string
 		body       string
 		wantStatus int
 		wantErr    string
 	}{
-		{"BadToken", "Authorization", "Bearer wrong", outsideAsk, http.StatusUnauthorized, "bad token"},
-		{"DeviceCookieOnly", "Cookie", cookie, outsideAsk, http.StatusUnauthorized, "bad token"},
-		{"NotJSON", "Authorization", "Bearer " + started.token, `{"id":`, http.StatusBadRequest, "bad ask"},
-		{"NoID", "Authorization", "Bearer " + started.token, `{"question":"Which?","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
-		{"NoQuestion", "Authorization", "Bearer " + started.token, `{"id":"1","question":" ","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
-		{"EmptyOption", "Authorization", "Bearer " + started.token, `{"id":"1","question":"Which?","options":["A",""]}`, http.StatusBadRequest, "bad ask"},
+		{"BadToken", http.MethodPost, "Authorization", "Bearer wrong", outsideAsk, http.StatusUnauthorized, "bad token"},
+		{"DeviceCookieOnly", http.MethodPost, "Cookie", cookie, outsideAsk, http.StatusUnauthorized, "bad token"},
+		{"NotJSON", http.MethodPost, "Authorization", "Bearer " + started.token, `{"id":`, http.StatusBadRequest, "bad ask"},
+		{"NoID", http.MethodPost, "Authorization", "Bearer " + started.token, `{"question":"Which?","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
+		{"NoQuestion", http.MethodPost, "Authorization", "Bearer " + started.token, `{"id":"1","question":" ","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
+		{"EmptyOption", http.MethodPost, "Authorization", "Bearer " + started.token, `{"id":"1","question":"Which?","options":["A",""]}`, http.StatusBadRequest, "bad ask"},
+		{"TakeBackWithBadToken", http.MethodDelete, "Authorization", "Bearer wrong", outsideAsk, http.StatusUnauthorized, "bad token"},
+		{"TakeBackNotJSON", http.MethodDelete, "Authorization", "Bearer " + started.token, `{"id":`, http.StatusBadRequest, "bad ask"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// A body wrongly taken as an ask would be held open, so the call is given a deadline.
 			ctx, cancel := context.WithTimeout(context.Background(), patience)
 			defer cancel()
-			got := request(ctx, http.MethodPost, started.url+"/ask", test.header, test.value, test.body)
+			got := request(ctx, test.method, started.url+"/ask", test.header, test.value, test.body)
 			require.NoError(t, got.err)
 			assert.Equal(t, test.wantStatus, got.status)
 			assert.Contains(t, got.body, test.wantErr)
@@ -5509,18 +5536,15 @@ func TestGoalIsWorkedOnUntilItsCheckPasses(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
-func TestGoalsTaskThatNoWorkerStartedClosesOnceTheGoalIsMet(t *testing.T) {
+func TestGoalsOpenTaskClosesOnceTheGoalIsMet(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		// read is the orchestrator's read of the goal's task, before its worker starts.
 		read string
-		// state is where the goal stands once other work has met it.
-		state string
 	}{
 		{"WaitingOnAQuestion", `{"questions":[{"question":"Which mark should the greeting end with?",` +
-			`"options":["Exclamation mark","Period"],"quote":"","why":"","important":true}]}`, "met"},
-		// Work a worker has begun is never thrown away: it goes on to its review.
-		{"WorkerStarted", `{"questions":[]}`, "open"},
+			`"options":["Exclamation mark","Period"],"quote":"","why":"","important":true}]}`},
+		{"WorkerStarted", `{"questions":[]}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns, checks := readers(t)
@@ -5530,8 +5554,10 @@ func TestGoalsTaskThatNoWorkerStartedClosesOnceTheGoalIsMet(t *testing.T) {
 			cookie := pair(t, started)
 			readings(t, counted, 1)
 			next(t, checks).print <- typed(test.read)
+			var running *turn
 			if test.read == `{"questions":[]}` {
-				goalWorker(t, turns)
+				_, worker := goalWorker(t, turns)
+				running = &worker
 			} else {
 				waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 			}
@@ -5543,13 +5569,75 @@ func TestGoalsTaskThatNoWorkerStartedClosesOnceTheGoalIsMet(t *testing.T) {
 
 			finish(t, started, cookie, worker)
 
-			// The merge has the goals read again, and the check passes. No task is added for the goal.
+			// The merge has the goals read again, and the check passes: the goal's task closes, its worker stopped and its
+			// card gone. No task is added for the goal.
 			readings(t, counted, 2)
 			require.Eventually(t, func() bool {
 				return strings.Contains(page(started, cookie, "/tasks").body, `<p class="answer">The greeting ends with an exclamation mark</p>
-    <header data-state="`+test.state+`"><span>#1</span> <span>`+test.state+`</span></header>`)
+    <header data-state="met"><span>#1</span> <span>met</span></header>`)
 			}, patience, tick)
+			if running != nil {
+				stopped(t, *running)
+			}
 			assert.NotContains(t, page(started, cookie, "/").body, "Which mark should the greeting end with?")
+			assert.Empty(t, checks)
+			assert.Empty(t, turns)
+		})
+	}
+}
+
+func TestGoalsTaskWithAPullRequestClosesItOnceTheGoalIsMet(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// merged is whether the goal's own pull request merged on GitHub before hq could close it.
+		merged bool
+		// answer is how the goal's task closed, as the Tasks page shows it.
+		answer string
+	}{
+		{"StillOpen", false, "met"},
+		// A merged pull request cannot be closed, so its task is left to close as merged.
+		{"MergedMeanwhile", true, "Accept"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns, checks := readers(t)
+			repo, counted := repository(t), filepath.Join(t.TempDir(), "read")
+			goals(t, repo, counted, greetingGoal)
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			home := t.TempDir()
+			started := start(t, t.TempDir(), home, "-repo", repo)
+			cookie := pair(t, started)
+			readings(t, counted, 1)
+			next(t, checks).print <- typed(`{"questions":[]}`)
+			goal, worker := goalWorker(t, turns)
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			worker.print <- typed(greetingDone)
+			waitForCard(t, started, cookie, "<b>acme/greet</b>")
+			if test.merged {
+				require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.state."+goal), []byte("MERGED "+pullRequest+"\n"), 0o600))
+			}
+			// A push to GitHub meets the goal while the goal's work waits on its review, and other work then merges.
+			met := ahead(t, bare)("greet.go", greetingCode)
+			require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", met).Run())
+			id := assign(t, started, cookie, "Add a farewell", repo)
+			next(t, checks).print <- typed(`{"questions":[]}`)
+			other := begin(t, turns, id)
+			commit(t, other.dir, "farewell.txt", "Goodbye!\n")
+			other.print <- typed(`{"status":"done","report":"Added the farewell.","options":[]}`)
+			review := waitForCard(t, started, cookie, "Added the farewell.")
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+			// The merge has the goals read again, and the check passes: hq closes the goal's pull request, then its task.
+			readings(t, counted, 2)
+			require.Eventually(t, func() bool {
+				return strings.Contains(calls(t, bare), "pr close 1 --repo acme/greet\n")
+			}, patience, tick)
+			assert.Equal(t, http.StatusNoContent, deliver(started, "pull_request", fmt.Sprintf(pullClosed, "closed"), signing(t, home)).status)
+			closed := regexp.MustCompile(`<header data-state="closed"><span>#1</span> <b>acme/greet</b>[^\n]* <span>` + test.answer + `</span> <time>`)
+			require.Eventually(t, func() bool {
+				return closed.MatchString(page(started, cookie, "/tasks").body)
+			}, patience, tick)
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 			assert.Empty(t, checks)
 			assert.Empty(t, turns)
 		})

@@ -87,7 +87,7 @@ const (
 	// rejected is how a task closes whose pull request was closed on GitHub without merging, and gitHub who closed it.
 	rejected = "reject"
 	gitHub   = "github"
-	// goalMet is how a task hq added for a goal closes when the goal's check passes before any worker started it.
+	// goalMet is how a task hq added for a goal closes when the goal's check passes while the task is open.
 	goalMet = "met"
 	// stillOpen is the word for a task that has not closed, and inLine the state of one that waits for a worker.
 	stillOpen = "open"
@@ -479,6 +479,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /hook", s.hook)
 	mux.HandleFunc("POST /github", s.webhook)
 	mux.HandleFunc("POST /ask", s.ask)
+	mux.HandleFunc("DELETE /ask", s.ask)
 	mux.HandleFunc("POST /mcp", s.tools)
 	mux.HandleFunc("POST /answer", s.answer)
 	mux.HandleFunc("POST /subscribe", s.subscribe)
@@ -1226,6 +1227,12 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 	// The card's id is made from the whole body.
 	// So a resend is the same card, and no caller can name a card that is not its own.
 	id := outsideID + digest(string(body))
+	// The asker takes its question back with the same body: the card leaves the Queue unanswered, and is not logged.
+	if r.Method == http.MethodDelete {
+		s.release(func(h *held) bool { return h.ID == id })
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	s.mu.Lock()
 	prior, err := load(s.asks, id)
 	at := slices.IndexFunc(s.open, func(h *held) bool { return h.ID == id })
@@ -3183,7 +3190,7 @@ var endings = map[ending]string{
 	{rejected, gitHub}:       "closed on GitHub without merging",
 	{canceled, device}:       "canceled by you",
 	{canceled, orchestrator}: "canceled by the orchestrator, on your word",
-	{goalMet, orchestrator}:  "closed by hq before any work, as its goal was met",
+	{goalMet, orchestrator}:  "closed by hq, as other work met its goal",
 }
 
 // digest logs on the Log, with no push, each task closed since the last digest and the goal it met, each loop that ran
@@ -3706,10 +3713,9 @@ func (s *server) round(ctx context.Context, dir string) {
 			tries, last = tries+1, tried
 		}
 		check := checked.FindStringSubmatch(words)
-		// A task no worker has started is not needed once its goal's check passes, so hq closes it with its cards.
-		_, unstarted := os.Stat(filepath.Join(s.trees, last.ID, ".git"))
-		if tries > 0 && last.Answered.IsZero() && check != nil && unstarted != nil &&
-			s.passes(ctx, dir, commit, check[1]) && s.settle(last.ID, goalMet, orchestrator) == nil {
+		// An open task is not needed once its goal's check passes.
+		if tries > 0 && last.Answered.IsZero() && check != nil && s.passes(ctx, dir, commit, check[1]) &&
+			s.retire(ctx, last) == nil {
 			read = append(read, goal{Words: heading, Met: true, Last: last.ID})
 			continue
 		}
@@ -3745,6 +3751,22 @@ func (s *server) round(ctx context.Context, dir string) {
 	if added > 0 && open+added > 1 {
 		s.reorder(ctx)
 	}
+}
+
+// retire closes an open task whose goal other work met, with its cards. Its pull request closes first, so none merges
+// after: one that will not, as when it merged meanwhile, leaves the task to its own end.
+func (s *server) retire(ctx context.Context, task entry) error {
+	if task.Pull != 0 {
+		closing, stop := context.WithTimeout(ctx, gitTimeout)
+		_, err := s.run(
+			closing, task.Machine, "", task.Dir, "", "gh", "pr", "close", strconv.Itoa(task.Pull), "--repo", task.Repo,
+		)
+		stop()
+		if err != nil {
+			return fmt.Errorf("closing the pull request of task %s: %w", task.ID, err)
+		}
+	}
+	return s.settle(task.ID, goalMet, orchestrator)
 }
 
 // branch is the commit of the branch tasks in dir start from: origin's, fetched now, for a repository on GitHub.
