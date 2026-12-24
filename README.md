@@ -770,6 +770,8 @@ An answer the orchestrator gives on your words is on the Log page marked `orches
 
 A message still waiting for its reply when `hq` stops is answered at the next start, in the order sent. A turn run again for one message adds each of its tasks once, in the words it first gave, and gives no answer or cancel twice.
 
+A task it moves to another repository, with the move a worker's card offers, also closes with `by: orchestrator` in its file. Its copy there waits for your Approve.
+
 ### Goals
 
 A repository can keep your goals for it in `goals.md`, at its root. Each goal starts at a heading of level two and runs to the next one. A line of its own that reads `Check:` and then a command between backquotes says how to tell the goal is met: the command passes. Text before the first such heading is not a goal.

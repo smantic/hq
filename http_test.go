@@ -124,6 +124,8 @@ func TestAnswerIsValidated(t *testing.T) {
 		{name: "label that was not offered", form: url.Values{"id": {questionID}, "q0": {"Semicolon"}}, wantErr: `"Semicolon" is not an answer on this card`},
 		{name: "question left unanswered", form: url.Values{"id": {questionID}, "q0other": {"  "}}, wantErr: "choose one answer, or type your own"},
 		{name: "two labels", form: url.Values{"id": {questionID}, "q0": {"Period", "Exclamation mark"}}, wantErr: "choose one answer, or type your own"},
+		{name: "answer to a second question the card does not ask", form: url.Values{"id": {questionID}, "q0": {"Period"}, "q1": {"Exclamation mark"}}, wantErr: "answer only the questions on this card"},
+		{name: "allow on a question", form: url.Values{"id": {questionID}, "q0": {"Period"}, "answer": {"allow"}}, wantErr: "answer only the questions on this card"},
 		{name: "permission answer that is neither", form: url.Values{"id": {permissionID}, "answer": {"maybe"}}, wantErr: "the answer must be allow or deny"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -2674,6 +2676,15 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 				return `{"reply":"Answered.","answers":[{"card":"` + card + `","labels":["Semicolon"],"quote":"End the greeting with a semicolon"}]}`
 			},
 			want: "Not answered: \"Semicolon\" is not an answer on this card",
+		},
+		{
+			name:    "AnswersToQuestionsTheCardDoesNotAsk",
+			message: "End the greeting with a period and merge it",
+			ask:     question,
+			result: func(card string) string {
+				return `{"reply":"Answered.","answers":[{"card":"` + card + `","labels":["Period","Accept"],"quote":"End the greeting with a period and merge it"}]}`
+			},
+			want: "Not answered: answer only the questions on this card",
 		},
 		{
 			name:    "AcceptOnAReview",

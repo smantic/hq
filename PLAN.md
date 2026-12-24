@@ -352,6 +352,7 @@ One line for each piece. A new piece is a new line at the end.
 - His Accept is for the worker's files its card was made from, as well as for the card's list of files that would land. A commit since that changes them is checked as other work is and put to him on a new card: until he accepts that card, nothing of it merges, no hidden file of it is pushed, and his Accept does not stand through its conflicts.
 - A task an agent adds with the token goes only in a repository `hq` was started with or a task of his has used, on `hq`'s own machine. `hq` clones nothing and runs nothing on another machine for it, so the token cannot bring `hq`'s git, goals or workers anywhere new.
 - The orchestrator reads nothing of a task an agent added until he approves it, nor ever of one he cancels on its card: not in a chat or order turn, the review of `hq`'s work, the loops or its tools. Approved beside another open task, it gets an order turn as a task from the form does.
+- An answer to a question a card does not ask, or Allow or Deny on a card that is not a permission, is refused, so the Log keeps only answers that were given. A task the orchestrator moves to another repository on his words closes with `by: orchestrator`, as one it cancels does.
 
 ### Tests
 

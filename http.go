@@ -3912,6 +3912,10 @@ func (h *held) reply(form url.Values) (string, error) {
 		}
 		return "", errors.New("the answer must be allow or deny")
 	}
+	// The Log keeps every answer the form holds, so one to a question the card does not ask would be logged and not given.
+	if form.Has("answer") || form.Has(field(len(h.Choices))) || form.Has(field(len(h.Choices))+"other") {
+		return "", errors.New("answer only the questions on this card")
+	}
 	for i, c := range h.Choices {
 		if strings.TrimSpace(form.Get(field(i)+"other")) == "" {
 			labels := form[field(i)]

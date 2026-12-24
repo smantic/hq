@@ -282,7 +282,11 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 			j.at.Note = "Not moved: " + err.Error()
 			return j.at
 		}
-		_ = j.site.settle(j.task.ID, canceled, device)
+		// The task closes as canceled by whoever the Log says gave the answer: the user, or the orchestrator on their words.
+		j.site.mu.Lock()
+		given, _ := load(j.site.asks, asked.ID)
+		j.site.mu.Unlock()
+		_ = j.site.settle(j.task.ID, canceled, cmp.Or(given.By, device))
 		return position{Done: true}
 	}
 	// Changes the user asks for on a review, and their answer to the worker's question, become part of the task, which
