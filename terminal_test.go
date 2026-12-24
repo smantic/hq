@@ -212,9 +212,10 @@ func TestTerminalShowsACardsTaskAndWhatEachAnswerDoes(t *testing.T) {
 	console.screen.shows(t, "Task: "+greeting)
 	console.screen.shows(t, "Your task leaves this open.")
 
-	// Answering, each answer says what it does.
+	// Answering, each answer says what it does, and the one the orchestrator recommends is marked.
 	console.press(t, enter)
 	console.screen.shows(t, "Ends the task. Its other cards go with it.")
+	console.screen.shows(t, "Period · Recommended")
 }
 
 func TestTerminalFollowsTheQueueLive(t *testing.T) {

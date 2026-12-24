@@ -139,7 +139,8 @@ func TestWorkTheJudgeDoesNotPassGoesToTheUser(t *testing.T) {
 
 			queue := page(started, cookie, "/").body
 			assert.Contains(t, queue, reviewHeading)
-			assert.Contains(t, queue, "The greeting ends with an exclamation mark. go test passes.\n\ngreet.go | 3 ")
+			assert.Contains(t, queue, `<p class="lead">The greeting ends with an exclamation mark. go test passes.</p>`+"\n  "+
+				`<details class="more"><summary>Details</summary><p class="text">greet.go | 3 `)
 			_, err := os.Stat(filepath.Join(repo, "greet.go"))
 			require.ErrorIs(t, err, os.ErrNotExist)
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
@@ -255,8 +256,8 @@ func TestAcceptOnAReviewMergesTheWorkIntoTheRepository(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/").body, "greeting.txt | 1 ")
 	// A repository with no origin has nowhere to push to, so there is nothing to link.
 	assert.NotContains(t, page(started, cookie, "/").body, "Review on GitHub")
-	// The turn that summarizes the card failed, so the card holds the worker's report without a summary.
-	assert.NotContains(t, page(started, cookie, "/").body, "In short:")
+	// The turn that summarizes the card failed, so the card leads with the worker's report.
+	assert.Contains(t, page(started, cookie, "/").body, `<p class="lead">The greeting ends with an exclamation mark. go test passes.</p>`)
 	assert.Empty(t, turns)
 	_, err := os.Stat(filepath.Join(repo, "greeting.txt"))
 	require.ErrorIs(t, err, os.ErrNotExist)

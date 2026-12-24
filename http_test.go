@@ -158,7 +158,7 @@ func TestLogEntryLeadsWithTheStartOfWhatWasAsked(t *testing.T) {
 	assert.Contains(t, log, "<summary>")
 	assert.Contains(t, log, `<p class="answer">Yes, staging only.</p>`)
 	assert.Contains(t, log, `<p class="about">`+asked[:80]+`</p>`)
-	assert.Contains(t, log, "<pre tabindex=\"0\">"+asked+"\n\nThe orchestrator left this to you: Only you can say.</pre>")
+	assert.Contains(t, log, "<pre>"+asked+"\n\nWhy this is yours to decide: Only you can say.</pre>")
 	next(t, turns)
 }
 
@@ -507,6 +507,23 @@ var screens = []struct {
 	{"desktop", 1280, 800, 1},
 }
 
+// browser opens a tab in Chromium on the device the cookie pairs.
+func browser(t *testing.T, started site, cookie string) context.Context {
+	t.Helper()
+	// Drawn without a GPU, each part of a page whole before it is shown, so the same page gives the same pixels.
+	allocated, closed := chromedp.NewExecAllocator(context.Background(), append(chromedp.DefaultExecAllocatorOptions[:], chromedp.NoSandbox,
+		chromedp.DisableGPU, chromedp.Flag("disable-partial-raster", true), chromedp.Flag("run-all-compositor-stages-before-draw", true),
+		chromedp.Flag("force-color-profile", "srgb"), chromedp.Flag("font-render-hinting", "none"), chromedp.Flag("disable-lcd-text", true),
+	)...)
+	t.Cleanup(closed)
+	tab, stop := chromedp.NewContext(allocated)
+	t.Cleanup(stop)
+	name, value, _ := strings.Cut(cookie, "=")
+	_, err := chromedp.Call(tab, network.SetCookie, network.SetCookieParams{Name: name, Value: value, URL: started.url})
+	require.NoError(t, err)
+	return tab
+}
+
 // drawn runs hq with what its pages hold most days: tasks, a question, a prompt, work left to the user, a message and
 // principles. It opens each page in Chromium at each size, checks it when checked is set, and returns its pictures.
 func drawn(t *testing.T, checked bool) map[string][]byte {
@@ -534,18 +551,7 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	sent := say(started, cookie, uuid.New().String(), "Keep every page usable on a phone.")
 	next(t, turns).print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	name, value, _ := strings.Cut(cookie, "=")
-
-	// Drawn without a GPU, each part of a page whole before it is shown, so the same page gives the same pixels.
-	browser, closed := chromedp.NewExecAllocator(context.Background(), append(chromedp.DefaultExecAllocatorOptions[:], chromedp.NoSandbox,
-		chromedp.DisableGPU, chromedp.Flag("disable-partial-raster", true), chromedp.Flag("run-all-compositor-stages-before-draw", true),
-		chromedp.Flag("force-color-profile", "srgb"), chromedp.Flag("font-render-hinting", "none"), chromedp.Flag("disable-lcd-text", true),
-	)...)
-	defer closed()
-	tab, stop := chromedp.NewContext(browser)
-	defer stop()
-	_, err = chromedp.Call(tab, network.SetCookie, network.SetCookieParams{Name: name, Value: value, URL: started.url})
-	require.NoError(t, err)
+	tab := browser(t, started, cookie)
 	// The same look draws the same bytes: no time shows on a picture, and no folder this run made.
 	plain := `<style>time { font-size: 0 !important } time::after { content: "Dec 24 12:00"; font-size: 13px }</style>`
 	folders := regexp.QuoteMeta(filepath.Dir(store)) + `/\d+`
@@ -758,7 +764,7 @@ func TestPermissionCardShowsEveryInputField(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			held := hold(context.Background(), t, started, wants(id, worker.dir, test.tool, test.input))
-			prompt := waitForCard(t, started, cookie, "<pre tabindex=\"0\">"+test.tool)
+			prompt := waitForCard(t, started, cookie, "<pre>"+test.tool)
 
 			shown := html.UnescapeString(page(started, cookie, "/").body)
 
@@ -1260,9 +1266,9 @@ func TestAcceptingAWorkersReviewClosesTheTask(t *testing.T) {
 	// The card names its task by number and folds its text, then says what the worker did, and what each answer does.
 	assert.Contains(t, queue, `<header data-kind="review"><span>#1</span> <b>`+filepath.Base(repo)+"</b>")
 	assert.Contains(t, queue, `<details class="task"><summary>Task: `+greeting+`</summary></details>`)
-	assert.Contains(t, queue, "<pre tabindex=\"0\">The greeting ends with an exclamation mark. go test passes.")
+	assert.Contains(t, queue, `<p class="lead">The greeting ends with an exclamation mark. go test passes.</p>`)
 	assert.Contains(t, queue, reviewHeading)
-	assert.Contains(t, queue, `<button name="q0" value="Accept">Accept<small>Merges the pull request and closes the task.</small></button>`)
+	assert.Contains(t, queue, `<button name="q0" value="Accept">Accept<small>Merges the work, if it changes anything, and closes the task.</small></button>`)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
@@ -1285,6 +1291,26 @@ func TestAcceptingAWorkersReviewClosesTheTask(t *testing.T) {
 	assert.Contains(t, log, "<span>review</span> <span>#1</span> <span>device</span>")
 	assert.Contains(t, log, `<p class="answer">Accept</p>`)
 	assert.Empty(t, turns)
+}
+
+func TestEnterInACardsBoxSendsOnlyWhatWasTyped(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, greeting, repository(t))).print <- typed(doneResult)
+	review := waitForCard(t, started, cookie, "go test passes")
+	tab := browser(t, started, cookie)
+	box := chromedp.CSS(`[id="` + review + `"] input[name=q0other]`)
+
+	// Enter in the empty box sends no answer, where the browser would otherwise send the card's first one, Accept.
+	limited, stop := context.WithTimeout(tab, patience)
+	defer stop()
+	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/"), chromedp.Focus(box),
+		chromedp.KeyEvent("\r"), chromedp.WaitVisible(chromedp.CSS(`[role=alert]`))))
+	assert.Equal(t, review, card(page(started, cookie, "/").body, "go test passes"))
+	// With words in it, Enter sends them, as Send does.
+	require.NoError(t, chromedp.Do(tab, chromedp.SendKeys(box, "End it with a period\r")))
+	assert.Equal(t, "End it with a period", strings.TrimSpace(next(t, turns).stdin))
 }
 
 func TestReplyOnAReviewGoesBackToTheWorker(t *testing.T) {
@@ -1621,9 +1647,9 @@ func TestCancelStopsTheWorkerAndClosesTheTask(t *testing.T) {
 	worker := begin(t, turns, id)
 	// Cancelling sits apart from the task's text, and asks once more before it acts.
 	assert.Contains(t, page(started, cookie, "/tasks").body, `<details class="end">
-    <summary>Cancel this task</summary>
+    <summary>Close this task</summary>
     <form method="post" action="/tasks"><p>Its worker stops, and its cards leave the Queue.</p>`+
-		`<button name="cancel" value="`+id+`" class="stop">Cancel task #1</button></form>`)
+		`<button name="cancel" value="`+id+`" class="stop">Close task #1</button></form>`)
 
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
 
@@ -1686,14 +1712,16 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
 	assert.Contains(t, tasks, "<span>added by an agent</span>")
-	// The card's text is the task itself, so its task is not folded under the number as well.
-	waitForCard(t, started, cookie, "<pre tabindex=\"0\">An agent added this task. hq cannot check which agent it is. No worker starts it until you approve it.\n\n"+greeting+"</pre>")
+	// The card leads with the task itself, so its task is not folded under the number as well.
+	asked := waitForCard(t, started, cookie, `<p class="lead">`+greeting+`</p>`+"\n  "+
+		`<p class="text">An agent added this task. hq cannot check which agent it is. No worker starts it until you approve it.</p>`)
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, `<header data-kind="approval"><span>#1</span> <b>`)
 	assert.NotContains(t, queue, `<details class="task">`)
 	assert.Contains(t, queue, "<legend>Start this task? Words you type start it too, added to it as changes.</legend>")
 	assert.Contains(t, queue, `<button name="q0" value="Approve">Approve<small>A worker starts it.</small></button>`)
-	assert.Contains(t, queue, `<button name="q0" value="Cancel">Cancel<small>Closes it without starting it.</small></button>`)
+	assert.Contains(t, queue, `<summary>Close this task</summary>`+"\n    "+`<form method="post" action="/answer"><input type="hidden" name="id" value="`+asked+
+		`"><p>Closes it without starting it.</p><button name="q0" value="Cancel" class="stop">Close task #1</button></form>`)
 	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "pending: true\n")
@@ -1918,7 +1946,7 @@ func TestWorkersPermissionPromptIsAnsweredFromTheQueue(t *testing.T) {
 			queue := page(started, cookie, "/").body
 			assert.Contains(t, queue, `<header data-kind="permission"><span>#1</span> <b>`+filepath.Base(repo)+"</b>")
 			assert.Contains(t, queue, `<details class="task"><summary>Task: `+greeting+`</summary></details>`)
-			assert.Contains(t, queue, "<pre tabindex=\"0\">Bash: git push origin main\nPublish the branch\n\n"+
+			assert.Contains(t, queue, "<pre>Bash: git push origin main\nPublish the branch\n\n"+
 				"Allow lets the worker run this once. Deny keeps it from running, and the worker goes on without it.</pre>")
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
 
@@ -1974,7 +2002,7 @@ func TestCallAutoModeBlockedIsAnsweredFromTheQueue(t *testing.T) {
 			require.Len(t, device.received(), 1)
 			assert.Equal(t, map[string]string{"title": filepath.Base(repo) + " · permission", "body": "Bash: git push origin main", "url": "/?" + prompt + "#" + prompt},
 				device.open(t, device.received()[0].body))
-			assert.Contains(t, page(started, cookie, "/").body, "<pre tabindex=\"0\">Bash: git push origin main\nPublish the branch\n\nAuto mode blocked this: Pushing to the default branch\n\n"+
+			assert.Contains(t, page(started, cookie, "/").body, "<pre>Bash: git push origin main\nPublish the branch\n\nAuto mode blocked this: Pushing to the default branch\n\n"+
 				"Allow lets the worker run this once. Deny keeps it from running, and the worker goes on without it.</pre>")
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
 
@@ -2181,7 +2209,7 @@ func TestOrchestratorGivesATaskItAddsInChatABudget(t *testing.T) {
 	assert.Contains(t, orchestrator.stdin, "\nClosed tasks:\n- closed (cancel), in "+repo+", used 2.0 points: "+greeting+"\n")
 	orchestrator.print <- typed(`{"reply":"Added a task to greet in French.","tasks":[{"text":"Greet in French","dir":"` + repo + `","budget":3,"quote":"greet in French"}]}`)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 0.0 of 3 points</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 0 of 3 points</span>")
 }
 
 func TestChatBudgetThatIsNotAPositiveNumberIsNotKept(t *testing.T) {
@@ -4280,7 +4308,7 @@ func TestDigestTellsWhatClosedSinceTheLastOne(t *testing.T) {
 	}, patience, tick)
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<b>hq</b> <span>digest</span>")
-	assert.Contains(t, log, "<pre tabindex=\"0\">#2 "+filepath.Base(repo)+" canceled by you: "+greeting+"\n\n"+
+	assert.Contains(t, log, "<pre>#2 "+filepath.Base(repo)+" canceled by you: "+greeting+"\n\n"+
 		"#1 "+filepath.Base(repo)+" merged on your Accept: The greeting is in French\nGoal met: The greeting is in French</pre>")
 	later := assign(t, started, cookie, greeting, repo)
 	worker = begin(t, turns, later)
@@ -4296,7 +4324,7 @@ func TestDigestTellsWhatClosedSinceTheLastOne(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">1 task closed</p>`)
 	}, patience, tick)
-	assert.Contains(t, page(started, cookie, "/log").body, "<pre tabindex=\"0\">#3 "+filepath.Base(repo)+" canceled by you: "+greeting+"</pre>")
+	assert.Contains(t, page(started, cookie, "/log").body, "<pre>#3 "+filepath.Base(repo)+" canceled by you: "+greeting+"</pre>")
 }
 
 func TestDigestTellsOfEachReviewOfHqsWork(t *testing.T) {
@@ -4527,7 +4555,7 @@ func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testin
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {proposed}, "q0": {"Add task"}}).status)
 	worker := begin(t, turns, proposed)
 	assert.Equal(t, "Say on the Tasks page what each button does", worker.stdin)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "used 0.0 of 3 points")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "used 0 of 3 points")
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, proposed).status)
 	stopped(t, worker)
 	assert.Empty(t, turns)
@@ -5389,5 +5417,5 @@ func TestGoalsNextTaskKeepsItsBudget(t *testing.T) {
 
 	goalWorker(t, turns)
 	// The closed task, the open one and their goal each show it.
-	assert.Equal(t, 3, strings.Count(page(started, cookie, "/tasks").body, "<span>used 2.0 of 6 points</span>"))
+	assert.Equal(t, 3, strings.Count(page(started, cookie, "/tasks").body, "<span>used 2 of 6 points</span>"))
 }

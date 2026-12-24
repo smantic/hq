@@ -42,7 +42,7 @@ import (
 //go:embed pages.html
 var pagesHTML string
 
-var pages = template.Must(template.New("pages").Parse(pagesHTML))
+var pages = template.Must(template.New("pages").Funcs(template.FuncMap{"points": points}).Parse(pagesHTML))
 
 // static holds what a browser fetches without the device cookie: the push worker and the home-screen manifest.
 //
@@ -298,10 +298,13 @@ var reserved = map[[2]string]bool{{review, accept}: true, {approval, approve}: t
 // errUsed answers a form whose id has already stored something else.
 var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
 
-// choice is the question on a worker's card and the options it offers, each its own submit button.
+// choice is the question on a worker's card and the options it offers, each its own submit button. Recommended is the
+// label of the one the card marks, and Why, on a question read from a task, the orchestrator's reason for its first.
 type choice struct {
-	Question string
-	Options  []option
+	Question    string
+	Options     []option
+	Recommended string
+	Why         string
 }
 
 type option struct {
@@ -876,13 +879,12 @@ func (s *server) decide(form url.Values, by, evidence string) error {
 		return errSettled
 	}
 	ask, label := s.open[at], picked(form, 0)
-	does, _, _ := asks(label)
 	switch {
 	case by == device:
 	case ask.Kind == permission || ask.Cause == exhausted || reserved[[2]string{ask.Kind, label}]:
 		return errors.New("only the user may give this answer, with a tap on the Queue")
 	// What a card's close does is recorded as the user's, so the orchestrator closes a task with its own cancel.
-	case does == closeTask || ask.Kind == approval && label == cancel:
+	case ends(ask.Kind, label):
 		return errors.New("to close a task, cancel it by its number")
 	}
 	reply, err := ask.reply(form)
@@ -1448,7 +1450,9 @@ type shownCard struct {
 	Questions []string   `json:"questions,omitempty"`
 	Options   [][]string `json:"options,omitempty"`
 	Does      [][]string `json:"does,omitempty"`
-	Artifacts int        `json:"artifacts,omitempty"`
+	// Recommended is the label of the answer each question's card marks, empty for none.
+	Recommended []string `json:"recommended,omitempty"`
+	Artifacts   int      `json:"artifacts,omitempty"`
 }
 
 // listCards gives the terminal UI and the orchestrator's tools the cards as data.
@@ -1464,7 +1468,7 @@ func listCards(cards []*held, number map[string]int, text map[string]string) []s
 			for _, offered := range asked.Options {
 				labels, does = append(labels, offered.Label), append(does, offered.Does)
 			}
-			listed.Questions = append(listed.Questions, asked.Question)
+			listed.Questions, listed.Recommended = append(listed.Questions, asked.Question), append(listed.Recommended, asked.Recommended)
 			listed.Options, listed.Does = append(listed.Options, labels), append(listed.Does, does)
 		}
 		list = append(list, listed)

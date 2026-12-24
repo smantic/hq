@@ -109,7 +109,7 @@ func (j *job) ours(past entry) bool {
 func (j *job) subject(parts ...string) string {
 	lead := ""
 	if j.at.Summary != "" {
-		lead = "In short: " + j.at.Summary
+		lead = inShort + j.at.Summary
 	}
 	return strings.Join(slices.DeleteFunc(
 		slices.Concat([]string{lead, j.at.Report}, parts),

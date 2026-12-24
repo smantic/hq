@@ -459,7 +459,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 
 ### Cards
 
-A `decision` or `review` card starts with "In short:", two sentences that say what you are asked to decide and what each answer leads to. A Claude turn with no tools writes them. It reads what you wrote, the card's text and its options. For a review it also reads the worker's diff, unless the diff is over 100 KB. If that turn fails, the card shows without a summary.
+A `decision` or `review` card leads with two sentences that say what you are asked to decide and what each answer leads to, and the worker's own text follows under Details. A Claude turn with no tools writes them. It reads what you wrote, the card's text and its options. For a review it also reads the worker's diff, unless the diff is over 100 KB. If that turn fails, the card leads with the worker's own first lines. The Log keeps the two sentences after "In short:".
 
 Each card below has one line for each fact, so a new fact is a new line at the end of its card.
 
@@ -469,6 +469,10 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - Under that heading, the task's text shows as one line. Tap it to read all of it. An `approval` card has none, since its text is the task.
 - A heading over the answers says what to do on that kind of card and what the words you type do.
 - Under an answer, a short line says what it does, such as "Ends the task. Its other cards go with it." under Close task.
+- A card's text leads in large type, and is shown whole, however long. A `permission` card shows the call in a box, in a typewriter font.
+- The answer the orchestrator recommends is marked Recommended on its own button.
+- Close this task sits apart under the answers, in red. Tap it, then Close task #3 under it: two taps, so it is not tapped by mistake. Cancel on an `approval` card sits apart the same way.
+- Enter in the box for your own answer sends what you typed, as Send does. With the box empty it sends nothing, and says to pick an answer.
 
 #### `question`
 
@@ -479,7 +483,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - Once you answer it, the orchestrator reads the task again, and may ask the next.
 - The turn lists every choice the task leaves open that changes what gets built, a part of what you asked that would be left out included.
 - A task has one `question` card at a time. The turn lists the choices in the order you should answer them, and the first is asked.
-- The card's text gives the question with the answer the orchestrator recommends, which is the first of its options.
+- The card gives the question, with the orchestrator's reason for the answer it recommends under it. That answer is the first of its options, marked Recommended.
 - The turn is also given the latest 50 commits on the repository's main branch, fetched from `origin` for a repository on GitHub, and its open pull requests. It never asks whether something has already been built. What main holds is built, and it asks only what that leaves open. What an open pull request holds is in progress, and it asks only what that pull request leaves undecided.
 - Anyone can open a pull request on a public repository, so the turn is given only those opened by the repository's owner, a member of the organization that owns it or a collaborator, the latest 30. Their text is handed over between two marker lines made for that turn.
 - An answer is added to the task's text as you give it. If `hq` restarts while the card is open, the task is read again with the answers so far and only what is still open is asked.
@@ -487,7 +491,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The orchestrator's answer to such a choice is on the Log page, marked `orchestrator`, with its reason and any words of yours it quoted. The worker starts with it. It is not added to the task's text, and the judge does not read it.
 - Each read replaces the answers the read before it gave, so the worker is not told an answer your reply has changed.
 - A task that leaves nothing open gets no card.
-- The turn is told to word each question plainly and to say what its answer changes. The recommended answer is on a line of its own under it.
+- The turn is told to word each question plainly and to say what its answer changes.
 - The read offers only answers that can be done now and lose or break nothing. A choice with one such answer is a detail, which it picks.
 - On GitHub, the task is read again each time the [webhook](#conflicts-github-tells-hq-of) says your branch moved, and the read is shown the question on the card. If nothing is left to ask, the card goes and the worker starts. If the question or its answers changed, it is shown as a new card, with a push of its own. Otherwise the card stays as it is.
 
@@ -504,6 +508,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A worker's rules tell it to offer only options it can carry out within those rules, as the repository is now, and that lose no work.
 - The orchestrator is given the latest commits of your branch and the repository's open pull requests. It leaves off the card each option that cannot be done now, would lose or break work, or goes against what you said. With one option left, it answers with it, unless only you can say whether it happens at all.
 - On GitHub, the orchestrator reads the question again each time the [webhook](#conflicts-github-tells-hq-of) says your branch moved. If it can now answer, the worker gets its answer and the card goes. If an option no longer holds, the card is shown again without it, as a new card with a push of its own. Otherwise the card stays as it is. A tap made while it reads is your answer.
+- When the orchestrator leaves the question to you, it marks the answer it would pick, if one fits, and the card says under Details why the question is yours to decide. When its turn fails, the card says so in plain words, with what went wrong after them.
 
 #### `review`
 
@@ -552,7 +557,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - When: the review of `hq`'s work finds that a decision of yours, in the repository's `PLAN.md` under "Decided by Tyler" and made since an open task was added, goes against that task. Each such task gets its own card, and only one, ever.
 - The card shows the task, your decision and the review's reason.
 - While it waits, the task's own cards, such as its worker's questions, are hidden from the Queue and send no push.
-- Your answers: Close task closes the task, as a cancel on the Tasks page does. Keep it, or your own text, keeps the task, and its cards come back.
+- Your answers: Close task closes the task, as on the Tasks page. Keep it, or your own text, keeps the task, and its cards come back.
 
 ### Review of hq's own work
 
@@ -744,9 +749,9 @@ The orchestrator also holds back a task whose work would change the same code as
 
 Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 02:00". At that time its worker starts. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
 
-Cancel on the Tasks page stops the worker and closes the task.
+Close this task on the Tasks page, then Close task #3 under it, stops the worker and closes the task.
 
-Close task on a question, decision or review card does the same, at once. So does a typed answer on one of those cards that starts with "close the task", "close this task", "close task", "cancel the task", "cancel this task" or "cancel task", in any case and after an optional "please". No worker turn runs and no checklist is written. Any other typed answer goes on as before.
+Close task on a question, decision, review or failure card does the same, at once. So does a typed answer on one of those cards that starts with "close the task", "close this task", "close task", "cancel the task", "cancel this task" or "cancel task", in any case and after an optional "please". No worker turn runs and no checklist is written. Any other typed answer goes on as before.
 
 The Chat page sends a message to the orchestrator: a Claude agent that sees your principles, the task list and the last ten exchanges, and reads `hq` with tools of its own. The page shows those exchanges above the box, and the reply once it lands, which can take minutes. Clear the conversation, above them, leaves every exchange up to the latest one shown out of the page and out of the orchestrator's prompt. Their files stay in `<store>/chat/`, so a principle stated in them is still kept and used, and `<store>/cleared` holds the time it cleared up to. It answers, it can add tasks, which start at once, and it can reorder them. When a message is unclear, or a task would need a guess to word, it adds no task and asks you what you mean. It can only add a task in a repository an earlier task has already used, so the first task for a repository goes through the form. It cannot change a task's text.
 

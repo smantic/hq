@@ -26,7 +26,7 @@ func TestOrchestratorsTurnsForATaskCountAgainstItsBudget(t *testing.T) {
 	next(t, checks).print <- costing(`{"questions":[],"budget":3}`, "0.5")
 
 	begin(t, turns, second)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 1.0 of 3 points</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 1 of 3 points</span>")
 }
 
 func TestTaskOnGitHubIsNamedByItsOwnerAndRepository(t *testing.T) {
