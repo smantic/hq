@@ -474,6 +474,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /hook", s.hook)
 	mux.HandleFunc("POST /github", s.webhook)
 	mux.HandleFunc("POST /ask", s.ask)
+	mux.HandleFunc("DELETE /ask", s.ask)
 	mux.HandleFunc("POST /mcp", s.tools)
 	mux.HandleFunc("POST /answer", s.answer)
 	mux.HandleFunc("POST /subscribe", s.subscribe)
@@ -1217,6 +1218,12 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 	// The card's id is made from the whole body.
 	// So a resend is the same card, and no caller can name a card that is not its own.
 	id := outsideID + digest(string(body))
+	// The asker takes its question back with the same body: the card leaves the Queue unanswered, and is not logged.
+	if r.Method == http.MethodDelete {
+		s.release(func(h *held) bool { return h.ID == id })
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	s.mu.Lock()
 	prior, err := load(s.asks, id)
 	at := slices.IndexFunc(s.open, func(h *held) bool { return h.ID == id })

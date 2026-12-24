@@ -349,6 +349,7 @@ One line for each piece. A new piece is a new line at the end.
 - A worker that commits nothing gets no pull request, which GitHub would refuse, and its card's Accept closes the task with nothing merged.
 - When `hq` finds no `COMMANDMENTS.md`, or a blank one, the Queue page, the Principles page and the terminal UI say that no agent is given his commandments, and that the store's principles folder is to be linked to his dotfiles. On 2026-12-24 ripper's `hq` was found to have none: its link pointed at an old folder of one file per principle, which `hq` stopped reading on 2026-12-01, and nothing said so.
 - `hq` pulls the store's principles checkout, his dotfiles, when it starts and every hour, fast-forward only. A failed pull is said on the Queue page with git's words, and the agents keep the copy on the machine.
+- An agent outside `hq` takes back a question it asked through `/ask` by sending the same body with `DELETE`: the card leaves the Queue unanswered and is not logged. The downloads share app in his homelab asks each download request this way, and takes the card back when he decides the request on its own page or the request runs out.
 
 ### Tests
 

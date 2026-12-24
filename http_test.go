@@ -4815,6 +4815,30 @@ func TestAskSentAgainIsTheSameCard(t *testing.T) {
 	assert.Contains(t, page(next, cookie, "/").body, "Nothing is waiting on you.")
 }
 
+func TestAskTakenBackLeavesTheQueue(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	held := ask(started, outsideAsk)
+	id := waitForCard(t, started, cookie, "Move the media stack to lime?")
+
+	// Another body takes nothing back, so no caller can take back a card that is not its own.
+	other := request(context.Background(), http.MethodDelete, started.url+"/ask", "Authorization",
+		"Bearer "+started.token, `{"id":"2","question":"Move the media stack to lime?"}`)
+	require.NoError(t, other.err)
+	assert.Equal(t, http.StatusNoContent, other.status)
+	assert.Equal(t, id, waitForCard(t, started, cookie, "Move the media stack to lime?"))
+
+	// The same body takes it back. The caller still waiting is told it was not answered, and nothing is logged.
+	back := request(context.Background(), http.MethodDelete, started.url+"/ask", "Authorization",
+		"Bearer "+started.token, outsideAsk)
+	require.NoError(t, back.err)
+	assert.Equal(t, http.StatusNoContent, back.status)
+	assert.Equal(t, http.StatusServiceUnavailable, await(t, held).status)
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+	assert.Equal(t, http.StatusConflict, tap(started, cookie, url.Values{"id": {id}, "q0": {"Move it"}}).status)
+	assert.NotContains(t, page(started, cookie, "/log").body, "Move the media stack to lime?")
+}
+
 func TestAskCannotNameAWorkersCard(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
@@ -4837,24 +4861,27 @@ func TestAskRejectsWhatItCannotRaise(t *testing.T) {
 
 	for _, test := range []struct {
 		name       string
+		method     string
 		header     string
 		value      string
 		body       string
 		wantStatus int
 		wantErr    string
 	}{
-		{"BadToken", "Authorization", "Bearer wrong", outsideAsk, http.StatusUnauthorized, "bad token"},
-		{"DeviceCookieOnly", "Cookie", cookie, outsideAsk, http.StatusUnauthorized, "bad token"},
-		{"NotJSON", "Authorization", "Bearer " + started.token, `{"id":`, http.StatusBadRequest, "bad ask"},
-		{"NoID", "Authorization", "Bearer " + started.token, `{"question":"Which?","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
-		{"NoQuestion", "Authorization", "Bearer " + started.token, `{"id":"1","question":" ","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
-		{"EmptyOption", "Authorization", "Bearer " + started.token, `{"id":"1","question":"Which?","options":["A",""]}`, http.StatusBadRequest, "bad ask"},
+		{"BadToken", http.MethodPost, "Authorization", "Bearer wrong", outsideAsk, http.StatusUnauthorized, "bad token"},
+		{"DeviceCookieOnly", http.MethodPost, "Cookie", cookie, outsideAsk, http.StatusUnauthorized, "bad token"},
+		{"NotJSON", http.MethodPost, "Authorization", "Bearer " + started.token, `{"id":`, http.StatusBadRequest, "bad ask"},
+		{"NoID", http.MethodPost, "Authorization", "Bearer " + started.token, `{"question":"Which?","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
+		{"NoQuestion", http.MethodPost, "Authorization", "Bearer " + started.token, `{"id":"1","question":" ","options":["A","B"]}`, http.StatusBadRequest, "bad ask"},
+		{"EmptyOption", http.MethodPost, "Authorization", "Bearer " + started.token, `{"id":"1","question":"Which?","options":["A",""]}`, http.StatusBadRequest, "bad ask"},
+		{"TakeBackWithBadToken", http.MethodDelete, "Authorization", "Bearer wrong", outsideAsk, http.StatusUnauthorized, "bad token"},
+		{"TakeBackNotJSON", http.MethodDelete, "Authorization", "Bearer " + started.token, `{"id":`, http.StatusBadRequest, "bad ask"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// A body wrongly taken as an ask would be held open, so the call is given a deadline.
 			ctx, cancel := context.WithTimeout(context.Background(), patience)
 			defer cancel()
-			got := request(ctx, http.MethodPost, started.url+"/ask", test.header, test.value, test.body)
+			got := request(ctx, test.method, started.url+"/ask", test.header, test.value, test.body)
 			require.NoError(t, got.err)
 			assert.Equal(t, test.wantStatus, got.status)
 			assert.Contains(t, got.body, test.wantErr)

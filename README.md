@@ -606,6 +606,8 @@ The question shows as a `decision` card under the name "outside", with a push. I
 
 If the call is cut off, or `hq` restarts, send the very same body again. While the card is open that joins it. After you have answered, it prints the answer at once. A reply of 503 means not answered yet. A new question needs a new `id`, or a body that differs in any way.
 
+To take a question back, such as one settled somewhere else, send the very same body with `DELETE`. A reply of 204 means no card for it is on the Queue any more. The card goes unanswered and is not logged, and a call still waiting on it gets 503.
+
 The orchestrator never answers these, and no summary is written for them.
 
 ### A task from another agent
