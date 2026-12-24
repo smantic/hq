@@ -1411,6 +1411,35 @@ func TestPageSaysWhenHqCannotBeReached(t *testing.T) {
 	require.NoError(t, chromedp.Do(limited, chromedp.WaitVisible(chromedp.CSS(`main > .offline[role=status]`))))
 }
 
+func TestTapOnANotificationOpensOnlyHqsOwnPages(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	tab := browser(t, started, cookie)
+	require.NoError(t, chromedp.Do(tab, chromedp.Navigate(started.url+"/")))
+	for _, test := range []struct {
+		name, address, opened string
+	}{
+		{"a card of hq's", "/?card#card", started.url + "/?card#card"},
+		{"a page of another site", "https://example.com/sign-in", started.url + "/"},
+		{"an address hq's own pages are not at", "//example.com/", started.url + "/"},
+		{"no address", "http://[", started.url + "/"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// The service worker hq serves is run with the browser's notification event, and records the page it opens.
+			opened, err := chromedp.Run(tab, chromedp.Evaluate[string](`(async () => {
+				const source = await (await fetch('/sw.js')).text();
+				const listeners = {}, opened = [];
+				const worker = {location: new URL(location.href), addEventListener: (name, listener) => listeners[name] = listener};
+				new Function('self', 'clients', source)(worker, {openWindow: page => opened.push(page)});
+				listeners.notificationclick({notification: {data: `+strconv.Quote(test.address)+`, close() {}}, waitUntil() {}});
+				return new URL(opened[0], location.href).href;
+			})()`, chromedp.EvalAwaitPromise))
+			require.NoError(t, err)
+			assert.Equal(t, test.opened, opened)
+		})
+	}
+}
+
 func TestTurnOnNotificationsSaysWhyItCannot(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)

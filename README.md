@@ -189,6 +189,8 @@ Tap "Turn on notifications" on the Queue page. `hq` then sends a push the moment
 
 A push names the task's repository and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, or the card's summary, or the worker's report when there is no summary. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
 
+A tap on a notification opens only a page of `hq`'s own. A notification that names any other address opens the Queue.
+
 The Claude sign-in on the machine `hq` runs on ends on a set date, and using it does not move that date. Each run of `claude` there says when it ends. From ten days before, the Queue page says at the top when it ends and that you should sign in again on that machine, and `hq` sends one push, "hq · sign-in", for that date. `hq` keeps the date only in memory and learns it again at the next run after a restart.
 
 Nothing else pushes: your lock screen is for what needs you. A task that closes, a goal that is met and what a review of `hq`'s work found are told in one digest each evening, at 6 PM in `hq`'s time zone, on the Log page. A task the review proposes is a card, and pushes as one. The digest's entry counts what happened since the last digest, such as "3 tasks closed, 1 goal met, 1 review ran". Under that it lists each task that closed, newest first, with how it closed and the goal it met, then each review of `hq`'s work with the start of what it found and how many tasks it proposed. With nothing to tell, no digest is logged.
