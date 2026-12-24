@@ -6,9 +6,10 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/hq ./cmd/hq
 FROM golang:1.27.5-bookworm
 ARG CLAUDE_VERSION=2.1.325
 # python3 runs .github/scripts/check-comments, which CI's script calls. tzdata holds the time zone TZ names, which the
-# pages show times in and the evening digest goes by.
+# pages show times in and the evening digest goes by. Chromium and a font draw a repository's pages for its screens script.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git openssh-client curl ca-certificates make gcc python3 tzdata \
+    chromium fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 # The installer puts claude under $HOME, so give it a home outside the user's own, which a volume covers.
 RUN HOME=/opt/claude bash -c 'curl -fsSL https://claude.ai/install.sh | bash -s "$0"' "$CLAUDE_VERSION" \

@@ -75,7 +75,10 @@ type entry struct {
 	// Secrets names the secrets hq made in the user's Bitwarden for a task's worker, whose work then merges only with
 	// the user.
 	Secrets []string `yaml:"secrets,omitempty"`
-	Subject string   `yaml:"-"`
+	// Verdict is what the judge would have done with a change that shows on a repository's pages, on the card the user
+	// grades it on, which shows it only once they answer.
+	Verdict string `yaml:"verdict,omitempty"`
+	Subject string `yaml:"-"`
 }
 
 // Where names the session by its repository on GitHub, else by the last element of its working directory,

@@ -615,6 +615,19 @@ func TestChecklistIsGivenToTheWorkerAndHeldToByTheJudge(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestWorkerIsGivenTheUsersPrinciples(t *testing.T) {
+	turns := agents(t)
+	store := t.TempDir()
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	const document = "# Commandments\n\n" + periodRule
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(document+"\n"), 0o600))
+
+	worker := begin(t, turns, assign(t, started, cookie, greetingTask, repository(t)))
+
+	assert.Equal(t, greetingTask+"\n\nThe user's principles, which hold for this work as for all of theirs:\n"+document+"\n", worker.stdin)
+}
+
 func TestChecklistHoldsNothingOnTheStateOfTheBranch(t *testing.T) {
 	turns, lists := clerks(t)
 	repo, _ := hub(t)

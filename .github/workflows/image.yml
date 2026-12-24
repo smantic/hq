@@ -22,10 +22,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Tests run in the image's own base, as a user without root, because the runner's git is newer than the image's and answers some commands differently.
+      # Chromium and a font, which the test that draws every page needs as hq's image has them, are installed as root first.
       - run: >
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/home -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/gopath -e GOTOOLCHAIN=local
+          docker run --rm -e HOME=/tmp/home -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/gopath -e GOTOOLCHAIN=local
           -v "$PWD:/src" -w /src golang:1.27.5-bookworm
-          sh -c "mkdir -p /tmp/home && .github/scripts/ci vet test"
+          sh -c "apt-get update -qq && apt-get install -qq -y --no-install-recommends chromium fonts-dejavu-core > /dev/null &&
+          setpriv --reuid=$(id -u) --regid=$(id -g) --clear-groups sh -c 'mkdir -p /tmp/home && .github/scripts/ci vet test'"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.event_name == 'push'
         with:

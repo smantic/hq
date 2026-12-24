@@ -17,7 +17,7 @@
   * { box-sizing: border-box; }
   body { margin: 0; padding-bottom: calc(var(--bar) + 24px); background: var(--paper); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
   :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
-  nav { position: fixed; z-index: 1; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+  nav { position: fixed; z-index: 1; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(6, minmax(min-content, 1fr)); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
   nav a { display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 48px; padding-top: 6px; color: var(--soft); text-decoration: none; font-size: 11px; font-weight: 500; }
   nav a[aria-current] { color: var(--go); font-weight: 600; }
   nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -49,8 +49,12 @@
   .goal + .goal { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
   .goal header { margin-bottom: 0; }
   pre { margin: 0 0 14px; padding: 12px; max-height: 40vh; overflow: auto; background: var(--paper); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
-  [data-page=Tasks] article pre, [data-page=Principles] article pre { padding: 0; background: none; font: 15px/1.5 system-ui, sans-serif; }
+  /* Tasks and principles are read as text, whole. A box elsewhere that holds more than it shows is scrolled by keyboard too. */
+  [data-page=Tasks] article pre, [data-page=Principles] article pre { max-height: none; padding: 0; background: none; font: 15px/1.5 system-ui, sans-serif; }
   .artifact { display: block; width: 100%; max-height: 60vh; margin: 0 0 14px; object-fit: contain; background: var(--paper); border-radius: 10px; }
+  figure { margin: 0; }
+  figure .artifact { margin-bottom: 4px; }
+  figcaption { margin: 0 0 14px; color: var(--soft); font-size: 14px; }
   form { display: grid; gap: 8px; }
   fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
   legend { padding: 0 0 6px; font-size: 16px; font-weight: 600; line-height: 1.35; }
@@ -220,6 +224,7 @@ document.addEventListener('DOMContentLoaded', () => {
 {{define "queue"}}{{template "head" "Queue"}}
 <main>
 {{with .SignIn}}<p class="status">The Claude sign-in ends {{.}}. Sign in again on the machine hq runs on before then: after it, no agent can run.</p>{{end}}
+{{with .Commandments}}<p class="status">{{.}}</p>{{end}}
 <div id="summary" data-live>{{with .Cards}}<p class="status">{{len .}} waiting on you</p>{{end}}</div>
 {{if .Key}}
 <button id="notify" class="quiet">Turn on notifications</button>
@@ -237,11 +242,11 @@ document.getElementById('notify').onclick = async () => {
 <article id="{{.ID}}">
   <header data-kind="{{.Kind}}">{{with index $.Number .Session}}<span>#{{.}}</span> {{end}}<b>{{.Where}}</b> <time>waiting {{.Waiting}}</time></header>
   {{if ne .Kind "approval"}}{{with index $.Tasks .Session}}<details class="task"><summary>Task: {{.}}</summary></details>{{end}}{{end}}
-  <pre>{{.Subject}}</pre>
+  <pre tabindex="0">{{.Subject}}</pre>
   {{with .Stops}}<p class="about">When it is done, this should stop: {{.}}</p>{{end}}
   {{with .Budget}}<p class="about">If you add it, it may use {{.}} points.</p>{{end}}
   {{with .Unverified}}<p class="about">Not verified: the last review could not tell whether this still happens. {{.}}</p>{{end}}
-  {{$card := .ID}}{{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card}}/{{$i}}"></video>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card}}/{{$i}}">{{end}}
+  {{$card := .ID}}{{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card}}/{{$i}}"></video>{{else}}{{with $shown.Caption}}<figure><img class="artifact" alt="{{.}}" src="/artifact/{{$card}}/{{$i}}"><figcaption>{{.}}</figcaption></figure>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card}}/{{$i}}">{{end}}{{end}}
   {{end}}
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
   <form method="post" action="/answer">
@@ -301,7 +306,8 @@ document.getElementById('notify').onclick = async () => {
       <p class="answer">{{.Answer}}</p>
       <p class="about">{{printf "%.80s" .Subject}}</p>
     </summary>
-    <pre>{{.Subject}}</pre>
+    <pre tabindex="0">{{.Subject}}</pre>
+    {{with .Verdict}}<p class="about">Kept from you until you answered: {{.}}</p>{{end}}
   </details>
 </article>
 {{else}}
@@ -329,6 +335,7 @@ document.getElementById('notify').onclick = async () => {
 {{else}}
 <p class="empty">No principles yet. State one on the Chat page.</p>
 {{end}}
+{{with .Missing}}<p class="empty">{{.}}</p>{{end}}
 {{if .Document}}
 <article>
   <header><span>COMMANDMENTS.md</span></header>
@@ -365,6 +372,16 @@ document.getElementById('notify').onclick = async () => {
       </form>
     </details>
   </div>
+</article>
+{{end}}
+{{range .Grades}}
+<article>
+  <header><b>{{.Where}}</b> <span>Your grade</span> <time>{{.Answered.Local.Format "Jan 2 2006"}}</time></header>
+  {{with .Task}}<details class="task"><summary>Task: {{.}}</summary></details>{{end}}
+  <p class="answer">{{if .Merged}}You merged it.{{else}}You sent it back: {{.Answer}}{{end}}</p>
+  <p class="about">{{.Verdict}}</p>
+  {{$card := .ID}}{{range $i, $shown := .Pictures}}<figure><img class="artifact" alt="{{$shown.Caption}}" src="/artifact/{{$card}}/{{$i}}"><figcaption>{{$shown.Caption}}</figcaption></figure>
+  {{end}}
 </article>
 {{end}}
 </main>

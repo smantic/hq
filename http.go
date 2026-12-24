@@ -334,6 +334,59 @@ type artifact struct {
 	path  string
 }
 
+// Caption names a picture hq drew of a change by the folder it was drawn into, and is empty for a worker's own.
+func (shown artifact) Caption() string {
+	side := sides[filepath.Base(filepath.Dir(shown.path))]
+	if side == "" {
+		return ""
+	}
+	return side + ": " + strings.ReplaceAll(strings.TrimSuffix(filepath.Base(shown.path), ".png"), "-", " ")
+}
+
+// sides names each folder hq draws a change's pictures into.
+var sides = map[string]string{"before": "Before", "after": "After", "drive": "From the test drive"}
+
+// gradedFolder is where, beside the store's entries, the pictures of each change the user graded are kept.
+const gradedFolder = "graded"
+
+// keep copies the pictures a card showed into the store, numbered in the card's order, so its grade keeps them once
+// the worktree is gone.
+func (s *server) keep(id string, shown []artifact) error {
+	for at, picture := range shown {
+		file, err := os.OpenInRoot(picture.tree, picture.path)
+		if err != nil {
+			return fmt.Errorf("keep the pictures: %w", err)
+		}
+		data, err := io.ReadAll(file)
+		_ = file.Close()
+		target := filepath.Join(
+			filepath.Dir(s.asks), gradedFolder, id, fmt.Sprintf("%03d", at), filepath.Base(filepath.Dir(picture.path)),
+			filepath.Base(picture.path),
+		)
+		if err == nil {
+			err = os.MkdirAll(filepath.Dir(target), 0o700)
+		}
+		if err == nil {
+			err = os.WriteFile(target, data, 0o600)
+		}
+		if err != nil {
+			return fmt.Errorf("keep the pictures: %w", err)
+		}
+	}
+	return nil
+}
+
+// kept lists the pictures the store keeps for a graded change, in the order its card showed them.
+func (s *server) kept(id string) []artifact {
+	folder := filepath.Join(filepath.Dir(s.asks), gradedFolder, id)
+	found, _ := fs.Glob(os.DirFS(folder), "*/*/*")
+	shown := make([]artifact, 0, len(found))
+	for _, path := range found {
+		shown = append(shown, artifact{tree: folder, path: path})
+	}
+	return shown
+}
+
 // media maps each kind of file a card shows to the type it is served as. SVG is left out: it can carry script.
 var media = map[string]string{
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
@@ -405,6 +458,7 @@ type server struct {
 	// signIn is when the Claude sign-in on hq's machine ends, as its latest run said; zero until one says
 	signIn time.Time
 	warned time.Time // the end of the sign-in a push has gone out for
+	behind error     // why the last pull of the principles' checkout failed, nil once one succeeds
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
 	turn sync.Mutex
@@ -842,8 +896,14 @@ func (s *server) decide(form url.Values, by, evidence string) error {
 	if evidence != "" {
 		stored.Subject += "\n\nEvidence, in your words: " + flat(evidence)
 	}
-	// The card stays open if the answer cannot be stored, so it is never lost silently.
-	err = write(s.asks, stored)
+	// A grade is kept with the pictures it was given on. The card stays open if the answer cannot be stored, so it is
+	// never lost silently.
+	if ask.Cause == graded && by == device {
+		err = s.keep(stored.ID, ask.Artifacts)
+	}
+	if err == nil {
+		err = write(s.asks, stored)
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUnstored, err)
 	}
@@ -1314,10 +1374,22 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	if !s.signIn.IsZero() && time.Until(s.signIn) <= signInNotice {
 		ends = s.signIn.Local().Format("Jan 2 15:04")
 	}
+	document, unread := s.commandments()
+	behind := s.behind
 	s.mu.Unlock()
+	missing := ""
+	switch {
+	case document == "" || unread != nil:
+		missing = noCommandments
+	case behind != nil:
+		missing = "hq could not bring your commandments up to date with GitHub, " +
+			"so its agents follow the copy on this machine: " + behind.Error()
+	}
 	if r.Header.Get("Accept") == jsonType {
 		w.Header().Set("Content-Type", jsonType)
-		_ = json.NewEncoder(w).Encode(map[string]any{"cards": listCards(cards, number, text), "signIn": ends})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"cards": listCards(cards, number, text), "signIn": ends, "commandments": missing,
+		})
 		return
 	}
 	// The QR code opens the pairing form with the code filled in, so a camera spares typing it.
@@ -1348,14 +1420,15 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		))
 	}
 	render(w, http.StatusOK, "queue", struct {
-		Cards  []*held
-		Number map[string]int
-		Tasks  map[string]string
-		Key    string
-		Code   string
-		QR     template.HTML
-		SignIn string
-	}{cards, number, text, key, code, scan, ends})
+		Cards        []*held
+		Number       map[string]int
+		Tasks        map[string]string
+		Key          string
+		Code         string
+		QR           template.HTML
+		SignIn       string
+		Commandments string
+	}{cards, number, text, key, code, scan, ends, missing})
 }
 
 // queued is the Queue's cards as the user sees them, in the order of their tasks, with each task's number and text.
@@ -1427,6 +1500,12 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 	var shown artifact
 	if at >= 0 && err == nil && index >= 0 && index < len(s.open[at].Artifacts) {
 		shown = s.open[at].Artifacts[index]
+	}
+	// A card the user graded shows its pictures on the Principles page after it closes.
+	logged, unread := load(s.asks, r.PathValue("card"))
+	if kept := s.kept(logged.ID); at < 0 && err == nil && unread == nil && logged.Cause == graded &&
+		index >= 0 && index < len(kept) {
+		shown = kept[index]
 	}
 	s.mu.Unlock()
 	if shown.path == "" {
@@ -1570,16 +1649,38 @@ func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	document, stated, essay, current, err := s.stated()
+	grades, _, unread := s.grading()
+	err = errors.Join(err, unread)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// The user's grades are the judge's examples of their taste, newest first, each with the task and its pictures.
+	type grade struct {
+		entry
+		Task     string
+		Merged   bool
+		Pictures []artifact
+	}
+	shown := make([]grade, 0, len(grades))
+	s.mu.Lock()
+	for _, done := range slices.Backward(grades) {
+		task, _ := load(s.tasks, done.Session)
+		shown = append(shown, grade{done, task.Subject, approved(done.Answer), s.kept(done.ID)})
+	}
+	s.mu.Unlock()
+	missing := ""
+	if document == "" {
+		missing = noCommandments
+	}
 	render(w, http.StatusOK, "principles", struct {
 		Document   string
+		Missing    string
 		Principles []entry
 		Essay      string
 		Current    bool
-	}{document, stated, essay, current})
+		Grades     []grade
+	}{document, missing, stated, essay, current, shown})
 }
 
 // stated gives the document and the messages kept as principles, oldest first,
@@ -1978,6 +2079,8 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		}
 		projects = append(projects, project{dir, cmp.Or(named(tasks, dir), dir), set.Answer})
 	}
+	// By name, so a repository keeps its place on the page.
+	slices.SortFunc(projects, func(a, b project) int { return strings.Compare(a.Name, b.Name) })
 	host, _ := os.Hostname()
 	render(w, http.StatusOK, "workers", struct {
 		Host      string
@@ -3622,20 +3725,33 @@ func principles(document string, exchanges []entry) string {
 
 // said reads the document of the user's principles and what was said in the chat. The caller holds the lock.
 func (s *server) said() (string, []entry, error) {
-	document, err := os.ReadFile(filepath.Join(s.principles, commandmentsFile))
-	// A folder with no document has no principles yet.
-	// A folder that is gone is a link that points nowhere, and that is not the same.
-	if errors.Is(err, fs.ErrNotExist) {
-		_, err = os.Stat(s.principles)
-	}
+	document, err := s.commandments()
 	if err != nil {
-		return "", nil, fmt.Errorf("read the principles: %w", err)
+		return "", nil, err
 	}
 	exchanges, err := answered(s.chat)
 	if err != nil {
 		return "", nil, err
 	}
-	return strings.TrimSpace(string(document)), exchanges, nil
+	return document, exchanges, nil
+}
+
+// noCommandments is what the pages say while hq has no document of the user's principles to give its agents.
+const noCommandments = "hq finds no COMMANDMENTS.md in its store, " +
+	"so no agent working for you is given your commandments. " +
+	"Link the store's principles folder to your dotfiles on the machine hq runs on."
+
+// commandments reads the document of the user's principles, empty when the folder has none. The caller holds the lock.
+func (s *server) commandments() (string, error) {
+	document, err := os.ReadFile(filepath.Join(s.principles, commandmentsFile))
+	// A folder that is gone is a link that points nowhere, and that is not the same as a folder with no document.
+	if errors.Is(err, fs.ErrNotExist) {
+		_, err = os.Stat(s.principles)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the principles: %w", err)
+	}
+	return strings.TrimSpace(string(document)), nil
 }
 
 // cleared reads when the chat was last cleared, or the zero time if it never was. The caller holds the lock.

@@ -443,7 +443,7 @@ func (j *job) leave(ctx context.Context, link string) (position, error) {
 	// Work left to the user on a review merges only on their next answer.
 	if j.at.Kind == review {
 		j.at.Options, j.at.Merge = []string{accept}, ""
-		if j.at.By == orchestrator {
+		if j.at.By == orchestrator && j.at.Cause != graded {
 			j.at.Options = append(j.at.Options, retry)
 		}
 	}
