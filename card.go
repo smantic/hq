@@ -31,9 +31,9 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 	asked.ID = uuid.New().String()
 	card := j.card(asked)
 	// Finished work on GitHub is merged with its branch each time GitHub's webhook says that branch moved, so a conflict
-	// goes back to its worker at once.
+	// goes back to its worker at once. A worker's question is read again then, as its options may no longer hold.
 	base := ""
-	if j.at.Kind == review && j.hosted != "" && j.at.Streak < unattended {
+	if j.hosted != "" && (j.at.Kind == review && j.at.Streak < unattended || j.at.Kind == decision) {
 		base, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
 	}
 	pushed := j.listen(base)
@@ -72,7 +72,7 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		case <-pushed:
 			// listen is taken before origin is fetched, so a push that lands during the fetch still wakes this.
 			pushed = j.listen(base)
-			next, sent := j.clash(ctx, base, asked, card)
+			next, sent := j.moved(ctx, base, asked, card)
 			if sent {
 				return next, nil
 			}
@@ -190,6 +190,33 @@ func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (
 		Turn:   sentBack + sent + conflictAdvice,
 		Streak: j.at.Streak + 1, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since,
 	}, true
+}
+
+// moved is what a push to the branch does to a card. Work waiting on review is merged with it, and a worker's question
+// is read again: an answer now goes to the worker, and a card that lost options is shown anew, with true.
+func (j *job) moved(ctx context.Context, base string, asked entry, card *held) (position, bool) {
+	if j.at.Kind != decision {
+		return j.clash(ctx, base, asked, card)
+	}
+	offered, noted := j.at.Options, j.at.Note
+	reply := j.answer(ctx, asked, card)
+	if reply != "" {
+		j.at.Turn = reply
+		return j.onward(), true
+	}
+	j.site.mu.Lock()
+	// A tap while the turn ran is the user's answer, which the card's wait then follows.
+	shown := !slices.Equal(offered, j.at.Options) && slices.Contains(j.site.open, card)
+	if shown {
+		j.site.withdraw(func(h *held) bool { return h == card })
+	}
+	j.site.mu.Unlock()
+	if !shown {
+		j.at.Options, j.at.Note = offered, noted
+		return position{}, false
+	}
+	left, _ := j.leave(ctx, j.at.Link)
+	return left, true
 }
 
 // follow is where the task goes on the user's answer to its card: the settling of that answer, the worker's next turn
@@ -381,7 +408,7 @@ func (j *job) settle(ctx context.Context, asked entry) (position, error) {
 	case j.at.Kind == review:
 		reply = accept
 	case j.at.Kind == decision:
-		reply = j.answer(ctx, asked)
+		reply = j.answer(ctx, asked, nil)
 	}
 	if j.at.Kind == review && reply == accept {
 		return j.land(ctx, asked)
@@ -398,10 +425,15 @@ func (j *job) settle(ctx context.Context, asked entry) (position, error) {
 	if j.at.Kind == decision && j.at.By == device && j.list(ctx) {
 		j.at.Turn += checklist + strings.Join(j.task.Criteria, "\n- ")
 	}
+	return j.onward(), nil
+}
+
+// onward is the worker's next turn, with j.at.Turn as its text and what the task has been through so far.
+func (j *job) onward() position {
 	return position{
 		Turn: j.at.Turn, Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since,
 		Accepted: j.at.Accepted, Conflicts: j.at.Conflicts, Merge: j.at.Merge,
-	}, nil
+	}
 }
 
 // leave puts what is left to the user to them on a card, with what the orchestrator found. It returns the position the
@@ -527,7 +559,7 @@ func (j *job) added(text, cause string) string {
 
 // answer has the orchestrator answer the worker's question with one of its options, unless the user must decide it,
 // and logs that. It returns the answer, or nothing when the question is left to the user, with why in the note.
-func (j *job) answer(ctx context.Context, asked entry) string {
+func (j *job) answer(ctx context.Context, asked entry, card *held) string {
 	j.site.mu.Lock()
 	document, exchanges, _ := j.site.said()
 	logged, unread := answered(j.site.asks)
@@ -549,13 +581,14 @@ func (j *job) answer(ctx context.Context, asked entry) string {
 		}
 	}
 	var answer struct {
-		Answer string `json:"answer"`
-		Quote  string `json:"quote"`
-		Why    string `json:"why"`
+		Answer  string   `json:"answer"`
+		Quote   string   `json:"quote"`
+		Why     string   `json:"why"`
+		Invalid []string `json:"invalid"`
 	}
 	_, err := j.consult(
 		ctx,
-		"Principles the user has stated:\n"+stated+"\n"+j.brief+
+		"Principles the user has stated:\n"+stated+"\n"+j.brief+"\n"+j.landed(ctx)+
 			"\nQuestions already answered for this task, oldest first:\n"+earlier+
 			"\nThe worker's question:\n"+j.at.Report+"\n\nOptions:\n- "+strings.Join(j.at.Options, "\n- ")+"\n\n"+answerAsk,
 		answerSchema, answerRules, &answer,
@@ -567,15 +600,32 @@ func (j *job) answer(ctx context.Context, asked entry) string {
 	}
 	asked.Subject += "Why: " + flat(answer.Why)
 	asked.Answer, asked.Answered, asked.By = answer.Answer, time.Now().UTC(), orchestrator
+	offered := j.at.Options
+	if err == nil {
+		j.at.Options = slices.DeleteFunc(slices.Clone(offered), func(option string) bool {
+			return slices.Contains(answer.Invalid, option)
+		})
+	}
 	switch {
 	case err != nil:
 	case answer.Answer == "":
 		err = errors.New(answer.Why)
-	case !slices.Contains(j.at.Options, answer.Answer):
+	case !slices.Contains(offered, answer.Answer):
 		err = fmt.Errorf("it chose %q, which is not one of the worker's options", answer.Answer)
+	case !slices.Contains(j.at.Options, answer.Answer):
+		err = fmt.Errorf("it chose %q, which it found cannot be done now", answer.Answer)
 	default:
 		// An answer that cannot be logged is not given: every decision made for the user must be one they can read.
-		err = write(j.site.asks, asked)
+		// A card the user answered while the turn ran keeps their answer.
+		j.site.mu.Lock()
+		err = errSettled
+		if card == nil || slices.Contains(j.site.open, card) {
+			err = write(j.site.asks, asked)
+		}
+		if err == nil && card != nil {
+			j.site.withdraw(func(h *held) bool { return h == card })
+		}
+		j.site.mu.Unlock()
 	}
 	if err != nil {
 		j.at.Note = "The orchestrator left this to you: " + err.Error()

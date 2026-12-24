@@ -472,6 +472,8 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - Each read replaces the answers the read before it gave, so the worker is not told an answer your reply has changed.
 - A task that leaves nothing open gets no card.
 - The turn is told to word each question plainly and to say what its answer changes. The recommended answer is on a line of its own under it.
+- The read offers only answers that can be done now and lose or break nothing. A choice with one such answer is a detail, which it picks.
+- On GitHub, the task is read again each time the [webhook](#conflicts-github-tells-hq-of) says your branch moved, and the read is shown the question on the card. If nothing is left to ask, the card goes and the worker starts. If the question or its answers changed, it is shown as a new card, with a push of its own. Otherwise the card stays as it is.
 
 #### `decision`
 
@@ -483,6 +485,9 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A worker's rules tell it to ask this way, and to leave the test as it is, when the task cannot be done as asked or a test looks wrong.
 - When the worker says the task's code lives in another directory a task has used, the turn that writes the summary names it, and the card adds the option "Move this task to" that directory. That turn is shown each directory with the first lines of its README or CLAUDE.md.
 - Move closes this task as cancelled and adds the same task, with the answers you gave in its text, in the other directory. Its `approval` card says you moved it, and no worker starts it until you tap Approve. Its worker then runs in a new clone of that repository, and the orchestrator does not ask its start-up `question` cards again. If the task cannot be added there, the card shows again with the reason.
+- A worker's rules tell it to offer only options it can carry out within those rules, as the repository is now, and that lose no work.
+- The orchestrator is given the latest commits of your branch and the repository's open pull requests. It leaves off the card each option that cannot be done now, would lose or break work, or goes against what you said. With one option left, it answers with it, unless only you can say whether it happens at all.
+- On GitHub, the orchestrator reads the question again each time the [webhook](#conflicts-github-tells-hq-of) says your branch moved. If it can now answer, the worker gets its answer and the card goes. If an option no longer holds, the card is shown again without it, as a new card with a push of its own. Otherwise the card stays as it is. A tap made while it reads is your answer.
 
 #### `review`
 
@@ -965,6 +970,11 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 - A secret `hq` makes is 26 random capital letters and digits. A worker cannot ask for another kind, such as a key pair, or for a token from another service.
 - While `bws` makes a secret, the value is on its command line, where `ps` shows it to every user of `hq`'s machine.
 - A worker may ask for any number of secrets, and each is made before you see its work. A secret whose work you never accept stays in your Bitwarden until you delete it.
+- Whether an option can be done is the orchestrator's call, made from the commits and pull requests it is shown. It cannot see a worker's uncommitted work.
+- In a repository not on GitHub, a card's question is not read again while it waits: `hq` hears of no change to your branch, so an option can stop holding while the card is open.
+- A push that lands while a card's question is read is seen only at the next push.
+- On GitHub, each push to your branch costs one turn of the orchestrator's for each card of that task that asks a question, and the turn counts against the task's budget.
+- A card an agent outside `hq` raises through `POST /ask` shows the options it sent. `hq` knows nothing of the work they are about, so it cannot check them.
 
 ## Test
 

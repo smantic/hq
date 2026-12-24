@@ -36,30 +36,7 @@ func (j *job) clarify(ctx context.Context) (position, bool, error) {
 		!j.task.Start.IsZero() {
 		return j.at, false, nil //nolint:nilerr // a work tree not made yet is an answer, not a failure
 	}
-	j.site.mu.Lock()
-	document, exchanges, _ := j.site.said()
-	tasks, _ := answered(j.site.tasks)
-	j.site.mu.Unlock()
-	var check reading
-	stated := principles(document, exchanges)
-	read, err := j.consult(
-		ctx,
-		"Principles the user has stated:\n"+stated+"\nThe directory: "+j.task.Where()+
-			"\n\nThe task:\n"+j.task.Subject+"\n\n"+j.landed(ctx)+"\n"+spending(tasks, j.task.Dir)+"\n"+clarifyAsk,
-		clarifySchema, clarifyRules, &check,
-	)
-	// The first budget the orchestrator gives is the task's. Only the user's answer on its card raises it.
-	if err == nil && check.Budget > 0 {
-		j.site.amend(j.task.ID, func(stored *entry) {
-			if stored.Budget == 0 {
-				stored.Budget = check.Budget
-			}
-		})
-	}
-	var open []choice
-	if err == nil {
-		open, err = j.sift(stated, check)
-	}
+	open, read, err := j.read(ctx, "")
 	switch {
 	case ctx.Err() != nil:
 		return j.at, true, ctx.Err()
@@ -79,9 +56,40 @@ func (j *job) clarify(ctx context.Context) (position, bool, error) {
 		}, true, nil
 	case len(open) > 0:
 		// The task is read again with the answer, and may be asked about again.
-		return j.at, true, j.inquire(ctx, open[0])
+		asking, err := j.inquire(ctx, open[0])
+		return j.at, asking, err
 	}
 	return j.at, false, nil
+}
+
+// read has the orchestrator read the task against the repository as it is now, and returns the choices it leaves to
+// the user. A card on the queue is given as shown, so a choice it still leaves open keeps its words.
+func (j *job) read(ctx context.Context, shown string) ([]choice, spend, error) {
+	j.site.mu.Lock()
+	document, exchanges, _ := j.site.said()
+	tasks, _ := answered(j.site.tasks)
+	j.site.mu.Unlock()
+	var check reading
+	stated := principles(document, exchanges)
+	read, err := j.consult(
+		ctx,
+		"Principles the user has stated:\n"+stated+"\nThe directory: "+j.task.Where()+
+			"\n\nThe task:\n"+j.task.Subject+"\n\n"+j.landed(ctx)+"\n"+spending(tasks, j.task.Dir)+"\n"+shown+clarifyAsk,
+		clarifySchema, clarifyRules, &check,
+	)
+	if err != nil {
+		return nil, read, err
+	}
+	// The first budget the orchestrator gives is the task's. Only the user's answer on its card raises it.
+	if check.Budget > 0 {
+		j.site.amend(j.task.ID, func(stored *entry) {
+			if stored.Budget == 0 {
+				stored.Budget = check.Budget
+			}
+		})
+	}
+	open, err := j.sift(stated, check)
+	return open, read, err
 }
 
 // landed lists the latest commits on the repository's main branch, as origin has it for GitHub, and the open pull
@@ -95,7 +103,7 @@ func (j *job) landed(ctx context.Context) string {
 			branch = "origin/" + named
 		}
 	}
-	log, err := j.git(ctx, j.task.Dir, "log", "-n", "50", "--format=- %s", branch)
+	log, err := j.git(ctx, j.task.Dir, "log", "-n", "50", "--format=- %h %s", branch)
 	if err != nil {
 		log = "could not be read: " + err.Error()
 	}
@@ -194,8 +202,13 @@ func (j *job) sift(stated string, check reading) ([]choice, error) {
 }
 
 // inquire puts a question to the user on a card and waits for the answer, which joins the task's text, so a restart
-// asks only what is still open.
-func (j *job) inquire(ctx context.Context, asked choice) error {
+// asks only what is still open. On GitHub the task is read again each time its branch moves: false once nothing is.
+func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
+	base := ""
+	if j.hosted != "" {
+		base, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
+	}
+	pushed := j.listen(base)
 	// The card's text names the answer the orchestrator would give, which is the first of its options.
 	text := asked.Question
 	if len(asked.Options) > 0 {
@@ -218,26 +231,57 @@ func (j *job) inquire(ctx context.Context, asked choice) error {
 	// Checked under the lock that settle holds, so a canceled task never gains a card.
 	if ctx.Err() != nil {
 		j.site.mu.Unlock()
-		return ctx.Err()
+		return true, ctx.Err()
 	}
 	j.site.open = append(j.site.open, card)
 	j.site.mu.Unlock()
 	j.site.push(ctx, card.entry, text)
-	select {
-	case answer, answered := <-card.done:
-		// A card that was withdrawn unanswered went with its task.
-		does, _, _ := asks(answer)
-		switch {
-		case answered && does == closeTask:
-			_ = j.site.settle(j.task.ID, canceled, device)
-		case answered:
-			j.site.amend(j.task.ID, func(stored *entry) {
-				stored.Subject += "\n\nhq asked: " + asked.Question + "\nYou answered: " + answer
-				stored.Waited += time.Since(card.Created)
-			})
-		}
-	case <-ctx.Done():
-		j.site.release(func(h *held) bool { return h == card })
+	shown := "A card on the queue asks the user this now:\n" + asked.Question + "\nIts options:\n"
+	for _, offered := range asked.Options {
+		shown += "- " + offered.Label + "\n"
 	}
-	return ctx.Err()
+	shown += "If it is still the user's to decide, list it first in these words, " +
+		"without each option that no longer holds.\n\n"
+	for {
+		select {
+		case answer, answered := <-card.done:
+			// A card that was withdrawn unanswered went with its task.
+			does, _, _ := asks(answer)
+			switch {
+			case answered && does == closeTask:
+				_ = j.site.settle(j.task.ID, canceled, device)
+			case answered:
+				j.site.amend(j.task.ID, func(stored *entry) {
+					stored.Subject += "\n\nhq asked: " + asked.Question + "\nYou answered: " + answer
+					stored.Waited += time.Since(card.Created)
+				})
+			}
+			return true, ctx.Err()
+		case <-pushed:
+			// listen is taken before origin is fetched, so a push that lands during the read still wakes this.
+			pushed = j.listen(base)
+			left, _, err := j.read(ctx, shown)
+			same := len(left) > 0 && left[0].Question == asked.Question && slices.Equal(left[0].Options, asked.Options)
+			if err != nil || same {
+				continue
+			}
+			j.site.mu.Lock()
+			// A tap while the read ran is the user's answer, which the next pass takes.
+			still := slices.Contains(j.site.open, card)
+			if still {
+				j.site.withdraw(func(h *held) bool { return h == card })
+			}
+			j.site.mu.Unlock()
+			switch {
+			case !still:
+				continue
+			case len(left) == 0:
+				return false, nil
+			}
+			return j.inquire(ctx, left[0])
+		case <-ctx.Done():
+			j.site.release(func(h *held) bool { return h == card })
+			return true, ctx.Err()
+		}
+	}
 }

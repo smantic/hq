@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"uuid"
@@ -412,18 +413,23 @@ func TestOrchestratorAnswersAWorkersQuestionFromAPrinciple(t *testing.T) {
 	stated := say(started, cookie, uuid.New().String(), periodRule)
 	next(t, turns).print <- typed(`{"reply":"Kept as a principle.","tasks":[],"order":[],"principle":true}`)
 	require.Equal(t, http.StatusSeeOther, await(t, stated).status)
-	id := assign(t, started, cookie, greetingTask, repository(t))
+	repo := repository(t)
+	id := assign(t, started, cookie, greetingTask, repo)
 
 	begin(t, turns, id).print <- typed(greetingAsk)
 
 	asked := next(t, answers)
+	first, err := exec.Command("git", "-C", repo, "rev-parse", "--short", "main").Output()
+	require.NoError(t, err)
 	assert.Contains(t, asked.flags, "--model\nclaude-fable-5-2\n")
 	for _, flag := range []string{"-p\n", "--safe-mode\n", "--tools\n\n", "--no-session-persistence\n", "--strict-mcp-config\n", "--system-prompt\n"} {
 		assert.Contains(t, asked.flags, flag)
 	}
 	assert.NotContains(t, asked.flags, "--resume")
+	// It is shown main's latest commits, so it can tell an option that main has made impossible.
 	assert.Equal(t, "Principles the user has stated:\n- "+periodRule+"\n\nWhat the user wrote:\n"+greetingTask+
-		"\n\nQuestions already answered for this task, oldest first:\n\nThe worker's question:\nWhich mark should the greeting end with?\n\nOptions:\n- Exclamation mark\n- Period\n\n"+answerAsk, asked.stdin)
+		"\n\nThe latest commits on main, the latest first:\n- "+strings.TrimSpace(string(first))+" start\n"+
+		"\nQuestions already answered for this task, oldest first:\n\nThe worker's question:\nWhich mark should the greeting end with?\n\nOptions:\n- Exclamation mark\n- Period\n\n"+answerAsk, asked.stdin)
 	// The quote may break its lines differently from the user's message; it is still their words.
 	asked.print <- typed(`{"answer":"Period","quote":"End every sentence a program prints\nwith a period","why":"The principle names the period."}`)
 
@@ -539,6 +545,113 @@ func TestQuestionTheOrchestratorLeavesGoesToTheUser(t *testing.T) {
 	}
 }
 
+func TestOptionTheOrchestratorFindsCannotBeDoneIsLeftOffTheCard(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		answer string
+		reason string
+		shown  []string
+	}{
+		{"OneOfTwo", `{"answer":"","invalid":["Exclamation mark"],"quote":"","why":"Only the user can say whether a period is enough."}`,
+			"The orchestrator left this to you: Only the user can say whether a period is enough.", []string{"Period"}},
+		{"TheOneItChose", `{"answer":"Period","invalid":["Period"],"quote":"","why":"A period suits a plain greeting."}`,
+			"The orchestrator left this to you: it chose &#34;Period&#34;, which it found cannot be done now", []string{"Exclamation mark"}},
+		{"Every", `{"answer":"","invalid":["Exclamation mark","Period"],"quote":"","why":"The greeting is printed by a library hq cannot change."}`,
+			"The orchestrator left this to you: The greeting is printed by a library hq cannot change.", nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns, answers := advisers(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repository(t))
+			begin(t, turns, id).print <- typed(greetingAsk)
+
+			next(t, answers).print <- typed(test.answer)
+
+			// The user is shown only the options the orchestrator did not find unworkable, and may still type their own.
+			waitForCard(t, started, cookie, "Which mark should the greeting end with?\n\n"+test.reason)
+			queue := page(started, cookie, "/").body
+			for _, option := range []string{"Exclamation mark", "Period"} {
+				button := `<button name="q0" value="` + option + `">`
+				if slices.Contains(test.shown, option) {
+					assert.Contains(t, queue, button)
+				} else {
+					assert.NotContains(t, queue, button)
+				}
+			}
+			assert.Contains(t, queue, `<button name="q0" value="Close task">`)
+			assert.Empty(t, turns)
+		})
+	}
+}
+
+func TestWorkersQuestionIsReadAgainWhenItsBranchMoves(t *testing.T) {
+	const left = `{"answer":"","invalid":[],"quote":"","why":"Only the user can say how warm the greeting is."}`
+	for _, test := range []struct {
+		name   string
+		again  string
+		resume string
+		shown  []string
+	}{
+		{"AnsweredNow", `{"answer":"Period","invalid":[],"quote":"","why":"Main now ends every greeting with a period."}`,
+			"Period", nil},
+		{"OptionNoLongerHolds", `{"answer":"","invalid":["Exclamation mark"],"quote":"","why":"Only the user can say whether a period is enough."}`,
+			"", []string{"Period"}},
+		{"NothingChanged", left, "", []string{"Exclamation mark", "Period"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns, answers := advisers(t)
+			repo := repository(t)
+			origin(t, repo, "git@github.com:acme/greet.git")
+			home := t.TempDir()
+			started := start(t, t.TempDir(), home)
+			cookie := pair(t, started)
+			device := newPhone(t, http.StatusCreated)
+			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+			id := assign(t, started, cookie, greetingTask, repo)
+			begin(t, turns, id).print <- typed(greetingAsk)
+			next(t, answers).print <- typed(left)
+			first := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+			require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+			commit(t, repo, "notes.txt", "Written while the question waited.\n")
+			require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+
+			assert.Equal(t, http.StatusNoContent, deliver(started, "push", pushedTo, signing(t, home)).status)
+
+			// The orchestrator reads the question again against the branch as it is now.
+			next(t, answers).print <- typed(test.again)
+			switch {
+			case test.resume != "":
+				again := next(t, turns)
+				assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+				assert.Equal(t, test.resume, again.stdin)
+				assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+				return
+			case len(test.shown) < 2:
+				// A card whose options changed is a new card with a push of its own, and a tap on the old one is refused.
+				require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
+				assert.Equal(t, http.StatusConflict, tap(started, cookie, url.Values{"id": {first}, "q0": {"Period"}}).status)
+			default:
+				// Read once more at the next push, so the read before it has ended with the same card.
+				assert.Equal(t, http.StatusNoContent, deliver(started, "push", pushedTo, signing(t, home)).status)
+				next(t, answers).print <- typed(left)
+				assert.Equal(t, first, card(page(started, cookie, "/").body, "Which mark should the greeting end with?"))
+				assert.Len(t, device.received(), 1)
+			}
+			queue := page(started, cookie, "/").body
+			for _, option := range []string{"Exclamation mark", "Period"} {
+				button := `<button name="q0" value="` + option + `">`
+				if slices.Contains(test.shown, option) {
+					assert.Contains(t, queue, button)
+				} else {
+					assert.NotContains(t, queue, button)
+				}
+			}
+			assert.Empty(t, turns)
+		})
+	}
+}
+
 func TestOrchestratorAnswersFromWhatTheUserWroteForTheTask(t *testing.T) {
 	turns, answers := advisers(t)
 	started := start(t, t.TempDir(), t.TempDir())
@@ -582,7 +695,7 @@ func TestOrchestratorsOwnWordingOfATaskIsNotTheUsersWords(t *testing.T) {
 	// A quote of the orchestrator's wording is not logged as the user's: they never wrote "exclamation mark" for this task.
 	worker.print <- typed(greetingAsk)
 	asked := next(t, answers)
-	assert.Contains(t, asked.stdin, "\n\nWhat the user wrote:\nAlso end the greeting with punctuation\n\nThe task the orchestrator made from it:\nEnd the greeting with an exclamation mark\n\nQuestions already answered for this task, oldest first:\n\nThe worker's question:\n")
+	assert.Contains(t, asked.stdin, "\n\nWhat the user wrote:\nAlso end the greeting with punctuation\n\nThe task the orchestrator made from it:\nEnd the greeting with an exclamation mark\n\nThe latest commits on main, the latest first:\n")
 	asked.print <- typed(`{"answer":"Exclamation mark","quote":"End the greeting with an exclamation mark","why":"The task names the mark."}`)
 	finishing := next(t, turns)
 	assert.Equal(t, "Exclamation mark", finishing.stdin)
