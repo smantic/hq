@@ -512,6 +512,12 @@ func (j *job) unblock(ctx context.Context, own string, mend bool) {
 	tasks, err := answered(j.site.tasks)
 	j.site.mu.Unlock()
 	made := slices.IndexFunc(tasks, func(other entry) bool { return other.Unblocks == j.task.ID })
+	// One fault of a repository's CI stops every task in it, and they all wait on the one task open to fix it.
+	if made < 0 && cause == stalled {
+		made = slices.IndexFunc(tasks, func(other entry) bool {
+			return other.Cause == stalled && other.Dir == j.task.Dir && other.Answered.IsZero()
+		})
+	}
 	if err == nil && made < 0 {
 		var fix struct {
 			Text   string  `json:"text"`

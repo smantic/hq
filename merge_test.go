@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -183,7 +184,7 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 		finding string
 		detail  string
 	}{
-		{"NothingCommitted", func(*testing.T, string) {}, "Not merged: the worker committed nothing.", "go test passes"},
+		{"NothingCommitted", func(*testing.T, string) {}, "Not merged: the work changes nothing, so there is nothing to merge. Accept closes the task as it is.", "go test passes"},
 		{"DiffTooLarge", func(t *testing.T, tree string) {
 			commit(t, tree, "greet.go", "package greet\n\n// "+strings.Repeat("long ", 25<<10)+"\n")
 		}, "Not merged: the diff is too large to judge.", "greet.go"},
@@ -1548,15 +1549,15 @@ func TestCheckThatFailsOnTheRepositorysBranchTooIsNotSentBack(t *testing.T) {
 				// The fake gh has no log for this run, so the worker is told it could not be read.
 				assert.Contains(t, again.stdin, "hq could not read the failed steps' log: ")
 			} else {
-				review := waitForCard(t, started, cookie, finding+"The same check fails on the repository&#39;s branch too, so hq has not sent this back to the worker.")
-				assert.Empty(t, turns)
-				// Retry runs the checks again with no turn of the worker's, and the card it answers is logged with its cause.
-				require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Retry"}}).status)
-				require.Eventually(t, func() bool {
-					return strings.Contains(page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>device</span> <span>checks</span>")
-				}, patience, tick)
-				waitForCard(t, started, cookie, "The same check fails on the repository&#39;s branch too")
-				assert.Empty(t, turns)
+				// The orchestrator words a task to fix CI or hq, and the work waits on it with no card.
+				fixing := next(t, turns)
+				assert.Contains(t, fixing.flags, "the fault is in the repository's CI or in hq")
+				assert.Contains(t, fixing.stdin, finding+"The same check fails on the repository's branch too, at "+strings.TrimSpace(string(branch))+".\n")
+				fixing.print <- typed(`{"text":"Make the check pass on main","dir":"` + repo + `"}`)
+				require.Eventually(t, func() bool { return fixFor(t, started, id) != "" }, patience, tick)
+				begin(t, turns, fixFor(t, started, id))
+				assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+				assert.Contains(t, page(started, cookie, "/log").body, "Waiting, with no card, on a task to fix CI or hq. Not merged: the checks on the pull request did not pass")
 			}
 			assert.Contains(t, calls(t, bare), "run list --commit "+strings.TrimSpace(string(branch))+" --workflow 11 ")
 			assert.NotContains(t, calls(t, bare), "pr merge")
@@ -1620,8 +1621,9 @@ func TestCIScriptRunsOnTheWorkersCommitBeforeTheChecksAndTheJudge(t *testing.T) 
 			turns := agents(t)
 			// The script notes the token it was given and what it ran on, and prints a test's failure.
 			noted := filepath.Join(t.TempDir(), "noted")
-			// What it prints after the failure is longer than what the worker is shown of it.
-			repo, bare := scripted(t, "#!/bin/sh\necho \"token:$GH_TOKEN\" > "+noted+"\ncat greet.go >> "+noted+"\necho '--- FAIL: TestGreet'\n"+
+			// What it prints after the failure is longer than what the worker is shown of it. The repository's branch has no
+			// greet.go, so the script passes there and only the work fails it.
+			repo, bare := scripted(t, "#!/bin/sh\n[ -e greet.go ] || exit 0\necho \"token:$GH_TOKEN\" > "+noted+"\ncat greet.go >> "+noted+"\necho '--- FAIL: TestGreet'\n"+
 				"yes ok | head -n 5000\n"+test.exit+"\n")
 			started := start(t, t.TempDir(), t.TempDir())
 			cookie := pair(t, started)
@@ -1658,6 +1660,34 @@ func TestCIScriptRunsOnTheWorkersCommitBeforeTheChecksAndTheJudge(t *testing.T) 
 			assert.Equal(t, "token:\n"+greetingCode, string(ran))
 		})
 	}
+}
+
+func TestCIScriptThatFailsOnTheRepositorysBranchTooIsNotSentBack(t *testing.T) {
+	turns := agents(t)
+	// The script fails on every commit: the repository's branch as well as the work.
+	repo, bare := scripted(t, "#!/bin/sh\necho '--- FAIL: TestStart'\nexit 1\n")
+	branch, err := exec.Command("git", "-C", repo, "rev-parse", "main").Output()
+	require.NoError(t, err)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+
+	worker.print <- typed(greetingDone)
+
+	// The orchestrator words a task to fix CI or hq, and the work waits on it with no card, no check on GitHub and no
+	// word to its worker.
+	fixing := next(t, turns)
+	assert.Contains(t, fixing.flags, "the fault is in the repository's CI or in hq")
+	assert.Contains(t, fixing.stdin, "and it ended:\n--- FAIL: TestStart\nsh: exit status 1")
+	assert.Contains(t, fixing.stdin, "\nIt fails on the repository's branch too, at "+strings.TrimSpace(string(branch))+".\n")
+	fixing.print <- typed(`{"text":"Make TestStart pass on main","dir":"` + repo + `"}`)
+	require.Eventually(t, func() bool { return fixFor(t, started, id) != "" }, patience, tick)
+	begin(t, turns, fixFor(t, started, id))
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+	assert.Contains(t, page(started, cookie, "/log").body, "Waiting, with no card, on a task to fix CI or hq. Not merged: .github/scripts/ci failed")
+	assert.NotContains(t, calls(t, bare), "run list")
 }
 
 // drawing makes a repository on GitHub whose screens script draws its pages from the pictures kept in base64 in pages.
@@ -2164,7 +2194,7 @@ func TestChecksThatCannotRunPutUpNoCard(t *testing.T) {
 			case "back":
 				assert.Contains(t, turn.flags, "--resume\n"+id+"\n")
 				assert.True(t, strings.HasPrefix(turn.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+test.finding))
-				assert.Contains(t, turn.stdin, "To debug this: your change touched .github")
+				assert.Contains(t, turn.stdin, "If your change touched .github, read the workflows it changed")
 				assert.Empty(t, fixFor(t, started, id))
 			case "fix":
 				// The orchestrator words a task to fix CI or hq, and the work waits on it with no card.
@@ -2214,6 +2244,30 @@ func TestChecksAreWaitedForThroughAGitHubOutOfReach(t *testing.T) {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
 	}, 2*time.Minute, tick)
 	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+	assert.Empty(t, turns)
+}
+
+func TestAcceptOfWorkThatChangesNothingClosesTheTask(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+
+	// The worker finds the task done already, and commits nothing.
+	worker.print <- typed(greetingDone)
+	review := waitForCard(t, started, cookie, "Not merged: the work changes nothing, so there is nothing to merge. Accept closes the task as it is.")
+	assert.NotContains(t, page(started, cookie, "/").body, "Not pushed for review")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+	}, patience, tick)
+	// A branch with no commit of its own gets no pull request, so none is merged.
+	asked := calls(t, bare)
+	assert.NotContains(t, asked, "pr create")
+	assert.NotContains(t, asked, "pr merge")
 	assert.Empty(t, turns)
 }
 
@@ -2332,6 +2386,46 @@ func TestPullRequestIsMergedByAMethodTheRepositoryAllows(t *testing.T) {
 				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
 			}, patience, tick)
 			assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" "+test.flag+" --match-head-commit ")
+		})
+	}
+}
+
+func TestSquashedWorkIsTitledByTheWorkersFirstCommit(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// methods is whether the repository allows a merge commit, a squash and a rebase.
+		methods string
+		// subject is what hq names the merge, empty when GitHub names it.
+		subject string
+	}{
+		{"Squash", "false true false", " --subject greeting.txt (#1)"},
+		{"MergeCommit", "true true true", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			// Two commits, the second a fix-up, which GitHub would squash under the pull request's title.
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			commit(t, worker.dir, "farewell.txt", "Bye!\n")
+			worker.print <- typed(greetingDone)
+			review := waitForCard(t, started, cookie, "go test passes")
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), nil, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.methods"), []byte(test.methods+"\n"), 0o600))
+
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+			}, patience, tick)
+			merged := regexp.MustCompile("(?m)^pr merge hq/" + id + " --[a-z]+ --match-head-commit [0-9a-f]+(.*) --repo acme/greet$").
+				FindStringSubmatch(calls(t, bare))
+			require.Len(t, merged, 2)
+			assert.Equal(t, test.subject, merged[1])
 		})
 	}
 }
