@@ -170,7 +170,7 @@ func (j *job) sift(stated string, check reading) ([]choice, error) {
 		Machine: j.task.Machine, Created: now, Answered: now, By: orchestrator,
 	}
 	for _, listed := range check.Questions {
-		asked := choice{Question: flat(listed.Question)}
+		asked := choice{Question: flat(listed.Question), Why: flat(listed.Why)}
 		for _, label := range listed.Options {
 			label = flat(label)
 			if label != "" {
@@ -209,10 +209,11 @@ func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
 		base, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
 	}
 	pushed := j.listen(base)
-	// The card's text names the answer the orchestrator would give, which is the first of its options.
-	text := asked.Question
+	// The card marks the answer the orchestrator would give, the first of its options, and its text says why.
+	text := strings.TrimSpace(asked.Question + "\n\n" + asked.Why)
+	recommended := ""
 	if len(asked.Options) > 0 {
-		text += "\n\nRecommended: " + asked.Options[0].Label
+		recommended = asked.Options[0].Label
 	}
 	card := &held{
 		entry: entry{
@@ -224,6 +225,7 @@ func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
 			Options: append(
 				slices.Clip(asked.Options), option{Label: closeTask, Does: does[[2]string{question, closeTask}]},
 			),
+			Recommended: recommended,
 		}},
 		done: make(chan string, 1),
 	}

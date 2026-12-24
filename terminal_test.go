@@ -137,7 +137,7 @@ func TestTerminalRejectsBadArguments(t *testing.T) {
 		{name: "no address", args: nil, wantErr: "usage: hq-tui"},
 		{name: "two addresses", args: []string{started.url, started.url}, wantErr: "usage: hq-tui"},
 		{name: "never paired", args: []string{started.url}, wantErr: "this terminal is not paired with " + started.url},
-		{name: "a wrong pairing code", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\n" + phrase + "\n", wantErr: "pairing failed: this pairing link is not valid"},
+		{name: "a wrong pairing code", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\n" + phrase + "\n", wantErr: "pairing failed: That code does not work."},
 		{name: "passphrases that differ", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\nsomething else\n", wantErr: "the two did not match"},
 		{name: "an empty passphrase", args: []string{"-pair", "WRONG", started.url}, typed: "\n\n", wantErr: "the passphrase was empty"},
 	} {
@@ -212,9 +212,10 @@ func TestTerminalShowsACardsTaskAndWhatEachAnswerDoes(t *testing.T) {
 	console.screen.shows(t, "Task: "+greeting)
 	console.screen.shows(t, "Your task leaves this open.")
 
-	// Answering, each answer says what it does.
+	// Answering, each answer says what it does, and the one the orchestrator recommends is marked.
 	console.press(t, enter)
 	console.screen.shows(t, "Ends the task. Its other cards go with it.")
+	console.screen.shows(t, "Period · Recommended")
 }
 
 func TestTerminalFollowsTheQueueLive(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
+	"math"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -129,9 +129,9 @@ func (j *job) card(asked entry) *held {
 	if j.at.Kind == decision || j.at.Kind == review {
 		labels = append(labels, closeTask)
 	}
-	card := &held{
-		entry: asked, Link: j.at.Link, Choices: []choice{choices(j.at.Kind, labels)}, done: make(chan string, 1),
-	}
+	offered := choices(j.at.Kind, labels)
+	offered.Recommended = j.at.Recommend
+	card := &held{entry: asked, Link: j.at.Link, Choices: []choice{offered}, done: make(chan string, 1)}
 	// A worktree on another machine is not on hq's disk to be read, and a file of any other kind is not shown.
 	for _, path := range j.at.Artifacts {
 		served, known := media[strings.ToLower(filepath.Ext(path))]
@@ -198,7 +198,7 @@ func (j *job) moved(ctx context.Context, base string, asked entry, card *held) (
 	if j.at.Kind != decision {
 		return j.clash(ctx, base, asked, card)
 	}
-	offered, noted := j.at.Options, j.at.Note
+	offered, noted, recommended := j.at.Options, j.at.Note, j.at.Recommend
 	reply := j.answer(ctx, asked, card)
 	if reply != "" {
 		j.at.Turn = reply
@@ -212,7 +212,7 @@ func (j *job) moved(ctx context.Context, base string, asked entry, card *held) (
 	}
 	j.site.mu.Unlock()
 	if !shown {
-		j.at.Options, j.at.Note = offered, noted
+		j.at.Options, j.at.Note, j.at.Recommend = offered, noted, recommended
 		return position{}, false
 	}
 	left, _ := j.leave(ctx, j.at.Link)
@@ -226,7 +226,7 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 	j.site.amend(j.task.ID, func(stored *entry) { stored.Waited += time.Since(asked.Created) })
 	// Closed from the card, the task is canceled as from the Tasks page, with no worker turn and no checklist.
 	does, method, change := asks(answer)
-	if does == closeTask || j.at.Kind == approval && answer == cancel {
+	if ends(j.at.Kind, answer) {
 		_ = j.site.settle(j.task.ID, canceled, device)
 		return position{Done: true}
 	}
@@ -243,7 +243,10 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 	if j.at.Cause == exhausted {
 		points, err := strconv.ParseFloat(figure.FindString(answer), 64)
 		if err == nil && points > 0 {
-			j.site.amend(j.task.ID, func(stored *entry) { stored.Budget = max(stored.Budget, stored.Total) + points })
+			// Rounded up to a tenth, the budget reads as the points it was given.
+			j.site.amend(j.task.ID, func(stored *entry) {
+				stored.Budget = math.Ceil((max(stored.Budget, stored.Total)+points)*10) / 10
+			})
 			answer = retry
 		}
 	}
@@ -268,7 +271,8 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 	}
 	// A move adds the same task, with the answers in its text, in the other directory, where it waits for the user's
 	// approval. This one then closes.
-	if j.at.Kind == decision && j.at.Move != "" && answer == moveTo+j.at.Move {
+	moving := j.at.Move != "" && strings.HasPrefix(answer, moveTo) && slices.Contains(j.at.Options, answer)
+	if j.at.Kind == decision && moving {
 		err := j.site.add(ctx, entry{
 			ID: uuid.New().String(), Subject: j.task.Subject, Dir: j.at.Move, Model: j.task.Model, Session: j.task.Session,
 			Moved: j.task.ID, Pending: true, Budget: j.task.Budget, Total: j.task.Total,
@@ -295,6 +299,16 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 	j.at.Phase, j.at.By, j.at.Reply, j.at.Streak = settling, device, answer, 0
 	return j.at
 }
+
+// ends reports whether an answer on a card of a kind closes its task: Close task, or words that ask for it, or Cancel
+// on a task an agent added.
+func ends(kind, answer string) bool {
+	does, _, _ := asks(answer)
+	return does == closeTask || kind == approval && answer == cancel
+}
+
+// Apart reports whether an answer closes the task on a card that asks something else, so the card sets it apart.
+func (h *held) Apart(label string) bool { return h.Kind != closing && ends(h.Kind, label) }
 
 // phrase is fixed words a typed answer is read by: Close task or Accept, and gh's flag for the merge method they name.
 // Words that ask for neither, such as "rebase", bring the work up to date with its branch, as every merge does.
@@ -460,9 +474,10 @@ func (j *job) leave(ctx context.Context, link string) (position, error) {
 	prompt := j.brief + "\nThe card asks for a " + j.at.Kind + ". Its text, between two lines that read " + fence + ":\n" +
 		fence + "\n" + j.subject(j.at.Shown, j.at.Checks, link, j.at.Unpushed, j.at.Note) + "\n" + fence + "\n"
 	var known []string
+	var tasks []entry
 	if j.at.Kind == decision {
 		j.site.mu.Lock()
-		tasks, _ := answered(j.site.tasks)
+		tasks, _ = answered(j.site.tasks)
 		j.site.mu.Unlock()
 		known = dirs(tasks)
 		prompt += "\nIts options:\n- " + strings.Join(j.at.Options, "\n- ") + "\n" +
@@ -483,13 +498,16 @@ func (j *job) leave(ctx context.Context, link string) (position, error) {
 	if err == nil {
 		j.at.Summary = flat(summary.Summary)
 	}
-	// The move is offered only to another directory a task has used here, so the turn cannot send the task somewhere new.
+	// The move is offered only to another repository a task has used here, so the turn cannot send the task somewhere new.
 	move := filepath.Clean(strings.TrimSpace(summary.Move))
-	if err == nil && summary.Move != "" && move != j.task.Dir && j.task.Machine == "" && slices.Contains(known, move) {
+	to := named(tasks, move)
+	other := move != j.task.Dir && (to == "" || to != j.task.Repo)
+	if err == nil && summary.Move != "" && other && j.task.Machine == "" && slices.Contains(known, move) {
+		// The option names the repository as every page does, and the move goes to the directory kept beside it.
 		j.at.Move = move
 		j.at.Options = append(slices.DeleteFunc(slices.Clone(j.at.Options), func(label string) bool {
-			return label == moveTo+move
-		}), moveTo+move)
+			return strings.HasPrefix(label, moveTo)
+		}), moveTo+entry{Dir: move, Repo: to}.Where())
 	}
 	return j.at, nil
 }
@@ -572,8 +590,10 @@ func (j *job) answer(ctx context.Context, asked entry, card *held) string {
 	j.site.mu.Unlock()
 	stated := principles(document, exchanges)
 	// What was answered before is what keeps a worker from asking in circles, so without it nothing is answered.
+	j.at.Recommend = ""
 	if unread != nil {
-		j.at.Note = "The orchestrator left this to you: " + unread.Error()
+		j.at.Note = "hq could not read the answers given before for this task, so the orchestrator did not answer for " +
+			"you. What went wrong: " + unread.Error()
 		return ""
 	}
 	// The turn keeps no memory, so it is shown what was asked before: a worker going in circles is a reason to escalate.
@@ -587,10 +607,11 @@ func (j *job) answer(ctx context.Context, asked entry, card *held) string {
 		}
 	}
 	var answer struct {
-		Answer  string   `json:"answer"`
-		Quote   string   `json:"quote"`
-		Why     string   `json:"why"`
-		Invalid []string `json:"invalid"`
+		Answer    string   `json:"answer"`
+		Quote     string   `json:"quote"`
+		Recommend string   `json:"recommend"`
+		Why       string   `json:"why"`
+		Invalid   []string `json:"invalid"`
 	}
 	_, err := j.consult(
 		ctx,
@@ -612,14 +633,19 @@ func (j *job) answer(ctx context.Context, asked entry, card *held) string {
 			return slices.Contains(answer.Invalid, option)
 		})
 	}
+	// The card marks only an answer it still offers.
+	if slices.Contains(j.at.Options, answer.Recommend) {
+		j.at.Recommend = answer.Recommend
+	}
 	switch {
 	case err != nil:
+		j.at.Note = "The orchestrator's turn failed, so it did not answer for you. What went wrong: " + err.Error()
 	case answer.Answer == "":
-		err = errors.New(answer.Why)
+		j.at.Note = "Why this is yours to decide: " + flat(answer.Why)
 	case !slices.Contains(offered, answer.Answer):
-		err = fmt.Errorf("it chose %q, which is not one of the worker's options", answer.Answer)
+		j.at.Note = "The orchestrator picked an answer the worker did not offer, so it left this to you."
 	case !slices.Contains(j.at.Options, answer.Answer):
-		err = fmt.Errorf("it chose %q, which it found cannot be done now", answer.Answer)
+		j.at.Note = "The orchestrator picked an answer it found cannot be done now, so it left this to you."
 	default:
 		// An answer that cannot be logged is not given: every decision made for the user must be one they can read.
 		// A card the user answered while the turn ran keeps their answer.
@@ -632,10 +658,12 @@ func (j *job) answer(ctx context.Context, asked entry, card *held) string {
 			j.site.withdraw(func(h *held) bool { return h == card })
 		}
 		j.site.mu.Unlock()
+		if err != nil {
+			j.at.Note = "hq could not log the orchestrator's answer, so it did not give it. What went wrong: " + err.Error()
+			j.at.Recommend = answer.Answer
+			return ""
+		}
+		return answer.Answer
 	}
-	if err != nil {
-		j.at.Note = "The orchestrator left this to you: " + err.Error()
-		return ""
-	}
-	return answer.Answer
+	return ""
 }

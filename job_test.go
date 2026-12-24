@@ -1,8 +1,10 @@
 package hq_test
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +28,7 @@ func TestOrchestratorsTurnsForATaskCountAgainstItsBudget(t *testing.T) {
 	next(t, checks).print <- costing(`{"questions":[],"budget":3}`, "0.5")
 
 	begin(t, turns, second)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 1.0 of 3 points</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 1 of 3 points</span>")
 }
 
 func TestTaskOnGitHubIsNamedByItsOwnerAndRepository(t *testing.T) {
@@ -50,4 +52,16 @@ func TestTaskOnGitHubIsNamedByItsOwnerAndRepository(t *testing.T) {
 	assert.Contains(t, tasks, "<b>acme/greet</b>")
 	assert.Contains(t, tasks, `<option value="`+repo+`">acme/greet</option><optgroup label="On GitHub"><option value="acme/shop">acme/shop</option></optgroup>`)
 	assert.Contains(t, page(started, cookie, "/workers").body, "<label><span>acme/greet</span>")
+
+	// A task closed while its worker runs keeps the name.
+	shop := repository(t)
+	origin(t, shop, "git@github.com:acme/shop.git")
+	second := assign(t, started, cookie, "Second task", shop)
+	stopping := begin(t, turns, second)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
+	stopped(t, stopping)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>1 turn</span> <span>cancel</span>")
+	}, patience, tick)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<b>acme/shop</b>")
 }

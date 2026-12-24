@@ -41,7 +41,7 @@ func TestRetryOnAReviewHasTheOrchestratorCheckTheWorkAgain(t *testing.T) {
 	next(t, turns).print <- typed(`{"text":"","dir":""}`)
 	review := waitForCard(t, started, cookie, "Not merged: the judge did not answer")
 	assert.Contains(t, page(started, cookie, "/").body,
-		`<button name="q0" value="Retry">Retry<small>Runs the judge and the checks on GitHub again, with no turn of the worker.</small></button>`)
+		`<button name="q0" value="Retry">Retry<small>Runs the judge and the checks again, with no turn of the worker.</small></button>`)
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Retry"}}).status)
 
@@ -283,7 +283,9 @@ func TestReviewCardLeadsWithASummaryOfTheChange(t *testing.T) {
 	assert.Contains(t, summary.stdin, "+Hello!\n")
 	summary.print <- typed(`{"summary":"The greeting now ends with an exclamation mark.\nIt waits for you because hq cannot test it."}`)
 
-	review := waitForCard(t, started, cookie, "In short: The greeting now ends with an exclamation mark. It waits for you because hq cannot test it.\n\nThe greeting ends with an exclamation mark.")
+	// The summary leads the card, and the worker's own words follow under Details.
+	review := waitForCard(t, started, cookie, `<p class="lead">The greeting now ends with an exclamation mark. It waits for you because hq cannot test it.</p>`,
+		`<details class="more"><summary>Details</summary><p class="text">The greeting ends with an exclamation mark.`)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(filepath.Join(repo, "greeting.txt"))
@@ -307,7 +309,8 @@ func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
 	assert.Contains(t, summary.stdin, "Its options:\n- Exclamation mark\n- Period\n")
 	summary.print <- typed(`{"summary":"Pick the mark the greeting ends with."}`)
 
-	decision := waitForCard(t, started, cookie, "In short: Pick the mark the greeting ends with.\n\nWhich mark should the greeting end with?")
+	decision := waitForCard(t, started, cookie, `<p class="lead">Pick the mark the greeting ends with.</p>`,
+		`<details class="more"><summary>Details</summary><p class="text">Which mark should the greeting end with?`)
 	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
 	assert.Equal(t, "Pick the mark the greeting ends with.", device.open(t, device.received()[0].body)["body"])
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {decision}, "q0": {"Period"}}).status)
@@ -337,11 +340,12 @@ func TestTaskMovedToAnotherDirectoryStartsItsNextWorkerThereWithTheEarlierAnswer
 	assert.Contains(t, summary.stdin, "\n- "+other+": # hq A command center for Claude workers.\n")
 	summary.print <- typed(`{"summary":"The greeting is in hq.","move":"` + other + `"}`)
 	move := waitForCard(t, started, cookie, "The greeting is not in this repository")
-	assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Move this task to `+other+`">`)
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {move}, "q0": {"Move this task to " + other}}).status)
+	// The move names the repository by its folder, as every page does.
+	assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Move this task to `+filepath.Base(other)+`">`)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {move}, "q0": {"Move this task to " + filepath.Base(other)}}).status)
 
 	// The task closes, and its copy in the other directory waits for the user's approval before a worker starts.
-	approval := waitForCard(t, started, cookie, "You moved this task here from "+repo+", with the answers you gave there.")
+	approval := waitForCard(t, started, cookie, "You moved this task here from "+filepath.Base(repo)+", with the answers you gave there.")
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>cancel</span>")
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>moved from #2</span>")
 	assert.Empty(t, turns)
@@ -358,6 +362,26 @@ func TestTaskMovedToAnotherDirectoryStartsItsNextWorkerThereWithTheEarlierAnswer
 	created := next(t, turns)
 	assert.Contains(t, created.flags, "--session-id\n"+moved+"\n")
 	assert.Equal(t, greetingTask+"\n\nYour answer to the worker's question:\nPeriod", created.stdin)
+}
+
+func TestTaskIsNotMovedToAnotherFolderOfItsOwnRepository(t *testing.T) {
+	turns, summaries := scribes(t)
+	repo, other := repository(t), repository(t)
+	origin(t, repo, "https://github.com/acme/greet")
+	origin(t, other, "https://github.com/acme/greet")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	earlier := assign(t, started, cookie, "Set the module up", other)
+	setup := begin(t, turns, earlier)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, earlier).status)
+	stopped(t, setup)
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- typed(`{"status":"needs_decision","report":"The greeting is not in this folder.","options":["Stop here"]}`)
+
+	// The other folder holds the same repository, so moving there would change nothing the user can see.
+	next(t, summaries).print <- typed(`{"summary":"The greeting is elsewhere.","move":"` + other + `"}`)
+	waitForCard(t, started, cookie, "The greeting is not in this folder.")
+	assert.NotContains(t, page(started, cookie, "/").body, "Move this task to")
 }
 
 func TestChangesAskedForOnAReviewAreAddedToTheTask(t *testing.T) {
@@ -484,7 +508,7 @@ func TestOrchestratorAnswersAWorkersQuestionFromAPrinciple(t *testing.T) {
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>open</span>")
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>orchestrator</span>")
+	assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>by the orchestrator</span>")
 	assert.Contains(t, log, `<p class="answer">Period</p>`)
 	assert.Contains(t, log, "Which mark should the greeting end with?\n\nEvidence, in your words: End every sentence a program prints with a period\nWhy: The principle names the period.")
 }
@@ -509,7 +533,7 @@ func TestOrchestratorAnswersAWorkersQuestionFromTheDocumentOfPrinciples(t *testi
 	again := next(t, turns)
 	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
 	assert.Equal(t, "Period", again.stdin)
-	assert.Contains(t, page(started, cookie, "/log").body, "<span>decision</span> <span>#1</span> <span>orchestrator</span>")
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>decision</span> <span>#1</span> <span>by the orchestrator</span>")
 }
 
 func TestOrchestratorAnswersAWorkersQuestionTheUserNeedNotDecide(t *testing.T) {
@@ -544,8 +568,8 @@ func TestOrchestratorAnswersAWorkersQuestionTheUserNeedNotDecide(t *testing.T) {
 			assert.Equal(t, "Period", again.stdin)
 			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 			log := page(started, cookie, "/log").body
-			assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>orchestrator</span>")
-			assert.Contains(t, log, "<pre tabindex=\"0\">Which mark should the greeting end with?\n\nWhy: A period suits a plain greeting.</pre>")
+			assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>by the orchestrator</span>")
+			assert.Contains(t, log, "<pre>Which mark should the greeting end with?\n\nWhy: A period suits a plain greeting.</pre>")
 		})
 	}
 }
@@ -555,12 +579,16 @@ func TestQuestionTheOrchestratorLeavesGoesToTheUser(t *testing.T) {
 		name   string
 		answer string
 		reason string
+		// period is the Period button, marked when the orchestrator would pick it.
+		period string
 	}{
-		{"NoAnswer", `{"answer":"","quote":"End every sentence a program prints with a period","why":"The greeting may not be a sentence."}`,
-			"The orchestrator left this to you: The greeting may not be a sentence."},
+		{"NoAnswer", `{"answer":"","quote":"End every sentence a program prints with a period","recommend":"Period","why":"The greeting may not be a sentence."}`,
+			"Why this is yours to decide: The greeting may not be a sentence.",
+			`<button name="q0" value="Period" class="recommended">Period <em>Recommended</em></button>`},
 		{"AnswerTheWorkerDidNotOffer", `{"answer":"Question mark","quote":"End every sentence a program prints with a period","why":""}`,
-			"The orchestrator left this to you: it chose &#34;Question mark&#34;, which is not one of the worker&#39;s options"},
-		{"NoResult", "", "The orchestrator left this to you: claude: exit status 22"},
+			"The orchestrator picked an answer the worker did not offer, so it left this to you.", `<button name="q0" value="Period">Period</button>`},
+		{"NoResult", "", "The orchestrator&#39;s turn failed, so it did not answer for you. What went wrong: claude: exit status 22",
+			`<button name="q0" value="Period">Period</button>`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns, answers := advisers(t)
@@ -579,11 +607,12 @@ func TestQuestionTheOrchestratorLeavesGoesToTheUser(t *testing.T) {
 				asked.print <- typed(test.answer)
 			}
 
-			waitForCard(t, started, cookie, "Which mark should the greeting end with?\n\n"+test.reason)
+			waitForCard(t, started, cookie, `<p class="lead">Which mark should the greeting end with?</p>`,
+				`<summary>Details</summary><p class="text">`+test.reason)
 			queue := page(started, cookie, "/").body
 			assert.Contains(t, queue, decisionHeading)
-			assert.Contains(t, queue, `<button name="q0" value="Exclamation mark">`)
-			assert.Contains(t, queue, `<button name="q0" value="Period">`)
+			assert.Contains(t, queue, `<button name="q0" value="Exclamation mark">Exclamation mark</button>`)
+			assert.Contains(t, queue, test.period)
 			assert.NotContains(t, page(started, cookie, "/log").body, "<article>")
 			assert.Empty(t, turns)
 		})
@@ -598,11 +627,11 @@ func TestOptionTheOrchestratorFindsCannotBeDoneIsLeftOffTheCard(t *testing.T) {
 		shown  []string
 	}{
 		{"OneOfTwo", `{"answer":"","invalid":["Exclamation mark"],"quote":"","why":"Only the user can say whether a period is enough."}`,
-			"The orchestrator left this to you: Only the user can say whether a period is enough.", []string{"Period"}},
+			"Why this is yours to decide: Only the user can say whether a period is enough.", []string{"Period"}},
 		{"TheOneItChose", `{"answer":"Period","invalid":["Period"],"quote":"","why":"A period suits a plain greeting."}`,
-			"The orchestrator left this to you: it chose &#34;Period&#34;, which it found cannot be done now", []string{"Exclamation mark"}},
+			"The orchestrator picked an answer it found cannot be done now, so it left this to you.", []string{"Exclamation mark"}},
 		{"Every", `{"answer":"","invalid":["Exclamation mark","Period"],"quote":"","why":"The greeting is printed by a library hq cannot change."}`,
-			"The orchestrator left this to you: The greeting is printed by a library hq cannot change.", nil},
+			"Why this is yours to decide: The greeting is printed by a library hq cannot change.", nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns, answers := advisers(t)
@@ -614,7 +643,8 @@ func TestOptionTheOrchestratorFindsCannotBeDoneIsLeftOffTheCard(t *testing.T) {
 			next(t, answers).print <- typed(test.answer)
 
 			// The user is shown only the options the orchestrator did not find unworkable, and may still type their own.
-			waitForCard(t, started, cookie, "Which mark should the greeting end with?\n\n"+test.reason)
+			waitForCard(t, started, cookie, `<p class="lead">Which mark should the greeting end with?</p>`,
+				`<summary>Details</summary><p class="text">`+test.reason)
 			queue := page(started, cookie, "/").body
 			for _, option := range []string{"Exclamation mark", "Period"} {
 				button := `<button name="q0" value="` + option + `">`
@@ -624,7 +654,7 @@ func TestOptionTheOrchestratorFindsCannotBeDoneIsLeftOffTheCard(t *testing.T) {
 					assert.NotContains(t, queue, button)
 				}
 			}
-			assert.Contains(t, queue, `<button name="q0" value="Close task">`)
+			assert.Contains(t, queue, `<button name="q0" value="Close task" class="stop">Close task #1</button>`)
 			assert.Empty(t, turns)
 		})
 	}
@@ -745,7 +775,7 @@ func TestOrchestratorsOwnWordingOfATaskIsNotTheUsersWords(t *testing.T) {
 	finishing := next(t, turns)
 	assert.Equal(t, "Exclamation mark", finishing.stdin)
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<pre tabindex=\"0\">Which mark should the greeting end with?\n\nWhy: The task names the mark.</pre>")
+	assert.Contains(t, log, "<pre>Which mark should the greeting end with?\n\nWhy: The task names the mark.</pre>")
 
 	// The judge is shown the user's message beside that wording, so it can tell when the task asks for more than they did.
 	// The orchestrator's answer is not the user's words, and the judge is not shown it.
@@ -872,7 +902,7 @@ func TestOrchestratorIsShownTheUsersOwnEarlierAnswer(t *testing.T) {
 	again.print <- typed(greetingAsk)
 
 	assert.Contains(t, next(t, answers).stdin, "- Answered by the user: Period. The worker had asked: Which mark should the greeting end with? "+
-		"The orchestrator left this to you: Only you can say.\n\nThe worker's question:\n")
+		"Why this is yours to decide: Only you can say.\n\nThe worker's question:\n")
 	// What was answered for one task is not shown for another.
 	begin(t, turns, assign(t, started, cookie, "Sign the farewell", repository(t))).print <- typed(greetingAsk)
 	assert.Contains(t, next(t, answers).stdin, "\n\nQuestions already answered for this task, oldest first:\n\nThe worker's question:\n")
@@ -886,7 +916,7 @@ func TestDecisionThatCannotBeLoggedIsNotMadeForTheUser(t *testing.T) {
 		decided string
 		card    string
 	}{
-		{"Answer", greetingAsk, `{"answer":"Period","quote":"End every sentence a program prints with a period","why":"The principle names the period."}`, "The orchestrator left this to you: store entry"},
+		{"Answer", greetingAsk, `{"answer":"Period","quote":"End every sentence a program prints with a period","why":"The principle names the period."}`, "hq could not log the orchestrator&#39;s answer, so it did not give it. What went wrong: store entry"},
 		{"Merge", greetingDone, passed, "Not merged: store entry"},
 		{"SendBack", greetingDone, `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting bare."}`, "Not merged. The judge: greet.go leaves the greeting bare."},
 	} {
@@ -982,10 +1012,10 @@ func TestMovedTaskKeepsItsBudget(t *testing.T) {
 	next(t, apart).print <- typed(`{"summary":"The greeting is in hq.","move":"` + other + `"}`)
 	move := waitForCard(t, started, cookie, "The greeting is not in this repository")
 
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {move}, "q0": {"Move this task to " + other}}).status)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {move}, "q0": {"Move this task to " + filepath.Base(other)}}).status)
 
-	waitForCard(t, started, cookie, "You moved this task here from "+repo+", with the answers you gave there.")
-	assert.Equal(t, 2, strings.Count(page(started, cookie, "/tasks").body, "<span>used 0.0 of 6 points</span>"))
+	waitForCard(t, started, cookie, "You moved this task here from "+filepath.Base(repo)+", with the answers you gave there.")
+	assert.Equal(t, 2, strings.Count(page(started, cookie, "/tasks").body, "<span>used 0 of 6 points</span>"))
 }
 
 func TestTaskToUnblockWorkHasTheBudgetTheOrchestratorGave(t *testing.T) {
@@ -996,7 +1026,7 @@ func TestTaskToUnblockWorkHasTheBudgetTheOrchestratorGave(t *testing.T) {
 
 	waitForCard(t, started, cookie, "hq added a task to unblock this: Make the judge answer")
 	require.NotEmpty(t, fixFor(t, started, id))
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 0.0 of 3 points</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 0 of 3 points</span>")
 }
 
 func TestQuestionIsLeftToTheUserWhenWhatWasAnsweredBeforeCannotBeRead(t *testing.T) {
@@ -1011,7 +1041,8 @@ func TestQuestionIsLeftToTheUserWhenWhatWasAnsweredBeforeCannotBeRead(t *testing
 
 	begin(t, turns, id).print <- typed(greetingAsk)
 
-	waitForCard(t, started, cookie, "The orchestrator left this to you: entry torn has no frontmatter")
+	waitForCard(t, started, cookie, "hq could not read the answers given before for this task, so the orchestrator did not "+
+		"answer for you. What went wrong: entry torn has no frontmatter")
 	assert.Empty(t, turns)
 }
 
@@ -1074,7 +1105,10 @@ func TestCardClosesItsTaskWithNoWorkerTurnAndNoChecklist(t *testing.T) {
 			cookie := pair(t, started)
 			id := assign(t, started, cookie, greetingTask, repository(t))
 			shown := test.show(t, turns, apart, started, cookie, id)
-			assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Close task">Close task<small>Ends the task. Its other cards go with it.</small></button>`)
+			// Close task sits apart from the card's answers, in a form of its own that asks once more.
+			queue := page(started, cookie, "/").body
+			assert.NotContains(t, queue, `<button name="q0" value="Close task">`)
+			assert.Contains(t, queue, `<summary>Close this task</summary>`+"\n    "+`<form method="post" action="/answer"><input type="hidden" name="id" value="`+shown+`"><p>Ends the task. Its other cards go with it.</p><button name="q0" value="Close task" class="stop">Close task #1</button></form>`)
 
 			test.answer.Set("id", shown)
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.answer).status)
@@ -1236,7 +1270,8 @@ func TestReviewAnswerThatOnlyMentionsAMergeGoesToTheWorker(t *testing.T) {
 func showQuestion(t *testing.T, _, reads <-chan turn, started site, cookie, _ string) string {
 	t.Helper()
 	next(t, reads).print <- typed(`{"questions":[{"question":"Which mark should the greeting end with?","options":["Period","Exclamation mark"],"quote":"","why":"","important":true}]}`)
-	return waitForCard(t, started, cookie, "Which mark should the greeting end with?\n\nRecommended: Period")
+	return waitForCard(t, started, cookie, `<p class="lead">Which mark should the greeting end with?</p>`,
+		`<button name="q0" value="Period" class="recommended">Period <em>Recommended</em></button>`)
 }
 
 // showDecision has the worker ask which mark to use on a decision card, once its checklist is written, and returns the card's id.
