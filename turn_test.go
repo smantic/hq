@@ -173,6 +173,16 @@ func TestTaskOnGitHubStartsFromWhatOriginHolds(t *testing.T) {
 	seen, err := exec.Command("git", "-C", worker.dir, "rev-parse", "refs/remotes/origin/main").Output()
 	require.NoError(t, err)
 	assert.Equal(t, string(theirs), string(seen))
+
+	// A clone set to fetch the checkout's own branches, as one could be made before, shows origin's again at the next turn.
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*").Run())
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "fetch", "-q", "origin").Run())
+	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "draft.txt"), []byte("draft\n"), 0o600))
+	worker.print <- typed(greetingDone)
+	assert.Contains(t, next(t, turns).stdin, "the worker left files uncommitted")
+	seen, err = exec.Command("git", "-C", worker.dir, "rev-parse", "refs/remotes/origin/main").Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(theirs), string(seen))
 }
 
 func TestWorkersQuestionPushesNothing(t *testing.T) {
