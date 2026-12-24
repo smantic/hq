@@ -3547,12 +3547,8 @@ func derived(parts ...string) string {
 func (s *server) passes(ctx context.Context, dir, commit, check string) bool {
 	limited, stop := context.WithTimeout(ctx, checksTimeout)
 	defer stop()
-	unset := make([]string, 0, 2*len(tokens))
-	for _, name := range tokens {
-		unset = append(unset, "-u", name)
-	}
 	return s.inClone(limited, dir, commit, func(clone string) error {
-		_, err := s.run(limited, s.pool, "", clone, "", "env", slices.Concat(unset, []string{"sh", "-c", check})...)
+		_, err := s.run(limited, s.pool, "", clone, "", "sh", "-c", check)
 		return err
 	}) == nil
 }

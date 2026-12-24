@@ -266,6 +266,36 @@ func TestAcceptOnAReviewMergesTheWorkIntoTheRepository(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>device</span>")
 }
 
+func TestWorkThatUsesASecretHqMadeMergesOnlyOnTheUsersAccept(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	bitwarden(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	worker.print <- typed(greetingSecret)
+	worker = next(t, turns)
+	commit(t, worker.dir, "greet.go", greetingCode)
+
+	worker.print <- typed(greetingDone)
+
+	// Work like this merges without a card, once the judge passes it. Work that places a secret waits for the user.
+	review := waitForCard(t, started, cookie,
+		"Not merged: hq made a secret in your Bitwarden for this work, so it merges only with you: GREETING_KEY")
+	assert.Empty(t, turns)
+	assert.NotContains(t, calls(t, bare), "pr merge")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+
+	require.Eventually(t, func() bool {
+		stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+		return err == nil && strings.Contains(string(stored), "by: device\nanswer: Accept\n")
+	}, patience, tick)
+	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+	assert.Empty(t, turns)
+}
+
 func TestWorkIsMergedAfterTheRepositoryMovedOn(t *testing.T) {
 	identity(t)
 	turns := agents(t)

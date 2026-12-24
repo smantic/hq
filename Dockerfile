@@ -34,6 +34,15 @@ RUN curl -fsSLo /tmp/lint.tar.gz "https://github.com/golangci/golangci-lint/rele
  && mv "/tmp/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" /usr/local/bin/golangci-lint \
  && rm -rf /tmp/lint.tar.gz "/tmp/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64" \
  && golangci-lint version
+# bws makes the secrets workers ask for in the user's Bitwarden. The checksum is the release's own.
+ARG BWS_VERSION=2.1.0
+ARG BWS_SHA256=f59ee150e42b82128d437087e9bac920053c6bfddcb960d20ce9386e5ac9bba6
+RUN curl -fsSLo /tmp/bws.zip "https://github.com/bitwarden/sdk-sm/releases/download/bws-v${BWS_VERSION}/bws-x86_64-unknown-linux-musl-${BWS_VERSION}.zip" \
+ && echo "${BWS_SHA256}  /tmp/bws.zip" | sha256sum -c - \
+ && python3 -m zipfile -e /tmp/bws.zip /usr/local/bin \
+ && chmod 755 /usr/local/bin/bws \
+ && rm /tmp/bws.zip \
+ && bws --version
 COPY --from=build /out/hq /usr/local/bin/hq
 RUN useradd --create-home --uid 1000 --shell /bin/bash smantic
 USER smantic

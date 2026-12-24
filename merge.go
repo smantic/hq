@@ -398,6 +398,12 @@ func (m *merge) rules(ctx context.Context) string {
 		m.at.Cause = heldByRule
 		return "Not merged: hq proposed this task itself, so its work merges only with you."
 	}
+	// A secret hq made for the task's worker is placed only on the user's word.
+	if len(m.task.Secrets) > 0 && m.at.Accepted == "" {
+		m.at.Cause = heldByRule
+		return "Not merged: hq made a secret in your Bitwarden for this work, so it merges only with you: " +
+			strings.Join(m.task.Secrets, ", ")
+	}
 	// Only tests are evidence, the worker's report is a claim. Each project's tests are its own checks on GitHub.
 	workflows, _ := m.git(ctx, m.task.Dir, "ls-tree", "--name-only", m.before, ".github/workflows/")
 	if m.hosted == "" || workflows == "" {

@@ -186,6 +186,93 @@ func TestWorkersQuestionPushesNothing(t *testing.T) {
 	assert.NotContains(t, page(started, cookie, "/").body, "Review on GitHub")
 }
 
+func TestWorkerThatAsksForASecretIsToldOnlyItsId(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	vault := bitwarden(t)
+	t.Setenv("BWS_ACCESS_TOKEN", "bitwarden token")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+
+	// A worker that names no secret is told to name one, and hq makes none.
+	worker.print <- typed(`{"status":"needs_secret","report":"","options":[]}`)
+	worker = next(t, turns)
+	assert.Equal(t, "Name the secret you need in secret, then return status needs_secret again.", worker.stdin)
+	_, err := os.Stat(vault + ".calls")
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	worker.print <- typed(greetingSecret)
+	worker = next(t, turns)
+	assert.True(t, strings.HasPrefix(worker.stdin, "hq made the secret GREETING_KEY in the user's Bitwarden. "+
+		"Its id is s-1, in the organization o-1 and the project p-1. "))
+	value, err := os.ReadFile(vault + ".value")
+	require.NoError(t, err)
+	made := strings.TrimSpace(string(value))
+	assert.Len(t, made, 26)
+	assert.NotContains(t, worker.stdin, made)
+	token, err := os.ReadFile(vault + ".token")
+	require.NoError(t, err)
+	assert.Equal(t, "bitwarden token\n", string(token))
+	asked, err := os.ReadFile(vault + ".calls")
+	require.NoError(t, err)
+	assert.Contains(t, string(asked), "\nsecret create GREETING_KEY "+made+" p-1 --note Made by hq for task "+id+". --output json\n")
+
+	// Asked again, hq finds the secret it made for this task by its note, and makes no second.
+	worker.print <- typed(greetingSecret)
+	worker = next(t, turns)
+	assert.Contains(t, worker.stdin, "Its id is s-1, ")
+	asked, err = os.ReadFile(vault + ".calls")
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(asked), "secret create"))
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "secrets:\n    - GREETING_KEY\n")
+}
+
+func TestSecretHqCannotMakeIsACardWithRetry(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// file is the fake bws's file that makes it fail, with what it holds.
+		file, holds, card string
+	}{
+		{
+			"Bitwarden refuses the token", "fail", "Error: Access token is not in a valid format",
+			"hq could not read the secrets in your Bitwarden: bws: exit status 1: Error: Access token is not in a valid format",
+		},
+		{
+			"the token reaches two projects", "projects", `[{"id":"p-1"},{"id":"p-2"}]`,
+			"hq could not make the secret GREETING_KEY in your Bitwarden: " +
+				"its access token reaches 2 projects, and hq makes secrets only where it reaches one",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			vault := bitwarden(t)
+			require.NoError(t, os.WriteFile(vault+"."+test.file, []byte(test.holds), 0o600))
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+
+			worker.print <- typed(greetingSecret)
+
+			card := waitForCard(t, started, cookie, test.card)
+			assert.Contains(t, page(started, cookie, "/").body, `value="Retry"`)
+			assert.Empty(t, turns)
+			// Retry runs the worker's turn again, and a secret made then is told to the worker as before.
+			require.NoError(t, os.Remove(vault+"."+test.file))
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {card}, "q0": {"Retry"}}).status)
+			worker = next(t, turns)
+			worker.print <- typed(greetingSecret)
+			worker = next(t, turns)
+			assert.Contains(t, worker.stdin, "Its id is s-1, ")
+		})
+	}
+}
+
 func TestWorkerIsGivenWhatIsLeftOfItsRepositorysShare(t *testing.T) {
 	turns := agents(t)
 	repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()

@@ -7,6 +7,8 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"flag"
@@ -31,6 +33,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+	"golang.org/x/sys/unix"
 	"tailscale.com/tsnet"
 )
 
@@ -57,6 +60,8 @@ const (
 	asking    = "needs_decision"
 	nudge     = "hq restarted. If you were waiting on the user's answer, give the same result again and change nothing. " +
 		"Otherwise finish the task and give your result."
+	// asksSecret is the status of a worker that needs a new secret, such as a password, which hq makes for it.
+	asksSecret = "needs_secret"
 
 	workerRules = "You are a worker for hq, the user's task list. Do only what the task asks, inside this directory. " +
 		"Run what the task needs to build, run, lint and test. Never deploy, publish, release, push or delete data. " +
@@ -69,12 +74,16 @@ const (
 		" with the question in report and two to four options. " +
 		"When the task cannot be done as asked, or a test looks wrong, return status " + asking +
 		" and leave the test as it is. " +
+		"If the task needs a new secret, such as a password or a signing key, never make one or write one down: " +
+		"return status " + asksSecret + " with its name in secret. hq makes it in the user's Bitwarden, " +
+		"where no one sees its value, and gives you its id at your next turn. " +
 		"To show the user pictures or videos with the question, save them in this directory and list their paths, " +
 		"relative to it, in artifacts. " +
 		"Put temporary files in " + scratch +
 		" in this directory, which TMPDIR names and git leaves out of the commit, instead of /tmp."
 	workerSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["` + finished + `","` + asking +
-		`"]},"report":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},` +
+		`","` + asksSecret + `"]},"report":{"type":"string"},"secret":{"type":"string"},` +
+		`"options":{"type":"array","items":{"type":"string"}},` +
 		`"artifacts":{"type":"array","items":{"type":"string"}}},"required":["status","report","options"]}`
 
 	// A larger diff goes to the user unjudged: a verdict on one that size would be a guess.
@@ -491,6 +500,12 @@ type Options struct {
 
 // Run serves the command center for one store directory until ctx ends, and returns the exit code.
 func Run(ctx context.Context, args []string, opts Options) int {
+	// No other program of the same user may read hq's memory or its environment, where its tokens and keys are.
+	err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
+	if err != nil {
+		_, _ = fmt.Fprintln(opts.Stderr, "hq: keep other programs out of its memory:", err)
+		return 1
+	}
 	flags := flag.NewFlagSet("hq", flag.ContinueOnError)
 	flags.SetOutput(opts.Stderr)
 	flags.Usage = func() { _, _ = fmt.Fprintln(opts.Stderr, usage) }
@@ -529,7 +544,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		repos = append(repos, filepath.Clean(dir))
 		return nil
 	})
-	err := flags.Parse(args)
+	err = flags.Parse(args)
 	if err != nil {
 		return 2
 	}
@@ -633,10 +648,29 @@ func beat(ctx context.Context) {
 // dial connects to the Temporal server at address. The SDK's own log lines are dropped: what fails comes back as an
 // error.
 func dial(address string) (client.Client, error) {
-	reached, err := client.Dial(client.Options{
-		HostPort: address,
-		Logger:   log.NewStructuredLogger(slog.New(slog.DiscardHandler)),
-	})
+	options := client.Options{HostPort: address, Logger: log.NewStructuredLogger(slog.New(slog.DiscardHandler))}
+	// Temporal's own names for a client certificate. It is read from the environment, never a file a worker could read.
+	certificate, key := os.Getenv("TEMPORAL_TLS_CLIENT_CERT_DATA"), os.Getenv("TEMPORAL_TLS_CLIENT_KEY_DATA")
+	authority := os.Getenv("TEMPORAL_TLS_SERVER_CA_CERT_DATA")
+	if certificate != "" || key != "" || authority != "" {
+		options.ConnectionOptions.TLS = &tls.Config{
+			ServerName: os.Getenv("TEMPORAL_TLS_SERVER_NAME"), MinVersion: tls.VersionTLS12,
+		}
+	}
+	if certificate != "" || key != "" {
+		pair, err := tls.X509KeyPair([]byte(certificate), []byte(key))
+		if err != nil {
+			return nil, fmt.Errorf("load the Temporal client certificate: %w", err)
+		}
+		options.ConnectionOptions.TLS.Certificates = []tls.Certificate{pair}
+	}
+	if authority != "" {
+		options.ConnectionOptions.TLS.RootCAs = x509.NewCertPool()
+		if !options.ConnectionOptions.TLS.RootCAs.AppendCertsFromPEM([]byte(authority)) {
+			return nil, errors.New("TEMPORAL_TLS_SERVER_CA_CERT_DATA holds no certificate")
+		}
+	}
+	reached, err := client.Dial(options)
 	if err != nil {
 		return nil, fmt.Errorf("reach temporal at %s: %w", address, err)
 	}

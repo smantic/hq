@@ -3,8 +3,17 @@ package hq_test
 import (
 	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"hq"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,21 +31,27 @@ import (
 	carrier "go.temporal.io/sdk/client"
 )
 
-func TestClaudeIsStartedWithoutTheGitHubToken(t *testing.T) {
+func TestClaudeIsStartedWithoutHqsTokensAndCannotReadThem(t *testing.T) {
 	turns := agents(t)
 	repo, bare := hub(t)
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
+	for _, name := range []string{
+		"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "BWS_ACCESS_TOKEN",
+		"TEMPORAL_TLS_CLIENT_KEY_DATA",
+	} {
 		t.Setenv(name, "secret")
 	}
 	id := assign(t, started, cookie, greetingTask, repo)
 	worker := begin(t, turns, id)
 	assert.Empty(t, worker.tokens)
+	// Nor can it read them where hq keeps them. A root user still can, as root reads any program's memory.
+	assert.Empty(t, worker.environ)
 	commit(t, worker.dir, "greet.go", greetingCode)
 	worker.print <- typed(greetingDone)
 	judge := next(t, turns)
 	assert.Empty(t, judge.tokens)
+	assert.Empty(t, judge.environ)
 
 	judge.print <- typed(passed)
 
@@ -79,6 +94,109 @@ func TestTaskOnAnotherMachineRunsThroughItsRunnerAndMergesOnATap(t *testing.T) {
 	assert.Equal(t, "Hello!\n", string(merged))
 	assert.Empty(t, turns)
 	assert.Equal(t, 0, stop())
+}
+
+func TestHqAndItsRunnersReachTemporalOnlyWithACertificateItTrusts(t *testing.T) {
+	address := guarded(t, temporal(t))
+	trusted := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: authority.Certificate[0]}))
+	certificate, key := issue(t, "hq", authority)
+	foreign, foreignKey := issue(t, "hq", founded())
+	for _, test := range []struct {
+		name                        string
+		certificate, key, authority string
+	}{
+		{"with no certificate", "", "", trusted},
+		{"with a certificate from another authority", foreign, foreignKey, trusted},
+		{"with a key that is not its certificate's", certificate, foreignKey, trusted},
+		{"with no certificate in the server's authority", certificate, key, "not a certificate"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			certified(t, test.certificate, test.key, test.authority)
+			assert.Equal(t, 1, hq.Run(context.Background(), []string{"-temporal", address, "-runner", "lime"}, hq.Options{Stdout: io.Discard, Stderr: io.Discard}))
+		})
+	}
+
+	// With a certificate the server trusts, hq and its runner carry a task through Temporal as they do without TLS.
+	certified(t, certificate, key, trusted)
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address)
+	runner(t, address, "lime")
+	cookie := pair(t, started)
+	id := delegate(t, started, cookie, greetingTask, repo, "lime")
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	waitForCard(t, started, cookie, "Not merged: this work is on lime, where hq cannot yet check a change against your principles folder, so it merges only with you.")
+}
+
+// certified gives hq a client certificate for Temporal by Temporal's own variables, and the authority it checks the
+// server's certificate against.
+func certified(t *testing.T, certificate, key, authority string) {
+	t.Helper()
+	t.Setenv("TEMPORAL_TLS_CLIENT_CERT_DATA", certificate)
+	t.Setenv("TEMPORAL_TLS_CLIENT_KEY_DATA", key)
+	t.Setenv("TEMPORAL_TLS_SERVER_CA_CERT_DATA", authority)
+	t.Setenv("TEMPORAL_TLS_SERVER_NAME", "temporal")
+}
+
+// issue returns a certificate for name that serves and calls, signed by the authority by, and its key, as PEM.
+func issue(t *testing.T, name string, by tls.Certificate) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: name}, DNSNames: []string{name},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	signed, err := x509.CreateCertificate(rand.Reader, template, by.Leaf, &key.PublicKey, by.PrivateKey)
+	require.NoError(t, err)
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signed})),
+		string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}))
+}
+
+// guarded puts TLS in front of the Temporal server at address, as the cluster does: it serves as temporal, and takes
+// only a client with a certificate from the test's authority. It returns its own address.
+func guarded(t *testing.T, address string) string {
+	t.Helper()
+	certificate, key := issue(t, "temporal", authority)
+	pair, err := tls.X509KeyPair([]byte(certificate), []byte(key))
+	require.NoError(t, err)
+	clients := x509.NewCertPool()
+	clients.AddCert(authority.Leaf)
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: clients,
+		NextProtos: []string{"h2"}, MinVersion: tls.VersionTLS12,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			near, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = near.Close() }()
+				secured, ok := near.(*tls.Conn)
+				if !ok || secured.Handshake() != nil {
+					return
+				}
+				far, err := net.Dial("tcp", address)
+				if err != nil {
+					return
+				}
+				defer func() { _ = far.Close() }()
+				go func() { _, _ = io.Copy(far, near) }()
+				_, _ = io.Copy(near, far)
+			}()
+		}
+	}()
+	return listener.Addr().String()
 }
 
 func TestTaskWaitsForItsMachineToComeBack(t *testing.T) {

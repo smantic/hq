@@ -72,8 +72,15 @@ func (j *job) limited(
 	}
 }
 
-// tokens are the variables that may hold a GitHub token, which only hq's own git and gh are given.
-var tokens = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+// githubTools are the programs hq gives a GitHub token: its own git and gh, which push, check and merge.
+var githubTools = []string{"git", "gh"}
+
+// given names each variable that may hold one of hq's secrets, and the only programs hq starts with it. No program
+// is given the key to Temporal: only hq itself talks to Temporal.
+var given = map[string][]string{
+	"GH_TOKEN": githubTools, "GITHUB_TOKEN": githubTools, "GH_ENTERPRISE_TOKEN": githubTools,
+	"GITHUB_ENTERPRISE_TOKEN": githubTools, "BWS_ACCESS_TOKEN": {"bws"}, "TEMPORAL_TLS_CLIENT_KEY_DATA": nil,
+}
 
 // run runs one command in dir to its end, with input on stdin, and returns what it printed.
 // A machine other than hq's own is reached through its runner. A command with an id runs there once at a time.
@@ -83,13 +90,12 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 	}
 	command := exec.CommandContext(ctx, name, args...)
 	command.Dir, command.Stdin = dir, strings.NewReader(input)
-	// The GitHub token is for hq's own git and gh. A worker, a repository's CI script and any tool they run go without it.
-	if name != "git" && name != "gh" {
-		command.Env = slices.DeleteFunc(os.Environ(), func(variable string) bool {
-			key, _, _ := strings.Cut(variable, "=")
-			return slices.Contains(tokens, key)
-		})
-	}
+	// A worker, a repository's CI script and any tool they run go without hq's secrets.
+	command.Env = slices.DeleteFunc(os.Environ(), func(variable string) bool {
+		key, _, _ := strings.Cut(variable, "=")
+		programs, secret := given[key]
+		return secret && !slices.Contains(programs, name)
+	})
 	// The whole process group is stopped: a tool the command started would outlive it and hold the output pipe open.
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGTERM) }

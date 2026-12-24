@@ -105,7 +105,7 @@ Run a version of `claude` that `hq` was measured on, as the `Dockerfile` does: i
 
 ## Run in a container
 
-The `Dockerfile` builds an image with `hq`, `claude`, `git`, `gh`, Go and `golangci-lint`. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
+The `Dockerfile` builds an image with `hq`, `claude`, `git`, `gh`, `bws`, Go and `golangci-lint`. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
 
 A push to `main` runs `go vet` and `go test -race`, then pushes the image to the home cluster's own registry over the tailnet (homelab's `docs/registry.md`), and for now to `ghcr.io/smantic/hq` too, tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
 
@@ -138,6 +138,8 @@ The workers' container needs only these parts of the home volume, each at the sa
 - `~/.hq/token`, `~/.hq/url` and `~/.hq/worker`, to read only, for the workers' hooks. `hq` writes each new key into the same `worker` file, so a mount of that one file reads it.
 
 Give it its own `~/.claude` and `~/.claude.json` on a volume of its own, so the workers' sessions outlive a restart, and sign `claude` in there once. `hq`'s own turns use the sign-in in its home, which the workers' container then never writes. A worker there cannot write `~/.hq/device`, the store's tasks, chat and principles, or `hq`'s Claude settings, and cannot read `hq`'s GitHub token. It still reaches Temporal, as its runner must: see Limits.
+
+Give the workers' runner a client certificate for Temporal, as [Temporal that checks who calls it](#temporal-that-checks-who-calls-it) says, and a worker there cannot call Temporal: no worker is given the key, and none can read it from the runner.
 
 ### The orchestrator in a container of its own
 
@@ -235,7 +237,7 @@ What to know:
 - A card that comes back is a new card. A tap on the page as it was before the restart is refused; reload it.
 - If `hq` stops in the instant between a merge landing and the task being closed, a GitHub repository's task finds its pull request merged and closes. Any other comes back with a card that says the worker committed nothing. Accept, twice, closes it.
 - A workflow that cannot be started when you add a task is started at the next restart of `hq`.
-- What Temporal holds decides what `hq` does next, a merge on your word included. Whoever can reach Temporal can forge it.
+- What Temporal holds decides what `hq` does next, a merge on your word included. Whoever Temporal takes calls from can forge it: see [Temporal that checks who calls it](#temporal-that-checks-who-calls-it).
 - The orchestrator's questions before a worker starts are asked inside the step of the worker's turn, so the Temporal UI shows that step while their cards wait on you.
 
 ### Tasks on another machine
@@ -260,7 +262,23 @@ What is different for such a task:
 - If the machine is off, its task waits. `hq` offers each command to the machine again every 15 seconds, and the task goes on once a runner is up. The task shows no sign that it is waiting. A task you add for a machine with no runner is refused after 15 seconds.
 - A worker's turn there is a Temporal workflow of its own, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn while it is still running and reads its result. A turn that had already finished is run again.
 - A runner cut off for more than ten minutes fails the turn, yet its worker runs on until the runner is back. A Retry in that time puts two workers in one worktree.
-- Anyone who can reach the Temporal server can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only.
+- Anyone the Temporal server takes calls from can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only, and have it take calls only with a certificate.
+
+### Temporal that checks who calls it
+
+Whoever can call Temporal can forge where a task stands, an Accept of yours included, and run a command on every machine with a runner. So have Temporal take calls only from a client with a certificate it trusts, and give `hq` and each runner that certificate in Temporal's own variables:
+
+- `TEMPORAL_TLS_CLIENT_CERT_DATA` and `TEMPORAL_TLS_CLIENT_KEY_DATA`: the certificate and its key, as PEM.
+- `TEMPORAL_TLS_SERVER_CA_CERT_DATA`: the authority the server's certificate is checked against, as PEM, when the machine does not already trust it.
+- `TEMPORAL_TLS_SERVER_NAME`: the name the server's certificate is for, when it is not the one in `-temporal`.
+
+With any of them set, `hq` talks to Temporal over TLS. A certificate it cannot read, or a key that is not the certificate's, stops `hq` as it starts.
+
+The key stays in `hq`'s own environment:
+
+- No program `hq` starts is given the key: no worker, no CI script, not even git. GitHub's token goes only to `git` and `gh`, and Bitwarden's only to `bws`.
+- As it starts, `hq` makes itself unreadable to the other programs of its user, as Linux allows. So a worker cannot read the key, or `hq`'s tokens, from `/proc` or from `hq`'s memory.
+- Keep the key out of every file a worker can read. The environment of a container, or of a service started by root, is where it goes.
 
 ### What the orchestrator settles without you
 
@@ -271,6 +289,7 @@ What is different for such a task:
 | finishes work whose pull request checks fail | sends the failed checks back to the worker, with no card, whether the orchestrator or you accepted it, unless the same check fails on your branch too. Work merges only once its checks pass | the same check fails on your branch too, or that has happened three times in a row since you last replied and once more after a task to fix `hq`'s process merged (see [Work sent back three times in a row](#work-sent-back-three-times-in-a-row)). Accept on that card waits for the checks again |
 | finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it, with no card, whether the orchestrator or you accepted it; the resolved work is then tested and judged like any other, except that after your Accept the judge reads only the resolution | that has happened three times in a row since you last replied and once more after a task to fix `hq`'s process merged (see [Work sent back three times in a row](#work-sent-back-three-times-in-a-row)), or the merge brought in a commit of yours that `origin` does not have |
 | leaves a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card, even when the judge also calls the work risky | that has happened three times in a row since you last replied and once more after a task to fix `hq`'s process merged (see [Work sent back three times in a row](#work-sent-back-three-times-in-a-row)) |
+| asks for a new secret | has `hq` make it in your Bitwarden and tells the worker only its id, with no card (see [Secrets a worker asks for](#secrets-a-worker-asks-for)) | `hq` cannot make it, and always for the work that uses it, before it merges |
 
 Every answer, every merge and every send-back it makes is on the Log page marked `orchestrator`, with the question or the report, its answer, your words it quoted or its own reason, the files changed and the judge's reason. A decision it cannot write to the log, it does not make. A card it leaves to you says why.
 
@@ -308,6 +327,18 @@ A call Claude Code asks permission for in place of blocking it, such as a write 
 Each worktree has a scratch directory, `.hq-scratch`, for the worker's temporary files, and `TMPDIR` names it. Auto mode blocks work under `/tmp` as outside the directory the worker was told to stay in, so each such call was a card. `hq` makes the directory again at each turn, with a `.gitignore` in it that keeps it out of every commit. Nothing else a worker may do changes.
 
 `hq` also gives each worker rules on what asks and what auto mode blocks. A worker's push of its own branch, and a pull request from it, are left to auto mode. A merge of a pull request, `gh pr merge`, always asks. Auto mode blocks a push straight to the repository's default branch, and a deploy, publish or release, unless what you wrote for the task asks for that exact action. Each comes to you as a `permission` card, and Allow still runs the call.
+
+### Secrets a worker asks for
+
+A task may need a new secret, such as a database password or a signing key. A worker never makes one itself, by its rules. It returns status `needs_secret` with the secret's name, and `hq`:
+
+1. looks in your Bitwarden for the secret of that name it made for this task before, by its note, `Made by hq for task <id>.`, and otherwise makes it with `bws`, as 26 random capital letters and digits, in the one Secrets Manager project its access token reaches;
+2. tells the worker, at its next turn, the secret's id, its organization and its project, never its value;
+3. keeps the secret's name on the task. That task's work then merges only on your Accept, whatever the judge says, and the card names the secret.
+
+The worker then gives the secret, by its id, to what needs it, as its repository's instructions say. In a home cluster that is a `BitwardenSecret`, which Bitwarden's operator turns into a Kubernetes Secret. So your Accept on that work is the only step that is yours.
+
+Give `hq` the access token in `BWS_ACCESS_TOKEN`. Without it, or when Bitwarden refuses, the worker's ask is a card with Retry, and Retry asks again.
 
 ### Principles
 
@@ -896,7 +927,7 @@ Each worktree is a clone made with `git clone --no-local`, so it shares no git f
 - Each worktree holds a full copy of its repository's history, so each open task takes the disk of a clone.
 - `hq` merges with `git merge-tree --write-tree`, which needs git 2.38 or later on `hq`'s machine and on every machine with a runner.
 - A worker can point its worktree's git folder at any other repository `hq` can read. `hq` then fetches that repository's history as the work, which goes to review like any other. No code of the worker's runs in `hq` that way.
-- The workers' container reaches Temporal, as its runner must, and Temporal takes commands from anyone who reaches it. So a worker there can still forge where a task stands, an Accept of yours included, or run a command on any machine with a runner. Until Temporal checks who calls it, the narrow mounts keep a worker from `hq`'s files, not from that.
+- The workers' container reaches Temporal, as its runner must. Unless Temporal takes calls only with a certificate, as [Temporal that checks who calls it](#temporal-that-checks-who-calls-it) says, a worker there can forge where a task stands, an Accept of yours included, or run a command on any machine with a runner.
 - A worker can read the token, so it can list your open tasks through `/mcp` and add up to five that wait for your approval.
 - The questions `hq` asked you are in the task's text beside your answers, and the quote check takes that text as your words. So the orchestrator can settle a later choice, or a worker's question, by quoting a question it asked you itself.
 - Nothing limits how many `question` cards one task gets, one after another. Each answer means one more read of the task, which counts against its budget.
@@ -917,7 +948,7 @@ Each worktree is a clone made with `git clone --no-local`, so it shares no git f
 - A number in your answer on the budget card adds that many points, and the rest of the answer is dropped.
 - The check on the orchestrator's quote proves the words are yours, not that they ask for what it did. "Do not cancel #3" holds the words "cancel #3". The chat shows each reply, and the Log each answer, with the words it quoted.
 - An answer the orchestrator gives on your words goes to the worker and the judge as your own answer.
-- A chat turn on the orchestrator's runner carries its prompt, with your conversation and principles, and the orchestrator's key through Temporal. Anything that reaches Temporal can read them, the workers' container included, and with the key read the Queue, the tasks and the Log through `/mcp`.
+- A chat turn on the orchestrator's runner carries its prompt, with your conversation and principles, and the orchestrator's key through Temporal. Anything Temporal takes calls from can read them, and with the key read the Queue, the tasks and the Log through `/mcp`. Without a certificate check, that is the workers' container too.
 - The orchestrator answers a card only with the card's own options. A card that needs typed words, or a number such as a budget, is yours.
 - The orchestrator's tools read `hq` alone: no repository, diff or worktree.
 - The orchestrator's key is on its turn's command line, where `ps` shows it to every user of the machine the turn runs on.
@@ -925,6 +956,11 @@ Each worktree is a clone made with `git clone --no-local`, so it shares no git f
 - A loop that fails at a usage limit is logged with the cause `tools`, and reads the same commit at the next run, a day later on the schedule.
 - That a loop proposes nothing like an idea it was shown rests on its rules alone: nothing in code compares them.
 - A task counts as merged with no help from you even when a later task had to repair its work. The review is asked to name those in its report.
+- Root, and a user with `CAP_SYS_PTRACE`, can still read `hq`'s memory and environment. So can `kubectl exec` into its container, which is given the container's environment, the Temporal key included.
+- A runner on another machine runs its workers as its own user. A key it reads from a file of that user's is the workers' to read too.
+- A secret `hq` makes is 26 random capital letters and digits. A worker cannot ask for another kind, such as a key pair, or for a token from another service.
+- While `bws` makes a secret, the value is on its command line, where `ps` shows it to every user of `hq`'s machine.
+- A worker may ask for any number of secrets, and each is made before you see its work. A secret whose work you never accept stays in your Bitwarden until you delete it.
 
 ## Test
 

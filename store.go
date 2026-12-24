@@ -71,8 +71,11 @@ type entry struct {
 	// fixes hq's process, it is why the work that task unblocks was sent back.
 	Cause string `yaml:"cause,omitempty"`
 	// Unread is why hq cannot read the checks on GitHub for the task's work, while it keeps trying.
-	Unread  string `yaml:"unread,omitempty"`
-	Subject string `yaml:"-"`
+	Unread string `yaml:"unread,omitempty"`
+	// Secrets names the secrets hq made in the user's Bitwarden for a task's worker, whose work then merges only with
+	// the user.
+	Secrets []string `yaml:"secrets,omitempty"`
+	Subject string   `yaml:"-"`
 }
 
 // Where names the session by its repository on GitHub, else by the last element of its working directory,

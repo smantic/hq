@@ -3,6 +3,7 @@ package hq
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,6 +85,7 @@ func (j *job) list(ctx context.Context) bool {
 type result struct {
 	Status    string   `json:"status"`
 	Report    string   `json:"report"`
+	Secret    string   `json:"secret"`
 	Options   []string `json:"options"`
 	Artifacts []string `json:"artifacts"`
 	spent     spend
@@ -458,6 +460,75 @@ func (j *job) watch(ctx, turn context.Context, end context.CancelFunc) string {
 	}
 }
 
+// kept is a secret in the user's Bitwarden as bws lists it, leaving out its value, which hq never reads.
+type kept struct {
+	ID           string `json:"id"`
+	Organization string `json:"organizationId"`
+	Project      string `json:"projectId"`
+	Key          string `json:"key"`
+	Note         string `json:"note"`
+}
+
+// keep makes the secret the worker asked for in the user's Bitwarden and returns what the worker is told of it. A
+// secret made at an earlier ask of the task's is found by its note instead.
+func (j *job) keep(ctx context.Context, name string) (string, error) {
+	if name == "" {
+		return "Name the secret you need in secret, then return status " + asksSecret + " again.", nil
+	}
+	note := "Made by hq for task " + j.task.ID + "."
+	listed, err := j.limited(ctx, gitTimeout, "", "", "", "bws", "secret", "list", "--output", "json")
+	var secrets []kept
+	if err == nil {
+		err = json.Unmarshal([]byte(listed), &secrets)
+	}
+	if err != nil {
+		return "", fmt.Errorf("hq could not read the secrets in your Bitwarden: %w", err)
+	}
+	at := slices.IndexFunc(secrets, func(secret kept) bool { return secret.Key == name && secret.Note == note })
+	if at < 0 {
+		made, err := j.create(ctx, name, note)
+		if err != nil {
+			return "", fmt.Errorf("hq could not make the secret %s in your Bitwarden: %w", name, err)
+		}
+		secrets, at = append(secrets, made), len(secrets)
+	}
+	j.site.amend(j.task.ID, func(stored *entry) {
+		if !slices.Contains(stored.Secrets, name) {
+			stored.Secrets = append(stored.Secrets, name)
+		}
+	})
+	return fmt.Sprintf("hq made the secret %s in the user's Bitwarden. Its id is %s, in the organization %s and the "+
+		"project %s. Its value is 26 random capital letters and digits that no one has seen, and you cannot read it. "+
+		"Give it to what needs it by that id, as this repository's instructions say, then finish the task. "+
+		"Your work then comes to the user before it merges.",
+		name, secrets[at].ID, secrets[at].Organization, secrets[at].Project), nil
+}
+
+// create makes a new secret with a random value in the one Bitwarden project hq's access token reaches. The value
+// goes from hq to Bitwarden alone.
+func (j *job) create(ctx context.Context, name, note string) (kept, error) {
+	var projects []kept
+	listed, err := j.limited(ctx, gitTimeout, "", "", "", "bws", "project", "list", "--output", "json")
+	if err == nil {
+		err = json.Unmarshal([]byte(listed), &projects)
+	}
+	if err == nil && len(projects) != 1 {
+		err = fmt.Errorf("its access token reaches %d projects, and hq makes secrets only where it reaches one",
+			len(projects))
+	}
+	var made kept
+	if err == nil {
+		listed, err = j.limited(
+			ctx, gitTimeout, "", "", "", "bws", "secret", "create", name, rand.Text(), projects[0].ID,
+			"--note", note, "--output", "json",
+		)
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(listed), &made)
+	}
+	return made, err
+}
+
 // submit sorts what the worker's turn came to into a review, a decision or a failure, pushes finished work to origin
 // for review, and returns the result for the orchestrator to settle.
 func (j *job) submit(ctx context.Context, run result, failed error) position {
@@ -478,6 +549,13 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 		} else if errors.As(cmp.Or(run.fault, failed), &exit) {
 			next.Own = "the worker's turn failed: " + next.Report
 		}
+	// A secret is the worker's to use, not to see, and its work comes to the user before it merges.
+	case run.Status == asksSecret:
+		told, err := j.keep(ctx, strings.TrimSpace(run.Secret))
+		if err == nil {
+			return position{Turn: told, Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since}
+		}
+		next.Kind, next.Report, next.Options, next.Cause = failure, err.Error(), []string{retry}, toolFailed
 	case run.Status == asking:
 		next.Kind, next.Options, next.Artifacts = decision, run.Options, run.Artifacts
 		// A question links the task's own pull request while that is open, so earlier work can be read beside it.
