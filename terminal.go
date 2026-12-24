@@ -65,7 +65,9 @@ type pending struct {
 	Questions []string   `json:"questions"`
 	Options   [][]string `json:"options"`
 	Does      [][]string `json:"does"`
-	Artifacts int        `json:"artifacts"`
+	// Recommended is the answer each question's card marks, empty for none.
+	Recommended []string `json:"recommended"`
+	Artifacts   int      `json:"artifacts"`
 }
 
 // name is the card's task, by number, and its repository, as the Queue page heads it.
@@ -757,9 +759,13 @@ func (c *console) detail(width int) string {
 	}
 	text.WriteString("\n")
 	for at, choice := range c.choices() {
-		row := "  " + visible(choice)
+		shown := visible(choice)
+		if c.question < len(card.Recommended) && choice == card.Recommended[c.question] {
+			shown += " · Recommended"
+		}
+		row := "  " + shown
 		if at == c.row {
-			row = selected.Render("> " + visible(choice))
+			row = selected.Render("> " + shown)
 		}
 		// What an answer does follows it, as under its button on the Queue page.
 		if c.question < len(card.Does) && at < len(card.Does[c.question]) && card.Does[c.question][at] != "" {

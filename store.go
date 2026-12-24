@@ -114,6 +114,18 @@ func told(tasks, logged []entry) ([]entry, []entry) {
 		slices.DeleteFunc(slices.Clone(logged), func(e entry) bool { return hidden[e.Session] })
 }
 
+// Lead is the first line of what was asked, without the words that mark a summary hq wrote.
+func (e entry) Lead() string {
+	lead, _, _ := strings.Cut(strings.TrimPrefix(e.Subject, inShort), "\n")
+	return lead
+}
+
+// Rest is what was asked after its first line.
+func (e entry) Rest() string {
+	_, rest, _ := strings.Cut(e.Subject, "\n")
+	return strings.TrimLeft(rest, "\n")
+}
+
 // replace swaps a whole new file into place: a reader never sees half of it, and a failed write leaves the old one.
 func replace(path string, data []byte) error {
 	err := os.WriteFile(path+".tmp", data, 0o600)
