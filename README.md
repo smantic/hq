@@ -48,6 +48,8 @@ The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orc
 
 `-orchestrator` runs the turns that answer the Chat page on the runner of that name, so a deploy of `hq` does not cut them short. See [The orchestrator in a container of its own](#the-orchestrator-in-a-container-of-its-own).
 
+`-digest` sets when each evening's digest goes, as the time after midnight in `hq`'s time zone, 18 hours unless you say: `./hq -digest 20h30m ~/hq-store`. `-digest 0` turns the digest off. See [Notifications](#notifications).
+
 ## Install on a home machine
 
 For a Linux machine that stays on. It needs Go 1.21 or newer (the build fetches the version `go.mod` names), `curl`, `git`, Tailscale, and Claude Code signed in.
@@ -110,6 +112,8 @@ A push to `main` runs `go vet` and `go test -race`, then pushes the image to the
 Each push to `main`, each pull request and a daily run also check the code and its dependencies for known vulnerabilities with `govulncheck`, in `.github/workflows/vulncheck.yml`. A new advisory fails that check on `main` and on every pull request until a dependency or Go is updated, so until then no work merges without you.
 
 In the home cluster, Flux watches that registry and rolls out each new image by itself. A deploy restarts `hq` and ends any worker that runs beside it.
+
+Pages show times, and the evening digest goes, in the container's time zone. Set it with `TZ`, such as `TZ=America/Chicago`; the image holds the time zone names. Without it, both are in UTC.
 
 ### Workers in a container of their own
 
@@ -184,6 +188,10 @@ Tap "Turn on notifications" on the Queue page. `hq` then sends a push the moment
 A push names the task's repository and the kind of card, for example "shop · permission". Its body is the first line of what was asked, cut to 100 characters: the command, or the card's summary, or the worker's report when there is no summary. That line shows on the lock screen. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
 
 The Claude sign-in on the machine `hq` runs on ends on a set date, and using it does not move that date. Each run of `claude` there says when it ends. From ten days before, the Queue page says at the top when it ends and that you should sign in again on that machine, and `hq` sends one push, "hq · sign-in", for that date. `hq` keeps the date only in memory and learns it again at the next run after a restart.
+
+Nothing else pushes: your lock screen is for what needs you. A task that closes, a goal that is met and what a review of `hq`'s work found are told in one digest each evening, at 6 PM in `hq`'s time zone, on the Log page. A task the review proposes is a card, and pushes as one. The digest's entry counts what happened since the last digest, such as "3 tasks closed, 1 goal met, 1 review ran". Under that it lists each task that closed, newest first, with how it closed and the goal it met, then each review of `hq`'s work with the start of what it found and how many tasks it proposed. With nothing to tell, no digest is logged.
+
+A digest that did not go while `hq` was off goes when `hq` starts that same evening, or else with the next evening's, never in the morning. Each tells of all that happened since the last one, and the first of the 24 hours before it. Change the time with `-digest`.
 
 ## Models
 
@@ -511,6 +519,7 @@ It writes what it found on the Log page, as an `evaluation` entry, and proposes 
 - Each review checks every proposal that has waited on you more than three days. It is shown the tasks closed in that repository since the proposal was made and the commits on the repository's branch since then, up to 30. If the problem still happens, the card gets the review's new counts. If it is fixed, the proposal is withdrawn. If the review cannot tell, the card stays and says it is not verified, and why.
 - Each review also checks every open task against your decisions in its repository's `PLAN.md`, under "Decided by Tyler", made on or after the day the task was added. A task one of them goes against gets a `close` card. A repository with no such file or heading is not checked.
 - The review's entry on the Log page says which proposals still happen, which it withdrew, which it could not verify, and which tasks it proposed to close.
+- The evening digest lists each review that ran that day, with the start of its report and how many tasks it proposed.
 
 ### A question from another agent
 
@@ -705,11 +714,13 @@ A task for a goal is added like one from the Tasks page, and needs no Approve: `
 
 A goal is known by its words. Change them, and it is a new goal: its tasks start again, and a task you canceled for the old words no longer holds it back.
 
-The check runs with `sh -c` in a clone of that commit made for it alone, removed after. It runs where workers run, in the workers' container with `-workers`, and without `hq`'s GitHub token. One still running after 30 minutes is stopped and counts as failed. `hq` reads only whether it passed, never what it printed. When the clone cannot be made, the goal gets no task that round.
+The check runs with `sh -c` in a clone of that commit made for it alone, removed after. It runs where workers run, in the workers' container with `-workers`, and without `hq`'s GitHub token. One still running after 30 minutes is stopped and counts as failed. `hq` reads only whether it passed, never what it printed. A check that cannot run, such as when its clone cannot be made, does not pass, so the goal gets a task like any goal not met, and its worker makes the check run and pass. A worker's turn that fails the same way gets `hq`'s own task to fix what failed. A check is never put to you.
 
 Work that changes `goals.md` at the root of the repository merges only on your Accept, like a change to your principles, since `hq` adds tasks from it without asking you.
 
 A goal's tasks share one budget. The orchestrator gives the first one its budget when it reads it, and each next task starts with that budget and the points the tasks before it used. Once the budget is used, the task asks you for more on its card, so a goal never runs past it without you.
+
+The top of the Tasks page shows each repository's goals as its last reading found them, in the order of its `goals.md`, with how many are met. Each goal shows its heading, the number of its last task with the points its tasks used of their budget, and where it stands: met, not started, or where its last task stands, such as open, waiting on you or closed. A repository whose branch has no `goals.md` shows none.
 
 ## How it works
 
@@ -876,6 +887,9 @@ Each worktree is a clone made with `git clone --no-local`, so it shares no git f
 - A change to `goals.md` made outside `hq`, such as a push to GitHub, is read at the next merge in that repository or the next start.
 - A task for a goal whose words then change runs on until it closes. The new words get a task of their own beside it.
 - A goal whose check never passes gets a new task each time the last one merges, until the goal's budget is used and its task asks you for more.
+- The digest tells of a goal met only through the task that met it. A goal met at its first reading, or by work that was not its own task, is shown as met on the Tasks page but not in the digest.
+- The digest has no list of releases: a merged task is the release, and the digest lists each one.
+- The Tasks page shows each goal as of its repository's last reading, at the start and after each merge there. A goal met by a push to GitHub shows as met only after the next reading.
 - A check such as `go test` runs code that workers wrote, as their own tests do. It runs where they run, without the token.
 - A budget is the orchestrator's guess from the points closed tasks used, and it may give any number above zero. Claude Code checks a run's cap between steps, so a task ends a step past its budget.
 - A task read before budgets existed has none, and only its share caps it. So does a task the orchestrator gave none, such as one whose read failed.

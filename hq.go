@@ -36,12 +36,17 @@ import (
 
 const (
 	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... " +
-		"[-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-orchestrator <machine>] " +
+		"[-evaluate 24h] [-digest 18h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-orchestrator <machine>] " +
 		"[-temporal-ui https://host]] <store>\n" +
 		"       hq -temporal host:7233 -runner <machine>"
 
 	orchestrator = "orchestrator"
 	device       = "device"
+
+	// evaluation is the kind of the log entry that holds a review of hq's own work, and digestKind of one that holds an
+	// evening's digest.
+	evaluation = "evaluation"
+	digestKind = "digest"
 
 	accept = "Accept"
 	retry  = "Retry"
@@ -515,6 +520,8 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	)
 	every := flags.Duration("evaluate", 24*time.Hour, "how often the orchestrator reviews the tasks closed since "+
 		"its last review and proposes fixes; 0 turns it off")
+	evening := flags.Duration("digest", 18*time.Hour, "how long after midnight, in hq's time zone, hq sends each "+
+		"evening's digest of what happened since the last one; 0 turns it off")
 	quiet := flags.Duration("quiet", 30*time.Minute, "how long a worker may hold its slot without a call before "+
 		"the user gets a card about it; 0 turns it off")
 	var repos []string
@@ -543,7 +550,8 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		err = errors.New("ANTHROPIC_API_KEY is set: unset it, so workers use the signed-in Claude account")
 	case *machine == "":
 		err = serve(
-			ctx, flags.Arg(0), *listen, *port, *tailnet, *carrier, *pool, *brain, history, repos, *every, *quiet, opts.Stdout,
+			ctx, flags.Arg(0), *listen, *port, *tailnet, *carrier, *pool, *brain, history, repos, *every, *evening, *quiet,
+			opts.Stdout,
 		)
 	default:
 		var reached client.Client
@@ -641,7 +649,7 @@ func serve(
 	port int,
 	tailnet, carrier, pool, brain, history string,
 	repos []string,
-	every, quiet time.Duration,
+	every, evening, quiet time.Duration,
 	out io.Writer,
 ) error {
 	// Every way out of serve ends this context, which is what stops the workers and the held requests.
@@ -683,7 +691,7 @@ func serve(
 	}
 	// Proposals live in the store and their cards in memory, so each one still unanswered is put on the Queue again.
 	site.propose(ctx)
-	site.schedule(ctx, every)
+	site.schedule(ctx, every, evening)
 	web := &http.Server{
 		Handler: site.routes(),
 		// Held hook requests end when ctx does, which lets Shutdown return.
@@ -831,6 +839,8 @@ func newServer(ctx context.Context, store string, repos []string) (*server, stri
 		signing:      signing,
 		reading:      reading,
 		pushed:       map[string]chan struct{}{},
+		goals:        map[string][]goal{},
+		reread:       make(chan struct{}),
 		device:       device,
 		devices:      devices,
 		vapidPublic:  base64.RawURLEncoding.EncodeToString(signer.PublicKey().Bytes()),
@@ -981,6 +991,7 @@ func (s *server) resume() error {
 		for _, dir := range slices.Compact(local) {
 			s.round(s.ctx, dir)
 		}
+		close(s.reread)
 	})
 	// A pull request merged or closed on GitHub while hq was off, or whose delivery was lost, still closes its task.
 	s.workers.Go(func() {
@@ -996,26 +1007,53 @@ func (s *server) resume() error {
 	return nil
 }
 
-// schedule has the orchestrator review hq's work once in every period, until ctx ends.
-func (s *server) schedule(ctx context.Context, every time.Duration) {
+// schedule has the orchestrator review hq's work once in every period, and hq send each evening's digest at evening
+// past midnight in its time zone, until ctx ends. Zero turns either off.
+func (s *server) schedule(ctx context.Context, every, evening time.Duration) {
 	logged, err := answered(s.asks)
-	if err == nil && every > 0 {
-		// The schedule runs from the last review that ran, so a restart neither skips one nor runs one early.
-		next := cmp.Or(evaluated(logged), time.Now()).Add(every)
-		s.workers.Go(func() {
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(time.Until(next)):
-				}
-				s.reviewing.Lock()
-				_ = s.evaluate(ctx, func() {})
-				s.reviewing.Unlock()
-				next = time.Now().Add(every)
-			}
+	if err != nil {
+		return
+	}
+	if every > 0 {
+		// The review runs from the last one that ran, so a restart neither skips one nor runs one early.
+		s.repeat(ctx, cmp.Or(latest(logged, evaluation), time.Now()).Add(every), func() time.Time {
+			s.reviewing.Lock()
+			defer s.reviewing.Unlock()
+			_ = s.evaluate(ctx, func() {})
+			return time.Now().Add(every)
 		})
 	}
+	// A digest that did not go while hq was off goes once it starts, that same evening, or else the next one.
+	if evening > 0 {
+		s.repeat(ctx, tonight(latest(logged, digestKind), evening), func() time.Time {
+			s.digest(ctx)
+			return tonight(time.Now(), evening)
+		})
+	}
+}
+
+// repeat runs job at first, then at each time it returns, until ctx ends.
+func (s *server) repeat(ctx context.Context, first time.Time, job func() time.Time) {
+	s.workers.Go(func() {
+		for next := first; ; next = job() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Until(next)):
+			}
+		}
+	})
+}
+
+// tonight is when the next digest goes after one at last: evening past midnight today, in hq's time zone, or tomorrow
+// once last is that late. The time is counted on the clock, so a change to or from summer time does not move it.
+func tonight(last time.Time, evening time.Duration) time.Time {
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, int(evening), time.Local)
+	if last.Before(today) {
+		return today
+	}
+	return today.AddDate(0, 0, 1)
 }
 
 // join puts node on the tailnet and serves remote there over HTTPS until it stops. A connection from a device of the

@@ -84,6 +84,9 @@ const (
 	// rejected is how a task closes whose pull request was closed on GitHub without merging, and gitHub who closed it.
 	rejected = "reject"
 	gitHub   = "github"
+	// stillOpen is the word for a task that has not closed, and inLine the state of one that waits for a worker.
+	stillOpen = "open"
+	inLine    = "queued"
 	// A pull request merged or closed on GitHub whose delivery was lost is found within this long.
 	recheck = time.Hour
 	// A blurb is one short line on a phone.
@@ -102,10 +105,8 @@ const (
 	readID = "read-"
 	// principle is the kind of a message to the orchestrator that it keeps as a standing rule.
 	principle = "principle"
-	// evaluation is the kind of the log entry that holds a review of hq's own work,
-	// and proposal of a task that review proposes.
-	evaluation = "evaluation"
-	proposal   = "proposal"
+	// proposal is the kind of the log entry that holds a task a review of hq's own work proposes.
+	proposal = "proposal"
 	// everywhere stands where an evaluation's repository would: it reviews them all.
 	everywhere  = "all repositories"
 	addProposal = "Add task"
@@ -377,6 +378,8 @@ type server struct {
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
 	held    map[string]bool               // open tasks that wait for those ahead of them in their repository to close
 	pushed  map[string]chan struct{}      // closed, and dropped, when GitHub says "owner/name branch" moved
+	goals   map[string][]goal             // each repository's goals at its last reading, by directory
+	reread  chan struct{}                 // closed once every repository's goals have been read since hq started
 	changed chan struct{}                 // closed, and replaced, whenever the cards or the tasks may have changed
 	// signIn is when the Claude sign-in on hq's machine ends, as its latest run said; zero until one says
 	signIn time.Time
@@ -1718,7 +1721,7 @@ func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
 	}{uuid.New().String(), last, exchanges[max(0, len(exchanges)-shown):]})
 }
 
-// taskPage shows the form for a new task, then the task list.
+// taskPage shows each repository's goals, the form for a new task, then the task list.
 func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
@@ -1730,12 +1733,13 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	for _, card := range s.open {
 		waiting[card.Session] = true
 	}
-	// A task in line for a worker says what it waits for: a task ahead of it in its repository, or its start time.
+	// A task in line for a worker waits for a task ahead of it in its repository, or for its start time.
 	queued := map[string]string{}
 	for id := range s.waiting {
 		queued[id] = s.ahead(id)
 	}
 	order := slices.Clone(s.order)
+	read := maps.Clone(s.goals)
 	s.mu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1748,20 +1752,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
 	number := numbers(tasks)
-	for id, ahead := range queued {
-		if ahead != "" {
-			queued[id] = "waiting for #" + strconv.Itoa(number[ahead]) + " to close"
-		}
-	}
-	for _, task := range tasks {
-		if _, waits := queued[task.ID]; waits && task.Start.After(time.Now()) {
-			queued[task.ID] = "starts " + task.Start.Local().Format("Jan 2 15:04")
-		}
-	}
-	// With no cap on workers, a task that waits on neither has its worker already, or within the instant.
-	maps.DeleteFunc(queued, func(_, label string) bool { return label == "" })
-	// project is one repository as the page names it.
-	type project struct{ Dir, Name string }
+	states := worded(tasks, number, waiting, queued)
 	// The repositories hq was started with come first, then those of earlier tasks, each once.
 	var offered []project
 	for _, dir := range slices.Concat(s.repos, dirs(tasks)) {
@@ -1769,6 +1760,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 			offered = append(offered, project{dir, cmp.Or(named(tasks, dir), dir)})
 		}
 	}
+	shelves := shelved(offered, read, tasks, states)
 	// Then the GitHub repositories its login owns or is a collaborator on, less those already cloned here.
 	// One gh cannot list leaves the list as it was.
 	waited, stop := context.WithTimeout(r.Context(), unanswered)
@@ -1801,10 +1793,10 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	render(w, http.StatusOK, "tasks", struct {
 		Fresh    string
+		Goals    []shelf
 		Open     []entry
 		Closed   []entry
-		Waiting  map[string]bool
-		Queued   map[string]string
+		States   map[string]status
 		Dirs     []project
 		GitHub   []string
 		Machines []string
@@ -1812,9 +1804,80 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 		Number   map[string]int
 		Workflow string
 	}{
-		uuid.New().String(), tasks[closed:], tasks[:closed], waiting, queued, offered, github, machines(tasks),
+		uuid.New().String(), shelves, tasks[closed:], tasks[:closed], states, offered, github, machines(tasks),
 		s.temporal != nil, number, s.history,
 	})
+}
+
+// project is one repository as the Tasks page names it.
+type project struct{ Dir, Name string }
+
+// status is how the Tasks page shows where a task or a goal stands: the state its colour is chosen by, and its words.
+type status struct{ State, Label string }
+
+// worded is where each task stands, for its own entry and for the goal it works toward: closed with its answer, waiting
+// on the user, in line for a worker with what it waits for, or open.
+func worded(tasks []entry, number map[string]int, waiting map[string]bool, queued map[string]string) map[string]status {
+	states := map[string]status{}
+	for _, task := range tasks {
+		ahead, waits := queued[task.ID]
+		switch {
+		case !task.Answered.IsZero():
+			states[task.ID] = status{"closed", task.Answer}
+		case waiting[task.ID]:
+			states[task.ID] = status{"waiting", "waiting on you"}
+		case waits && task.Start.After(time.Now()):
+			states[task.ID] = status{inLine, "starts " + task.Start.Local().Format("Jan 2 15:04")}
+		case ahead != "":
+			states[task.ID] = status{inLine, "waiting for #" + strconv.Itoa(number[ahead]) + " to close"}
+		default:
+			// With no cap on workers, a task that waits on neither has its worker already, or within the instant.
+			states[task.ID] = status{stillOpen, stillOpen}
+		}
+	}
+	return states
+}
+
+// shelf is one repository's goals as the Tasks page shows them, with how many are met.
+type shelf struct {
+	Name  string
+	Met   int
+	Goals []standing
+}
+
+// standing is a goal with where it stands, and its last task.
+type standing struct {
+	goal
+	status
+	Task entry
+}
+
+// shelved lists the goals of each repository offered that has any, in the order offered. A goal is met, or stands where
+// its last task does.
+func shelved(offered []project, read map[string][]goal, tasks []entry, states map[string]status) []shelf {
+	var shelves []shelf
+	for _, known := range offered {
+		if _, has := read[known.Dir]; !has {
+			continue
+		}
+		kept := shelf{Name: entry{Dir: known.Dir, Repo: named(tasks, known.Dir)}.Where()}
+		for _, aim := range read[known.Dir] {
+			shown := standing{goal: aim, status: states[aim.Last]}
+			if at := slices.IndexFunc(tasks, func(task entry) bool { return task.ID == aim.Last }); at >= 0 {
+				shown.Task = tasks[at]
+			}
+			switch {
+			case aim.Met:
+				shown.status = status{"met", "met"}
+				kept.Met++
+			case shown.Task.ID == "":
+				shown.status = status{inLine, "not started"}
+			}
+			kept.Goals = append(kept.Goals, shown)
+		}
+		shelves = append(shelves, kept)
+	}
+	return shelves
 }
 
 // workerPage shows the machines that run workers, then each agent that holds a slot:
@@ -2595,7 +2658,7 @@ func (seen agenda) prompt(listed []string, message string) string {
 		if at < 0 {
 			continue
 		}
-		task, state := seen.tasks[at], "open"
+		task, state := seen.tasks[at], stillOpen
 		if seen.waiting[id] {
 			state = "open, waiting on the user"
 		}
@@ -2635,11 +2698,12 @@ func (seen agenda) prompt(listed []string, message string) string {
 	return prompt.String()
 }
 
-// evaluated is when the last review of hq's work that ran was started, or the zero time if none has.
-func evaluated(logged []entry) time.Time {
+// latest is when the newest entry of kind in the log that has no cause was made, or the zero time if none was: the last
+// review of hq's work that ran, or the last digest.
+func latest(logged []entry, kind string) time.Time {
 	var last time.Time
 	for _, done := range logged {
-		if done.Kind == evaluation && done.Cause == "" && done.Created.After(last) {
+		if done.Kind == kind && done.Cause == "" && done.Created.After(last) {
 			last = done.Created
 		}
 	}
@@ -2659,7 +2723,7 @@ func (s *server) evaluate(ctx context.Context, started func()) error {
 	if err != nil {
 		return fmt.Errorf("read the store for a review: %w", err)
 	}
-	last := evaluated(logged)
+	last := latest(logged, evaluation)
 	// Newest close first, as the store lists them.
 	closed := slices.DeleteFunc(slices.Clone(tasks), func(task entry) bool {
 		return task.Answered.IsZero() || !task.Answered.After(last)
@@ -2753,6 +2817,104 @@ func (s *server) evaluate(ctx context.Context, started func()) error {
 	s.mu.Unlock()
 	s.propose(ctx)
 	return nil
+}
+
+// ending is how a task closed, as the digest words it: its answer and who gave it.
+type ending struct{ Answer, By string }
+
+var endings = map[ending]string{
+	{accept, orchestrator}:   "merged by hq on its own",
+	{accept, device}:         "merged on your Accept",
+	{accept, gitHub}:         "merged on GitHub",
+	{rejected, gitHub}:       "closed on GitHub without merging",
+	{canceled, device}:       "canceled by you",
+	{canceled, orchestrator}: "canceled by the orchestrator, on your word",
+}
+
+// digest logs what happened since the last digest on the Log, which no push points to: each task that closed and the
+// goal it met, and each review of hq's own work. A day with nothing to tell logs nothing.
+func (s *server) digest(ctx context.Context) {
+	// A goal met is told of only once the goals have been read since hq started.
+	select {
+	case <-s.reread:
+	case <-ctx.Done():
+		return
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	tasks, err := answered(s.tasks)
+	logged, failed := answered(s.asks)
+	met := map[string]string{}
+	for _, read := range s.goals {
+		for _, aim := range read {
+			if aim.Met && aim.Last != "" {
+				met[aim.Last] = aim.Words
+			}
+		}
+	}
+	s.mu.Unlock()
+	if errors.Join(err, failed) != nil {
+		return
+	}
+	// The first digest tells of the day before it.
+	since := cmp.Or(latest(logged, digestKind), now.AddDate(0, 0, -1))
+	number := numbers(tasks)
+	var told []string
+	closed, reached, reviews := 0, 0, 0
+	for _, task := range tasks {
+		if !task.Answered.After(since) {
+			continue
+		}
+		closed++
+		line := "#" + strconv.Itoa(number[task.ID]) + " " + task.Where() + " " +
+			cmp.Or(endings[ending{task.Answer, task.By}], task.Answer+" by "+task.By) + ": " + cut(task.Subject)
+		if words, has := met[task.ID]; has {
+			reached++
+			line += "\nGoal met: " + words
+		}
+		told = append(told, line)
+	}
+	for _, done := range logged {
+		if done.Kind != evaluation || !done.Answered.After(since) {
+			continue
+		}
+		reviews++
+		proposed := 0
+		for _, offer := range logged {
+			if offer.Kind == proposal && offer.Session == done.ID {
+				proposed++
+			}
+		}
+		told = append(told, fmt.Sprintf(
+			"Review of hq's work at %s: %s\nTasks proposed: %d.", done.Answered.Local().Format("15:04"), cut(done.Answer),
+			proposed,
+		))
+	}
+	var counts []string
+	for _, count := range []struct {
+		number    int
+		one, many string
+	}{
+		{closed, "task closed", "tasks closed"}, {reached, "goal met", "goals met"}, {reviews, "review ran", "reviews ran"},
+	} {
+		switch {
+		case count.number == 1:
+			counts = append(counts, "1 "+count.one)
+		case count.number > 1:
+			counts = append(counts, strconv.Itoa(count.number)+" "+count.many)
+		}
+	}
+	if len(counts) == 0 {
+		return
+	}
+	// A digest run twice from the same last one is one entry. One that cannot be written is tried at the next evening.
+	s.mu.Lock()
+	_ = write(s.asks, entry{
+		ID: derived(digestKind, since.Format(time.RFC3339Nano)), Kind: digestKind, Repo: "hq", Created: now, Answered: now,
+		Answer: strings.Join(counts, ", "), Subject: strings.Join(told, "\n\n"),
+	})
+	s.touch()
+	s.mu.Unlock()
 }
 
 // cut is text on one line, shortened to as much as the review is shown of each entry.
@@ -3126,6 +3288,14 @@ func (s *server) take(ctx context.Context, offer entry, answer string) {
 // checked finds a goal's check: a line of its own that reads Check: and then the command between backquotes.
 var checked = regexp.MustCompile("(?m)^Check: `([^`]+)`[ \t]*$")
 
+// goal is a goal as its repository's last reading found it, for the Tasks page and the digest: its heading, whether it
+// is met, and the id of its last task, empty while it has none.
+type goal struct {
+	Words string
+	Met   bool
+	Last  string
+}
+
 // round reads the goals in goals.md on the branch tasks in dir start from, and adds a task for each goal not met,
 // unless the goal's last task is open or the user cancelled it. A goal is known by its words, so edited words are new.
 func (s *server) round(ctx context.Context, dir string) {
@@ -3135,42 +3305,60 @@ func (s *server) round(ctx context.Context, dir string) {
 	commit, err := s.branch(reading, dir)
 	written, missing := s.run(reading, "", "", dir, "", "git", "show", commit+":"+goalsFile)
 	if errors.Join(err, missing) != nil {
+		// A branch with no goals.md has no goals. One that cannot be read keeps those read last.
+		if err == nil {
+			s.mu.Lock()
+			delete(s.goals, dir)
+			s.touch()
+			s.mu.Unlock()
+		}
 		return
 	}
 	s.mu.Lock()
 	open := len(s.order)
 	s.mu.Unlock()
 	added := 0
+	var read []goal
 	// Each level-2 heading and the lines under it, up to the next one, is a goal. What comes before the first is not.
 	for _, part := range strings.Split("\n"+written, "\n## ")[1:] {
-		goal := strings.TrimSpace(part)
+		words := strings.TrimSpace(part)
+		heading, _, _ := strings.Cut(words, "\n")
 		tries, last := 0, entry{}
 		// Each try of a goal, counted from 0, is the task named by the directory, the goal's words and the try.
-		for tried, err := load(s.tasks, derived(dir, flat(goal), strconv.Itoa(tries))); err == nil; tried, err = load(
-			s.tasks, derived(dir, flat(goal), strconv.Itoa(tries)),
+		for tried, err := load(s.tasks, derived(dir, flat(words), strconv.Itoa(tries))); err == nil; tried, err = load(
+			s.tasks, derived(dir, flat(words), strconv.Itoa(tries)),
 		) {
 			tries, last = tries+1, tried
 		}
-		check := checked.FindStringSubmatch(goal)
+		check := checked.FindStringSubmatch(words)
 		if tries > 0 && (last.Answered.IsZero() || last.Answer == canceled || check == nil) {
+			read = append(read, goal{Words: heading, Met: check == nil && last.Answer == accept, Last: last.ID})
 			continue
 		}
+		// A check that cannot run is not met: the goal's task makes it run and pass, and a turn that fails the same way
+		// gets hq's own task to fix it. Only a check hq stopped as it stops adds no task.
 		if check != nil {
-			met, err := s.passes(ctx, dir, commit, check[1])
-			if met || err != nil {
+			if met := s.passes(ctx, dir, commit, check[1]); met || ctx.Err() != nil {
+				read = append(read, goal{Words: heading, Met: met, Last: last.ID})
 				continue
 			}
 		}
 		// The next try starts from the last one's text, which holds the user's answers to the questions it was asked. The
 		// goal's tries share one budget.
-		err = s.add(ctx, entry{
-			ID: derived(dir, flat(goal), strconv.Itoa(tries)), Subject: cmp.Or(last.Subject, goal), Dir: dir,
+		task := entry{
+			ID: derived(dir, flat(words), strconv.Itoa(tries)), Subject: cmp.Or(last.Subject, words), Dir: dir,
 			Budget: last.Budget, Total: last.Total,
-		})
-		if err == nil {
-			added++
 		}
+		if s.add(ctx, task) == nil {
+			added++
+			last = task
+		}
+		read = append(read, goal{Words: heading, Last: last.ID})
 	}
+	s.mu.Lock()
+	s.goals[dir] = read
+	s.touch()
+	s.mu.Unlock()
 	// As for a task from the form, one added beside another open task waits for the orchestrator to order them.
 	if added > 0 && open+added > 1 {
 		s.reorder(ctx)
@@ -3207,8 +3395,8 @@ func derived(parts ...string) string {
 }
 
 // passes runs a goal's check on a clone of commit made for that run alone, where workers run and without the GitHub
-// token, as a worker's own tests run. An error means the check could not run, which says nothing of the goal.
-func (s *server) passes(ctx context.Context, dir, commit, check string) (bool, error) {
+// token, as a worker's own tests run. A check that cannot run, such as when the clone cannot be made, does not pass.
+func (s *server) passes(ctx context.Context, dir, commit, check string) bool {
 	limited, stop := context.WithTimeout(ctx, checksTimeout)
 	defer stop()
 	clone := filepath.Join(s.trees, "goal-"+uuid.New().String())
@@ -3223,14 +3411,14 @@ func (s *server) passes(ctx context.Context, dir, commit, check string) (bool, e
 		"sh", dir, commit, clone,
 	)
 	if err != nil {
-		return false, fmt.Errorf("clone %s for its goals: %w", dir, err)
+		return false
 	}
 	unset := make([]string, 0, 2*len(tokens))
 	for _, name := range tokens {
 		unset = append(unset, "-u", name)
 	}
 	_, failed := s.run(limited, s.pool, "", clone, "", "env", slices.Concat(unset, []string{"sh", "-c", check})...)
-	return failed == nil, ctx.Err()
+	return failed == nil
 }
 
 // flat puts text on one line, so a list in a prompt keeps one item to a line and a quote matches across line breaks.

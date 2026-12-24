@@ -207,6 +207,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "I want to incorporate a process of maintaining a goals.md file for each individual project that the factory works on. We adopt or change goals as the project progresses, and the factory automatically builds towards completing those goals."
 - Asked whether work should come to him after three send-backs, he chose "Keep going, as you said Dec 13". His words on 2026-12-13: "I want the worker to continue working on difficult goals, so it should not give up after three tries". Send-backs never end a task; after the third in a row, `hq` opens a task to fix its own process instead of a card.
 - `hq` works under `smantic-factory`, which is added to a repository as a collaborator when a task needs it: "I guess we can add it on a case by case basis" (2026-12-12).
+- Asked which pushes should reach him, he chose "Decisions now, a digest each evening": "Each decision pushes the moment it opens. Done notices, releases and loop runs never push; one evening digest lists them." Asked how ideas from the loops should reach him, he chose "One card per idea, as now".
 
 2026-12-21:
 
@@ -231,6 +232,8 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 - The image's push to the home cluster's registry failed on DNS in 2 of 45 builds on `main`, after its tests had passed: BuildKit keeps the DNS servers the runner had when it started, before the runner joined the tailnet. Asked whether to start BuildKit after the runner joins the tailnet, he chose "Yes, change the workflow".
 - Told that anyone can open a pull request on a public repository and have the read of a task see its text, and asked whether `hq` should ignore those from anyone but him and his collaborators, he answered "yes".
+- Shown the evening digest as a push on his lock screen: "On my lock screen, I only want to see very concise questions requiring my attention, full sentances." The digest is on the Log page and sends no push.
+- Shown a goal on the Tasks page marked "its check could not run": "I want only high level issues to be surfaced to me. If the checks could not run they should get fixed, right? Like my principles should tell you what needs to happen in this situation". A goal whose check cannot run gets a task, as one whose check fails does, and the Tasks page never says a check could not run.
 
 ## Status
 
@@ -489,6 +492,7 @@ His decisions of 2026-12-20, in this order. Each step is proven on ripper with a
 - **Only important decisions** is built for a task's start-up questions: the orchestrator answers a detail itself, with its reason on the Log, and puts to him one at a time only a choice that changes a decision of his or what he asked for, cannot be undone or needs more budget. A worker's question is answered the same way: the orchestrator picks one of the worker's options with its reason, unless only he may decide it.
 - **The judge reads his principles** is built: the document and the messages kept as principles are in the judge's prompt. Work that breaks one goes back to its worker with the principle named, work that one leaves to him is risky and his card, and a document `hq` cannot read sends the work to him. Every check on the pull request counts since #88.
 - **CI before any review** is built: work on a repository a person owns and `hq`'s login does not is pushed to the login's fork, and its pull request comes from there. GitHub runs a fork's checks with no secrets, so a workflow change is checked before the judge or his card, as all other work is. Left: a fork's pull request checked on ripper, in smantic/hq and in smantic/homelab once its fork pull request setting is on.
+- **What he sees** is built: the top of the Tasks page shows each repository's goals, how many are met, and where each stands with its last task's number and the points its tasks used. Every card already pushed the moment it opened. Tasks that closed, goals met and reviews of `hq`'s work are told once each evening, at 6 PM in `hq`'s time zone, in a digest on the Log that sends no push. Left: a real goal and digest seen on his phone from ripper.
 
 ### Smaller pieces
 
@@ -617,6 +621,11 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - A turn run again for one message adds each task once: the task's id comes from the message and its place in the answer, so a task worded anew keeps its first words.
 - An organization's repository is never forked, as its code is not `smantic-factory`'s to copy, so work there that changes a hidden file still reaches him before GitHub's checks. A repository the login owns is not forked either.
 - `hq` makes the fork itself, through GitHub, when the login has none.
+- The digest goes at 6 PM in `hq`'s time zone, which is Central on ripper, and is changed with `-digest`. One that did not go while `hq` was off goes when it starts that same evening, or else the next evening.
+- The first digest tells of the 24 hours before it, and each next one of all since the last.
+- The digest tells of a goal met only through the task that met it. A goal met at its first reading or by other work shows as met on the Tasks page only.
+- A digest with nothing to tell is not logged.
+- The digest's entry on the Log leads with its counts, such as "2 tasks closed, 1 goal met", and lists its lines under them.
 
 ## Risks
 

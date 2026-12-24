@@ -4019,6 +4019,67 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestDigestTellsWhatClosedSinceTheLastOne(t *testing.T) {
+	turns := agents(t)
+	store, home, repo, counted := t.TempDir(), t.TempDir(), repository(t), filepath.Join(t.TempDir(), "read")
+	goals(t, repo, counted, "The greeting is in French")
+	started := start(t, store, home, "-repo", repo)
+	cookie := pair(t, started)
+	readings(t, counted, 1)
+	_, worker := goalWorker(t, turns)
+	commit(t, worker.dir, "greeting.txt", "Bonjour !\n")
+	finish(t, started, cookie, worker)
+	readings(t, counted, 2)
+	canceled := assign(t, started, cookie, greeting, repo)
+	worker = begin(t, turns, canceled)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, canceled).status)
+	stopped(t, worker)
+	require.Equal(t, 0, started.stop())
+
+	// Started past the digest's time with no digest yet, hq tells of what closed, newest first, and the goal it met.
+	started = start(t, store, home, "-repo", repo, "-digest", "1ns")
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">2 tasks closed, 1 goal met</p>`)
+	}, patience, tick)
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, "<b>hq</b> <span>digest</span>")
+	assert.Contains(t, log, "<pre>#2 "+filepath.Base(repo)+" canceled by you: "+greeting+"\n\n"+
+		"#1 "+filepath.Base(repo)+" merged on your Accept: The greeting is in French\nGoal met: The greeting is in French</pre>")
+	later := assign(t, started, cookie, greeting, repo)
+	worker = begin(t, turns, later)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, later).status)
+	stopped(t, worker)
+	require.Equal(t, 0, started.stop())
+	// The next digest's time is set to now, after the first digest went.
+	midnight := time.Date(time.Now().Year(), time.Now().Month(), time.Now().Day(), 0, 0, 0, 0, time.Local)
+
+	started = start(t, store, home, "-repo", repo, "-digest", time.Since(midnight).String())
+
+	// It tells only of what closed since the first.
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">1 task closed</p>`)
+	}, patience, tick)
+	assert.Contains(t, page(started, cookie, "/log").body, "<pre>#3 "+filepath.Base(repo)+" canceled by you: "+greeting+"</pre>")
+}
+
+func TestDigestTellsOfEachReviewOfHqsWork(t *testing.T) {
+	turns := agents(t)
+	store, home, repo := t.TempDir(), t.TempDir(), repository(t)
+	started, cookie, review := evaluating(t, turns, store, home, repo)
+	review.print <- typed(`{"report":"Tasks are canceled before their first turn ends.","proposals":[` +
+		`{"text":"Say in the worker rules that a task can be canceled","dir":"` + repo + `"}]}`)
+	waitForCard(t, started, cookie, "Say in the worker rules that a task can be canceled")
+	require.Equal(t, 0, started.stop())
+
+	started = start(t, store, home, "-evaluate", "0", "-digest", "1ns")
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">1 task closed, 1 review ran</p>`)
+	}, patience, tick)
+	assert.Regexp(t, "Review of hq&#39;s work at [0-9]{2}:[0-9]{2}: Tasks are canceled before their first turn ends.\n"+
+		"Tasks proposed: 1.</pre>", page(started, cookie, "/log").body)
+}
+
 func TestNextReviewIsShownWhatEachProposalWasToStop(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
@@ -4766,10 +4827,56 @@ func TestGoalIsWorkedOnUntilItsCheckPasses(t *testing.T) {
 
 	// Now the check passes: the goal is met, and no task is added for it.
 	readings(t, counted, 3)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, `<p class="answer">The greeting ends with an exclamation mark</p>
+    <header data-state="met"><span>#2</span> <span>met</span></header>`)
+	}, patience, tick)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "No open tasks.")
 	assert.Equal(t, 2, strings.Count(tasks, "<span>Accept</span>"))
 	assert.Empty(t, turns)
+}
+
+func TestTasksPageShowsWhereEachGoalStands(t *testing.T) {
+	turns := agents(t)
+	repo, counted := repository(t), filepath.Join(t.TempDir(), "read")
+	goals(t, repo, counted, greetingGoal)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
+	cookie := pair(t, started)
+	readings(t, counted, 1)
+	goalWorker(t, turns)
+
+	// Each goal shows by its heading. The one whose check failed stands where its task does; the other is met.
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<b>"+filepath.Base(repo)+"</b> <span>2 goals, 1 met</span>")
+	}, patience, tick)
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, `<p class="answer">The greeting ends with an exclamation mark</p>
+    <header data-state="open"><span>#1</span> <span>open</span></header>`)
+	assert.Contains(t, tasks, `<p class="answer">Each reading is counted</p>
+    <header data-state="met"><span></span> <span>met</span></header>`)
+}
+
+func TestGoalWhoseCheckCannotRunIsWorkedOn(t *testing.T) {
+	agents(t)
+	store, repo := t.TempDir(), repository(t)
+	goals(t, repo, filepath.Join(t.TempDir(), "read"), greetingGoal)
+	// A file where the checks' clones go keeps any check from running.
+	require.NoError(t, os.WriteFile(filepath.Join(store, "work"), nil, 0o600))
+
+	started := start(t, store, t.TempDir(), "-repo", repo)
+	cookie := pair(t, started)
+
+	// Neither goal is met, so each has a task, as a goal whose check fails does.
+	worked := func(heading string) *regexp.Regexp {
+		return regexp.MustCompile(`<p class="answer">` + heading + `</p>\s*<header data-state="[a-z]+"><span>#[12]</span>`)
+	}
+	require.Eventually(t, func() bool {
+		tasks := page(started, cookie, "/tasks").body
+		return worked("The greeting ends with an exclamation mark").MatchString(tasks) &&
+			worked("Each reading is counted").MatchString(tasks)
+	}, patience, tick)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<b>"+filepath.Base(repo)+"</b> <span>2 goals</span>")
 }
 
 func TestGoalWithoutACheckIsMetOnceItsWorkMerges(t *testing.T) {
@@ -4787,6 +4894,10 @@ func TestGoalWithoutACheckIsMetOnceItsWorkMerges(t *testing.T) {
 	finish(t, started, cookie, worker)
 
 	readings(t, counted, 2)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, `<p class="answer">The greeting is in French</p>
+    <header data-state="met"><span>#1</span> <span>met</span></header>`)
+	}, patience, tick)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
 	assert.Empty(t, turns)
 }
@@ -4854,5 +4965,6 @@ func TestGoalsNextTaskKeepsItsBudget(t *testing.T) {
 	next(t, checks).print <- typed(`{"questions":[],"budget":50}`)
 
 	goalWorker(t, turns)
-	assert.Equal(t, 2, strings.Count(page(started, cookie, "/tasks").body, "<span>used 2.0 of 6 points</span>"))
+	// The closed task, the open one and their goal each show it.
+	assert.Equal(t, 3, strings.Count(page(started, cookie, "/tasks").body, "<span>used 2.0 of 6 points</span>"))
 }

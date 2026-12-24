@@ -125,7 +125,8 @@ func start(t *testing.T, store, home string, flags ...string) site {
 	reader, writer := io.Pipe()
 	exit := make(chan int, 1)
 	go func() {
-		exit <- hq.Run(ctx, append(append([]string{"-port", "0"}, flags...), store), hq.Options{Stdout: writer, Stderr: io.Discard})
+		// No digest goes unless a test asks for one: the evening comes during some runs of the suite.
+		exit <- hq.Run(ctx, append(append([]string{"-port", "0", "-digest", "0"}, flags...), store), hq.Options{Stdout: writer, Stderr: io.Discard})
 		_ = writer.Close()
 	}()
 	var once sync.Once
@@ -654,7 +655,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 	_, closed, err := net.SplitHostPort(freed.Addr().String())
 	require.NoError(t, err)
 	require.NoError(t, freed.Close())
-	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-orchestrator <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-digest 18h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-orchestrator <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	for _, test := range []struct {
 		name     string
@@ -666,6 +667,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 		{name: "two stores", args: []string{"one", "two"}, wantCode: 2, wantErr: usage},
 		{name: "unknown flag", args: []string{"-nope", "store"}, wantCode: 2, wantErr: "flag provided but not defined"},
 		{name: "evaluate not a duration", args: []string{"-evaluate", "daily", t.TempDir()}, wantCode: 2, wantErr: `invalid value "daily" for flag -evaluate`},
+		{name: "digest not a duration", args: []string{"-digest", "evening", t.TempDir()}, wantCode: 2, wantErr: `invalid value "evening" for flag -digest`},
 		{name: "quiet not a duration", args: []string{"-quiet", "long", t.TempDir()}, wantCode: 2, wantErr: `invalid value "long" for flag -quiet`},
 		{name: "store under a file", args: []string{file}, wantCode: 1, wantErr: "create store"},
 		{name: "repository not cloned", args: []string{"-repo", t.TempDir(), t.TempDir()}, wantCode: 1, wantErr: "is not the full path of a git repository on this machine"},
