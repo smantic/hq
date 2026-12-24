@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"uuid"
@@ -1425,8 +1426,9 @@ func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "demo.mp4"), []byte("video bytes"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "logo.svg"), []byte("<svg/>"), 0o600))
 	require.NoError(t, os.Symlink(outside, filepath.Join(worker.dir, "link.png")))
+	require.NoError(t, syscall.Mkfifo(filepath.Join(worker.dir, "pipe.png"), 0o600))
 	result, err := json.Marshal(map[string]any{"status": "needs_decision", "report": "Which greeting looks right?", "options": []string{"First", "Second"},
-		"artifacts": []string{"shots/greeting.png", "demo.mp4", "logo.svg", "../secret.png", outside, "link.png"}})
+		"artifacts": []string{"shots/greeting.png", "demo.mp4", "logo.svg", "../secret.png", outside, "link.png", "pipe.png"}})
 	require.NoError(t, err)
 	worker.print <- typed(string(result))
 	id := waitForCard(t, started, cookie, "Which greeting looks right?")
@@ -1437,7 +1439,8 @@ func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
 	assert.Contains(t, queue, `<img class="artifact" alt="Picture 0 from the worker" src="/artifact/`+id+`/0">`)
 	assert.Contains(t, queue, `<video class="artifact" controls playsinline preload="metadata" src="/artifact/`+id+`/1"></video>`)
 	assert.Contains(t, queue, `src="/artifact/`+id+`/2"`)
-	assert.NotContains(t, queue, `src="/artifact/`+id+`/3"`)
+	assert.Contains(t, queue, `src="/artifact/`+id+`/3"`)
+	assert.NotContains(t, queue, `src="/artifact/`+id+`/4"`)
 	for _, test := range []struct {
 		name   string
 		path   string
@@ -1449,7 +1452,7 @@ func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
 		{name: "picture", path: "/artifact/" + id + "/0", cookie: cookie, status: http.StatusOK, kind: "image/png", body: "picture bytes"},
 		{name: "video", path: "/artifact/" + id + "/1", cookie: cookie, status: http.StatusOK, kind: "video/mp4", body: "video bytes"},
 		{name: "link that leads out of the worktree", path: "/artifact/" + id + "/2", cookie: cookie, status: http.StatusNotFound},
-		{name: "index past the last", path: "/artifact/" + id + "/3", cookie: cookie, status: http.StatusNotFound},
+		{name: "index past the last", path: "/artifact/" + id + "/4", cookie: cookie, status: http.StatusNotFound},
 		{name: "card that is not open", path: "/artifact/" + uuid.New().String() + "/0", cookie: cookie, status: http.StatusNotFound},
 		{name: "device that is not paired", path: "/artifact/" + id + "/0", status: http.StatusUnauthorized},
 	} {
@@ -1462,6 +1465,12 @@ func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
 			}
 		})
 	}
+	// A file that is not a regular one, such as a pipe no one writes to, is refused at once.
+	piped, stop := context.WithTimeout(context.Background(), patience)
+	defer stop()
+	got := request(piped, http.MethodGet, started.url+"/artifact/"+id+"/3", "Cookie", cookie, "")
+	require.NoError(t, got.err)
+	assert.Equal(t, http.StatusNotFound, got.status)
 	// A phone plays a video only when it can ask for part of it.
 	ranged, err := http.NewRequest(http.MethodGet, started.url+"/artifact/"+id+"/1", nil)
 	require.NoError(t, err)

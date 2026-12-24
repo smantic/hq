@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode"
 	"uuid"
@@ -1548,7 +1549,13 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	file, err := os.OpenInRoot(shown.tree, shown.path)
+	// Opened without waiting, so a pipe the worker left in the file's place is refused below instead of hanging.
+	root, err := os.OpenRoot(shown.tree)
+	var file *os.File
+	if err == nil {
+		file, err = root.OpenFile(shown.path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		_ = root.Close()
+	}
 	if err != nil {
 		http.Error(w, "the worker's file cannot be read: "+err.Error(), http.StatusNotFound)
 		return

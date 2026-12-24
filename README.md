@@ -1010,6 +1010,7 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 - A push that lands while a card's question is read is seen only at the next push.
 - On GitHub, each push to your branch costs one turn of the orchestrator's for each card of that task that asks a question, and the turn counts against the task's budget.
 - A card an agent outside `hq` raises through `POST /ask` shows the options it sent. `hq` knows nothing of the work they are about, so it cannot check them.
+- A card shows only a picture or video that is a plain file in the worktree. A link out of the worktree, a pipe or any other kind of file is refused with a 404.
 
 ## Test
 
