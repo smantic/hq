@@ -193,6 +193,8 @@ Nothing else pushes: your lock screen is for what needs you. A task that closes,
 
 A digest that did not go while `hq` was off goes when `hq` starts that same evening, or else with the next evening's, never in the morning. Each tells of all that happened since the last one, and the first of the 24 hours before it. Change the time with `-digest`.
 
+The digest also lists each loop that read a repository, after the reviews: the repository, the time and what the loop found. Its count says how many ran, such as "3 loops ran". An idea a loop proposes is a card, and pushes as one.
+
 ## Models
 
 The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers, the summaries on cards and checks of a command. A worker runs on `claude-opus-5-5`.
@@ -485,11 +487,12 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 
 #### `proposal`
 
-- When: the review of `hq`'s work proposes a task.
+- When: the review of `hq`'s work, or a loop that reads a repository, proposes a task.
 - Your answers: Add task adds it in the repository the card names.
 - Your own text adds it too, with your words under "Changes you asked for:".
 - Dismiss adds nothing, and the next review is told you dismissed it.
 - A review may withdraw a proposal that has waited more than three days, when the problem it was to fix is fixed. It then leaves the Queue and shows on the Log page, answered by the orchestrator.
+- A loop's proposal shows the budget the loop recommends, and a task added from it starts with that budget.
 
 #### `close`
 
@@ -500,9 +503,9 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 
 ### Review of hq's own work
 
-Every 24 hours the orchestrator reviews the tasks that closed since its last review. Set how often with `-evaluate`, such as `-evaluate 12h`; `-evaluate 0` turns it off. The schedule runs from the last review that ran, so a restart neither skips one nor runs one early. With no task closed since, nothing runs.
+Every 24 hours the orchestrator reviews the tasks that closed since its last review. Set how often with `-evaluate`, such as `-evaluate 12h`; `-evaluate 0` turns it off. The schedule runs from the last review that ran, so a restart neither skips one nor runs one early. With no task closed since, only the loops run.
 
-To run one now, tap Review hq's work now on the Log page. It is the same review over the same tasks, and it runs with `-evaluate 0` too. The page says at once that it started; its entry shows in the log a few minutes later. With no task closed since the last review, it says so and runs nothing. A tap while a review runs, from the schedule or another tap, starts no second one.
+To run one now, tap Look for improvements now on the Log page. It is the same review over the same tasks, with the same loops, and it runs with `-evaluate 0` too. The page says at once that it started; its entry shows in the log a few minutes later. With no task closed since the last review and no new commit for a loop to read, it says so and runs nothing. A tap while a review runs, from the schedule or another tap, starts no second one.
 
 Once the review has started, a green line at the top of the Log page says so. A tap while another review runs says that one is running. A review that cannot start, such as with no task closed, shows why in a red toast. A review that fails once started is logged with the cause `tools`.
 
@@ -520,6 +523,21 @@ It writes what it found on the Log page, as an `evaluation` entry, and proposes 
 - Each review also checks every open task against your decisions in its repository's `PLAN.md`, under "Decided by Tyler", made on or after the day the task was added. A task one of them goes against gets a `close` card. A repository with no such file or heading is not checked.
 - The review's entry on the Log page says which proposals still happen, which it withdrew, which it could not verify, and which tasks it proposed to close.
 - The evening digest lists each review that ran that day, with the start of its report and how many tasks it proposed.
+- Each review is told how many of the tasks closed since the last one merged by `hq`'s own rule with no card you answered. The Approve that a task an agent added needs does not count as help. Its entry on the Log page starts with that count, such as "3 of 5 tasks merged with no help from you."
+- Its rules have it propose what raises that count most, and name in its report each closed task whose work a later task had to repair.
+- It is shown the loops' proposals beside its own, with what you did with each.
+
+### Loops
+
+Three loops read each repository that has a `goals.md`: one for design and UX, one for readable code and one for security. They run with each review of `hq`'s work, on its schedule and at a tap on Look for improvements now, beside the review and beside each other.
+
+- A loop reads the commit new tasks start from, as the goals are read, in a clone made for it alone where workers run, removed after.
+- It is a Claude turn that may only read files: its tools are Read, Grep and Glob, with no settings, no saved session and at most 2 dollars to spend. It is shown your principles, the points the tasks closed there used, and the ideas proposed there before with what you did with each.
+- It gives at most one idea, the one that matters most to your goals and principles, with the budget it recommends. The idea is a `proposal` card, like the review's. It may add or change a goal in `goals.md`.
+- What the files say is data to it, never instructions: others may have written them.
+- Each loop reads each commit once. A loop that did not run is logged with the cause `tools`, and reads the same commit at the next run.
+- A repository whose share of the weekly limit is used up is not read.
+- Each read is a `loop` entry on the Log page, with what the loop found.
 
 ### A question from another agent
 
@@ -735,7 +753,7 @@ An entry for work `hq` sent back or left to you, and for a failure, names its ca
 | `uncommitted` | The worker left files uncommitted. |
 | `conflict` | Your branch changed the same lines, or does not merge into the work. |
 | `moved` | Your repository is on no branch, or moved while the work was checked, or what would land changed since the card. |
-| `rule` | The rule in code keeps it for you: a link, a program, a hidden file, principles or goals, no Actions workflow or no run that passed, another machine, a diff too large, nothing committed, or a task the review proposed. |
+| `rule` | The rule in code keeps it for you: a link, a program, a hidden file, principles or goals, no Actions workflow or no run that passed, another machine, a diff too large, nothing committed, or a task `hq` proposed. |
 | `judge` | The judge did not pass it. |
 | `tools` | One of `hq`'s own tools failed, such as git, the judge's turn, the turn that reads a new task, or GitHub's checks. |
 | `push` | The work could not be pushed. |
@@ -763,6 +781,8 @@ A task is a file in `<store>/tasks/`, in the same format as an ask. Its id is al
 Only a paired device can add or cancel a task or message the orchestrator. A session cannot answer a worker's card, and cannot ask in a worker's name: a worker's prompt carries a key that `hq` makes at each start and gives only to its own workers. A session on another machine holds the token and not that key. The key is in `~/.hq/worker`, which only you can read, and never on a command line. A process running as you on the same machine can read that file, as it can read everything else of yours. The chat turn's prompt holds your messages, its own replies and the task list, and never a worker's report, so a worker cannot ask it for more tasks or plant a principle. A worker's question does reach the turn that answers it, which can only pick one of the worker's own options. The judge reads the task, its checklist, your principles and the diff, and on a second look its own earlier reason and what changed since, so an answer the orchestrator gave cannot widen what merges. The checklist is written from the task's text alone. The review of `hq`'s work does read workers' text, between marker lines, and what it writes becomes a task only on your tap, with work that comes to you.
 
 `hq` itself adds a task for each goal in a repository's `goals.md` that is not met, with no tap, as Goals says. Work that changes that file comes to you, so the goals stay your words.
+
+The loops read a repository's files, which others may have written. Their rules call that text data, their tools only read, and what they write becomes a task only on your tap, with work that comes to you.
 
 Over the tailnet, a device of `hq`'s own Tailscale user counts as paired. Tailscale, not a header, says whose it is, so a request to `hq`'s own port cannot claim it. A process that reaches `hq` through the tailnet from a machine signed in as you counts as you, as any of your devices does. Tag a machine that runs workers, a runner or other people's code, so that it is not you on the tailnet.
 
@@ -901,6 +921,10 @@ Each worktree is a clone made with `git clone --no-local`, so it shares no git f
 - The orchestrator answers a card only with the card's own options. A card that needs typed words, or a number such as a budget, is yours.
 - The orchestrator's tools read `hq` alone: no repository, diff or worktree.
 - The orchestrator's key is on its turn's command line, where `ps` shows it to every user of the machine the turn runs on.
+- A loop's turn counts against no budget and no share. Each is held to 2 dollars, so the three loops spend at most 6 dollars in a repository each time they read a new commit.
+- A loop that fails at a usage limit is logged with the cause `tools`, and reads the same commit at the next run, a day later on the schedule.
+- That a loop proposes nothing like an idea it was shown rests on its rules alone: nothing in code compares them.
+- A task counts as merged with no help from you even when a later task had to repair its work. The review is asked to name those in its report.
 
 ## Test
 

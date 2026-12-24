@@ -239,6 +239,7 @@ document.getElementById('notify').onclick = async () => {
   {{if ne .Kind "approval"}}{{with index $.Tasks .Session}}<details class="task"><summary>Task: {{.}}</summary></details>{{end}}{{end}}
   <pre>{{.Subject}}</pre>
   {{with .Stops}}<p class="about">When it is done, this should stop: {{.}}</p>{{end}}
+  {{with .Budget}}<p class="about">If you add it, it may use {{.}} points.</p>{{end}}
   {{with .Unverified}}<p class="about">Not verified: the last review could not tell whether this still happens. {{.}}</p>{{end}}
   {{$card := .ID}}{{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card}}/{{$i}}"></video>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card}}/{{$i}}">{{end}}
   {{end}}
@@ -289,7 +290,7 @@ document.getElementById('notify').onclick = async () => {
 </form>
 {{with .Reviewed}}<p class="notice" role="status">{{.}}</p>{{end}}
 <form method="post" action="/log">
-  <button name="review" value="1">Review hq's work now<small>The orchestrator reviews the tasks closed since its last review. This takes a few minutes.</small></button>
+  <button name="review" value="1">Look for improvements now<small>The orchestrator reviews the tasks closed since its last review, and the design and UX, readable code and security loops read each repository with goals that changed. This takes a few minutes.</small></button>
 </form>
 {{if .Newer}}<a class="review" href="{{.Newer}}">Newer entries</a>{{end}}
 {{range .Entries}}

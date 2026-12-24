@@ -338,6 +338,7 @@ const (
 	clarifyAsk  = "Is this task clear enough to start?\n"
 	criteriaAsk = "Write the checklist for this task.\n"
 	answerAsk   = "Answer the worker's question, or leave it to the user.\n"
+	loopAsk     = "Find the one improvement this repository most needs.\n"
 )
 
 // fakes is agents, with a second channel for the kinds of hq's own runs the caller asks for, named by their last line.
@@ -349,7 +350,7 @@ func fakes(t *testing.T, kinds ...string) (<-chan turn, <-chan turn) {
 		flags, _ := base64.StdEncoding.DecodeString(r.Header.Get("Flags"))
 		print := make(chan string, 1)
 		started := turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), tokens: r.Header.Get("Tokens"), print: print, gone: r.Context().Done()}
-		kind := slices.IndexFunc([]string{orderAsk, summaryAsk, clarifyAsk, criteriaAsk, answerAsk}, func(last string) bool {
+		kind := slices.IndexFunc([]string{orderAsk, summaryAsk, clarifyAsk, criteriaAsk, answerAsk, loopAsk}, func(last string) bool {
 			return strings.HasSuffix(started.stdin, last)
 		})
 		switch {
@@ -358,8 +359,8 @@ func fakes(t *testing.T, kinds ...string) (<-chan turn, <-chan turn) {
 		case slices.ContainsFunc(kinds, func(last string) bool { return strings.HasSuffix(started.stdin, last) }):
 			apart <- started
 		default:
-			// A run the test does not ask for holds no task back, so tasks run side by side, and leaves every question
-			// to the user.
+			// A run the test does not ask for holds no task back, so tasks run side by side, leaves every question to
+			// the user and finds nothing worth a task.
 			_, _ = io.WriteString(w, typed(`{"reply":"","tasks":[],"order":[],"held":[],"principle":false,"why":"Only you can say."}`))
 			return
 		}

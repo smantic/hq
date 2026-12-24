@@ -4014,8 +4014,52 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.Equal(t, "Say in the worker rules that a task can be canceled", worker.stdin)
 	commit(t, worker.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello!\"\n")
 	worker.print <- typed(doneResult)
-	waitForCard(t, started, cookie, "Not merged: hq&#39;s review of its own work proposed this task, so its work merges only with you.")
+	waitForCard(t, started, cookie, "Not merged: hq proposed this task itself, so its work merges only with you.")
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>proposal</span> <span>device</span>")
+	assert.Empty(t, turns)
+}
+
+func TestReviewIsToldHowManyTasksMergedWithNoHelpFromTheUser(t *testing.T) {
+	turns := agents(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
+	cookie := pair(t, started)
+	merged := func(id string) {
+		require.Eventually(t, func() bool {
+			stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+			return err == nil && strings.Contains(string(stored), "by: orchestrator\nanswer: Accept\n")
+		}, patience, tick)
+	}
+	// One task hq merges with no card at all.
+	alone := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, alone)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(passed)
+	merged(alone)
+	// One hq merges after the user answered its worker's question.
+	helped := assign(t, started, cookie, greeting, repo)
+	begin(t, turns, helped).print <- typed(askResult)
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	worker = next(t, turns)
+	commit(t, worker.dir, "farewell.go", "package greet\n\nconst Farewell = \"Bye.\"\n")
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(passed)
+	merged(helped)
+	// And one the user canceled.
+	canceled := assign(t, started, cookie, greeting, repo)
+	worker = begin(t, turns, canceled)
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, canceled).status)
+	stopped(t, worker)
+
+	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+	review := next(t, turns)
+	assert.Contains(t, review.stdin, "Of the 3 tasks closed since your last review, 1 merged by hq's own rule with no card the user answered.")
+	review.print <- typed(`{"report":"One task needed the user's answer.","proposals":[]}`)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">1 of 3 tasks merged with no help from you. One task needed the user&#39;s answer.</p>`)
+	}, patience, tick)
 	assert.Empty(t, turns)
 }
 
@@ -4076,8 +4120,32 @@ func TestDigestTellsOfEachReviewOfHqsWork(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">1 task closed, 1 review ran</p>`)
 	}, patience, tick)
-	assert.Regexp(t, "Review of hq&#39;s work at [0-9]{2}:[0-9]{2}: Tasks are canceled before their first turn ends.\n"+
+	assert.Regexp(t, "Review of hq&#39;s work at [0-9]{2}:[0-9]{2}: 0 of 1 tasks merged with no help from you. Tasks are canceled before their first turn ends.\n"+
 		"Tasks proposed: 1.</pre>", page(started, cookie, "/log").body)
+}
+
+func TestDigestTellsOfEachLoopThatRan(t *testing.T) {
+	_, loops := fakes(t, loopAsk)
+	store, home, repo, counted := t.TempDir(), t.TempDir(), repository(t), filepath.Join(t.TempDir(), "read")
+	goals(t, repo, counted)
+	started := start(t, store, home, "-repo", repo, "-evaluate", "0")
+	cookie := pair(t, started)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<b>"+filepath.Base(repo)+"</b> <span>1 goal, 1 met</span>")
+	}, patience, tick)
+	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+	for range 3 {
+		next(t, loops).print <- typed(`{"text":"","budget":0}`)
+	}
+	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/log").body, "<span>loop</span>") == 3 }, patience, tick)
+	require.Equal(t, 0, started.stop())
+
+	started = start(t, store, home, "-repo", repo, "-evaluate", "0", "-digest", "1ns")
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">3 loops ran</p>`)
+	}, patience, tick)
+	assert.Regexp(t, filepath.Base(repo)+" at [0-9]{2}:[0-9]{2}: The security loop found nothing worth a task.", page(started, cookie, "/log").body)
 }
 
 func TestNextReviewIsShownWhatEachProposalWasToStop(t *testing.T) {
@@ -4151,10 +4219,10 @@ func TestReviewRunsAtTheUsersTap(t *testing.T) {
 	// With the schedule off, the review runs only at a tap.
 	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
 	cookie := pair(t, started)
-	assert.Contains(t, page(started, cookie, "/log").body, `<button name="review" value="1">Review hq's work now`)
+	assert.Contains(t, page(started, cookie, "/log").body, `<button name="review" value="1">Look for improvements now`)
 	nothing := await(t, reviewNow(started, cookie))
 	assert.Equal(t, http.StatusConflict, nothing.status)
-	assert.Contains(t, nothing.body, "no task has closed since the last review")
+	assert.Contains(t, nothing.body, "no task has closed and no repository with goals has changed since the last review")
 
 	id := assign(t, started, cookie, greeting, repo)
 	begin(t, turns, id).print <- ""
@@ -4182,6 +4250,121 @@ func TestReviewRunsAtTheUsersTap(t *testing.T) {
 	assert.Contains(t, log, "One task, canceled.")
 	// The task it reviewed is not reviewed again, once that review lets go.
 	require.Eventually(t, func() bool { return await(t, reviewNow(started, cookie)).status == http.StatusConflict }, patience, tick)
+	assert.Empty(t, turns)
+}
+
+func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testing.T) {
+	turns, loops := fakes(t, loopAsk)
+	repo, counted := repository(t), filepath.Join(t.TempDir(), "read")
+	goals(t, repo, counted)
+	written, err := os.ReadFile(filepath.Join(repo, "goals.md"))
+	require.NoError(t, err)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo, "-evaluate", "0")
+	cookie := pair(t, started)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<b>"+filepath.Base(repo)+"</b> <span>1 goal, 1 met</span>")
+	}, patience, tick)
+	// A tap while the last run still ends is told one runs, and starts nothing.
+	starts := func() bool { return await(t, reviewNow(started, cookie)).location == "/log?reviewed=started" }
+
+	// With no task closed, a tap starts only the loops: one for each of design and UX, readable code and security.
+	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+	read := map[string]turn{}
+	for range 3 {
+		loop := next(t, loops)
+		// Each reads its own clone of the repository's latest commit, with tools that only read, no settings, no saved
+		// session and a spend of its own.
+		for _, flag := range []string{"--model\nclaude-fable-5-2\n", "--safe-mode\n", "--tools\nRead,Grep,Glob\n", "--no-session-persistence\n", "--max-budget-usd\n2.00\n", "Look only for "} {
+			assert.Contains(t, loop.flags, flag)
+		}
+		assert.NotEqual(t, repo, loop.dir)
+		cloned, err := os.ReadFile(filepath.Join(loop.dir, "goals.md"))
+		require.NoError(t, err)
+		assert.Equal(t, written, cloned)
+		assert.True(t, strings.HasPrefix(loop.stdin, "Repository: "+filepath.Base(repo)+"\n\nThe user's principles:\n"))
+		assert.Contains(t, loop.stdin, "Ideas proposed in this repository before, newest first, and what came of them:\nnone yet\n")
+		for _, looks := range []string{"harder to use for the person at the screen", "harder to read or change", "could be misused or leak"} {
+			if strings.Contains(loop.flags, looks) {
+				read[looks] = loop
+			}
+		}
+	}
+	require.Len(t, read, 3)
+	read["harder to use for the person at the screen"].print <- typed(`{"text":"Say on the Tasks page what each button does","budget":3}`)
+	read["harder to read or change"].print <- typed(`{"text":"","budget":0}`)
+	read["could be misused or leak"].print <- ""
+
+	// The idea is a card for the user to add, with the budget its loop recommends.
+	proposed := waitForCard(t, started, cookie, "Say on the Tasks page what each button does")
+	queue := page(started, cookie, "/").body
+	assert.Contains(t, queue, "<legend>Add this task? Words you type add it too, with your words as changes.</legend>")
+	assert.Contains(t, queue, `<p class="about">If you add it, it may use 3 points.</p>`)
+	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/log").body, "<span>loop</span>") == 3 }, patience, tick)
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, `<p class="answer">The design and UX loop proposed a task.</p>`)
+	assert.Contains(t, log, `<p class="answer">The readable code loop found nothing worth a task.</p>`)
+	assert.Contains(t, log, `<p class="answer">The security loop did not run: `)
+
+	// Only the loop that did not run reads the same commit again.
+	require.Eventually(t, starts, patience, tick)
+	again := next(t, loops)
+	assert.Contains(t, again.flags, "could be misused or leak")
+	again.print <- typed(`{"text":"","budget":0}`)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">The security loop found nothing worth a task.</p>`)
+	}, patience, tick)
+	assert.Empty(t, loops)
+
+	// A commit each loop has read is not read again, so a tap with nothing new runs nothing.
+	require.Eventually(t, func() bool { return await(t, reviewNow(started, cookie)).status == http.StatusConflict }, patience, tick)
+	nothing := await(t, reviewNow(started, cookie))
+	assert.Contains(t, nothing.body, "no task has closed and no repository with goals has changed since the last review")
+	assert.Empty(t, loops)
+
+	// A new commit is read again, and each loop is shown the idea already proposed there.
+	commit(t, repo, "README.md", "Greets the user.\n")
+	require.Eventually(t, starts, patience, tick)
+	for range 3 {
+		loop := next(t, loops)
+		assert.Contains(t, loop.stdin, "- not answered yet, in "+repo+": Say on the Tasks page what each button does\n")
+		loop.print <- typed(`{"text":"","budget":0}`)
+	}
+
+	// The task added from the card keeps that budget.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {proposed}, "q0": {"Add task"}}).status)
+	worker := begin(t, turns, proposed)
+	assert.Equal(t, "Say on the Tasks page what each button does", worker.stdin)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "used 0.0 of 3 points")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, proposed).status)
+	stopped(t, worker)
+	assert.Empty(t, turns)
+}
+
+func TestLoopsLeaveARepositoryWhoseShareIsUsedUp(t *testing.T) {
+	turns, loops := fakes(t, loopAsk)
+	repo, counted, week := repository(t), filepath.Join(t.TempDir(), "read"), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
+	goals(t, repo, counted)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo, "-evaluate", "0")
+	cookie := pair(t, started)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<b>"+filepath.Base(repo)+"</b> <span>1 goal, 1 met</span>")
+	}, patience, tick)
+	// A task there uses 6 points of the week, and stays open on its question.
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- limits(0.1, week) + "\n" + limits(0.16, week) + "\n" + costing(greetingAsk, "3")
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "5").status)
+
+	nothing := await(t, reviewNow(started, cookie))
+	assert.Equal(t, http.StatusConflict, nothing.status)
+	assert.Empty(t, loops)
+
+	// Raised, the share lets the loops read it.
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "5", "20").status)
+	require.Equal(t, "/log?reviewed=started", await(t, reviewNow(started, cookie)).location)
+	for range 3 {
+		next(t, loops).print <- typed(`{"text":"","budget":0}`)
+	}
 	assert.Empty(t, turns)
 }
 

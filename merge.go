@@ -391,11 +391,12 @@ func (m *merge) rules(ctx context.Context) string {
 		m.at.Cause = heldByRule
 		return "Not merged: the message this task was made from is gone, so nothing shows what you asked for."
 	}
-	// A task the review of hq's work proposed is the user's only by a tap, so its work is theirs to read too.
+	// A task hq proposed, in a review of its work or a loop's read of a repository, is the user's only by a tap, so its
+	// work is theirs to read too.
 	proposed, err := load(m.site.asks, m.task.ID)
 	if err == nil && proposed.Kind == proposal && m.at.Accepted == "" {
 		m.at.Cause = heldByRule
-		return "Not merged: hq's review of its own work proposed this task, so its work merges only with you."
+		return "Not merged: hq proposed this task itself, so its work merges only with you."
 	}
 	// Only tests are evidence, the worker's report is a claim. Each project's tests are its own checks on GitHub.
 	workflows, _ := m.git(ctx, m.task.Dir, "ls-tree", "--name-only", m.before, ".github/workflows/")
