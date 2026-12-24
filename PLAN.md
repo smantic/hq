@@ -353,6 +353,7 @@ One line for each piece. A new piece is a new line at the end.
 - A task an agent adds with the token goes only in a repository `hq` was started with or a task of his has used, on `hq`'s own machine. `hq` clones nothing and runs nothing on another machine for it, so the token cannot bring `hq`'s git, goals or workers anywhere new.
 - The orchestrator reads nothing of a task an agent added until he approves it, nor ever of one he cancels on its card: not in a chat or order turn, the review of `hq`'s work, the loops or its tools. Approved beside another open task, it gets an order turn as a task from the form does.
 - An answer to a question a card does not ask, or Allow or Deny on a card that is not a permission, is refused, so the Log keeps only answers that were given. A task the orchestrator moves to another repository on his words closes with `by: orchestrator`, as one it cancels does.
+- A card's text shows each control character, and each mark that turns text around, as a visible mark, on the Queue page and in `hq-tui`, so text from a worker or an agent cannot fake what a card asks or send commands to his terminal.
 
 ### Tests
 

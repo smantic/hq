@@ -384,7 +384,20 @@ func (r remote) fetch(ctx context.Context) tea.Cmd {
 		if err != nil {
 			return fetched{err: fmt.Errorf("read the queue: %w", err)}
 		}
-		return fetched{cards: queue.Cards, signIn: queue.SignIn, commandments: queue.Commandments}
+		// Text from hq is drawn with the marks that would redraw the screen shown instead. An answer is drawn so where it
+		// is drawn, as it goes back as the card gave it.
+		for at := range queue.Cards {
+			card := &queue.Cards[at]
+			for _, text := range []*string{&card.Where, &card.Task, &card.Subject, &card.Link} {
+				*text = visible(*text)
+			}
+			for _, texts := range append([][]string{card.Questions}, card.Does...) {
+				for each := range texts {
+					texts[each] = visible(texts[each])
+				}
+			}
+		}
+		return fetched{cards: queue.Cards, signIn: visible(queue.SignIn), commandments: visible(queue.Commandments)}
 	}
 }
 
@@ -713,7 +726,7 @@ func (c *console) View() string {
 	case adding:
 		help = "enter next/add · ↑ back to the text · tab complete the repository · esc cancel"
 	}
-	return screen + "\n" + truncate(c.status, c.width) + "\n" + faint.Render(truncate(help, c.width))
+	return screen + "\n" + truncate(visible(c.status), c.width) + "\n" + faint.Render(truncate(help, c.width))
 }
 
 // detail is the chosen card in full, then its answers.
@@ -744,9 +757,9 @@ func (c *console) detail(width int) string {
 	}
 	text.WriteString("\n")
 	for at, choice := range c.choices() {
-		row := "  " + choice
+		row := "  " + visible(choice)
 		if at == c.row {
-			row = selected.Render("> " + choice)
+			row = selected.Render("> " + visible(choice))
 		}
 		// What an answer does follows it, as under its button on the Queue page.
 		if c.question < len(card.Does) && at < len(card.Does[c.question]) && card.Does[c.question][at] != "" {
@@ -770,7 +783,7 @@ func (c *console) adding() string {
 	if known := c.repository.AvailableSuggestions(); len(known) > 0 {
 		text.WriteString("\n" + faint.Render("Known repositories:") + "\n")
 		for _, name := range known {
-			text.WriteString(faint.Render("  "+name) + "\n")
+			text.WriteString(faint.Render("  "+visible(name)) + "\n")
 		}
 	}
 	return text.String()

@@ -469,6 +469,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - Under that heading, the task's text shows as one line. Tap it to read all of it. An `approval` card has none, since its text is the task.
 - A heading over the answers says what to do on that kind of card and what the words you type do.
 - Under an answer, a short line says what it does, such as "Ends the task. Its other cards go with it." under Close task.
+- A character in a card's text that would change how the rest is drawn shows as a mark: a control character as its picture, such as ␛ for an escape, and one that turns text around by its code, such as <U+202E>. So text from a worker or an agent cannot hide what the card asks, or act on your terminal. In `hq-tui` an answer shows so too, and goes back as the card gave it.
 
 #### `question`
 

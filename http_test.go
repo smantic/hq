@@ -4892,6 +4892,20 @@ func TestAgentThatIsNotAWorkerAsksAndGetsTheAnswer(t *testing.T) {
 	}
 }
 
+func TestQueueShowsTheMarksInACardsTextThatWouldHideWhatItSays(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// The mark turns the rest of the line around, so it would read "Leave the media stack", and the escape starts a
+	// terminal's command.
+	ask(started, `{"id":"1","question":"Move the media stack\u202e kcats aidem eht evaeL\u001b[2K","options":["Move it","Leave it"]}`)
+	waitForCard(t, started, cookie, "Move the media stack")
+
+	queue := page(started, cookie, "/").body
+	assert.Contains(t, queue, "Move the media stack&lt;U&#43;202E&gt; kcats aidem eht evaeL␛[2K</pre>")
+	assert.NotContains(t, queue, "\u202e")
+	assert.NotContains(t, queue, "\x1b")
+}
+
 func TestAskSentAgainIsTheSameCard(t *testing.T) {
 	store, home := t.TempDir(), t.TempDir()
 	started := start(t, store, home)

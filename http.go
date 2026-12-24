@@ -1448,15 +1448,42 @@ func (s *server) queued(orchestrator bool) ([]*held, map[string]int, map[string]
 		hidden := withheld(tasks)
 		cards = slices.DeleteFunc(cards, func(h *held) bool { return hidden[h.Session] })
 	}
+	// A copy is shown: the card's own text is what its worker sent.
+	for at, card := range cards {
+		shown := *card
+		shown.Subject = visible(card.Subject)
+		cards[at] = &shown
+	}
 	// Cards follow the order of their tasks, the first-ranked task's card leading whatever its kind.
 	slices.SortStableFunc(cards, func(a, b *held) int {
 		return slices.Index(order, a.Session) - slices.Index(order, b.Session)
 	})
 	number, text := numbers(tasks), map[string]string{}
 	for _, task := range tasks {
-		text[task.ID] = task.Subject
+		text[task.ID] = visible(task.Subject)
 	}
 	return cards, number, text
+}
+
+// visible is text with each character that would change how the text around it is drawn shown as a mark instead: a
+// control character but a newline or a tab, which a terminal acts on, and one that turns text around, hiding its order.
+func visible(text string) string {
+	var shown strings.Builder
+	for _, character := range strings.ReplaceAll(text, "\r\n", "\n") {
+		switch {
+		case character == '\n' || character == '\t':
+			shown.WriteRune(character)
+		case character < ' ':
+			shown.WriteRune('␀' + character)
+		case character == 0x7f:
+			shown.WriteRune('␡')
+		case unicode.IsControl(character) || unicode.Is(unicode.Bidi_Control, character):
+			_, _ = fmt.Fprintf(&shown, "<U+%04X>", character)
+		default:
+			shown.WriteRune(character)
+		}
+	}
+	return shown.String()
 }
 
 // shownCard is one card as data, with its task's number and text. A choice's other answer is typed, as on the page.
