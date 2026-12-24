@@ -36,6 +36,7 @@ import (
 	"time"
 	"uuid"
 
+	chrome "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
@@ -1382,15 +1383,63 @@ func TestEnterInACardsBoxSendsOnlyWhatWasTyped(t *testing.T) {
 	tab := browser(t, started, cookie)
 	box := chromedp.CSS(`[id="` + review + `"] input[name=q0other]`)
 
-	// Enter in the empty box sends no answer, where the browser would otherwise send the card's first one, Accept.
+	// Enter in the empty box sends no answer, where the browser would otherwise send the card's first one, Accept. The
+	// reason shows on the card, just under its answers.
 	limited, stop := context.WithTimeout(tab, patience)
 	defer stop()
 	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/"), chromedp.Focus(box),
-		chromedp.KeyEvent("\r"), chromedp.WaitVisible(chromedp.CSS(`[role=alert]`))))
+		chromedp.KeyEvent("\r"), chromedp.WaitVisible(chromedp.CSS(`[id="`+review+`"] form + [role=alert]`))))
 	assert.Equal(t, review, card(page(started, cookie, "/").body, "go test passes"))
 	// With words in it, Enter sends them, as Send does.
 	require.NoError(t, chromedp.Do(tab, chromedp.SendKeys(box, "End it with a period\r")))
 	assert.Equal(t, "End it with a period", strings.TrimSpace(next(t, turns).stdin))
+}
+
+func TestPageSaysWhenHqCannotBeReached(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	tab := browser(t, started, cookie)
+	limited, stop := context.WithTimeout(tab, patience)
+	defer stop()
+	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/"), chromedp.WaitReady(chromedp.CSS(`#cards`))))
+	// While hq answers, the page says nothing of it.
+	shown, err := chromedp.Run(limited, chromedp.Evaluate[bool](`document.querySelector('.offline') !== null`))
+	require.NoError(t, err)
+	assert.False(t, shown)
+
+	started.stop()
+	require.NoError(t, chromedp.Do(limited, chromedp.WaitVisible(chromedp.CSS(`main > .offline[role=status]`))))
+}
+
+func TestTurnOnNotificationsSaysWhyItCannot(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	for _, test := range []struct {
+		name, before, reason string
+	}{
+		{"notifications blocked for hq in the browser", "", "blocked"},
+		{"a browser with no notifications for web pages", "delete window.PushManager", "Home Screen"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tab := browser(t, started, cookie)
+			_, err := chromedp.Call(tab, chrome.SetPermission, chrome.SetPermissionParams{
+				Permission: &chrome.PermissionDescriptor{Name: "notifications"}, Setting: chrome.PermissionSettingDenied, Origin: started.url,
+			})
+			require.NoError(t, err)
+			limited, stop := context.WithTimeout(tab, patience)
+			defer stop()
+			require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/")))
+			_, err = chromedp.Run(limited, chromedp.Evaluate[bool](test.before+";true"))
+			require.NoError(t, err)
+
+			// The reason shows just under the button.
+			reason := chromedp.CSS(`#notify + [role=alert]`)
+			require.NoError(t, chromedp.Do(limited, chromedp.Click(chromedp.CSS(`#notify`)), chromedp.WaitVisible(reason)))
+			said, err := chromedp.Run(limited, chromedp.Text(reason))
+			require.NoError(t, err)
+			assert.Contains(t, said, test.reason)
+		})
+	}
 }
 
 func TestReplyOnAReviewGoesBackToTheWorker(t *testing.T) {
@@ -2155,7 +2204,7 @@ func TestOnlyAWorkingWorkersPermissionPromptIsTakenInItsName(t *testing.T) {
 			require.NoError(t, got.err)
 			assert.Equal(t, http.StatusBadRequest, got.status)
 			queue := page(started, cookie, "/").body
-			assert.NotContains(t, queue, "Push")
+			assert.NotContains(t, queue, "Push?")
 			assert.NotContains(t, queue, "git push")
 		})
 	}
@@ -3868,7 +3917,7 @@ func TestWorkersPageSaysNoOtherMachineIsReachableWithoutTemporal(t *testing.T) {
 	require.NoError(t, err)
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, "<header><b>"+host+"</b> <span>this machine</span></header>")
-	assert.Contains(t, workers, "hq was started without -temporal, so no other machine is reachable.")
+	assert.Contains(t, workers, "Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.")
 	assert.Contains(t, workers, "<b>0</b> agents working</p>")
 
 	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
@@ -3941,7 +3990,7 @@ func TestWorkersPageSaysWhenTemporalCannotBeAsked(t *testing.T) {
 	workers := page(started, cookie, "/workers")
 	assert.Equal(t, http.StatusOK, workers.status)
 	assert.Contains(t, workers.body, "<span>this machine</span>")
-	assert.Contains(t, workers.body, "Could not ask Temporal about the other machines: ")
+	assert.Contains(t, workers.body, "hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again. What went wrong: ")
 	assert.NotContains(t, workers.body, "<b>pool</b>")
 }
 

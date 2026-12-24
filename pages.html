@@ -144,7 +144,9 @@
   .tools details[open] summary { margin-bottom: 8px; background: var(--paper); color: var(--ink); }
   #qr { display: block; margin: 12px auto; }
   /* A server's refusal shows above the tabs, in the failure colour, and leaves the page as it was. */
-  .toast { position: fixed; z-index: 2; left: 12px; right: 12px; bottom: calc(var(--bar) + 12px); max-width: 40rem; margin: 0 auto; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; box-shadow: 0 4px 12px rgb(20 22 27 / 12%); cursor: pointer; }
+  .error { margin: 0; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+  form + .error, button + .error { margin-top: 8px; }
+  .offline { margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--amber-back); color: var(--amber); font-weight: 600; }
   .notice { margin: 0; padding: 12px 16px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-back); color: var(--green); font-weight: 600; }
   /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
   [data-page=Chat] #exchanges > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
@@ -206,21 +208,19 @@ async function refresh() {
   }
 }
 document.onvisibilitychange = refresh;
-// A form is sent from here, so an error the server returns shows as a toast over the page instead of replacing it.
-function showError(text) {
-  document.querySelector('.toast')?.remove();
-  const toast = document.createElement('div');
-  toast.className = 'toast';
-  toast.setAttribute('role', 'alert');
-  toast.textContent = text;
-  toast.onclick = () => toast.remove();
-  document.body.append(toast);
-  setTimeout(() => toast.remove(), 8000);
+// A form is sent from here, so an error shows just after what was sent, with what was typed kept, until the next send.
+function showError(text, near) {
+  const error = document.createElement('p');
+  error.className = 'error';
+  error.setAttribute('role', 'alert');
+  error.textContent = text;
+  if (near) near.after(error); else document.querySelector('main').prepend(error);
 }
-async function send(url, options) {
+async function send(url, options, near) {
+  document.querySelector('.error')?.remove();
   const response = await fetch(url, options).catch(() => null);
-  if (!response) showError('hq could not be reached. Check the connection and try again.');
-  else if (!response.ok) showError((await response.text()).trim() || response.statusText);
+  if (!response) showError('hq could not be reached. Check the connection and try again.', near);
+  else if (!response.ok) showError((await response.text()).trim() || response.statusText, near);
   return response && response.ok ? response : null;
 }
 // Handlers are assigned, not added, so a page written over this one replaces them instead of doubling them.
@@ -231,7 +231,7 @@ document.onsubmit = async event => {
   const get = form.getAttribute('method') !== 'post';
   const action = form.getAttribute('action');
   const url = get ? action + '?' + fields : action;
-  const response = await send(url, get ? {} : {method: 'POST', body: fields});
+  const response = await send(url, get ? {} : {method: 'POST', body: fields}, form);
   if (!response) return;
   // The reply is the page the server sent the form on to, so it is shown as it is rather than loaded again.
   const page = await response.text();
@@ -249,6 +249,24 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!document.querySelector('[data-live]')) return;
   window.events = new EventSource('/events');
   window.events.onmessage = refresh;
+  // A page that cannot hear from hq says so, as what it shows may be out of date, and catches up once it hears again.
+  window.events.onerror = () => {
+    let line = document.querySelector('.offline');
+    if (!line) {
+      line = document.createElement('p');
+      line.className = 'offline';
+      line.setAttribute('role', 'status');
+      document.querySelector('main').prepend(line);
+    }
+    line.textContent = window.events.readyState === EventSource.CLOSED
+      ? 'This page stopped updating. Reload it to see what changed.'
+      : 'hq cannot be reached, so this page may be out of date. It updates again once hq answers.';
+  };
+  window.events.onopen = () => {
+    if (!document.querySelector('.offline')) return;
+    document.querySelector('.offline').remove();
+    refresh();
+  };
 });
 </script>
 {{end}}
@@ -261,11 +279,24 @@ document.addEventListener('DOMContentLoaded', () => {
 {{if .Key}}
 <button id="notify" class="quiet">Turn on notifications</button>
 <script>
-document.getElementById('notify').onclick = async () => {
-  await navigator.serviceWorker.register('/sw.js');
-  const worker = await navigator.serviceWorker.ready;
-  const subscription = await worker.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: {{.Key}}});
-  if (await send('/subscribe', {method: 'POST', body: JSON.stringify({...subscription.toJSON(), origin: location.origin})})) location.reload();
+document.getElementById('notify').onclick = async event => {
+  const button = event.currentTarget;
+  document.querySelector('.error')?.remove();
+  if (!('PushManager' in window)) {
+    showError('This browser cannot show notifications from hq. On an iPhone or iPad, add hq to the Home Screen and open it from there.', button);
+    return;
+  }
+  const subscription = await navigator.serviceWorker.register('/sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then(worker => worker.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: {{.Key}}}))
+    .catch(() => null);
+  if (!subscription) {
+    showError(Notification.permission === 'denied'
+      ? 'Notifications from hq are blocked in this browser. Allow them in its settings for this site, then tap again.'
+      : 'The browser did not turn notifications on. Tap again to try once more.', button);
+    return;
+  }
+  if (await send('/subscribe', {method: 'POST', body: JSON.stringify({...subscription.toJSON(), origin: location.origin})}, button)) location.reload();
 };
 </script>
 {{end}}
@@ -311,7 +342,7 @@ document.getElementById('notify').onclick = async () => {
   {{end}}{{end}}{{end}}
 </article>
 {{else}}
-<p class="empty">Nothing is waiting on you.</p>
+<p class="empty">Nothing is waiting on you. Add a task on the Tasks page, and anything it needs from you shows here.</p>
 {{end}}
 </div>
 {{if .Code}}
@@ -489,7 +520,7 @@ document.getElementById('notify').onclick = async () => {
   </details>
 </article>
 {{else}}
-<p class="empty">No open tasks.</p>
+<p class="empty">No open tasks. Add one above, in your own words.</p>
 {{end}}
 </div>
 <details class="closed">
@@ -522,9 +553,9 @@ document.getElementById('notify').onclick = async () => {
     {{end}}
   </article>
   {{end}}
-  {{if not .Remote}}<p class="empty">hq was started without -temporal, so no other machine is reachable.</p>
-  {{else if .Unreached}}<p class="empty">Could not ask Temporal about the other machines: {{.Unreached}}</p>
-  {{else if not .Machines}}<p class="empty">No task has named another machine yet.</p>
+  {{if not .Remote}}<p class="empty">Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.</p>
+  {{else if .Unreached}}<p class="empty">hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again. What went wrong: {{.Unreached}}</p>
+  {{else if not .Machines}}<p class="empty">No task has named another machine yet. Pick one when you add a task.</p>
   {{end}}
   <p class="doing"><b>{{.Busy}}</b> {{if eq .Busy 1}}agent{{else}}agents{{end}} working{{with .Waiting}}, <b>{{.}}</b> waiting on you{{end}}</p>
   {{range .Working}}
@@ -534,7 +565,7 @@ document.getElementById('notify').onclick = async () => {
     {{if not .Waits}}<p class="doing">{{.Doing}}</p>{{end}}
   </article>
   {{else}}
-  <p class="empty">No agent is working.</p>
+  <p class="empty">No agent is working. Add a task on the Tasks page, and an agent starts on it.</p>
   {{end}}
 </div>
 {{if .Projects}}
@@ -568,7 +599,7 @@ document.getElementById('notify').onclick = async () => {
   {{if .Answer}}<p class="reply">{{.Answer}}</p>{{else}}<p class="empty">No reply yet.</p>{{end}}
 </article>
 {{else}}
-<p class="empty">No messages yet.</p>
+<p class="empty">No messages yet. Ask the orchestrator about your tasks, or state a principle for it to keep.</p>
 {{end}}
 </div>
 <form method="post" action="/chat">

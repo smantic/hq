@@ -570,7 +570,7 @@ Every 24 hours the orchestrator reviews the tasks that closed since its last rev
 
 To run one now, tap Look for improvements now on the Log page. It is the same review over the same tasks, with the same loops, and it runs with `-evaluate 0` too. The page says at once that it started; its entry shows in the log a few minutes later. With no task closed since the last review and no new commit for a loop to read, it says so and runs nothing. A tap while a review runs, from the schedule or another tap, starts no second one.
 
-Once the review has started, a green line at the top of the Log page says so. A tap while another review runs says that one is running. A review that cannot start, such as with no task closed, shows why in a red toast. A review that fails once started is logged with the cause `tools`.
+Once the review has started, a green line at the top of the Log page says so. A tap while another review runs says that one is running. A review that cannot start, such as with no task closed, shows why in red under the button. A review that fails once started is logged with the cause `tools`.
 
 The review is a Claude turn with no tools. It is shown the rules `hq` gives its agents and their version, the repositories tasks have used, its last report, the tasks it proposed before and what you did with each, and each closed task: how it closed, its checklist, what it took, and each time `hq` sent its work back or put it to you, with why. Text from workers and tools is handed over between two marker lines made for that turn.
 
@@ -863,7 +863,13 @@ A container counts too. A pod's traffic to the tailnet usually leaves through it
 
 A worker runs as you. `--restricted` keeps its file edits inside the worktree and limits what it may run, which guards against slips, not attacks: a worker's own `go test` runs code it wrote, `make` runs whatever a Makefile the worker can edit says, and read-only shell commands can read any file you can. Its commits carry the machine's git identity.
 
-The pages send their forms with `fetch`. When `hq` refuses one, or cannot be reached, its reason shows in a red toast above the tabs and the page stays as it was. A tap on the toast closes it. When `hq` accepts one, the page it sends back is shown as it is, so it loads once. Without JavaScript, a form posts as plain HTML and an error is a bare text page.
+The pages send their forms with `fetch`. When `hq` refuses one, or cannot be reached, its reason shows in red just under that form, what you typed stays, and the reason stays until you send again. When `hq` accepts one, the page it sends back is shown as it is, so it loads once. Without JavaScript, a form posts as plain HTML and an error is a bare text page.
+
+A page with a list that updates says at its top when it cannot reach `hq`, since what it shows may be out of date. The line goes, and the page catches up, once `hq` answers again.
+
+Turn on notifications says why when it cannot: the browser has no notifications for web pages, as on an iPhone until `hq` is on the Home Screen, or they are blocked for `hq` in its settings.
+
+A page with nothing to show says what you can do, such as "No open tasks. Add one above, in your own words."
 
 Each worktree is a clone made with `git clone --no-local`, so it shares no git folder and no object file with the repository. `hq` runs its own git in the repository only, and reads a worker's commit by fetching it from the worktree, which runs none of the hooks or settings a worker can put in the worktree's git folder. git runs inside a worktree only where its worker runs: to make it, to see whether the worker left files uncommitted, and to leave a conflict open. With `-workers`, that is the workers' container, so nothing a worker writes in its worktree runs in `hq`'s.
 
