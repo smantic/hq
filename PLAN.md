@@ -288,7 +288,7 @@ One line for each piece. A new piece is a new line at the end.
 - Rules on tests and claims: a worker asks rather than change a test that looks wrong, and the judge counts a weakened test or an undone line of the branch as something extra
 - A judge that can say it cannot tell from the diff, which puts the work to him rather than sending it back
 - Debugging advice with each send-back, for each cause: failed checks, the judge, a conflict and files left uncommitted
-- A failed check that fails on the repository's branch too comes to him rather than going back to the worker
+- A failed check that fails on the repository's branch too does not go back to the worker
 - Rules in a worker's settings: a merge of a pull request asks, and auto mode blocks a push straight to the default branch and a deploy, publish or release
 - Workers and the orchestrator's turns started without the GitHub token in their environment
 - A warning on the Queue and one push before the Claude sign-in ends
@@ -345,6 +345,7 @@ One line for each piece. A new piece is a new line at the end.
 - Work that changes how a repository's pages look is held to the design standard in his principles: its `.github/scripts/screens` draws each page on a phone and a desktop before and after, and fails like a test on a page that does not work on a phone or for everyone; the judge is shown the pictures that changed and marks each rule of the `## Human-friendly design` section of `COMMANDMENTS.md` as a checklist item; an agent uses a change to what a page does before the judge decides; he grades such changes on their cards, with the judge's verdict kept from him, until 9 of his last 10 grades agree with it, and once in every 10 merges after; the Principles page keeps his grades with their pictures; and a worker is given his principles when its session starts.
 - No card offers an option that cannot be done: the orchestrator reads a worker's question against his branch's latest commits and the open pull requests, leaves off each option that cannot be done now or would lose or break work, and answers when one is left. Workers and the read are told to offer only such options. On GitHub, a card that asks a question is read again each time its branch moves, and changes or goes.
 - A squash merge on GitHub is named by the worker's first commit, so a squash of several commits does not put the task's id on the branch as the commit's title.
+- A CI script or check that fails on the repository's branch too, not only on the work, has the work wait with no card on a task to fix CI or `hq`, and tasks in one repository that it stops wait on that one task.
 
 ### Tests
 
@@ -652,6 +653,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - A secret is 26 random capital letters and digits, made in the one Secrets Manager project `hq`'s access token reaches, found again by its note naming the task.
 - `hq` makes itself unreadable to the other programs of its user at every start, not only when it holds Temporal's key, so its GitHub and Bitwarden tokens are kept from its own `claude` runs too.
 - Temporal's own variable names carry the client certificate, from the environment only, so no file of it is left for a worker to read.
+- His words of 2026-12-23, "I want only high level issues to be surfaced to me", and his "Yes, both" of 2026-12-24 on having `hq` fix failed checks itself, are read as replacing his choice of 2026-11-20 that a check failing on the repository's branch too comes to him on a card. Such work now waits on a task to fix CI or `hq`, and `hq`'s own run of the CI script is compared with the branch the same way.
 
 ## Risks
 

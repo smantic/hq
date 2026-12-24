@@ -67,7 +67,8 @@ func TestClaudeIsStartedWithoutHqsTokensAndCannotReadThem(t *testing.T) {
 func TestCIScriptIsStartedWithoutTemporalsSettings(t *testing.T) {
 	turns := agents(t)
 	// A test that starts hq, as hq's own do, would take up a certificate without its key and stop at once.
-	repo, _ := scripted(t, "#!/bin/sh\necho \"settings:$TEMPORAL_TLS_CLIENT_CERT_DATA$TEMPORAL_TLS_CLIENT_KEY_DATA"+
+	// The repository's branch has no greet.go, so only the work fails the script.
+	repo, _ := scripted(t, "#!/bin/sh\n[ -e greet.go ] || exit 0\necho \"settings:$TEMPORAL_TLS_CLIENT_CERT_DATA$TEMPORAL_TLS_CLIENT_KEY_DATA"+
 		"$TEMPORAL_TLS_SERVER_CA_CERT_DATA$TEMPORAL_TLS_SERVER_NAME.\"\nexit 1\n")
 	for _, name := range []string{
 		"TEMPORAL_TLS_CLIENT_CERT_DATA", "TEMPORAL_TLS_CLIENT_KEY_DATA", "TEMPORAL_TLS_SERVER_CA_CERT_DATA",
