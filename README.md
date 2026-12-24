@@ -512,6 +512,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - On GitHub, the orchestrator reads the question again each time the [webhook](#conflicts-github-tells-hq-of) says your branch moved. If it can now answer, the worker gets its answer and the card goes. If an option no longer holds, the card is shown again without it, as a new card with a push of its own. Otherwise the card stays as it is. A tap made while it reads is your answer.
 - When the orchestrator leaves the question to you, it marks the answer it would pick, if one fits, and the card says under Details why the question is yours to decide. When its turn fails, the card says so in plain words, with what went wrong after them.
 - A move is not offered to a directory that holds the same GitHub repository as the task's own, since the task would stay where it is.
+- An option that waits on another task, such as "Make the slow tests faster as their own task, then merge this one", cannot be done now, since neither the worker nor the orchestrator can add that task. The worker's rules say not to offer one, and the orchestrator leaves it off the card. The start-up `question` cards follow the same rule.
 
 #### `review`
 
