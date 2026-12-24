@@ -29,12 +29,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode"
 	"uuid"
 
 	"github.com/SherClockHolmes/webpush-go"
 	"github.com/skip2/go-qrcode"
+	"github.com/yuin/goldmark"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 )
@@ -42,7 +44,7 @@ import (
 //go:embed pages.html
 var pagesHTML string
 
-var pages = template.Must(template.New("pages").Parse(pagesHTML))
+var pages = template.Must(template.New("pages").Funcs(template.FuncMap{"points": points}).Parse(pagesHTML))
 
 // static holds what a browser fetches without the device cookie: the push worker and the home-screen manifest.
 //
@@ -298,10 +300,13 @@ var reserved = map[[2]string]bool{{review, accept}: true, {approval, approve}: t
 // errUsed answers a form whose id has already stored something else.
 var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
 
-// choice is the question on a worker's card and the options it offers, each its own submit button.
+// choice is the question on a worker's card and the options it offers, each its own submit button. Recommended is the
+// label of the one the card marks, and Why, on a question read from a task, the orchestrator's reason for its first.
 type choice struct {
-	Question string
-	Options  []option
+	Question    string
+	Options     []option
+	Recommended string
+	Why         string
 }
 
 type option struct {
@@ -878,13 +883,12 @@ func (s *server) decide(form url.Values, by, evidence string) error {
 		return errSettled
 	}
 	ask, label := s.open[at], picked(form, 0)
-	does, _, _ := asks(label)
 	switch {
 	case by == device:
 	case ask.Kind == permission || ask.Cause == exhausted || reserved[[2]string{ask.Kind, label}]:
 		return errors.New("only the user may give this answer, with a tap on the Queue")
 	// What a card's close does is recorded as the user's, so the orchestrator closes a task with its own cancel.
-	case does == closeTask || ask.Kind == approval && label == cancel:
+	case ends(ask.Kind, label):
 		return errors.New("to close a task, cancel it by its number")
 	}
 	reply, err := ask.reply(form)
@@ -1029,7 +1033,7 @@ func (s *server) tools(w http.ResponseWriter, r *http.Request) {
 		}
 		reply["result"] = map[string]any{"tools": json.RawMessage(offered)}
 	case call.Method == toolCall && reader && call.Params.Name == "list_cards":
-		reply["result"] = toolResult(encoded(listCards(s.queued())))
+		reply["result"] = toolResult(encoded(listCards(s.queued(true))))
 	case call.Method == toolCall && reader && call.Params.Name == "read_task":
 		reply["result"] = toolResult(s.readTask(arguments.Number))
 	case call.Method == toolCall && reader && call.Params.Name == "search_log":
@@ -1135,7 +1139,7 @@ func encoded(value any) (string, error) {
 // readTask is one task as the orchestrator reads it: the task as stored, what its worker is doing now, its open cards,
 // and its latest entries in the Log, the newest first.
 func (s *server) readTask(number int) (string, error) {
-	cards, numbered, text := s.queued()
+	cards, numbered, text := s.queued(true)
 	id := ""
 	for candidate, at := range numbered {
 		if at == number {
@@ -1153,6 +1157,9 @@ func (s *server) readTask(number int) (string, error) {
 	err = errors.Join(err, failed)
 	if err != nil {
 		return "", err
+	}
+	if task.unapproved() {
+		return "", fmt.Errorf("task #%d waits for the user's approval, and is read once they approve it", number)
 	}
 	now := ""
 	if working {
@@ -1176,6 +1183,7 @@ func (s *server) searchLog(words string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	_, entries = told(tasks, entries)
 	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Kind == proposal && e.Answered.IsZero() })
 	found := searched(entries, tasks, words)
 	number := numbers(tasks)
@@ -1290,7 +1298,8 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	// Two empty strings compare equal, so a closed server refuses before comparing.
 	if s.code == "" || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("code")), []byte(s.code)) != 1 {
-		http.Error(w, "this pairing link is not valid", http.StatusForbidden)
+		http.Error(w, "That code does not work. Each code works once, and a restart of hq ends it. "+
+			"For a new one, tap Pair another device on the Queue page of a paired device.", http.StatusForbidden)
 		return
 	}
 	value, previous := rand.Text()+rand.Text(), maps.Clone(s.devices)
@@ -1366,12 +1375,10 @@ func (s *server) save() error {
 func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	hash, ok := s.paired(r)
 	if !ok {
-		// An installed home-screen app has no address bar, so the pairing code is typed into this form.
-		// A scanned QR code opens it with the code already filled in, for the device's owner to confirm.
-		render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
+		stranger(w, r)
 		return
 	}
-	cards, number, text := s.queued()
+	cards, number, text := s.queued(false)
 	s.mu.Lock()
 	key, code := s.vapidPublic, s.code
 	if s.devices[hash] != "" {
@@ -1439,22 +1446,54 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 }
 
 // queued is the Queue's cards as the user sees them, in the order of their tasks, with each task's number and text.
-func (s *server) queued() ([]*held, map[string]int, map[string]string) {
+// For the orchestrator it leaves out the cards of each task it reads nothing of.
+func (s *server) queued(orchestrator bool) ([]*held, map[string]int, map[string]string) {
 	s.mu.Lock()
 	cards, order := slices.Clone(s.open), slices.Clone(s.order)
 	cards = slices.DeleteFunc(cards, func(h *held) bool { return s.hidden(h.Kind, h.Session) })
 	// A card names its task by number and shows its text. A task file that cannot be read leaves both off every card.
 	tasks, _ := answered(s.tasks)
 	s.mu.Unlock()
+	if orchestrator {
+		hidden := withheld(tasks)
+		cards = slices.DeleteFunc(cards, func(h *held) bool { return hidden[h.Session] })
+	}
+	// A copy is shown: the card's own text is what its worker sent.
+	for at, card := range cards {
+		shown := *card
+		shown.Subject = visible(card.Subject)
+		cards[at] = &shown
+	}
 	// Cards follow the order of their tasks, the first-ranked task's card leading whatever its kind.
 	slices.SortStableFunc(cards, func(a, b *held) int {
 		return slices.Index(order, a.Session) - slices.Index(order, b.Session)
 	})
 	number, text := numbers(tasks), map[string]string{}
 	for _, task := range tasks {
-		text[task.ID] = task.Subject
+		text[task.ID] = visible(task.Subject)
 	}
 	return cards, number, text
+}
+
+// visible is text with each character that would change how the text around it is drawn shown as a mark instead: a
+// control character but a newline or a tab, which a terminal acts on, and one that turns text around, hiding its order.
+func visible(text string) string {
+	var shown strings.Builder
+	for _, character := range strings.ReplaceAll(text, "\r\n", "\n") {
+		switch {
+		case character == '\n' || character == '\t':
+			shown.WriteRune(character)
+		case character < ' ':
+			shown.WriteRune('␀' + character)
+		case character == 0x7f:
+			shown.WriteRune('␡')
+		case unicode.IsControl(character) || unicode.Is(unicode.Bidi_Control, character):
+			_, _ = fmt.Fprintf(&shown, "<U+%04X>", character)
+		default:
+			shown.WriteRune(character)
+		}
+	}
+	return shown.String()
 }
 
 // shownCard is one card as data, with its task's number and text. A choice's other answer is typed, as on the page.
@@ -1470,7 +1509,9 @@ type shownCard struct {
 	Questions []string   `json:"questions,omitempty"`
 	Options   [][]string `json:"options,omitempty"`
 	Does      [][]string `json:"does,omitempty"`
-	Artifacts int        `json:"artifacts,omitempty"`
+	// Recommended is the label of the answer each question's card marks, empty for none.
+	Recommended []string `json:"recommended,omitempty"`
+	Artifacts   int      `json:"artifacts,omitempty"`
 }
 
 // listCards gives the terminal UI and the orchestrator's tools the cards as data.
@@ -1487,6 +1528,7 @@ func listCards(cards []*held, number map[string]int, text map[string]string) []s
 				labels, does = append(labels, offered.Label), append(does, offered.Does)
 			}
 			listed.Questions = append(listed.Questions, asked.Question)
+			listed.Recommended = append(listed.Recommended, asked.Recommended)
 			listed.Options, listed.Does = append(listed.Options, labels), append(listed.Does, does)
 		}
 		list = append(list, listed)
@@ -1519,7 +1561,13 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	file, err := os.OpenInRoot(shown.tree, shown.path)
+	// Opened without waiting, so a pipe the worker left in the file's place is refused below instead of hanging.
+	root, err := os.OpenRoot(shown.tree)
+	var file *os.File
+	if err == nil {
+		file, err = root.OpenFile(shown.path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		_ = root.Close()
+	}
 	if err != nil {
 		http.Error(w, "the worker's file cannot be read: "+err.Error(), http.StatusNotFound)
 		return
@@ -1536,9 +1584,18 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", info.ModTime(), file)
 }
 
+// causeWords says each cause in a few plain words, on the Log page's entries and its filter.
+var causeWords = map[string]string{
+	leftUncommitted: "work left uncommitted", conflicted: "conflict", movedOn: "branch moved",
+	heldByRule: "held by a rule", judgedNo: "judge said no", toolFailed: "a tool failed", pushFailed: "push failed",
+	checksFailed: "checks failed", mergeRefused: "GitHub refused the merge", budgetSpent: "share used",
+	exhausted: "budget used", runFailed: "run failed", wentQuiet: "worker went quiet", stalled: "checks broken",
+	graded: "graded by you",
+}
+
 func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	entries, err := answered(s.asks)
@@ -1593,9 +1650,10 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		Number       map[string]int
 		Query, Cause string
 		Causes       []string
+		Words        map[string]string
 		Newer, Older string
 		Reviewed     string
-	}{entries[from:min(from+logged, len(entries))], number, query, cause, causes, newer, older, reviewed})
+	}{entries[from:min(from+logged, len(entries))], number, query, cause, causes, causeWords, newer, older, reviewed})
 }
 
 // searched keeps the entries that, or whose task's number and first line, hold every word of query, in any letter case.
@@ -1611,7 +1669,7 @@ func searched(entries, tasks []entry, query string) []entry {
 				task = "#" + strconv.Itoa(number[e.Session]) + "\n" + title[e.Session]
 			}
 			return !strings.Contains(strings.ToLower(strings.Join(
-				[]string{e.Where(), e.Kind, e.By, e.Cause, e.Answer, e.Subject, task},
+				[]string{e.Where(), e.Kind, e.By, e.Cause, causeWords[e.Cause], e.Answer, e.Subject, task},
 				"\n",
 			)), word)
 		})
@@ -1652,12 +1710,15 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 // below the orchestrator's essay on them.
 func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	document, stated, essay, current, err := s.stated()
 	grades, _, unread := s.grading()
-	err = errors.Join(err, unread)
+	// The document is Markdown, shown formatted. Raw HTML in it is left out, and a link that could run a script is not
+	// made.
+	var formatted bytes.Buffer
+	err = errors.Join(err, unread, goldmark.Convert([]byte(document), &formatted))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1682,12 +1743,13 @@ func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	}
 	render(w, http.StatusOK, "principles", struct {
 		Document   string
+		Formatted  template.HTML
 		Missing    string
 		Principles []entry
 		Essay      string
 		Current    bool
 		Grades     []grade
-	}{document, missing, stated, essay, current, shown})
+	}{document, template.HTML(formatted.String()), missing, stated, essay, current, shown})
 }
 
 // stated gives the document and the messages kept as principles, oldest first,
@@ -1824,7 +1886,7 @@ func (s *server) compose(ctx context.Context, document string, stated []entry) e
 // chatPage shows the conversation with the orchestrator, the latest exchange last.
 func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	s.mu.Lock()
@@ -1853,7 +1915,7 @@ func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
 // taskPage shows each repository's goals, the form for a new task, then the task list.
 func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	s.mu.Lock()
@@ -1882,13 +1944,8 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
 	number := numbers(tasks)
 	states := worded(tasks, number, waiting, queued)
-	// The repositories hq was started with come first, then those of earlier tasks, each once.
-	var offered []project
-	for _, dir := range slices.Concat(s.repos, dirs(tasks)) {
-		if !slices.ContainsFunc(offered, func(known project) bool { return known.Dir == dir }) {
-			offered = append(offered, project{dir, cmp.Or(named(tasks, dir), dir)})
-		}
-	}
+	// The repositories hq was started with come first, then those of earlier tasks.
+	offered := projects(tasks, slices.Concat(s.repos, dirs(tasks)))
 	shelves := shelved(offered, read, tasks, states)
 	// Then the GitHub repositories its login owns or is a collaborator on, less those already cloned here.
 	// One gh cannot list leaves the list as it was.
@@ -1938,8 +1995,34 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// project is one repository as the Tasks page names it.
+// project is one repository as the pages name it.
 type project struct{ Dir, Name string }
+
+// projects names each folder once. Two folders of one GitHub repository are one project, the folder its latest task
+// used, so no page names a repository twice.
+func projects(tasks []entry, folders []string) []project {
+	latest := map[string]time.Time{}
+	for _, task := range tasks {
+		if task.Created.After(latest[task.Dir]) {
+			latest[task.Dir] = task.Created
+		}
+	}
+	var listed []project
+	for _, dir := range folders {
+		repo := named(tasks, dir)
+		found := project{dir, entry{Dir: dir, Repo: repo}.Where()}
+		at := slices.IndexFunc(listed, func(known project) bool {
+			return known.Dir == dir || repo != "" && known.Name == found.Name
+		})
+		switch {
+		case at < 0:
+			listed = append(listed, found)
+		case latest[dir].After(latest[listed[at].Dir]):
+			listed[at] = found
+		}
+	}
+	return listed
+}
 
 // status is how the Tasks page shows where a task or a goal stands: the state its colour is chosen by, and its words.
 type status struct{ State, Label string }
@@ -2013,18 +2096,24 @@ func shelved(offered []project, read map[string][]goal, tasks []entry, states ma
 // its task, and the last call its hook sent hq.
 func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		stranger(w, r)
 		return
 	}
 	s.mu.Lock()
 	tasks, err := answered(s.tasks)
 	doing := maps.Clone(s.doing)
+	// An agent whose task has a card on the Queue waits on the user there, as the Tasks page says.
+	waiting := map[string]bool{}
+	for _, card := range s.open {
+		waiting[card.Session] = true
+	}
 	s.mu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	number := numbers(tasks)
+	states := worded(tasks, number, waiting, nil)
 	byID := map[string]entry{}
 	for _, task := range tasks {
 		byID[task.ID] = task
@@ -2035,11 +2124,17 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Where  string
 		Task   string
 		Doing  string
+		Waits  bool
+		status
 	}
 	var working []agent
+	busy := 0
 	for id, taken := range doing {
+		if !waiting[id] {
+			busy++
+		}
 		working = append(working, agent{
-			id, number[id], byID[id].Where(), flat(byID[id].Subject), cmp.Or(taken.doing, "Thinking"),
+			id, number[id], byID[id].Where(), flat(byID[id].Subject), cmp.Or(taken.doing, "Thinking"), waiting[id], states[id],
 		})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
@@ -2073,21 +2168,24 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 			others = append(others, found)
 		}
 	}
-	// project is one repository as the page names it, with its share of the weekly limit as the user typed it.
-	type project struct{ Dir, Name, Share string }
-	var projects []project
-	for _, dir := range dirs(tasks) {
+	// shared is one repository with its share of the weekly limit as the user typed it.
+	type shared struct {
+		project
+		Share string
+	}
+	var budgets []shared
+	for _, known := range projects(tasks, dirs(tasks)) {
 		s.mu.Lock()
-		set, err := load(s.asks, shareID+digest(dir))
+		set, err := load(s.asks, shareID+digest(known.Dir))
 		s.mu.Unlock()
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		projects = append(projects, project{dir, cmp.Or(named(tasks, dir), dir), set.Answer})
+		budgets = append(budgets, shared{known, set.Answer})
 	}
 	// By name, so a repository keeps its place on the page.
-	slices.SortFunc(projects, func(a, b project) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(budgets, func(a, b shared) int { return strings.Compare(a.Name, b.Name) })
 	host, _ := os.Hostname()
 	render(w, http.StatusOK, "workers", struct {
 		Host      string
@@ -2095,9 +2193,14 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Machines  []machine
 		Unreached error
 		Working   []agent
-		Projects  []project
+		Busy      int
+		Waiting   int
+		Projects  []shared
 		Workflow  string
-	}{cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, projects, s.history})
+	}{
+		cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy, budgets,
+		s.history,
+	})
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
@@ -2132,7 +2235,14 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		if machine == another {
 			machine = r.PostForm.Get("othermachine")
 		}
-		dir, err = s.folder(r.Context(), machine, dir)
+		// An agent's task names a repository hq has on its own machine, as over /mcp: nothing is cloned, and nothing
+		// runs on another machine, before the user's approval.
+		switch {
+		case agent && strings.TrimSpace(machine) != "":
+			err = errors.New("only a paired device may name another machine")
+		case !agent:
+			dir, err = s.folder(r.Context(), machine, dir)
+		}
 		if err == nil {
 			err = s.add(r.Context(), entry{
 				ID: r.PostForm.Get("id"), Subject: r.PostForm.Get("text"), Dir: dir, Machine: machine, Pending: agent,
@@ -2151,7 +2261,8 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 	several := len(s.order) > max(open, 1)
 	s.mu.Unlock()
 	// A task was added beside another open one, so there is an order to decide. The page does not wait for it.
-	if several {
+	// An agent's task is ordered once the user approves it.
+	if several && !agent {
 		s.workers.Go(func() { s.reorder(s.ctx) })
 	}
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
@@ -2265,7 +2376,7 @@ func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
 // allot stores the share of the weekly limit the user set for one repository, and frees the tasks that waited
 // for the old one to renew. The caller holds the lock.
 func (s *server) allot(tasks []entry, dir, share string) error {
-	name := cmp.Or(named(tasks, dir), dir)
+	name := entry{Dir: dir, Repo: named(tasks, dir)}.Where()
 	subject := share + "% of the weekly limit for the workers in " + name + "."
 	if share == "" {
 		subject = "No share of the weekly limit for the workers in " + name + ": they run with no cap."
@@ -2359,14 +2470,18 @@ func (s *server) add(ctx context.Context, task entry) error {
 		return nil
 	}
 	// A task the user moved is not an agent's, and does not count toward that limit.
-	if task.Pending && task.Moved == "" {
+	if task.unapproved() {
 		tasks, failed := answered(s.tasks)
 		if failed != nil {
 			return failed
 		}
+		// The token adds a task only where the user has had one, so no git, goal or worker of hq's runs anywhere new.
+		if !slices.Contains(slices.Concat(s.repos, dirs(tasks)), task.Dir) {
+			return fmt.Errorf("%q has had no task of the user's: name a folder list_tasks gives", task.Dir)
+		}
 		// The token cannot flood the queue: at most five tasks from agents wait for the user's approval at once.
 		if len(slices.DeleteFunc(tasks, func(open entry) bool {
-			return !open.Pending || open.Moved != "" || !open.Answered.IsZero()
+			return !open.unapproved() || !open.Answered.IsZero()
 		})) >= 5 {
 			return errors.New("five tasks from agents already wait for the user's approval: add this one once one is answered")
 		}
@@ -2550,7 +2665,8 @@ func (s *server) orchestrate(ctx context.Context, said entry) {
 	// The turn names every task it holds back, so the rest may run beside the tasks ahead of them.
 	// A task added while the turn ran was not shown to it, so it stays held until a turn has seen it.
 	if failed == nil {
-		maps.DeleteFunc(s.held, func(id string, _ bool) bool { return slices.Contains(listed, id) })
+		hidden := withheld(seen.tasks)
+		maps.DeleteFunc(s.held, func(id string, _ bool) bool { return slices.Contains(listed, id) && !hidden[id] })
 		for _, number := range turn.Held {
 			if number >= 1 && number <= len(listed) && slices.Contains(s.order, listed[number-1]) {
 				s.held[listed[number-1]] = true
@@ -2790,6 +2906,9 @@ func (seen agenda) prompt(listed []string, message string) string {
 			continue
 		}
 		task, state := seen.tasks[at], stillOpen
+		if task.unapproved() {
+			continue
+		}
 		if seen.waiting[id] {
 			state = "open, waiting on the user"
 		}
@@ -2813,7 +2932,7 @@ func (seen agenda) prompt(listed []string, message string) string {
 		if task.Total > 0 {
 			used = fmt.Sprintf(", used %.1f points", task.Total)
 		}
-		if !task.Answered.IsZero() {
+		if !task.Answered.IsZero() && !task.unapproved() {
 			prompt.WriteString("- closed (" + task.Answer + "), in " + task.Dir + used + ": " + flat(task.Subject) + "\n")
 		}
 	}
@@ -2856,6 +2975,7 @@ func (s *server) evaluate(ctx context.Context, started func()) error {
 	if err != nil {
 		return fmt.Errorf("read the store for a review: %w", err)
 	}
+	tasks, logged = told(tasks, logged)
 	started = sync.OnceFunc(started)
 	wait := s.loops(ctx, looked, tasks, logged, principles(document, exchanges), started)
 	defer wait()
@@ -3893,6 +4013,10 @@ func (h *held) reply(form url.Values) (string, error) {
 		}
 		return "", errors.New("the answer must be allow or deny")
 	}
+	// The Log keeps every answer the form holds, so one to a question the card does not ask would be logged and not given.
+	if form.Has("answer") || form.Has(field(len(h.Choices))) || form.Has(field(len(h.Choices))+"other") {
+		return "", errors.New("answer only the questions on this card")
+	}
 	for i, c := range h.Choices {
 		if strings.TrimSpace(form.Get(field(i)+"other")) == "" {
 			labels := form[field(i)]
@@ -3986,6 +4110,16 @@ func digest(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// stranger answers a device that is not paired with the form that pairs it: an installed home-screen app has no address
+// bar to paste a link into. A scanned QR code fills in its code. The terminal UI asks for data, so it is told in words.
+func stranger(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Accept") == jsonType {
+		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		return
+	}
+	render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
+}
+
 func render(w http.ResponseWriter, status int, page string, data any) {
 	var out bytes.Buffer
 	err := pages.ExecuteTemplate(&out, page, data)
@@ -3994,8 +4128,8 @@ func render(w http.ResponseWriter, status int, page string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// No other page may frame this one and place its own button under a tap.
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	// No other page may frame this one and place its own button under a tap, and no picture comes from elsewhere.
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; img-src 'self'")
 	w.WriteHeader(status)
 	_, _ = w.Write(out.Bytes())
 }

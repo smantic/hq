@@ -137,7 +137,7 @@ func TestTerminalRejectsBadArguments(t *testing.T) {
 		{name: "no address", args: nil, wantErr: "usage: hq-tui"},
 		{name: "two addresses", args: []string{started.url, started.url}, wantErr: "usage: hq-tui"},
 		{name: "never paired", args: []string{started.url}, wantErr: "this terminal is not paired with " + started.url},
-		{name: "a wrong pairing code", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\n" + phrase + "\n", wantErr: "pairing failed: this pairing link is not valid"},
+		{name: "a wrong pairing code", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\n" + phrase + "\n", wantErr: "pairing failed: That code does not work."},
 		{name: "passphrases that differ", args: []string{"-pair", "WRONG", started.url}, typed: phrase + "\nsomething else\n", wantErr: "the two did not match"},
 		{name: "an empty passphrase", args: []string{"-pair", "WRONG", started.url}, typed: "\n\n", wantErr: "the passphrase was empty"},
 	} {
@@ -200,6 +200,25 @@ func TestTerminalAnswersACard(t *testing.T) {
 	}
 }
 
+func TestTerminalShowsTheMarksInACardsTextThatWouldRedrawTheScreen(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	// The question sets the clipboard, then turns the rest of its line around. The first answer sets the clipboard too.
+	held := ask(started, `{"id":"1","question":"\u001b]52;c;ZXZpbA==\u0007Move the media stack \u202eto lime?","options":["Move it\u001b]52;c;b3B0aW9u\u0007","Leave it"]}`)
+	console := terminal(t, started)
+	console.screen.shows(t, "␛]52;c;ZXZpbA==␇Move the media stack <U+202E>to lime?")
+
+	console.press(t, enter)
+	console.screen.shows(t, "Move it␛]52;c;b3B0aW9u␇")
+	assert.NotContains(t, console.screen.String(), "\x1b]52")
+	assert.NotContains(t, console.screen.String(), "\u202e")
+
+	// The answer is the agent's own option, as it sent it.
+	console.press(t, enter)
+	answered := await(t, held)
+	require.NoError(t, answered.err)
+	assert.Equal(t, "Move it\x1b]52;c;b3B0aW9u\x07", answered.body)
+}
+
 func TestTerminalShowsACardsTaskAndWhatEachAnswerDoes(t *testing.T) {
 	_, checks := readers(t)
 	started := start(t, t.TempDir(), t.TempDir())
@@ -212,9 +231,10 @@ func TestTerminalShowsACardsTaskAndWhatEachAnswerDoes(t *testing.T) {
 	console.screen.shows(t, "Task: "+greeting)
 	console.screen.shows(t, "Your task leaves this open.")
 
-	// Answering, each answer says what it does.
+	// Answering, each answer says what it does, and the one the orchestrator recommends is marked.
 	console.press(t, enter)
 	console.screen.shows(t, "Ends the task. Its other cards go with it.")
+	console.screen.shows(t, "Period · Recommended")
 }
 
 func TestTerminalFollowsTheQueueLive(t *testing.T) {

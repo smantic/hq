@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -105,11 +106,12 @@ func (j *job) turn(ctx context.Context) (position, error) {
 			j.site.mu.Lock()
 			from, _ := load(j.site.tasks, j.task.Moved)
 			j.site.mu.Unlock()
-			note = fmt.Sprintf(movedNote, from.Dir)
+			note = fmt.Sprintf(movedNote, from.Where())
 		}
+		// The task leads its card, as it is what the user is asked to start.
 		return position{
 			Phase: waiting, By: device, Turn: j.at.Turn, Kind: approval,
-			Report: note + "\n\n" + j.task.Subject, Options: []string{approve, cancel},
+			Report: j.task.Subject + "\n\n" + note, Options: []string{approve, cancel},
 		}, nil
 	}
 	next, ended, err := j.clarify(ctx)
@@ -242,15 +244,19 @@ func (j *job) spent() position {
 	j.site.mu.Lock()
 	stored, _ := load(j.site.tasks, j.task.ID)
 	j.site.mu.Unlock()
+	more := "Add " + points(stored.Budget) + " points"
 	return position{
 		Phase: waiting, By: device, Turn: j.at.Turn, Streak: j.at.Streak, Kind: failure, Cause: exhausted,
-		Report: fmt.Sprintf("This task has used its budget: %.1f of %g points. Recommended: add %g points, and its worker "+
-			"goes on. You can type another number of points instead.", stored.Total, stored.Budget, stored.Budget),
-		Options:  []string{fmt.Sprintf("Add %g points", stored.Budget), closeTask},
+		Report: "This task has used its budget: " + points(stored.Total) + " of " + points(stored.Budget) + " points. " +
+			"Add points, and its worker goes on. You can type another number of points instead.",
+		Options: []string{more, closeTask}, Recommend: more,
 		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
 		Merge: j.at.Merge,
 	}
 }
+
+// points writes a number of points to a tenth, as the pages and cards show it.
+func points(value float64) string { return strconv.FormatFloat(math.Round(value*10)/10, 'f', -1, 64) }
 
 // plant makes the task's branch in the repository and the worker's clone of it, and has the task's checklist written
 // before the first turn.

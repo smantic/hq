@@ -40,10 +40,11 @@ func (s *server) job(ctx context.Context, task entry, at position) *job {
 		work.tree = filepath.Join(task.Dir+".hq", task.ID)
 	}
 	// A repository on GitHub takes its work from there and lands it by pull request.
-	address, _ := work.git(ctx, task.Dir, "config", "--get", "remote.origin.url")
+	address, err := work.git(ctx, task.Dir, "config", "--get", "remote.origin.url")
 	work.hosted = onGitHub(address)
-	// The pages name a repository on GitHub by its owner and name.
-	if work.hosted != task.Repo {
+	// The pages name a repository on GitHub by its owner and name. A git that did not answer, as when the task was just
+	// closed, leaves the name as it was.
+	if err == nil && work.hosted != task.Repo {
 		s.amend(task.ID, func(stored *entry) { stored.Repo = work.hosted })
 		work.task.Repo = work.hosted
 	}
@@ -109,7 +110,7 @@ func (j *job) ours(past entry) bool {
 func (j *job) subject(parts ...string) string {
 	lead := ""
 	if j.at.Summary != "" {
-		lead = "In short: " + j.at.Summary
+		lead = inShort + j.at.Summary
 	}
 	return strings.Join(slices.DeleteFunc(
 		slices.Concat([]string{lead, j.at.Report}, parts),

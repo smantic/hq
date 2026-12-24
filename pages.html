@@ -48,9 +48,30 @@
   /* A repository's goals sit one under another in its card, each its words over where it stands. */
   .goal + .goal { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
   .goal header { margin-bottom: 0; }
-  pre { margin: 0 0 14px; padding: 12px; max-height: 40vh; overflow: auto; background: var(--paper); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
-  /* Tasks and principles are read as text, whole. A box elsewhere that holds more than it shows is scrolled by keyboard too. */
-  [data-page=Tasks] article pre, [data-page=Principles] article pre { max-height: none; padding: 0; background: none; font: 15px/1.5 system-ui, sans-serif; }
+  /* A card's text is shown whole, so no line of it hides below others. */
+  pre { margin: 0 0 14px; padding: 12px; background: var(--paper); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
+  [data-page=Tasks] article pre, [data-page=Principles] article pre { padding: 0; background: none; font: 15px/1.5 system-ui, sans-serif; }
+  /* The commandments read as a formatted document. */
+  .document { overflow-wrap: anywhere; }
+  .document > :first-child { margin-top: 0; }
+  .document h1 { margin: 0 0 12px; font-size: 22px; line-height: 1.2; }
+  .document h2 { margin: 28px 0 6px; font-size: 18px; line-height: 1.3; }
+  .document h3, .document h4 { margin: 20px 0 6px; font-size: 16px; }
+  .document p, .document ul, .document ol, .document blockquote { margin: 0 0 12px; }
+  .document ul, .document ol { padding-left: 24px; }
+  .document li + li { margin-top: 10px; }
+  .document li > p { margin: 0 0 6px; }
+  .document blockquote { padding-left: 12px; border-left: 3px solid var(--line); color: var(--soft); }
+  .document code { padding: 1px 4px; border-radius: 4px; background: var(--paper); font: 13px var(--mono); }
+  [data-page=Principles] .document pre { padding: 12px; background: var(--paper); font: 13px/1.5 var(--mono); }
+  .document pre code { padding: 0; background: none; }
+  .document a { color: var(--go); }
+  /* A card leads with what it asks, in large type, and its details follow as text. */
+  .lead { margin: 0 0 10px; font-size: 18px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .text { margin: 0 0 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .more { margin: 0 0 12px; font-size: 14px; }
+  .more summary { padding: 4px 0; cursor: pointer; }
+  .more .text { margin: 6px 0 0; color: var(--ink); }
   .artifact { display: block; width: 100%; max-height: 60vh; margin: 0 0 14px; object-fit: contain; background: var(--paper); border-radius: 10px; }
   figure { margin: 0; }
   figure .artifact { margin-bottom: 4px; }
@@ -58,6 +79,12 @@
   form { display: grid; gap: 8px; }
   fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
   legend { padding: 0 0 6px; font-size: 16px; font-weight: 600; line-height: 1.35; }
+  [data-page=Queue] legend { font-size: 14px; font-weight: 500; color: var(--soft); }
+  /* The answer hq recommends is marked on its own button. */
+  button.recommended { border: 2px solid var(--go); }
+  button.recommended em { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--blue-back); color: var(--blue); font-size: 12px; font-style: normal; font-weight: 600; vertical-align: 1px; }
+  /* Enter in a card's box sends what was typed there, as Send does, and never the first answer. */
+  button.enter { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
   small { display: block; color: var(--soft); font-size: 13px; font-weight: 400; }
   button, input, select, textarea { width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--ink); font: inherit; }
   textarea { min-height: 5.5rem; resize: vertical; }
@@ -71,7 +98,14 @@
   /* A pair of choices sits side by side, the main one on the right where the thumb lands. */
   form:has(> button[value=allow]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   button[value=deny] { order: -1; }
-  button[name=cancel] { justify-self: end; width: auto; min-height: 44px; padding: 0 12px; border: 0; background: none; color: var(--soft); }
+  /* Ending something sits apart from the answers, in the stop colour, and asks once more before it acts. */
+  details.end { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); text-align: center; }
+  main > details.end { margin-top: 0; padding-top: 0; border-top: 0; }
+  details.end summary { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; color: var(--stop); font-weight: 600; text-decoration: underline; list-style: none; cursor: pointer; }
+  details.end summary::-webkit-details-marker { display: none; }
+  details.end form { text-align: left; }
+  details.end p { margin: 0; color: var(--soft); font-size: 14px; }
+  button.stop { background: var(--stop); border-color: var(--stop); color: #fff; }
   article header a { font-size: 13px; font-weight: 600; text-decoration: none; }
   .answer { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
   .reply { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -108,19 +142,17 @@
   .tools summary { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 10px; color: var(--soft); list-style: none; cursor: pointer; }
   .tools summary::-webkit-details-marker { display: none; }
   .tools details[open] summary { margin-bottom: 8px; background: var(--paper); color: var(--ink); }
-  .tools button[name=delete] { background: var(--stop); border-color: var(--stop); }
   #qr { display: block; margin: 12px auto; }
   /* A server's refusal shows above the tabs, in the failure colour, and leaves the page as it was. */
   .toast { position: fixed; z-index: 2; left: 12px; right: 12px; bottom: calc(var(--bar) + 12px); max-width: 40rem; margin: 0 auto; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; box-shadow: 0 4px 12px rgb(20 22 27 / 12%); cursor: pointer; }
   .notice { margin: 0; padding: 12px 16px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-back); color: var(--green); font-weight: 600; }
   /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
-  [data-page=Chat] main > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
+  [data-page=Chat] #exchanges > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
   [data-page=Chat] article .answer { justify-self: end; max-width: 82%; margin: 0; padding: 10px 14px; border-radius: 18px 18px 6px 18px; background: var(--go); color: #fff; font-weight: 500; }
   [data-page=Chat] article .reply, [data-page=Chat] article .empty { justify-self: start; max-width: 88%; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 18px 18px 18px 6px; background: var(--card); text-align: left; }
   [data-page=Chat] main > form:has(textarea) { position: sticky; bottom: var(--bar); grid-template-columns: minmax(0, 1fr) auto; align-items: end; padding: 10px 0; background: var(--paper); }
   [data-page=Chat] main > form:has(textarea) textarea { min-height: 48px; max-height: 40vh; field-sizing: content; border-radius: 24px; background: var(--card); resize: none; }
   [data-page=Chat] main > form button { width: auto; padding: 0 20px; border-radius: 24px; }
-  [data-page=Chat] main > form:first-child { justify-items: end; }
   /* A wide screen has room for the tabs along the top. */
   @media (min-width: 48rem) {
     :root { --bar: 0px; }
@@ -133,14 +165,14 @@
 </style>
 </head>
 <body data-page="{{.}}">
-<nav aria-label="Pages">
+{{if ne . "Pair"}}<nav aria-label="Pages">
   <a href="/"{{if eq . "Queue"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h4l2 3h4l2-3h4"/><path d="M6 5h12l2 8v6H4v-6z"/></svg>Queue</a>
   <a href="/tasks"{{if eq . "Tasks"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17"/></svg>Tasks</a>
   <a href="/workers"{{if eq . "Workers"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Workers</a>
   <a href="/chat"{{if eq . "Chat"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-6 4z"/></svg>Chat</a>
   <a href="/log"{{if eq . "Log"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>Log</a>
   <a href="/principles"{{if eq . "Principles"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg>Principles</a>
-</nav>
+</nav>{{end}}
 <h1>{{.}}</h1>
 <script>
 // Each data-live list is brought up to date from a fresh copy of the page. An item that stays keeps what is typed into it; only its header is renewed.
@@ -238,15 +270,18 @@ document.getElementById('notify').onclick = async () => {
 </script>
 {{end}}
 <div id="cards" data-live>
-{{range .Cards}}
+{{range .Cards}}{{$card := .}}
 <article id="{{.ID}}">
   <header data-kind="{{.Kind}}">{{with index $.Number .Session}}<span>#{{.}}</span> {{end}}<b>{{.Where}}</b> <time>waiting {{.Waiting}}</time></header>
   {{if ne .Kind "approval"}}{{with index $.Tasks .Session}}<details class="task"><summary>Task: {{.}}</summary></details>{{end}}{{end}}
-  <pre tabindex="0">{{.Subject}}</pre>
+  {{if eq .Kind "permission"}}<pre>{{.Subject}}</pre>
+  {{else}}<p class="lead">{{.Lead}}</p>
+  {{with .Rest}}{{if or (eq $card.Kind "decision") (eq $card.Kind "review")}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{else}}<p class="text">{{.}}</p>{{end}}{{end}}
+  {{end}}
   {{with .Stops}}<p class="about">When it is done, this should stop: {{.}}</p>{{end}}
-  {{with .Budget}}<p class="about">If you add it, it may use {{.}} points.</p>{{end}}
+  {{with .Budget}}<p class="about">If you add it, it may use {{points .}} points.</p>{{end}}
   {{with .Unverified}}<p class="about">Not verified: the last review could not tell whether this still happens. {{.}}</p>{{end}}
-  {{$card := .ID}}{{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card}}/{{$i}}"></video>{{else}}{{with $shown.Caption}}<figure><img class="artifact" alt="{{.}}" src="/artifact/{{$card}}/{{$i}}"><figcaption>{{.}}</figcaption></figure>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card}}/{{$i}}">{{end}}{{end}}
+  {{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card.ID}}/{{$i}}"></video>{{else}}{{with $shown.Caption}}<figure><img class="artifact" alt="{{.}}" src="/artifact/{{$card.ID}}/{{$i}}"><figcaption>{{.}}</figcaption></figure>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card.ID}}/{{$i}}">{{end}}{{end}}
   {{end}}
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
   <form method="post" action="/answer">
@@ -255,18 +290,25 @@ document.getElementById('notify').onclick = async () => {
     <button name="answer" value="allow">Allow</button>
     <button name="answer" value="deny" class="quiet">Deny</button>
     {{else}}
+    <button class="enter" tabindex="-1" aria-hidden="true">Send</button>
     {{range $i, $choice := .Choices}}
     <fieldset>
       <legend>{{$choice.Question}}</legend>
-      {{range $choice.Options}}
-      <button name="q{{$i}}" value="{{.Label}}">{{.Label}}{{with .Does}}<small>{{.}}</small>{{end}}</button>
-      {{end}}
+      {{range $choice.Options}}{{if not ($card.Apart .Label)}}
+      <button name="q{{$i}}" value="{{.Label}}"{{if eq .Label $choice.Recommended}} class="recommended"{{end}}>{{.Label}}{{if eq .Label $choice.Recommended}} <em>Recommended</em>{{end}}{{with .Does}}<small>{{.}}</small>{{end}}</button>
+      {{end}}{{end}}
       <input name="q{{$i}}other" aria-label="Your own answer" placeholder="Something else">
     </fieldset>
     {{end}}
     <button class="quiet">Send</button>
     {{end}}
   </form>
+  {{range $i, $choice := .Choices}}{{range $choice.Options}}{{if $card.Apart .Label}}
+  <details class="end">
+    <summary>Close this task</summary>
+    <form method="post" action="/answer"><input type="hidden" name="id" value="{{$card.ID}}"><p>{{.Does}}</p><button name="q{{$i}}" value="{{.Label}}" class="stop">Close task{{with index $.Number $card.Session}} #{{.}}{{end}}</button></form>
+  </details>
+  {{end}}{{end}}{{end}}
 </article>
 {{else}}
 <p class="empty">Nothing is waiting on you.</p>
@@ -291,27 +333,28 @@ document.getElementById('notify').onclick = async () => {
 <form method="get" action="/log">
   <input type="search" name="q" value="{{.Query}}" aria-label="Search the log" placeholder="Search the log">
   <button>Search</button>
-  {{if .Causes}}<select name="cause" aria-label="Cause"><option value="">Any cause</option>{{range .Causes}}<option{{if eq . $.Cause}} selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+  {{if .Causes}}<select name="cause" aria-label="Cause"><option value="">Any cause</option>{{range .Causes}}<option value="{{.}}"{{if eq . $.Cause}} selected{{end}}>{{or (index $.Words .) .}}</option>{{end}}</select>{{end}}
 </form>
 {{with .Reviewed}}<p class="notice" role="status">{{.}}</p>{{end}}
 <form method="post" action="/log">
-  <button name="review" value="1">Look for improvements now<small>The orchestrator reviews the tasks closed since its last review, and the design and UX, readable code and security loops read each repository with goals that changed. This takes a few minutes.</small></button>
+  <button name="review" value="1" class="quiet">Look for improvements now</button>
+  <p class="about">The orchestrator reviews the tasks closed since its last review, and reads each repository whose goals changed for ideas on design, code and security. It takes a few minutes.</p>
 </form>
 {{if .Newer}}<a class="review" href="{{.Newer}}">Newer entries</a>{{end}}
 {{range .Entries}}
 <article>
   <details class="entry">
     <summary>
-      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}} <span>{{.By}}</span>{{with .Cause}} <span>{{.}}</span>{{end}} <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}}{{if eq .By "device"}} <span>by you</span>{{else if eq .By "orchestrator"}} <span>by the orchestrator</span>{{else if .By}} <span>by {{.By}}</span>{{end}}{{with .Cause}} <span>{{or (index $.Words .) .}}</span>{{end}} <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
       <p class="answer">{{.Answer}}</p>
-      <p class="about">{{printf "%.80s" .Subject}}</p>
+      <p class="about">{{printf "%.80s" .Lead}}</p>
     </summary>
-    <pre tabindex="0">{{.Subject}}</pre>
+    <pre>{{.Subject}}</pre>
     {{with .Verdict}}<p class="about">Kept from you until you answered: {{.}}</p>{{end}}
   </details>
 </article>
 {{else}}
-<p class="empty">{{if or .Query .Cause}}No entry matches your search.{{else}}No answers yet.{{end}}</p>
+<p class="empty">{{if or .Query .Cause}}No entry matches your search. Try other words, or Any cause.{{else}}Nothing is logged yet. Your answers to cards, the answers the orchestrator gives for you, digests and reviews show here.{{end}}</p>
 {{end}}
 {{if .Older}}<a class="review" href="{{.Older}}">Older entries</a>{{end}}
 </main>
@@ -328,7 +371,8 @@ document.getElementById('notify').onclick = async () => {
   {{if not .Current}}
   <p class="about">{{if .Essay}}Written before your latest change to the principles.{{else}}The orchestrator has not written about your principles yet.{{end}}</p>
   <form method="post" action="/principles">
-    <button name="essay" value="1">{{if .Essay}}Have it write them again{{else}}Have it write them in its own words{{end}}<small>This takes a few minutes.</small></button>
+    <button name="essay" value="1" class="quiet">{{if .Essay}}Have it write them again{{else}}Have it write them in its own words{{end}}</button>
+    <p class="about">This takes a few minutes.</p>
   </form>
   {{end}}
 </article>
@@ -338,8 +382,8 @@ document.getElementById('notify').onclick = async () => {
 {{with .Missing}}<p class="empty">{{.}}</p>{{end}}
 {{if .Document}}
 <article>
-  <header><span>COMMANDMENTS.md</span></header>
-  <pre>{{.Document}}</pre>
+  <header><span>Your commandments</span></header>
+  <div class="document">{{.Formatted}}</div>
   <div class="tools">
     <details>
       <summary aria-label="Edit the document" title="Edit"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M13.5 6.5l4 4"/></svg></summary>
@@ -368,7 +412,7 @@ document.getElementById('notify').onclick = async () => {
       <summary aria-label="Delete this principle" title="Delete"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></summary>
       <form method="post" action="/principles">
         <input type="hidden" name="id" value="{{.ID}}">
-        <button name="delete" value="1">Delete this principle</button>
+        <button name="delete" value="1" class="stop">Delete this principle</button>
       </form>
     </details>
   </div>
@@ -391,7 +435,7 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "took"}}{{with .Turns}} <span>{{.}} {{if eq . 1}}turn{{else}}turns{{end}}</span>{{end}}{{template "spent" .}}{{with .Sent}} <span>sent back {{.}}</span>{{end}}{{with .Waited}} <span>waited on you {{.Round 1000000000}}</span>{{end}}{{end}}
 
-{{define "spent"}}{{if .Budget}} <span>used {{printf "%.1f" .Total}} of {{.Budget}} points</span>{{else if .Total}} <span>used {{printf "%.1f" .Total}} points</span>{{end}}{{end}}
+{{define "spent"}}{{if .Budget}} <span>used {{points .Total}} of {{points .Budget}} points</span>{{else if .Total}} <span>used {{points .Total}} points</span>{{end}}{{end}}
 
 {{define "criteria"}}{{with .Criteria}}<ul class="about" aria-label="What hq checks the work against">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
 
@@ -439,7 +483,10 @@ document.getElementById('notify').onclick = async () => {
   {{with .Unread}}<p class="unread">{{.}}</p>{{end}}
   <pre>{{.Subject}}</pre>
   {{template "criteria" .}}
-  <form method="post" action="/tasks"><button name="cancel" value="{{.ID}}" class="quiet">Cancel</button></form>
+  <details class="end">
+    <summary>Close this task</summary>
+    <form method="post" action="/tasks"><p>Its worker stops, and its cards leave the Queue.</p><button name="cancel" value="{{.ID}}" class="stop">Close task #{{index $.Number .ID}}</button></form>
+  </details>
 </article>
 {{else}}
 <p class="empty">No open tasks.</p>
@@ -479,12 +526,12 @@ document.getElementById('notify').onclick = async () => {
   {{else if .Unreached}}<p class="empty">Could not ask Temporal about the other machines: {{.Unreached}}</p>
   {{else if not .Machines}}<p class="empty">No task has named another machine yet.</p>
   {{end}}
-  <p class="doing"><b>{{len .Working}}</b> {{if eq (len .Working) 1}}agent{{else}}agents{{end}} working</p>
+  <p class="doing"><b>{{.Busy}}</b> {{if eq .Busy 1}}agent{{else}}agents{{end}} working{{with .Waiting}}, <b>{{.}}</b> waiting on you{{end}}</p>
   {{range .Working}}
   <article>
-    <header><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+    <header{{if .Waits}} data-state="{{.State}}"{{end}}><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if .Waits}} <span>{{.Label}}</span>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <p class="answer">{{.Task}}</p>
-    <p class="doing">{{.Doing}}</p>
+    {{if not .Waits}}<p class="doing">{{.Doing}}</p>{{end}}
   </article>
   {{else}}
   <p class="empty">No agent is working.</p>
@@ -510,7 +557,10 @@ document.getElementById('notify').onclick = async () => {
 
 {{define "chat"}}{{template "head" "Chat"}}
 <main>
-{{with .Last}}<form method="post" action="/chat"><button name="clear" value="{{.}}" class="quiet">Clear the conversation</button></form>{{end}}
+{{with .Last}}<details class="end">
+  <summary>Clear the conversation</summary>
+  <form method="post" action="/chat"><p>The messages leave this page and the orchestrator's view. A principle stated in them is still kept.</p><button name="clear" value="{{.}}" class="stop">Clear the conversation</button></form>
+</details>{{end}}
 <div id="exchanges" data-live>
 {{range .Exchanges}}
 <article>
