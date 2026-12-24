@@ -2178,8 +2178,10 @@ func TestWorkersPermissionPromptIsAnsweredFromTheQueue(t *testing.T) {
 			queue := page(started, cookie, "/").body
 			assert.Contains(t, queue, `<header data-kind="permission"><span>#1</span> <b>`+filepath.Base(repo)+"</b>")
 			assert.Contains(t, queue, `<details class="task"><summary>Task: `+greeting+`</summary></details>`)
-			assert.Contains(t, queue, "<pre>Bash: git push origin main\nPublish the branch\n\n"+
-				"Allow lets the worker run this once. Deny keeps it from running, and the worker goes on without it.</pre>")
+			// The card asks its question first, shows the call alone in its box, and says under each answer what it does.
+			assert.Contains(t, queue, `<p class="lead">Can the worker do this?</p><pre>Bash: git push origin main`+"\n"+`Publish the branch</pre>`)
+			assert.Contains(t, queue, `<button name="answer" value="allow">Allow<small>Runs it once.</small></button>`)
+			assert.Contains(t, queue, `<button name="answer" value="deny">Deny<small>Keeps it from running. The worker goes on without it.</small></button>`)
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
 
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {test.answer}}).status)
@@ -2234,8 +2236,8 @@ func TestCallAutoModeBlockedIsAnsweredFromTheQueue(t *testing.T) {
 			require.Len(t, device.received(), 1)
 			assert.Equal(t, map[string]string{"title": filepath.Base(repo), "body": "Can the worker run git push origin main?", "url": "/?" + prompt + "#" + prompt},
 				device.open(t, device.received()[0].body))
-			assert.Contains(t, page(started, cookie, "/").body, "<pre>Bash: git push origin main\nPublish the branch\n\nAuto mode blocked this: Pushing to the default branch\n\n"+
-				"Allow lets the worker run this once. Deny keeps it from running, and the worker goes on without it.</pre>")
+			assert.Contains(t, page(started, cookie, "/").body,
+				"<pre>Bash: git push origin main\nPublish the branch\n\nAuto mode blocked this: Pushing to the default branch</pre>")
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
 
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {test.answer}}).status)

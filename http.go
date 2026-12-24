@@ -697,6 +697,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 			Created: now,
 			Subject: describe(event.Tool, event.Input),
 		},
+		Choices: []choice{choices(permission, []string{allow, deny})},
 		tool:    event.Tool,
 		input:   input,
 		blocked: event.Name == "PermissionDenied",
@@ -705,8 +706,6 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	if ask.blocked {
 		ask.Subject += "\n\nAuto mode blocked this: " + flat(event.Reason)
 	}
-	ask.Subject += "\n\nAllow lets the worker run this once. " +
-		"Deny keeps it from running, and the worker goes on without it."
 	// Input that is no object names no command, and the alert names the tool instead.
 	var called struct{ Command string }
 	_ = json.Unmarshal(event.Input, &called)

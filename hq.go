@@ -46,6 +46,10 @@ const (
 	orchestrator = "orchestrator"
 	device       = "device"
 
+	// allow and deny are the answers on a permission card.
+	allow = "Allow"
+	deny  = "Deny"
+
 	// evaluation is the kind of the log entry that holds a review of hq's own work, and digestKind of one that holds an
 	// evening's digest.
 	evaluation = "evaluation"
@@ -407,17 +411,20 @@ var models = []string{sonnet, opus}
 
 // legends heads the answers on each kind of card, and says what words typed there do.
 var legends = map[string]string{
-	question: "What is your answer? Your task leaves this open. Pick one, or type your own: it is added to the task.",
-	decision: "What should the worker do? Pick an answer, or type your own, and the worker goes on with it.",
-	review:   "Accept this work? Or type what to change, and the worker gets your words.",
-	failure:  "What should hq do next? Pick an answer, or type what the worker should do instead.",
-	approval: "Start this task? Words you type start it too, added to it as changes.",
-	proposal: "Add this task? Words you type add it too, with your words as changes.",
-	closing:  "Close this task, or keep it? Words you type keep it.",
+	permission: "Can the worker do this?",
+	question:   "What is your answer? Your task leaves this open. Pick one, or type your own: it is added to the task.",
+	decision:   "What should the worker do? Pick an answer, or type your own, and the worker goes on with it.",
+	review:     "Accept this work? Or type what to change, and the worker gets your words.",
+	failure:    "What should hq do next? Pick an answer, or type what the worker should do instead.",
+	approval:   "Start this task? Words you type start it too, added to it as changes.",
+	proposal:   "Add this task? Words you type add it too, with your words as changes.",
+	closing:    "Close this task, or keep it? Words you type keep it.",
 }
 
 // does says, under an answer's button, what it does on a card of a kind.
 var does = map[[2]string]string{
+	{permission, allow}:     "Runs it once.",
+	{permission, deny}:      "Keeps it from running. The worker goes on without it.",
 	{review, accept}:        "Merges the work, if it changes anything, and closes the task.",
 	{review, retry}:         "Runs the judge and the checks again, with no turn of the worker.",
 	{failure, retry}:        "Runs the step that stopped again.",

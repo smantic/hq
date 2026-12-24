@@ -33,7 +33,7 @@
 <article id="{{.ID}}">
   <header data-kind="{{.Kind}}">{{with index $.Number .Session}}<span>#{{.}}</span> {{end}}<b>{{.Where}}</b> <time>waiting {{.Waiting}}</time></header>
   {{if ne .Kind "approval"}}{{with index $.Tasks .Session}}<details class="task"><summary>Task: {{.}}</summary></details>{{end}}{{end}}
-  {{if eq .Kind "permission"}}<pre>{{.Subject}}</pre>
+  {{if eq .Kind "permission"}}{{range .Choices}}<p class="lead">{{.Question}}</p>{{end}}<pre>{{.Subject}}</pre>
   {{else}}<p class="lead">{{.Lead}}</p>
   {{with .Rest}}{{if or (eq $card.Kind "decision") (eq $card.Kind "review")}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{else}}<p class="text">{{.}}</p>{{end}}{{end}}
   {{end}}
@@ -45,9 +45,9 @@
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
   <form method="post" action="/answer">
     <input type="hidden" name="id" value="{{.ID}}">
-    {{if eq .Kind "permission"}}
-    <button name="answer" value="allow">Allow</button>
-    <button name="answer" value="deny" class="quiet">Deny</button>
+    {{if eq .Kind "permission"}}{{range .Choices}}{{range .Options}}
+    <button name="answer" value="{{if eq .Label "Deny"}}deny{{else}}allow{{end}}">{{.Label}}<small>{{.Does}}</small></button>
+    {{end}}{{end}}
     {{else}}
     <button class="enter" tabindex="-1" aria-hidden="true">Send</button>
     {{range $i, $choice := .Choices}}

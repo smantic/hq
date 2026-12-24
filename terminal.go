@@ -570,7 +570,7 @@ func (c *console) browse(key tea.KeyMsg) tea.Cmd {
 func (c *console) choices() []string {
 	card := c.cards[c.chosen]
 	if card.Kind == permission {
-		return []string{"Allow", "Deny"}
+		return []string{allow, deny}
 	}
 	var options []string
 	if c.question < len(card.Options) {
@@ -750,7 +750,7 @@ func (c *console) detail(width int) string {
 			card.Artifacts,
 		)) + "\n")
 	}
-	if card.Kind != permission && c.question < len(card.Questions) {
+	if c.question < len(card.Questions) {
 		text.WriteString("\n" + bold.Render(card.Questions[c.question]) + "\n")
 	}
 	if c.mode != answering {
