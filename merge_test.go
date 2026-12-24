@@ -622,7 +622,7 @@ func TestAcceptShowsTheWorkAgainWhenItHasChangedSinceTheCard(t *testing.T) {
 	// A second accept is for the work as it now stands.
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {again}, "q0": {"Accept"}}).status)
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged on your Accept</span>")
 	}, patience, tick)
 	landed, err := os.ReadFile(filepath.Join(repo, "greeting.txt"))
 	require.NoError(t, err)
