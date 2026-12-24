@@ -413,7 +413,10 @@ func TestAcceptWaitsForTheChecksOnTheMergeHqPushedAfterTheBranchMoved(t *testing
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
 	tip := pushedMerge(t, bare, id)
-	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "run list --commit "+tip) }, patience, tick)
+	// hq asks again only once it found no run on the commit, so the run starts while it waits.
+	require.Eventually(t, func() bool {
+		return strings.Count(calls(t, bare), "run list --commit "+tip+" --json databaseId ") >= 2
+	}, patience, tick)
 	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), []byte("7\n"), 0o600))
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
@@ -1892,7 +1895,10 @@ func TestAcceptThatPushesTheWorkWaitsForItsChecksToStart(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
 			if test.workflows {
-				require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "run list") }, patience, tick)
+				// hq asks again only once it found no run on the commit, so the run starts while it waits.
+				require.Eventually(t, func() bool {
+					return strings.Count(calls(t, bare), " --json databaseId ") >= 2
+				}, patience, tick)
 				require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), []byte("7\n"), 0o600))
 			}
 			require.Eventually(t, func() bool {
@@ -1951,8 +1957,8 @@ func TestWorkMergesWithoutTheUserOnceItsChecksStartAndPass(t *testing.T) {
 	commit(t, worker.dir, "greeting.txt", "Hello!\n")
 	worker.print <- typed(greetingDone)
 
-	// The checks start and pass before the judge is asked.
-	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "run list") }, patience, tick)
+	// The checks start and pass before the judge is asked. hq asks again only once it found no run on the commit.
+	require.Eventually(t, func() bool { return strings.Count(calls(t, bare), " --json databaseId ") >= 2 }, patience, tick)
 	assert.NotContains(t, calls(t, bare), "pr merge")
 	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), []byte("7\n"), 0o600))
 	next(t, turns).print <- typed(passed)
