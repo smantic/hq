@@ -224,7 +224,7 @@ The GitHub list is what `gh api user/repos?affiliation=owner,collaborator` retur
 
 Each task on the Tasks page also shows what it took: its worker's turns, how often `hq` sent its work back, and how long its cards waited on you. Its file keeps the same, with `rules`, the version of the rules `hq` gave its agents when the task was added. That version changes whenever one of those rules changes, so the review can compare tasks run under each.
 
-A closed task says how it ended, in the words the evening digest uses: "merged on your Accept", "merged by hq on its own", "merged on GitHub", "closed on GitHub without merging", "canceled by you", "canceled on your word in Chat" or "goal met before any work".
+A closed task says how it ended, in the words the evening digest uses: "merged on your Accept", "merged by hq on its own", "merged on GitHub", "closed on GitHub without merging", "canceled by you", "canceled by the orchestrator, on your word" or "closed by hq, as other work met its goal".
 
 ### A task as a workflow
 
@@ -524,6 +524,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - On GitHub, the orchestrator reads the question again each time the [webhook](#conflicts-github-tells-hq-of) says your branch moved. If it can now answer, the worker gets its answer and the card goes. If an option no longer holds, the card is shown again without it, as a new card with a push of its own. Otherwise the card stays as it is. A tap made while it reads is your answer.
 - When the orchestrator leaves the question to you, it marks the answer it would pick, if one fits, and the card says under Details why the question is yours to decide. When its turn fails, the card says so in plain words, with what went wrong after them.
 - A move is not offered to a directory that holds the same GitHub repository as the task's own, since the task would stay where it is.
+- An option that waits on another task, such as "Make the slow tests faster as their own task, then merge this one", cannot be done now, since neither the worker nor the orchestrator can add that task. The worker's rules say not to offer one, and the orchestrator leaves it off the card. The start-up `question` cards follow the same rule.
 
 #### `review`
 
@@ -626,6 +627,8 @@ curl -sS -H "Authorization: Bearer $(cat ~/.hq/token)" \
 The question shows as a `decision` card under the name "outside", with a push. Its first line says an agent that is not a worker asks it, and that `hq` cannot check who. So the agent should say who it is in the question. The call waits, and prints your answer once you give it: the option you tapped, or your own text. `options` may be left out.
 
 If the call is cut off, or `hq` restarts, send the very same body again. While the card is open that joins it. After you have answered, it prints the answer at once. A reply of 503 means not answered yet. A new question needs a new `id`, or a body that differs in any way.
+
+To take a question back, such as one settled somewhere else, send the very same body with `DELETE`. A reply of 204 means no card for it is on the Queue any more. The card goes unanswered and is not logged, and a call still waiting on it gets 503.
 
 The orchestrator never answers these, and no summary is written for them.
 
@@ -785,7 +788,7 @@ The orchestrator keeps one Claude session for the conversation, from the first m
 
 Its tools read `hq` and change nothing. `list_cards` lists the Queue's cards with their options. `read_task` reads one task by its number, with what its worker is doing, its cards and its latest entries in the Log. `search_log` searches the Log as its search box does. They answer only the orchestrator's key, `~/.hq/orchestrator`, which `hq` hands each turn, and not the token other agents send to `/mcp`.
 
-Ask it to answer a card, such as "end #3's greeting with a period", and it answers with one of the card's own options. Ask it to cancel a task, and it cancels it. Each answer, task and cancel quotes the words of your message that ask for it, and `hq` checks in code that they are yours. One whose words are not yours, or whose card or task is not there, is not done, and the reply says so. Words that name tasks by number, such as "#3", must name the task the answer or cancel is for. Allow on a permission, Accept on a review, Approve on a task an agent added, Add task on a proposal and points for a task that used its budget stay your own taps. To close a task it cancels it, and never answers Close task or Cancel on its card.
+Ask it to answer a card, such as "end #3's greeting with a period", and it answers with one of the card's own options. Ask it to cancel a task, and it cancels it. Each answer, task and cancel quotes the words of your message that ask for it, and `hq` checks in code that they are yours. One whose words are not yours, or whose card or task is not there, is not done, and the reply says so. Words that name tasks by number, such as "#3", must name the task the answer or cancel is for. Allow on a permission, Accept on a review, Approve on a task an agent added, Add task on a proposal, points for a task that used its budget and any answer to another agent's question stay your own taps. To close a task it cancels it, and never answers Close task or Cancel on its card.
 
 An answer the orchestrator gives on your words is on the Log page marked "by the orchestrator", with the words it quoted. A task it cancels has `by: orchestrator` in its file in `<store>/tasks/`.
 
@@ -810,10 +813,10 @@ Check: `grep -q ! greet.go`
 
 `hq` reads the goals when it starts, and again each time work in that repository merges. It reads them from the commit new tasks start from: for a repository on GitHub, `origin`'s copy of the branch your checkout is on, and otherwise your checkout's own commit. It takes the goals in the order of the file:
 
-1. A goal whose last task is still open and has had a worker, or one you canceled, is left as it is.
+1. A goal whose last task you canceled is left as it is.
 2. A goal with a check has its check run. If it passes, the goal is met. If it fails, `hq` adds a task for the goal.
 3. A goal with no check is met once a task for it has merged. Until then, `hq` adds one.
-4. A goal whose last task is open but has had no worker yet, such as one waiting on your answer to a question, has its check run. If it passes, `hq` closes that task with its cards, and the goal is met. Otherwise the task is left as it is.
+4. A goal whose last task is still open has its check run. If it passes, other work met the goal, so `hq` closes that task's pull request and then the task, with its cards, and stops its worker. The goal is met. A pull request that will not close, as when it merged meanwhile, leaves the task to close by its own merge. With no check, or a check that fails, the task is left as it is.
 
 A task for a goal is added like one from the Tasks page, and needs no Approve: `goals.md` holds your words for it. Its text is the goal as written, from its heading on, and the judge holds the work to those words. A goal's next task starts from the last one's text, which holds your answers to its cards.
 
@@ -1010,7 +1013,7 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 - A change to `goals.md` made outside `hq`, such as a push to GitHub, is read at the next merge in that repository or the next start.
 - A task for a goal whose words then change runs on until it closes. The new words get a task of their own beside it.
 - A goal whose check never passes gets a new task each time the last one merges, until the goal's budget is used and its task asks you for more.
-- The digest tells of a goal met only through the task that met it. A goal met at its first reading, or by work that was not its own task, is shown as met on the Tasks page but not in the digest.
+- The digest tells of a goal met only through a task of its own that closed: the one that met it, or the one `hq` closed once other work met it. A goal met at its first reading, or by other work while it had no open task, is shown as met on the Tasks page but not in the digest.
 - The digest has no list of releases: a merged task is the release, and the digest lists each one.
 - The Tasks page shows each goal as of its repository's last reading, at the start and after each merge there. A goal met by a push to GitHub shows as met only after the next reading.
 - A check such as `go test` runs code that workers wrote, as their own tests do. It runs where they run, without the token.

@@ -349,12 +349,15 @@ One line for each piece. A new piece is a new line at the end.
 - A worker that commits nothing gets no pull request, which GitHub would refuse, and its card's Accept closes the task with nothing merged.
 - When `hq` finds no `COMMANDMENTS.md`, or a blank one, the Queue page, the Principles page and the terminal UI say that no agent is given his commandments, and that the store's principles folder is to be linked to his dotfiles. On 2026-12-24 ripper's `hq` was found to have none: its link pointed at an old folder of one file per principle, which `hq` stopped reading on 2026-12-01, and nothing said so.
 - `hq` pulls the store's principles checkout, his dotfiles, when it starts and every hour, fast-forward only. A failed pull is said on the Queue page with git's words, and the agents keep the copy on the machine.
+- No card offers an option that waits on a task that does not exist, such as "fix the slow tests as their own task first": the worker, the orchestrator's answer and its start-up read are each told that none of them can add one.
 - His Accept is for the worker's files its card was made from, as well as for the card's list of files that would land. A commit since that changes them is checked as other work is and put to him on a new card: until he accepts that card, nothing of it merges, no hidden file of it is pushed, and his Accept does not stand through its conflicts.
 - A task an agent adds with the token goes only in a repository `hq` was started with or a task of his has used, on `hq`'s own machine. `hq` clones nothing and runs nothing on another machine for it, so the token cannot bring `hq`'s git, goals or workers anywhere new.
 - The orchestrator reads nothing of a task an agent added until he approves it, nor ever of one he cancels on its card: not in a chat or order turn, the review of `hq`'s work, the loops or its tools. Approved beside another open task, it gets an order turn as a task from the form does.
 - An answer to a question a card does not ask, or Allow or Deny on a card that is not a permission, is refused, so the Log keeps only answers that were given. A task the orchestrator moves to another repository on his words closes with `by: orchestrator`, as one it cancels does.
 - A card's text shows each control character, and each mark that turns text around, as a visible mark, on the Queue page and in `hq-tui`, so text from a worker or an agent cannot fake what a card asks or send commands to his terminal.
 - A card's picture or video is opened without waiting, so a pipe the worker left in its place is refused at once instead of holding the request open.
+- The orchestrator's chat cannot answer another agent's question, such as a download request: the answer goes to an asker `hq` cannot check, so only his tap gives it.
+- An agent outside `hq` takes back a question it asked through `/ask` by sending the same body with `DELETE`: the card leaves the Queue unanswered and is not logged. The downloads share app in his homelab asks each download request this way, and takes the card back when he decides the request on its own page or the request runs out.
 
 ### Tests
 
@@ -521,7 +524,7 @@ His decisions of 2026-12-20, in this order. Each step is proven on ripper with a
 - **The worker boundary and secrets** are proven on ripper on 2026-12-24: with Temporal taking calls only with a certificate, the live check that a worker can neither read `hq`'s keys nor reach Temporal passed, and task #97 asked for a new secret, which `hq` made in his Bitwarden. His one Accept merged the work, and txfee.io's API has read its admin key from Bitwarden since.
 - **`hq`'s own goals.md** holds the ten goals, each heading in his words. Each check runs the tests that prove the goal and passes only when every one of them ran and passed, so a renamed or failing test makes the goal unmet again.
 - A program `hq` starts, a worker's tests and the CI script included, is given none of Temporal's settings, so a test that starts `hq` passes on ripper as it does on GitHub.
-- A goal's task that no worker has started closes, with its cards, once the goal's check passes, so no card asks about a goal that is already met.
+- A goal's open task closes once the goal's check passes: its pull request first, so none merges after, then the task with its cards and its worker, so no card asks about a goal that is already met and no worker spends on it.
 
 ### Smaller pieces
 
@@ -652,7 +655,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - `hq` makes the fork itself, through GitHub, when the login has none.
 - The digest goes at 6 PM in `hq`'s time zone, which is Central on ripper, and is changed with `-digest`. One that did not go while `hq` was off goes when it starts that same evening, or else the next evening.
 - The first digest tells of the 24 hours before it, and each next one of all since the last.
-- The digest tells of a goal met only through the task that met it. A goal met at its first reading or by other work shows as met on the Tasks page only.
+- The digest tells of a goal met only through a task of its own that closed. A goal met at its first reading, or by other work while it had no open task, shows as met on the Tasks page only.
 - A digest with nothing to tell is not logged.
 - The digest's entry on the Log leads with its counts, such as "2 tasks closed, 1 goal met", and lists its lines under them.
 - The loops read only repositories with a goals.md, so their ideas serve goals he wrote. They run with the review, on its schedule and its tap, rather than on a schedule of their own.

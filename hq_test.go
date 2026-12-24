@@ -585,6 +585,8 @@ func github(t *testing.T, bare string) {
 		// gh.required lists the branch's required checks, gh.repo the repository's owner type and whether the login is
 		// its admin, gh.fork the name of the login's fork, and gh.pulls the open pull requests, one a line.
 		`"api "*) case "$2" in */rules/*) ;; */branches/*) cat "$at.required" 2>/dev/null || : ;; */forks) cat "$at.fork" ;; */pulls\?*) cat "$at.pulls" 2>/dev/null || : ;; repos/*) cat "$at.repo" 2>/dev/null || : ;; esac ;;`+"\n"+
+		// A merged pull request cannot be closed, as on GitHub.
+		`"pr close") case "$(cat "$at.state.$(task "$3")" 2>/dev/null)" in MERGED*) echo "X Pull request acme/greet#$3 can't be closed because it was already merged" >&2; exit 1 ;; esac ;;`+"\n"+
 		// Each pull request opened is numbered in turn, and comes from the repository its head names. As on GitHub, a branch
 		// with no commit beyond its base gets none.
 		`"pr create") if [ "$(git --git-dir="`+bare+`" rev-list --count "$6..${4#*:}" 2>/dev/null)" = 0 ]; then echo "pull request create failed: GraphQL: No commits between $6 and $4 (createPullRequest)" >&2; exit 1; fi`+"\n"+
