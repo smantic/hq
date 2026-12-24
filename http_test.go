@@ -1740,11 +1740,11 @@ func TestWorkerThatGoesQuietGetsACardWhoseAnswerRunsItsTurnAgain(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Which mark should the greeting end with?")}, "q0": {"Period"}}).status)
 			run := next(t, turns)
 			called(t, started, id, "Read", `{"file_path":"/work/greet.go"}`)
-			waitForCard(t, started, cookie, quietNote+"300ms. Its last call: Reading greet.go")
+			waitForCard(t, started, cookie, quietNote+"under a second. Its last call: Reading greet.go")
 			// A call means it is at work: the card goes, and comes back once it is quiet again.
 			called(t, started, id, "Bash", `{"command":"go test ./...","description":"Run the tests"}`)
 			require.Eventually(t, func() bool { return card(page(started, cookie, "/").body, "Its last call: Reading greet.go") == "" }, patience, tick)
-			quiet := waitForCard(t, started, cookie, quietNote+"300ms. Its last call: Run the tests")
+			quiet := waitForCard(t, started, cookie, quietNote+"under a second. Its last call: Run the tests")
 			assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Retry">Retry<small>Stops the worker and runs the same turn again.</small></button>`)
 
 			test.form.Set("id", quiet)
@@ -1767,7 +1767,7 @@ func TestQuietCardGoesWhenTheTurnEnds(t *testing.T) {
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greeting, repository(t))
 	run := begin(t, turns, id)
-	waitForCard(t, started, cookie, quietNote+"100ms. Its last call: none in this turn")
+	waitForCard(t, started, cookie, quietNote+"under a second. Its last call: none in this turn")
 
 	run.print <- typed(doneResult)
 
@@ -4644,6 +4644,35 @@ func TestProposalIsOnTheQueueAgainAfterARestart(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Contains(t, page(again, cookie, "/log").body, `<p class="answer">Dismiss</p>`)
 	assert.Empty(t, turns)
+}
+
+func TestCardSaysHowLongItHasWaitedInWords(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		ago  time.Duration
+		want string
+	}{
+		{name: "a card made over a minute ago says one minute", ago: 90 * time.Second, want: "<time>waiting 1 minute</time>"},
+		{name: "a card made hours ago says its whole hours", ago: 3*time.Hour + 20*time.Minute, want: "<time>waiting 3 hours</time>"},
+		{name: "a card made over a day ago says one day", ago: 26 * time.Hour, want: "<time>waiting 1 day</time>"},
+		{name: "a card made days ago says its days", ago: 5 * 24 * time.Hour, want: "<time>waiting 5 days</time>"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			agents(t)
+			repo := repository(t)
+			store := t.TempDir()
+			// An earlier review proposed this task that long ago, and the proposal still waits on the user.
+			id := uuid.New().String()
+			made := time.Now().Add(-test.ago).UTC().Format(time.RFC3339)
+			require.NoError(t, os.MkdirAll(filepath.Join(store, "asks"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(store, "asks", id+".md"), []byte("---\nid: "+id+
+				"\nkind: proposal\nsession: evaluation-earlier\ndir: "+repo+"\ncreated: "+made+
+				"\nby: orchestrator\n---\n\nAdd a lint step\n"), 0o600))
+			started := start(t, store, t.TempDir(), "-evaluate", "0")
+
+			waitForCard(t, started, pair(t, started), "Add a lint step", test.want)
+		})
+	}
 }
 
 // reviewNow taps the Log page's button that runs the review of hq's work.

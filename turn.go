@@ -432,7 +432,7 @@ func (j *job) watch(ctx, turn context.Context, end context.CancelFunc) string {
 				entry: entry{
 					ID: uuid.New().String(), Kind: failure, Session: j.task.ID, Dir: j.task.Dir, Repo: j.task.Repo,
 					Created: time.Now().UTC(), Cause: wentQuiet,
-					Subject: "The worker has made no call for " + j.site.quiet.String() +
+					Subject: "The worker has made no call for " + elapsed(j.site.quiet) +
 						". Its last call: " + cmp.Or(last.doing, "none in this turn") +
 						"\n\nThis card goes by itself when it makes a call.",
 				},
@@ -447,7 +447,7 @@ func (j *job) watch(ctx, turn context.Context, end context.CancelFunc) string {
 		j.site.mu.Unlock()
 		if raise {
 			j.site.push(
-				ctx, card.entry, "The worker has made no call for "+j.site.quiet.String()+": should hq run its turn again?",
+				ctx, card.entry, "The worker has made no call for "+elapsed(j.site.quiet)+": should hq run its turn again?",
 			)
 		}
 		var timer <-chan time.Time

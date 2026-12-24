@@ -43,7 +43,9 @@ import (
 //go:embed pages.html
 var pagesHTML string
 
-var pages = template.Must(template.New("pages").Funcs(template.FuncMap{"points": points}).Parse(pagesHTML))
+var pages = template.Must(
+	template.New("pages").Funcs(template.FuncMap{"points": points, "elapsed": elapsed}).Parse(pagesHTML),
+)
 
 // static holds what a browser fetches without the device cookie: the pages' style and script, the push worker and
 // the home-screen manifest.

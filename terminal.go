@@ -674,7 +674,7 @@ func (c *console) View() string {
 	right := max(c.width-left-4, 20)
 	var list []string
 	for at, card := range c.cards {
-		line := truncate(card.name()+" · "+waited(card.Created), left-2)
+		line := truncate(card.name()+" · "+elapsed(time.Since(card.Created)), left-2)
 		if at == c.chosen {
 			line = selected.Render(line)
 		}
@@ -722,7 +722,7 @@ func (c *console) View() string {
 func (c *console) detail(width int) string {
 	card := c.cards[c.chosen]
 	var text strings.Builder
-	text.WriteString(bold.Render(card.name()) + faint.Render(" · waiting "+waited(card.Created)) + "\n\n")
+	text.WriteString(bold.Render(card.name()) + faint.Render(" · waiting "+elapsed(time.Since(card.Created))) + "\n\n")
 	// An approval's text is its task already.
 	if card.Task != "" && card.Kind != approval {
 		text.WriteString(faint.Render("Task: "+card.Task) + "\n\n")
@@ -781,9 +781,6 @@ func (c *console) adding() string {
 	}
 	return text.String()
 }
-
-// waited is how long a card has been open, to the second.
-func waited(created time.Time) string { return time.Since(created).Truncate(time.Second).String() }
 
 // truncate cuts a line to width columns.
 func truncate(line string, width int) string {

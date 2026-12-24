@@ -479,6 +479,8 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The answer the orchestrator recommends is marked Recommended on its own button.
 - Close this task sits apart under the answers, in red. Tap it, then Close task #3 under it: two taps, so it is not tapped by mistake. Cancel on an `approval` card sits apart the same way.
 - Enter in the box for your own answer sends what you typed, as Send does. With the box empty it sends nothing, and says to pick an answer.
+- A card says how long it has waited on you in words, in whole seconds, minutes, hours or days, such as "waiting 3 hours". The Tasks page says how long a task's cards waited the same way.
+- The heading over the answers opens with the question the card asks, such as "Accept this work?".
 
 #### `question`
 
