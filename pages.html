@@ -224,6 +224,7 @@ document.addEventListener('DOMContentLoaded', () => {
 {{define "queue"}}{{template "head" "Queue"}}
 <main>
 {{with .SignIn}}<p class="status">The Claude sign-in ends {{.}}. Sign in again on the machine hq runs on before then: after it, no agent can run.</p>{{end}}
+{{with .Commandments}}<p class="status">{{.}}</p>{{end}}
 <div id="summary" data-live>{{with .Cards}}<p class="status">{{len .}} waiting on you</p>{{end}}</div>
 {{if .Key}}
 <button id="notify" class="quiet">Turn on notifications</button>
@@ -334,6 +335,7 @@ document.getElementById('notify').onclick = async () => {
 {{else}}
 <p class="empty">No principles yet. State one on the Chat page.</p>
 {{end}}
+{{with .Missing}}<p class="empty">{{.}}</p>{{end}}
 {{if .Document}}
 <article>
   <header><span>COMMANDMENTS.md</span></header>

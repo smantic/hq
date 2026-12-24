@@ -458,6 +458,7 @@ type server struct {
 	// signIn is when the Claude sign-in on hq's machine ends, as its latest run said; zero until one says
 	signIn time.Time
 	warned time.Time // the end of the sign-in a push has gone out for
+	behind error     // why the last pull of the principles' checkout failed, nil once one succeeds
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
 	turn sync.Mutex
@@ -1373,10 +1374,22 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	if !s.signIn.IsZero() && time.Until(s.signIn) <= signInNotice {
 		ends = s.signIn.Local().Format("Jan 2 15:04")
 	}
+	document, unread := s.commandments()
+	behind := s.behind
 	s.mu.Unlock()
+	missing := ""
+	switch {
+	case document == "" || unread != nil:
+		missing = noCommandments
+	case behind != nil:
+		missing = "hq could not bring your commandments up to date with GitHub, " +
+			"so its agents follow the copy on this machine: " + behind.Error()
+	}
 	if r.Header.Get("Accept") == jsonType {
 		w.Header().Set("Content-Type", jsonType)
-		_ = json.NewEncoder(w).Encode(map[string]any{"cards": listCards(cards, number, text), "signIn": ends})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"cards": listCards(cards, number, text), "signIn": ends, "commandments": missing,
+		})
 		return
 	}
 	// The QR code opens the pairing form with the code filled in, so a camera spares typing it.
@@ -1407,14 +1420,15 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		))
 	}
 	render(w, http.StatusOK, "queue", struct {
-		Cards  []*held
-		Number map[string]int
-		Tasks  map[string]string
-		Key    string
-		Code   string
-		QR     template.HTML
-		SignIn string
-	}{cards, number, text, key, code, scan, ends})
+		Cards        []*held
+		Number       map[string]int
+		Tasks        map[string]string
+		Key          string
+		Code         string
+		QR           template.HTML
+		SignIn       string
+		Commandments string
+	}{cards, number, text, key, code, scan, ends, missing})
 }
 
 // queued is the Queue's cards as the user sees them, in the order of their tasks, with each task's number and text.
@@ -1655,13 +1669,18 @@ func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 		shown = append(shown, grade{done, task.Subject, approved(done.Answer), s.kept(done.ID)})
 	}
 	s.mu.Unlock()
+	missing := ""
+	if document == "" {
+		missing = noCommandments
+	}
 	render(w, http.StatusOK, "principles", struct {
 		Document   string
+		Missing    string
 		Principles []entry
 		Essay      string
 		Current    bool
 		Grades     []grade
-	}{document, stated, essay, current, shown})
+	}{document, missing, stated, essay, current, shown})
 }
 
 // stated gives the document and the messages kept as principles, oldest first,
@@ -3695,20 +3714,33 @@ func principles(document string, exchanges []entry) string {
 
 // said reads the document of the user's principles and what was said in the chat. The caller holds the lock.
 func (s *server) said() (string, []entry, error) {
-	document, err := os.ReadFile(filepath.Join(s.principles, commandmentsFile))
-	// A folder with no document has no principles yet.
-	// A folder that is gone is a link that points nowhere, and that is not the same.
-	if errors.Is(err, fs.ErrNotExist) {
-		_, err = os.Stat(s.principles)
-	}
+	document, err := s.commandments()
 	if err != nil {
-		return "", nil, fmt.Errorf("read the principles: %w", err)
+		return "", nil, err
 	}
 	exchanges, err := answered(s.chat)
 	if err != nil {
 		return "", nil, err
 	}
-	return strings.TrimSpace(string(document)), exchanges, nil
+	return document, exchanges, nil
+}
+
+// noCommandments is what the pages say while hq has no document of the user's principles to give its agents.
+const noCommandments = "hq finds no COMMANDMENTS.md in its store, " +
+	"so no agent working for you is given your commandments. " +
+	"Link the store's principles folder to your dotfiles on the machine hq runs on."
+
+// commandments reads the document of the user's principles, empty when the folder has none. The caller holds the lock.
+func (s *server) commandments() (string, error) {
+	document, err := os.ReadFile(filepath.Join(s.principles, commandmentsFile))
+	// A folder that is gone is a link that points nowhere, and that is not the same as a folder with no document.
+	if errors.Is(err, fs.ErrNotExist) {
+		_, err = os.Stat(s.principles)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the principles: %w", err)
+	}
+	return strings.TrimSpace(string(document)), nil
 }
 
 // cleared reads when the chat was last cleared, or the zero time if it never was. The caller holds the lock.

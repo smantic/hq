@@ -347,6 +347,8 @@ One line for each piece. A new piece is a new line at the end.
 - A squash merge on GitHub is named by the worker's first commit, so a squash of several commits does not put the task's id on the branch as the commit's title.
 - A CI script or check that fails on the repository's branch too, not only on the work, has the work wait with no card on a task to fix CI or `hq`, and tasks in one repository that it stops wait on that one task.
 - A worker that commits nothing gets no pull request, which GitHub would refuse, and its card's Accept closes the task with nothing merged.
+- When `hq` finds no `COMMANDMENTS.md`, or a blank one, the Queue page, the Principles page and the terminal UI say that no agent is given his commandments, and that the store's principles folder is to be linked to his dotfiles. On 2026-12-24 ripper's `hq` was found to have none: its link pointed at an old folder of one file per principle, which `hq` stopped reading on 2026-12-01, and nothing said so.
+- `hq` pulls the store's principles checkout, his dotfiles, when it starts and every hour, fast-forward only. A failed pull is said on the Queue page with git's words, and the agents keep the copy on the machine.
 
 ### Tests
 
