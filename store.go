@@ -94,6 +94,26 @@ func (e entry) Where() string {
 // Waiting is how long the ask has been open.
 func (e entry) Waiting() string { return time.Since(e.Created).Truncate(time.Second).String() }
 
+// unapproved is whether an agent added the task and the user has not approved it. The orchestrator reads none of it.
+func (e entry) unapproved() bool { return e.Pending && e.Moved == "" }
+
+// withheld names each task the orchestrator reads nothing of, an agent's the user has not approved, by its id.
+func withheld(tasks []entry) map[string]bool {
+	hidden := map[string]bool{}
+	for _, task := range tasks {
+		hidden[task.ID] = task.unapproved()
+	}
+	return hidden
+}
+
+// told is the tasks and the log as the orchestrator reads them: without each task an agent added that the user has not
+// approved, or its entries in the log.
+func told(tasks, logged []entry) ([]entry, []entry) {
+	hidden := withheld(tasks)
+	return slices.DeleteFunc(slices.Clone(tasks), entry.unapproved),
+		slices.DeleteFunc(slices.Clone(logged), func(e entry) bool { return hidden[e.Session] })
+}
+
 // Lead is the first line of what was asked, without the words that mark a summary hq wrote.
 func (e entry) Lead() string {
 	lead, _, _ := strings.Cut(strings.TrimPrefix(e.Subject, inShort), "\n")
