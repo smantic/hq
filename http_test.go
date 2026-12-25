@@ -4469,9 +4469,9 @@ func TestWorkersPageSaysWhenTemporalCannotBeAsked(t *testing.T) {
 	workers := page(started, cookie, "/workers")
 	assert.Equal(t, http.StatusOK, workers.status)
 	assert.Contains(t, workers.body, "<span>this machine</span>")
-	// What failed, in its own words, is under Details, as on a failure card.
-	assert.Contains(t, workers.body, "hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again.</p>\n"+
-		`    <details class="more"><summary>Details</summary><p class="text">What went wrong: `)
+	// It shows as a warning, with what failed, in its own words, under Details, as on a failure card.
+	assert.Contains(t, workers.body, `<div class="warning">hq could not reach Temporal, so it cannot say which other machines are ready. `+
+		`Reload the page to ask again.<details class="more"><summary>Details</summary><p class="text">What went wrong: `)
 	assert.NotContains(t, workers.body, "<b>pool</b>")
 }
 

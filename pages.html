@@ -282,8 +282,7 @@
   <article>
     <header><b>{{.Host}}</b> <span>this machine</span></header>
     {{if not .Remote}}<p class="about">Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.</p>
-    {{else if .Unreached}}<p class="about">hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again.</p>
-    <details class="more"><summary>Details</summary><p class="text">What went wrong: {{.Unreached}}</p></details>
+    {{else if .Unreached}}<div class="warning">hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again.<details class="more"><summary>Details</summary><p class="text">What went wrong: {{.Unreached}}</p></details></div>
     {{else if not .Machines}}<p class="about">No task has named another machine yet. Pick one when you add a task.</p>
     {{end}}
   </article>

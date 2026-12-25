@@ -158,7 +158,7 @@ form + .error, button + .error { margin-top: 8px; }
 form[aria-busy=true] button { opacity: .6; cursor: progress; transition: opacity .2s .3s; }
 /* A warning, such as that hq is out of reach, shows in amber. */
 .offline, .warning { margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--amber-back); color: var(--amber); font-weight: 600; }
-article > .warning { margin-bottom: 12px; }
+article > .warning + * { margin-top: 12px; }
 .notice { margin: 0; padding: 12px 16px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-back); color: var(--green); font-weight: 600; }
 /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
 [data-page=Chat] #exchanges > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
