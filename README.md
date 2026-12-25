@@ -462,6 +462,7 @@ Then it lists the machines that run workers. The machine `hq` runs on comes firs
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
 - `hq` takes this from the hook each worker already sends it before every call. Nothing extra is asked of a model.
 - An agent that has not called a tool yet in this run shows as "Thinking".
+- When Temporal does not answer, what went wrong, in its own words, is under Details.
 
 ### Budgets
 
