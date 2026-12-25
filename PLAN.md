@@ -367,6 +367,7 @@ One line for each piece. A new piece is a new line at the end.
 - The image has Rust, stable with clippy and rustfmt and a pinned nightly with rust-src that `cargo +nightly` finds, and Node 24 with Playwright and its Chromium, so workers and goal checks build and test repositories written in them, such as smantic/bank's crates, its WebAssembly core and its test bank with its page tests.
 - An app that should only ask him gets a key of its own in `~/.hq/asker`. `/ask` takes it, to ask and to take a question back, and nothing else does, so the app cannot add or read tasks or send a worker's hook.
 - The image build on `main` finishes even when more work merges meanwhile, so a busy `main` still deploys: GitHub builds the newest push waiting behind it next.
+- A held task waits only for the tasks the orchestrator put ahead of it, not for one `hq` added to unblock other work. On 2026-12-25 the five other goals of smantic/bank's wallet waited behind the task to fix its CI, which waited on his tap.
 
 ### Tests
 

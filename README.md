@@ -789,6 +789,8 @@ A task made this way, or to unblock work, has no checklist. Your words for the w
 
 The orchestrator also holds back a task whose work would change the same code as a task ahead of it in the same repository. A held task gets no worker until every open task ahead of it there has closed, so it starts from their merged work and its merge does not clash with theirs. The Tasks page marks it "waiting for #3 to close". A new task in a repository that already has an open task is held until the orchestrator answers; if its turn fails, the task stays held. A task held behind none in its own repository runs at once.
 
+A task `hq` added to unblock other work, or to fix its process for that work, holds back only that work. A held task does not wait for it, so the other tasks in the repository go on while that work waits.
+
 Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 02:00". At that time its worker starts. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
 
 Close this task on the Tasks page, then Close task #3 under it, stops the worker and closes the task.
