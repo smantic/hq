@@ -563,6 +563,11 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	require.NoError(t, err)
 	reviewed.print <- typed(string(report))
 	waitForCard(t, started, cookie, "no GitHub Actions workflow checks this work")
+	// A worker that stops short raises a failure card, and an agent's task an approval card.
+	begin(t, turns, assign(t, started, cookie, greeting, named(t, "notes"))).print <- typed(`{"status":"blocked","report":"Waiting on CI","options":[]}`)
+	waitForCard(t, started, cookie, "The worker stopped without finishing its work or asking you anything.")
+	delegated(t, started, "Say goodbye as well", greet)
+	waitForCard(t, started, cookie, "Say goodbye as well")
 	sent := say(started, cookie, uuid.New().String(), "Keep every page usable on a phone.")
 	next(t, turns).print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)

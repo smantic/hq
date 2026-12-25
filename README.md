@@ -1153,3 +1153,5 @@ One sample repository has a long name with no place to break, so a page that onl
 The sample has a repository with a goal, so the Tasks page is drawn and checked with its goals. Each heading's first chip or name starts at its edge, and a count sits nearer the list it counts than what is above it.
 
 The sample sets a share on the Workers page, so the Log page is drawn and checked with an entry.
+
+The sample also has a failure card and the card of a task an agent added, so both are drawn and checked.
