@@ -428,6 +428,8 @@ Below the principles, the page lists your grades of changes that showed on a rep
 
 Asked to write about principles when none are left, as when another device deleted the last one, the page says to state one on the Chat page first.
 
+A grade's line on what the judge would have done shows without the marks around code and bold words, as a card does. A kept principle and a grade give their day as "Dec 24, 2026".
+
 ### Shared principles
 
 `hq` reads principles from two places: the document `<store>/principles/COMMANDMENTS.md`, and the messages kept in `<store>/chat/`. The document is plain Markdown, and the orchestrator is given it as it is written. It lives in your dotfiles repository, whose `install.sh` also links it as your `CLAUDE.md`. To use it, and to carry it between machines through git, link the store's folder to that checkout before `hq` first starts with that store:

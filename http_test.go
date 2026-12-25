@@ -587,7 +587,7 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	steady := `const steady = () => { for (const time of document.querySelectorAll("time")) { const shown = time.textContent` +
 		`.replace(/under a second|\d+ (second|minute|hour|day)s?/, "4 minutes")` +
 		`.replace(/[A-Z][a-z]{2} \d{1,2} at \d{1,2}:\d{2} [AP]M/, "Dec 24 at 12:00 PM")` +
-		`.replace(/[A-Z][a-z]{2} \d{1,2} \d{4}/, "Dec 24 2026"); if (shown !== time.textContent) time.textContent = shown } }; ` +
+		`.replace(/[A-Z][a-z]{2} \d{1,2}, \d{4}/, "Dec 24, 2026"); if (shown !== time.textContent) time.textContent = shown } }; ` +
 		`steady(); new MutationObserver(steady).observe(document.body, {subtree: true, childList: true, characterData: true}); `
 	folders := regexp.QuoteMeta(filepath.Dir(store)) + `/\d+`
 	pictures := map[string][]byte{}
@@ -3868,8 +3868,8 @@ func TestMessageThatStatesAPrincipleIsKeptWordForWord(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "kind: principle\n")
 	assert.True(t, strings.HasSuffix(string(stored), "---\n\n"+rule+"\n"))
-	// The Principles page shows it under a heading that says what it is.
-	assert.Regexp(t, `<header><span>Kept as a principle</span> <time>[^<]+</time></header>\n  <pre>`+regexp.QuoteMeta(rule)+`</pre>`,
+	// The Principles page shows it under a heading that says what it is, with the day it was kept, as "Dec 24, 2026".
+	assert.Regexp(t, `<header><span>Kept as a principle</span> <time>[A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}</time></header>\n  <pre>`+regexp.QuoteMeta(rule)+`</pre>`,
 		page(started, cookie, "/principles").body)
 	assert.Contains(t, page(started, cookie, "/chat").body, `<p class="reply">Kept as a principle.</p>`)
 	// Every later turn of the orchestrator reads it, on one line.

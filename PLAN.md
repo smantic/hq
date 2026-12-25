@@ -396,6 +396,7 @@ One line for each piece. A new piece is a new line at the end.
 - The Workers page, and the card of a worker that went quiet, say what an agent is doing in plain words when its call has none of its own, such as "Searching the files", never its search pattern, an undescribed command or a tool's name.
 - A worker is asked not to say whether its work is pushed or merged, which `hq` does after its report: on 2026-12-25 a card said "not pushed" beside the pull request of that same work.
 - A card for work not pushed because of commits only in his copy names the repository and says to push them, then tap Accept, instead of "Push or fetch in" a folder; refused pushes and merges off GitHub no longer say `origin`.
+- The Principles page gives a day as "Dec 24, 2026", and a grade's verdict from the judge without Markdown marks.
 
 ### Tests
 

@@ -1880,8 +1880,9 @@ const (
 	// blueTask is a task whose work shows on the repository's pages.
 	blueTask = "Make the queue's buttons blue"
 	blueDone = `{"status":"done","report":"The queue's buttons are blue.","options":[]}`
-	// bluePassed passes the work and both rules of the design standard.
-	bluePassed = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"pages/queue-phone-1.png now draws blue buttons.",` +
+	// bluePassed passes the work and both rules of the design standard. It marks a file name as code, as models do, which
+	// no page shows.
+	bluePassed = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"` + "`pages/queue-phone-1.png`" + ` now draws blue buttons.",` +
 		`"criteria":[{"criterion":"first","met":true},{"criterion":"true","met":true}]}`
 	// gradeCard is what a card says when the user grades a change from its pictures.
 	gradeCard = "Grade it from the pictures, before and after: Accept merges it, and your own words send it back to the worker."
