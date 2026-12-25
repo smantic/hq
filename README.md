@@ -506,6 +506,7 @@ Then it lists the machines that run workers. The machine `hq` runs on comes firs
 - How many agents are working shows under the page's title, in the same grey line as the count on the Queue and Tasks pages.
 - With no agent, the page says "No agent is working" once, with no count. With agents that all wait on you, the count reads "1 agent waiting on you", not "0 agents working".
 - With no agent while tasks are open, such as tasks that wait for the weekly limit to reset, it says "The Tasks page says what each open task waits for." With no open task, it says to add one.
+- A call that has no words of its own shows in plain words, never as a command, a search pattern or a tool's name: "Searching the files", "Running a command" for a command the agent did not describe, and "Working" for a tool `hq` does not know.
 
 ### Budgets
 

@@ -751,28 +751,28 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	s.hold(w, r, ask)
 }
 
+// working is what a worker is doing with a tool, in plain words, when the call has no words of its own to show.
+var working = map[string]string{
+	"Bash": "Running a command", "Glob": "Searching the files", "Grep": "Searching the files",
+	"StructuredOutput": "Writing its report",
+}
+
 // record notes a call a working worker made: the Workers page says what it is doing, in a few words,
 // and the card that says it went quiet goes.
 func (s *server) record(session, tool string, input json.RawMessage) {
 	var call struct {
-		Path    string `json:"file_path"`
-		Command string `json:"command"`
-		About   string `json:"description"`
-		Pattern string `json:"pattern"`
+		Path  string `json:"file_path"`
+		About string `json:"description"`
 	}
 	_ = json.Unmarshal(input, &call)
-	doing := tool
-	switch tool {
-	case "Read":
+	doing := cmp.Or(working[tool], "Working")
+	switch {
+	case tool == "Read" && call.Path != "":
 		doing = "Reading " + filepath.Base(call.Path)
-	case "Edit", "Write":
+	case (tool == "Edit" || tool == "Write") && call.Path != "":
 		doing = "Editing " + filepath.Base(call.Path)
-	case "Glob", "Grep":
-		doing = "Searching for " + call.Pattern
-	case "Bash":
-		doing = cmp.Or(call.About, call.Command)
-	case "StructuredOutput":
-		doing = "Writing its report"
+	case tool == "Bash" && call.About != "":
+		doing = call.About
 	}
 	// The text is the worker's own choice of words: it is kept short, and anything that does not print is dropped.
 	shown := []rune(strings.Map(func(r rune) rune {

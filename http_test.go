@@ -4594,16 +4594,19 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 		{"EditingAFile", func() { call("Edit", `{"file_path":"/work/hq/greet.go"}`) }, "Editing greet.go"},
 		{"WritingAFile", func() { call("Write", `{"file_path":"/work/hq/greet_test.go","content":"package greet"}`) }, "Editing greet_test.go"},
 		{"CommandWithItsOwnDescription", func() { call("Bash", `{"command":"go test ./...","description":"Run all Go tests"}`) }, "Run all Go tests"},
-		{"CommandWithNone", func() { call("Bash", `{"command":"go vet ./..."}`) }, "go vet ./..."},
-		{"Searching", func() { call("Grep", `{"pattern":"Greeting"}`) }, "Searching for Greeting"},
+		// A call with no words of its own is said in plain words, never as its command, pattern or tool's name.
+		{"CommandWithNone", func() { call("Bash", `{"command":"go vet ./..."}`) }, "Running a command"},
+		{"Searching", func() { call("Grep", `{"pattern":"func\\s+Greet"}`) }, "Searching the files"},
 		{"Reporting", func() { call("StructuredOutput", `{"status":"done"}`) }, "Writing its report"},
-		{"AnotherTool", func() { call("WebFetch", `{"url":"https://example.com"}`) }, "WebFetch"},
+		{"AToolHqDoesNotKnow", func() { call("WebFetch", `{"url":"https://example.com"}`) }, "Working"},
 		{"TheNewestCallWins", func() {
 			call("Edit", `{"file_path":"/work/a.go"}`)
 			call("Read", `{"file_path":"/work/b.go"}`)
 		}, "Reading b.go"},
 		// The text is the worker's: it is cut to a line and anything that does not print, such as a direction override, is dropped.
-		{"LongCommandWithHiddenCharacters", func() { call("Bash", `{"command":"echo \u202e`+strings.Repeat("x", 100)+`"}`) }, "echo " + strings.Repeat("x", 55)},
+		{"LongDescriptionWithHiddenCharacters", func() {
+			call("Bash", `{"command":"echo","description":"Print \u202e`+strings.Repeat("x", 100)+`"}`)
+		}, "Print " + strings.Repeat("x", 54)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			test.calls()
