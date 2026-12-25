@@ -1654,9 +1654,10 @@ func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
 
 	queue := page(started, cookie, "/").body
 
-	// The picture and the video are on the card itself. A file of another kind or outside the worktree is not offered.
-	assert.Contains(t, queue, `<img class="artifact" alt="Picture 0 from the worker" src="/artifact/`+id+`/0">`)
-	assert.Contains(t, queue, `<video class="artifact" controls playsinline preload="metadata" src="/artifact/`+id+`/1"></video>`)
+	// The picture and the video are on the card itself, each named for what it is. A file of another kind or outside the
+	// worktree is not offered.
+	assert.Contains(t, queue, `<img class="artifact" alt="A picture from the worker" src="/artifact/`+id+`/0">`)
+	assert.Contains(t, queue, `<video class="artifact" controls playsinline preload="metadata" aria-label="A video from the worker" src="/artifact/`+id+`/1"></video>`)
 	assert.Contains(t, queue, `src="/artifact/`+id+`/2"`)
 	assert.Contains(t, queue, `src="/artifact/`+id+`/3"`)
 	assert.NotContains(t, queue, `src="/artifact/`+id+`/4"`)

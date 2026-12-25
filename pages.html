@@ -35,7 +35,7 @@
   {{with .Rest}}{{if $card.Folded}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{else}}<p class="text">{{.}}</p>{{end}}{{end}}
   {{end}}
   {{range .Notes}}<p class="about">{{.}}</p>{{end}}
-  {{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card.ID}}/{{$i}}"></video>{{else}}{{with $shown.Caption}}<figure><img class="artifact" alt="{{.}}" src="/artifact/{{$card.ID}}/{{$i}}"><figcaption>{{.}}</figcaption></figure>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card.ID}}/{{$i}}">{{end}}{{end}}
+  {{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" aria-label="A video from the worker" src="/artifact/{{$card.ID}}/{{$i}}"></video>{{else}}{{with $shown.Caption}}<figure><img class="artifact" alt="{{.}}" src="/artifact/{{$card.ID}}/{{$i}}"><figcaption>{{.}}</figcaption></figure>{{else}}<img class="artifact" alt="A picture from the worker" src="/artifact/{{$card.ID}}/{{$i}}">{{end}}{{end}}
   {{end}}
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
   <form method="post" action="/answer">
