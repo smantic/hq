@@ -157,12 +157,13 @@ func TestLogEntryLeadsWithTheStartOfWhatWasAsked(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0other": {"Yes, staging only."}}).status)
 
-	// The entry is closed until it is tapped: the answer and the start of what was asked show, the whole of it does not.
+	// The entry is closed until it is tapped: the answer and the first line of what was asked show, cut to the width of
+	// the page. The rest of what was asked shows once it is tapped.
 	asked := report
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<summary>")
 	assert.Contains(t, log, `<p class="answer">Yes, staging only.</p>`)
-	assert.Contains(t, log, `<p class="about">`+asked[:80]+`</p>`)
+	assert.Contains(t, log, `<p class="about">`+asked+`</p>`)
 	assert.Contains(t, log, "<pre>"+asked+"\n\nWhy this is yours to decide: Only you can say.</pre>")
 	next(t, turns)
 }

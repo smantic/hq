@@ -106,7 +106,7 @@
     <summary>
       <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}}{{if eq .By "device"}} <span>by you</span>{{else if eq .By "orchestrator"}} <span>by the orchestrator</span>{{else if .By}} <span>by {{.By}}</span>{{end}}{{with .Cause}} <span>{{or (index $.Words .) .}}</span>{{end}} <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
       <p class="answer">{{if and (eq .Kind "permission") (eq .Answer "allow")}}Allow{{else if and (eq .Kind "permission") (eq .Answer "deny")}}Deny{{else}}{{.Answer}}{{end}}</p>
-      <p class="about">{{printf "%.80s" .Lead}}</p>
+      <p class="about">{{.Lead}}</p>
     </summary>
     <pre>{{.Subject}}</pre>
     {{with .Verdict}}<p class="about">Kept from you until you answered: {{.}}</p>{{end}}
