@@ -25,7 +25,7 @@ func TestWorkIsPushedWhereItsPullRequestComesFrom(t *testing.T) {
 		forked     bool
 	}{
 		// GitHub runs a fork's checks with no secrets and a read-only token, so the workflow is checked before its card.
-		{"PersonsRepositoryTheLoginDoesNotOwn", "User false", false, "Not merged: .github/workflows/lint.yml is a link, a program, a hidden file, your principles or your goals, and those merge only with you.", true},
+		{"PersonsRepositoryTheLoginDoesNotOwn", "User false", false, "Not merged: this work changes a hidden file, .github/workflows/lint.yml, and hidden files merge only with you.", true},
 		{"PullRequestAlreadyOpenFromTheRepository", "User false", true, held, false},
 		// An organization's code is not the login's to copy, and the owner's own login has no fork.
 		{"OrganizationsRepository", "Organization false", false, held, false},
