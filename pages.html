@@ -292,7 +292,7 @@
   {{range .Machines}}
   <article>
     <header><b>{{.Name}}</b>{{if .Pool}} <span>runs the workers of tasks that name no machine</span>{{end}} <span>{{if .Runners}}{{len .Runners}} {{if eq (len .Runners) 1}}runner{{else}}runners{{end}}{{else}}no runner{{end}}</span></header>
-    {{range .Runners}}<p class="doing">{{.}}</p>
+    {{range .Runners}}<p class="about">{{.}}</p>
     {{end}}
   </article>
   {{end}}

@@ -4376,11 +4376,11 @@ func TestWorkersPageListsTheRunnersOnEachMachinesQueue(t *testing.T) {
 	runner(t, address, "lime")
 	begin(t, turns, delegate(t, started, cookie, "First task", repo, "lime"))
 
-	// A runner's identity in Temporal is its process id and host name.
+	// A runner is named by the host it runs on, and says when it last asked for work.
 	host, err := os.Hostname()
 	require.NoError(t, err)
 	workers = page(started, cookie, "/workers").body
-	assert.Regexp(t, `<header><b>lime</b> <span>1 runner</span></header>\n    <p class="doing">\d+@`+regexp.QuoteMeta(host)+`@</p>`, workers)
+	assert.Regexp(t, `<header><b>lime</b> <span>1 runner</span></header>\n    <p class="about">On `+regexp.QuoteMeta(host)+`, last asked for work [a-z0-9 ]+ ago\.</p>`, workers)
 	// Its transcript is on that machine, so what the agent is doing is not known here.
 	assert.Contains(t, workers, `<p class="status">1 agent working</p>`)
 	assert.Contains(t, workers, "First task</p>\n    <p class=\"doing\">Thinking</p>")

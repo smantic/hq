@@ -2195,35 +2195,10 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
-	// The other machines are the one -workers names and those tasks have named.
-	// Temporal says which runners poll each one's queue.
-	type machine struct {
-		Name    string
-		Pool    bool
-		Runners []string
-	}
 	var others []machine
 	var unreached error
 	if s.temporal != nil {
-		names := machines(tasks)
-		if s.pool != "" {
-			names = append([]string{s.pool}, slices.DeleteFunc(names, func(name string) bool { return name == s.pool })...)
-		}
-		asking, stop := context.WithTimeout(r.Context(), describeTimeout)
-		defer stop()
-		for _, name := range names {
-			// A runner takes commands only, so it polls for activities alone.
-			queue, err := s.temporal.DescribeTaskQueue(asking, name, enums.TASK_QUEUE_TYPE_ACTIVITY)
-			if err != nil {
-				others, unreached = nil, err
-				break
-			}
-			found := machine{Name: name, Pool: name == s.pool}
-			for _, poller := range queue.GetPollers() {
-				found.Runners = append(found.Runners, poller.GetIdentity())
-			}
-			others = append(others, found)
-		}
+		others, unreached = s.runners(r.Context(), tasks)
 	}
 	// shared is one repository with its share of the weekly limit as the user typed it.
 	type shared struct {
@@ -2258,6 +2233,44 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy, budgets,
 		s.history,
 	})
+}
+
+// machine is another machine that runs workers, with the runners Temporal says poll its queue.
+type machine struct {
+	Name    string
+	Pool    bool
+	Runners []string
+}
+
+// runners lists the other machines, the one -workers names first and then those tasks have named, each with its runners
+// named by host and when each last asked for work.
+func (s *server) runners(ctx context.Context, tasks []entry) ([]machine, error) {
+	names := machines(tasks)
+	if s.pool != "" {
+		names = append([]string{s.pool}, slices.DeleteFunc(names, func(name string) bool { return name == s.pool })...)
+	}
+	asking, stop := context.WithTimeout(ctx, describeTimeout)
+	defer stop()
+	var others []machine
+	for _, name := range names {
+		// A runner takes commands only, so it polls for activities alone.
+		queue, err := s.temporal.DescribeTaskQueue(asking, name, enums.TASK_QUEUE_TYPE_ACTIVITY)
+		if err != nil {
+			return nil, err
+		}
+		found := machine{Name: name, Pool: name == s.pool}
+		// A runner's identity is its process id and host, as pid@host@, which the page shows as the host alone.
+		for _, poller := range queue.GetPollers() {
+			_, host, _ := strings.Cut(strings.TrimSuffix(poller.GetIdentity(), "@"), "@")
+			said := "On " + cmp.Or(host, poller.GetIdentity())
+			if asked := poller.GetLastAccessTime(); asked != nil {
+				said += ", last asked for work " + elapsed(time.Since(asked.AsTime())) + " ago"
+			}
+			found.Runners = append(found.Runners, said+".")
+		}
+		others = append(others, found)
+	}
+	return others, nil
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
