@@ -202,6 +202,8 @@ A push names the task's repository, for example "shop", and asks one short quest
 
 A tap on a notification opens only a page of `hq`'s own. A notification that names any other address opens the Queue.
 
+A line longer than 100 characters is cut after its last whole word that fits, and ends with "…".
+
 The Claude sign-in on the machine `hq` runs on ends on a set date, and using it does not move that date. Each run of `claude` there says when it ends. From ten days before, the Queue page says at the top when it ends and that you should sign in again on that machine, and `hq` sends one push for that date, which asks whether you can sign in again before then. `hq` keeps the date only in memory and learns it again at the next run after a restart.
 
 Nothing else pushes: your lock screen is for what needs you. A task that closes, a goal that is met and what a review of `hq`'s work found are told in one digest each evening, at 6 PM in `hq`'s time zone, on the Log page. A task the review proposes is a card, and pushes as one. The digest's entry counts what happened since the last digest, such as "3 tasks closed, 1 goal met, 1 review ran". Under that it lists each task that closed, newest first, with how it closed and the goal it met, then each review of `hq`'s work with the start of what it found and how many tasks it proposed. With nothing to tell, no digest is logged.
@@ -209,6 +211,8 @@ Nothing else pushes: your lock screen is for what needs you. A task that closes,
 A digest that did not go while `hq` was off goes when `hq` starts that same evening, or else with the next evening's, never in the morning. Each tells of all that happened since the last one, and the first of the 24 hours before it. Change the time with `-digest`.
 
 The digest also lists each loop that read a repository, after the reviews: the repository, the time and what the loop found. Its count says how many ran, such as "3 loops ran". An idea a loop proposes is a card, and pushes as one.
+
+The digest tells a long task, or a long report, up to its last whole word in 300 characters, and ends it with "…".
 
 A tap on a card's notification opens the Queue at that card, with its heading clear of the tabs. A place the Tab key lands scrolls clear of them too.
 

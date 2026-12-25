@@ -823,8 +823,8 @@ func (s *server) push(ctx context.Context, card entry, asked string) {
 		line, end = asks, "?"
 	}
 	line = strings.TrimRight(line, ".!:;, ")
-	if brief := []rune(line); len(brief) > pushBrief {
-		line, end = strings.TrimSpace(string(brief[:pushBrief-1]))+"…", strings.TrimPrefix(end, ".")
+	if len([]rune(line)) > pushBrief {
+		line, end = shortened(line, pushBrief), strings.TrimPrefix(end, ".")
 	}
 	// A map of strings always encodes.
 	message, _ := json.Marshal(map[string]string{
@@ -3559,11 +3559,22 @@ func (s *server) digest(ctx context.Context) {
 }
 
 // cut is text on one line, shortened to as much as the review is shown of each entry.
-func cut(text string) string {
-	if line := []rune(flat(text)); len(line) > reviewedText {
-		return string(line[:reviewedText-1]) + "…"
+func cut(text string) string { return shortened(flat(text), reviewedText) }
+
+// shortened is line, or when it is longer than most characters, its whole words that fit and "…". A word longer than
+// that is cut inside.
+func shortened(line string, most int) string {
+	runes := []rune(line)
+	if len(runes) <= most {
+		return line
 	}
-	return flat(text)
+	kept := string(runes[:most])
+	if space := strings.LastIndex(kept, " "); space > 0 {
+		kept = kept[:space]
+	} else {
+		kept = string(runes[:most-1])
+	}
+	return strings.TrimRight(kept, ".!:;, ") + "…"
 }
 
 // earlier is a proposal as the review is shown it: what came of it, what it was to stop and how its task stands.

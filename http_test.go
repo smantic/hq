@@ -997,6 +997,7 @@ func TestPushAsksOneShortQuestion(t *testing.T) {
 		{name: "a question mark inside a link does not end the question", report: "See https://example.com/?page=2 for it.", wantBody: "See https://example.com/?page=2 for it: what should the worker do?"},
 		// A long line is cut to 100 characters, counted as characters and not bytes.
 		{name: "a long question is cut and still asks", report: strings.Repeat("é", 150) + "?", wantBody: strings.Repeat("é", 99) + "…?"},
+		{name: "a long question is cut between words", report: "Should hq accept the change that splits the pages into one file per page, so that unrelated tasks stop conflicting there?", wantBody: "Should hq accept the change that splits the pages into one file per page, so that unrelated tasks…?"},
 		{name: "a long line is cut and the question follows", report: strings.Repeat("é", 150) + ".", wantBody: strings.Repeat("é", 99) + "…: what should the worker do?"},
 		{name: "an empty report is the question the card asks", report: "", wantBody: "What should the worker do?"},
 	} {
@@ -5059,7 +5060,9 @@ func TestDigestTellsWhatClosedSinceTheLastOne(t *testing.T) {
 	assert.Contains(t, log, "<b>hq</b> <span>digest</span>")
 	assert.Contains(t, log, "<pre>#2 "+filepath.Base(repo)+" canceled by you: "+greeting+"\n\n"+
 		"#1 "+filepath.Base(repo)+" merged on your Accept: The greeting is in French\nGoal met: The greeting is in French</pre>")
-	later := assign(t, started, cookie, greeting, repo)
+	// A long task is told up to its last whole word that fits.
+	long := strings.Repeat("Greet each reader in French. ", 12)
+	later := assign(t, started, cookie, long, repo)
 	worker = begin(t, turns, later)
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, later).status)
 	stopped(t, worker)
@@ -5073,7 +5076,8 @@ func TestDigestTellsWhatClosedSinceTheLastOne(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">1 task closed</p>`)
 	}, patience, tick)
-	assert.Contains(t, page(started, cookie, "/log").body, "<pre>#3 "+filepath.Base(repo)+" canceled by you: "+greeting+"</pre>")
+	assert.Contains(t, page(started, cookie, "/log").body, "<pre>#3 "+filepath.Base(repo)+" canceled by you: "+
+		strings.Repeat("Greet each reader in French. ", 10)+"Greet…</pre>")
 }
 
 func TestDigestTellsOfEachReviewOfHqsWork(t *testing.T) {
