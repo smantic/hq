@@ -667,7 +667,8 @@ Three loops read each repository that has a `goals.md`: one for design and UX, o
 - Each loop reads each commit once. A loop that did not run is logged with the cause `tools`, and reads the same commit at the next run.
 - A repository whose share of the weekly limit is used up is not read.
 - Each read is a `loop` entry on the Log page, with what the loop found.
-- The entry of a loop that did not run says that its next run reads the same commit. What went wrong is inside the entry.
+- The entry of a loop that did not run says that its next run reads the same commit, or the branch again when the branch could not be read. What went wrong is inside the entry.
+- A fetch of a repository's branch that another git in the same clone raced, as a task's fetch can, is tried again. A loop whose branch still cannot be read is logged as one that did not run, not left out.
 
 ### A question from another agent
 

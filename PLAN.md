@@ -382,6 +382,7 @@ One line for each piece. A new piece is a new line at the end.
 - A question asked before a worker starts, a proposal and a card to close a task send no push when a restart shows them again. On 2026-12-25 one question was asked again in new words, and pushed, at two restarts 28 minutes apart.
 - A card's push is known by what the card asks, so a summary worded anew, or a field `hq` adds to what it keeps of a task, sends no second push. On 2026-12-25 a deploy that added such a field sent the pushes of six waiting cards again.
 - With Temporal, work that was not pushed is pushed again after a restart. Once that goes through, a card for that push is checked again, and any other card drops its line that says the work is not pushed. On 2026-12-25 two cards made again after a deploy still said their work was not pushed, for a refusal the deployed `hq` no longer makes.
+- A fetch of a repository's branch, for the loops, the goals or the review, is tried again when another git in the clone raced it, and a loop that cannot read its branch is logged as not run. On 2026-12-25 four of the first six loops on ripper left no entry at all when their fetches raced, and reading the branch once for all three loops does not stop a task's fetch from racing it.
 - On a device with notifications on, a page opened while `hq` cannot be reached, as from an alert while it restarts, says so in place of the browser's error, and opens what was asked for once `hq` answers.
 
 ### Tests
