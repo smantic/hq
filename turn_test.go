@@ -476,6 +476,8 @@ func TestTaskThatUsedItsBudgetAsksForMore(t *testing.T) {
 			repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
 			started := start(t, t.TempDir(), t.TempDir())
 			cookie := pair(t, started)
+			device := newPhone(t, http.StatusCreated)
+			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 			id := assign(t, started, cookie, greetingTask, repo)
 			next(t, checks).print <- typed(`{"questions":[],"budget":2}`)
 			// The first run uses 2 points, at a dollar: the whole budget.
@@ -483,9 +485,13 @@ func TestTaskThatUsedItsBudgetAsksForMore(t *testing.T) {
 			asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 
-			spent := waitForCard(t, started, cookie, `<p class="lead">This task has used its budget: 2 of 2 points.</p>`, "Add points, and its worker goes on.",
+			spent := waitForCard(t, started, cookie, `<p class="lead">Add points to this task? It has used its budget: 2 of 2 points.</p>`,
+				"<legend>How many points? Its worker goes on with them. Pick an answer, or type another number.</legend>",
 				`<button name="q0" value="Add 2 points" class="recommended">Add 2 points <em>Recommended</em></button>`)
 			assert.Empty(t, turns)
+			// The phone is asked the card's one question.
+			require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
+			assert.Equal(t, "Add points to this task?", device.open(t, device.received()[1].body)["body"])
 			test.answer.Set("id", spent)
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.answer).status)
 
@@ -520,7 +526,7 @@ func TestWorkerStoppedAtItsBudgetAsksForMore(t *testing.T) {
 	run.print <- "stopped:" + limits(0.22, week) + "\n" + limits(0.298, week) + "\n" + `{"is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":4.9}`
 
 	// The task has used its budget, by Claude Code's count, and asks for more rather than waiting for the week.
-	waitForCard(t, started, cookie, "This task has used its budget: 10 of 10 points.")
+	waitForCard(t, started, cookie, "It has used its budget: 10 of 10 points.")
 	assert.NotContains(t, page(started, cookie, "/tasks").body, "starts ")
 	assert.Empty(t, turns)
 }

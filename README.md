@@ -612,6 +612,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The card leads with what stopped in plain words, such as "The worker's run stopped before it gave a result.", with what went wrong under it.
 - A worker that made no call reads, on its card, "The worker has not read, edited or run anything for 30 minutes", then what it did last. Its phone alert says it has been idle that long and asks whether to run its turn again.
 - Close this task sits apart under the answers, in red, as on a `decision` or `review` card, and ends the task.
+- A card for a task that has used its budget leads with "Add points to this task?", which its phone alert asks too. Over its answers it asks how many points: tap the recommended number, or type another.
 
 #### `proposal`
 

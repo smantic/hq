@@ -3210,7 +3210,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 				begin(t, turns, id).print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(greetingAsk, "1")
 				asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 				require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
-				const shows = "This task has used its budget"
+				const shows = "Add points to this task?"
 				return started, cookie, waitForCard(t, started, cookie, shows), shows
 			},
 			result: func(card string) string {

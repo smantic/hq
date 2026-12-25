@@ -260,8 +260,8 @@ func (j *job) spent() position {
 	more := "Add " + points(stored.Budget) + " points"
 	return position{
 		Phase: waiting, By: device, Turn: j.at.Turn, Streak: j.at.Streak, Kind: failure, Cause: exhausted,
-		Report: "This task has used its budget: " + points(stored.Total) + " of " + points(stored.Budget) + " points.\n\n" +
-			"Add points, and its worker goes on. You can type another number of points instead.",
+		Report: "Add points to this task? It has used its budget: " + points(stored.Total) + " of " +
+			points(stored.Budget) + " points.",
 		Options: []string{more, closeTask}, Recommend: more,
 		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
 		Merge: j.at.Merge,
