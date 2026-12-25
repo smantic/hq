@@ -820,7 +820,18 @@ func (c *console) detail(width int) string {
 	if card.Task != "" && card.Kind != approval {
 		text.WriteString(faint.Render("Task: "+card.Task) + "\n\n")
 	}
-	text.WriteString(card.Subject + "\n")
+	// A card leads with its first line in bold, as on the Queue page, and what that page folds under Details is faint.
+	shown := entry{Kind: card.Kind, Subject: card.Subject}
+	switch {
+	case card.Kind == permission:
+		text.WriteString(card.Subject + "\n")
+	case shown.Rest() == "":
+		text.WriteString(bold.Render(shown.Lead()) + "\n")
+	case shown.Folded():
+		text.WriteString(bold.Render(shown.Lead()) + "\n\n" + faint.Render(shown.Rest()) + "\n")
+	default:
+		text.WriteString(bold.Render(shown.Lead()) + "\n\n" + shown.Rest() + "\n")
+	}
 	for _, note := range card.Notes {
 		text.WriteString("\n" + faint.Render(note) + "\n")
 	}
