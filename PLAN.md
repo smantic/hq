@@ -518,6 +518,7 @@ Open before the runner is built:
 - **A workflow's history grows with each step.** Nothing starts it afresh yet; hundreds of turns fit.
 - **Temporal is down.** Then no worker runs anywhere. Today `hq` needs nothing but its own files.
 - **The dependency.** The Temporal SDK is far larger than everything `hq` imports today.
+- Built: once a command for a machine has gone untaken, the Tasks page says its task is waiting for that machine to come on, until a runner there asks for work again. The workers' machine counts for a task that names none. It said "working" before, also while the workers' pod was deployed, against his design standard's rule that every page says what is true.
 
 ### 8. The factory's goals
 

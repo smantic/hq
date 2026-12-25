@@ -957,6 +957,7 @@ func newServer(ctx context.Context, store string, repos []string) (*server, stri
 		waiting:      map[string]chan struct{}{},
 		held:         map[string]bool{},
 		parked:       map[string]string{},
+		untaken:      map[string]time.Time{},
 		doing:        map[string]slot{},
 		changed:      make(chan struct{}),
 		cancels:      map[string]context.CancelFunc{},

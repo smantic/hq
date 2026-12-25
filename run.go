@@ -156,6 +156,9 @@ func (s *server) carry(ctx context.Context, machine, id, dir, input, name string
 		}
 		if errors.As(err, &late) && late.TimeoutType() == enums.TIMEOUT_TYPE_SCHEDULE_TO_START {
 			untaken = true
+			s.mu.Lock()
+			s.untaken[machine] = time.Now()
+			s.mu.Unlock()
 			if ctx.Err() == nil && s.ctx.Err() == nil {
 				continue
 			}

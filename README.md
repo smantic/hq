@@ -131,6 +131,7 @@ A task that names no machine then has its worker's turns run in that container, 
 - While `hq` is away, a worker's permission prompt fails, and the worker carries on without that call. One raised in the moment before `hq` has taken the task up again is ignored, and the worker carries on without that call too.
 - Restarting the workers' container ends its workers. Their turns fail and each gets a card with Retry.
 - If that container is down, a worker's turn waits for it to come back. The chat, the judge and the orchestrator's answers still work.
+- Meanwhile the Tasks page says such a task is waiting for that machine to come on, as for a task on another machine.
 - Do not roll that container out with every new image, or it restarts as often as `hq` does.
 - If that container is down, finished work waits for it too before it merges, since `hq` asks it whether the worker left files uncommitted.
 
@@ -286,7 +287,7 @@ What is different for such a task:
 - Its worker cannot ask for a command. A prompt it raises is denied, since the worker key is not on that machine.
 - On the Workers page its agent always shows as "Thinking": its worker holds no worker key, so its calls do not reach `hq`. The orchestrator's chat cannot add such a task.
 - A share is per path, so the same path on two machines shares one.
-- If the machine is off, its task waits. `hq` offers each command to the machine again every 15 seconds, and the task goes on once a runner is up. The task shows no sign that it is waiting. A task you add for a machine with no runner is refused after 15 seconds.
+- If the machine is off, its task waits. `hq` offers each command to the machine again every 15 seconds, and the task goes on once a runner is up. Once a command has gone 15 seconds untaken, the Tasks page says the task is "waiting for lime to come on", until a runner there asks for work again. A task you add for a machine with no runner is refused after 15 seconds.
 - A worker's turn there is a Temporal workflow of its own, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn while it is still running and reads its result. A turn that had already finished is run again.
 - A runner cut off for more than ten minutes fails the turn, yet its worker runs on until the runner is back. A Retry in that time puts two workers in one worktree.
 - Anyone the Temporal server takes calls from can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only, and have it take calls only with a certificate.
