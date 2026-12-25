@@ -35,6 +35,39 @@ RUN curl -fsSLo /tmp/lint.tar.gz "https://github.com/golangci/golangci-lint/rele
  && mv "/tmp/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" /usr/local/bin/golangci-lint \
  && rm -rf /tmp/lint.tar.gz "/tmp/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64" \
  && golangci-lint version
+# Rust and Node build and test the repositories written in them, such as a crate and the page it serves. Nightly with
+# rust-src builds WebAssembly that needs the standard library rebuilt, and `cargo +nightly` finds it by that name.
+ARG RUSTUP_VERSION=1.29.4
+ARG RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+ARG RUST_VERSION=1.101.0
+ARG RUST_NIGHTLY=nightly-2026-12-24
+ENV RUSTUP_HOME=/opt/rust/rustup RUSTUP_AUTO_INSTALL=0
+RUN curl -fsSLo /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+ && echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+ && chmod 755 /tmp/rustup-init \
+ && CARGO_HOME=/opt/rust/cargo /tmp/rustup-init -y -q --no-modify-path --profile minimal \
+    --default-toolchain "$RUST_VERSION" -c clippy,rustfmt \
+ && CARGO_HOME=/opt/rust/cargo /opt/rust/cargo/bin/rustup -q toolchain install "$RUST_NIGHTLY" --profile minimal -c rust-src \
+ && ln -s "${RUST_NIGHTLY}-x86_64-unknown-linux-gnu" /opt/rust/rustup/toolchains/nightly-x86_64-unknown-linux-gnu \
+ && rm /tmp/rustup-init \
+ && chmod -R a+rX /opt/rust \
+ && /opt/rust/cargo/bin/cargo --version && /opt/rust/cargo/bin/cargo +nightly --version
+ARG NODE_VERSION=24.24.0
+ARG NODE_SHA256=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937
+RUN curl -fsSLo /tmp/node.tar.gz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" \
+ && echo "${NODE_SHA256}  /tmp/node.tar.gz" | sha256sum -c - \
+ && mkdir /opt/node \
+ && tar -xzf /tmp/node.tar.gz -C /opt/node --strip-components=1 \
+ && rm /tmp/node.tar.gz \
+ && /opt/node/bin/node --version
+ENV PATH=/opt/rust/cargo/bin:/opt/node/bin:$PATH
+# Playwright drives a browser for a repository's page tests, which find it through NODE_PATH as a global install.
+ARG PLAYWRIGHT_VERSION=1.63.0
+ENV NODE_PATH=/opt/node/lib/node_modules PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+RUN npm install -g --no-fund --no-audit "playwright@${PLAYWRIGHT_VERSION}" \
+ && npx playwright install --with-deps chromium \
+ && rm -rf /var/lib/apt/lists/* \
+ && chmod -R a+rX /opt/playwright
 # bws makes the secrets workers ask for in the user's Bitwarden. The checksum is the release's own.
 ARG BWS_VERSION=2.1.0
 ARG BWS_SHA256=f59ee150e42b82128d437087e9bac920053c6bfddcb960d20ce9386e5ac9bba6
