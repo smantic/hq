@@ -101,7 +101,7 @@ func TestTaskOnAnotherMachineRunsThroughItsRunnerAndMergesOnATap(t *testing.T) {
 	worker.print <- typed(greetingDone)
 	// The orchestrator's rule reads hq's own disk, so work on another machine always waits for the tap.
 	review := waitForCard(t, started, cookie, "Not merged: this work is on lime, where hq cannot yet check a change against your principles folder, so it merges only with you.")
-	assert.Contains(t, page(started, cookie, "/").body, "greeting.txt | 1 ")
+	assert.Contains(t, page(started, cookie, "/").body, "- greeting.txt: 1 line changed")
 	assert.Contains(t, page(started, cookie, "/tasks").body, filepath.Base(repo)+" on lime")
 	_, err := os.Stat(filepath.Join(repo, "greeting.txt"))
 	require.ErrorIs(t, err, os.ErrNotExist)
@@ -320,7 +320,7 @@ func TestWorkerOnTheWorkersRunnerOutlivesHqAndIsJoinedByTheNext(t *testing.T) {
 
 	// The next hq reads the result of the turn it found running, and started no second worker.
 	waitForCard(t, again, cookie, "Not merged: no GitHub Actions workflow checks this work, and nothing merges untested without you.")
-	assert.Contains(t, page(again, cookie, "/").body, "greeting.txt | 1 ")
+	assert.Contains(t, page(again, cookie, "/").body, "- greeting.txt: 1 line changed")
 	assert.Empty(t, turns)
 }
 
@@ -378,7 +378,7 @@ func TestQuietWorkerOnTheWorkersRunnerIsStoppedByRetry(t *testing.T) {
 	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
 	commit(t, again.dir, "greeting.txt", "Hello!\n")
 	again.print <- typed(greetingDone)
-	waitForCard(t, started, cookie, "greeting.txt | 1 ")
+	waitForCard(t, started, cookie, "- greeting.txt: 1 line changed")
 }
 
 func TestRunnerToldToStopFinishesTheTurnInHand(t *testing.T) {

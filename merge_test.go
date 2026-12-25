@@ -60,7 +60,7 @@ func TestWorkThatPassesItsTestsAndTheJudgeIsMergedWithoutACard(t *testing.T) {
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<span>review</span> <span>#1</span> <span>by the orchestrator</span>")
 	assert.Contains(t, log, `<p class="answer">Accept</p>`)
-	assert.Contains(t, log, "The greeting ends with an exclamation mark. go test passes.\n\ngreet.go | 3 ")
+	assert.Contains(t, log, "The greeting ends with an exclamation mark. go test passes.\n\n- greet.go: 3 lines changed")
 	assert.Contains(t, log, "The judge: greet.go now ends the greeting with an exclamation mark.")
 	assert.Empty(t, turns)
 }
@@ -141,7 +141,7 @@ func TestWorkTheJudgeDoesNotPassGoesToTheUser(t *testing.T) {
 			queue := page(started, cookie, "/").body
 			assert.Contains(t, queue, reviewHeading)
 			assert.Contains(t, queue, `<p class="lead">The greeting ends with an exclamation mark. go test passes.</p>`+"\n  "+
-				`<details class="more"><summary>Details</summary><p class="text">greet.go | 3 `)
+				`<details class="more"><summary>Details</summary><p class="text">- greet.go: 3 lines changed`+"\n1 file changed, 3 lines added.\n\n")
 			_, err := os.Stat(filepath.Join(repo, "greet.go"))
 			require.ErrorIs(t, err, os.ErrNotExist)
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
@@ -193,14 +193,21 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 		{"LargeBinaryFile", func(t *testing.T, tree string) {
 			commit(t, tree, "README.md", strings.Repeat("\x00\x01binary", 20<<10))
 		},
-			"Not merged: the diff is too large to judge.", "README.md"},
+			"Not merged: the diff is too large to judge.", "- README.md: not a text file"},
 		// What kind of file changed decides this in code, whatever a judge would say. A hidden file is not pushed unread,
 		// so no check on GitHub runs on it before the user's Accept.
 		{"FileInAHiddenDirectory", func(t *testing.T, tree string) {
 			require.NoError(t, os.MkdirAll(filepath.Join(tree, ".github"), 0o700))
 			commit(t, tree, ".github/check.go", "package check\n")
 		}, "Not merged: .github/check.go is a hidden file, as CI workflows are, and hidden files are not pushed before you read them",
-			".github/check.go | 1 "},
+			"- .github/check.go: 1 line changed"},
+		// A file taken out is one the work changes, with its lines counted as removed.
+		{"HiddenFileRemoved", func(t *testing.T, tree string) {
+			require.NoError(t, exec.Command("git", "-C", tree, "rm", "-q", ".github/workflows/ci.yml").Run())
+			require.NoError(t, exec.Command("git", "-C", tree, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+				"-c", "commit.gpgsign=false", "commit", "-q", "-m", "remove").Run())
+		}, "Not merged: .github/workflows/ci.yml is a hidden file, as CI workflows are, and hidden files are not pushed before you read them",
+			"- .github/workflows/ci.yml: 1 line changed\n1 file changed, 1 line removed."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -347,7 +354,7 @@ func TestAcceptOnAReviewMergesTheWorkIntoTheRepository(t *testing.T) {
 	worker.print <- typed(greetingDone)
 	// Without a Go module hq has no test of its own to run, so nothing is judged and nothing merges before the tap.
 	review := waitForCard(t, started, cookie, "Not merged: no GitHub Actions workflow checks this work, and nothing merges untested without you.")
-	assert.Contains(t, page(started, cookie, "/").body, "greeting.txt | 1 ")
+	assert.Contains(t, page(started, cookie, "/").body, "- greeting.txt: 1 line changed")
 	// A repository with no origin has nowhere to push to, so there is nothing to link.
 	assert.NotContains(t, page(started, cookie, "/").body, "Review on GitHub")
 	// The turn that summarizes the card failed, so the card leads with the worker's report.
@@ -429,7 +436,7 @@ func TestWorkIsMergedAfterTheRepositoryMovedOn(t *testing.T) {
 	assert.Contains(t, asked, "run list --commit "+tip+" --json databaseId --jq .[].databaseId --repo acme/greet\n")
 	assert.Contains(t, asked, "pr merge hq/"+id+" --merge --match-head-commit "+tip+" --repo acme/greet\n")
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "greet.go | 3 ")
+	assert.Contains(t, log, "- greet.go: 3 lines changed")
 	assert.NotContains(t, log, "notes.txt")
 }
 
@@ -1786,7 +1793,7 @@ func TestCIScriptRunsOnTheWorkersCommitBeforeTheChecksAndTheJudge(t *testing.T) 
 				assert.Contains(t, calls(t, bare), "run watch 7")
 				judge.print <- typed(passed)
 				require.Eventually(t, func() bool {
-					return strings.Contains(page(started, cookie, "/log").body, "hq ran .github/scripts/ci on the worker&#39;s commit: passed.")
+					return strings.Contains(page(started, cookie, "/log").body, "hq ran the repository&#39;s CI script on the worker&#39;s commit, and it passed.")
 				}, patience, tick)
 			}
 			ran, err := os.ReadFile(noted)
@@ -2200,13 +2207,13 @@ func TestChecksThatCountAreTheOnesTheBranchRequires(t *testing.T) {
 		back, card string
 	}{
 		{"RequiredPassAndAnotherFails", "lint\nimage\n", "lint\tsuccess\nimage\tskipped\nextra\tfailure\n", "failure", "",
-			"Checks on GitHub that the repository&#39;s branch requires:\n- image: skipped\n- lint: success"},
+			"Checks on GitHub that the repository&#39;s branch requires:\n- image: skipped\n- lint: passed"},
 		{"RequiredFails", "lint\n", "lint\tfailure\nimage\tsuccess\n", "failure",
 			"Not merged: the checks on the pull request did not pass: run 7 ended failure.\n", ""},
 		{"NoneRequiredAndOneFails", "", "lint\tsuccess\nextra\tfailure\n", "failure",
 			"Not merged: the checks on the pull request did not pass: run 7 ended failure.\n", ""},
 		{"NoneRequiredAndAllPass", "", "lint\tsuccess\nimage\tsuccess\n", "success", "",
-			"Checks on GitHub. The repository&#39;s branch requires none, so each that ran counts:\n- image: success\n- lint: success"},
+			"Checks on GitHub. The repository&#39;s branch requires none, so each that ran counts:\n- image: passed\n- lint: passed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)

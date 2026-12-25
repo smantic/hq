@@ -213,7 +213,7 @@ func TestWorkWaitingOnATaskToFixCIMergesOnceSomeoneElseFixesItsBranch(t *testing
 	// does not, so the judge reads it and it merges with no word to its worker, while the task to fix CI is still open.
 	next(t, turns).print <- typed(passed)
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
-	assert.Contains(t, page(started, cookie, "/log").body, "hq ran .github/scripts/ci on the worker&#39;s commit merged with the repository&#39;s branch: passed.")
+	assert.Contains(t, page(started, cookie, "/log").body, "hq ran the repository&#39;s CI script on the worker&#39;s commit merged with the repository&#39;s branch, and it passed.")
 	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", fix+".md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "\nanswer: \"\"\n")
@@ -247,7 +247,7 @@ func TestWorkWaitingOnATaskToFixCIMergesAfterARestartOnceItsBranchWasFixed(t *te
 	again := start(t, store, home, "-temporal", address, "-poll", "10ms")
 	next(t, turns).print <- typed(passed)
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
-	assert.Contains(t, page(again, cookie, "/log").body, "hq ran .github/scripts/ci on the worker&#39;s commit merged with the repository&#39;s branch: passed.")
+	assert.Contains(t, page(again, cookie, "/log").body, "hq ran the repository&#39;s CI script on the worker&#39;s commit merged with the repository&#39;s branch, and it passed.")
 }
 
 func TestWorkHqCouldNotMergeIsLeftToTheUserWhenNoTaskWouldUnblockIt(t *testing.T) {

@@ -802,7 +802,7 @@ func (s *server) push(ctx context.Context, card entry, asked string) {
 		return
 	}
 	if card.Kind != permission {
-		asked = unmarked(asked)
+		asked = readable(asked)
 	}
 	// The lock screen shows one short question: the first one in the first line of what was asked, or that line and,
 	// after a colon, the question its kind of card asks, which opens the card's legend.
@@ -1520,13 +1520,15 @@ func (s *server) queued(orchestrator bool) ([]*held, map[string]int, map[string]
 		cards = slices.DeleteFunc(cards, func(h *held) bool { return hidden[h.Session] })
 	}
 	// A copy is shown: the card's own text is what its worker sent. A call is shown as the worker would make it, and
-	// other text without the Markdown marks a model wrote in it.
+	// other text readable, less the address of its pull request, which is its Review on GitHub button.
 	for at, card := range cards {
 		shown := *card
 		shown.Subject = visible(card.Subject)
 		if card.Kind != permission {
-			shown.Subject = visible(unmarked(card.Subject))
-			shown.Stops, shown.Unverified = visible(unmarked(card.Stops)), visible(unmarked(card.Unverified))
+			shown.Subject = visible(readable(strings.Join(slices.DeleteFunc(strings.Split(card.Subject, "\n\n"),
+				func(part string) bool { return card.Link != "" && part == card.Link },
+			), "\n\n")))
+			shown.Stops, shown.Unverified = visible(readable(card.Stops)), visible(readable(card.Unverified))
 		}
 		cards[at] = &shown
 	}
@@ -1544,12 +1546,36 @@ func (s *server) queued(orchestrator bool) ([]*held, map[string]int, map[string]
 // marks are the pairs of Markdown marks around bold words and around code, which models write though asked not to.
 var marks = []*regexp.Regexp{regexp.MustCompile(`\*\*([^*\n]+)\*\*`), regexp.MustCompile("`([^`\n]+)`")}
 
-// unmarked is text without those marks, as hq shows a model's words: each pair goes in turn, so marks around marks go.
-func unmarked(text string) string {
+// changedFile matches git's line for a file a change touches, with how many of its lines changed or Bin for one that is
+// not text, and changedSum its line for them all, whose counts read as counted has them. Its first line comes trimmed.
+var (
+	changedFile = regexp.MustCompile(`(?m)^ ?(.+?) +\| +(?:(\d+) ?[+-]*|(Bin) .*)$`)
+	changedSum  = regexp.MustCompile(`(?m)^ ?(\d+ files? changed, .*)$`)
+	counted     = strings.NewReplacer(
+		"insertion(+)", "line added", "insertions(+)", "lines added", "deletion(-)", "line removed",
+		"deletions(-)", "lines removed",
+	)
+)
+
+// readable is text as hq shows a model's words and git's: without those marks, each pair in turn so marks around marks
+// go, and with git's list of files changed in words.
+func readable(text string) string {
 	for _, mark := range marks {
 		text = mark.ReplaceAllString(text, "$1")
 	}
-	return text
+	text = changedFile.ReplaceAllStringFunc(text, func(line string) string {
+		parts := changedFile.FindStringSubmatch(line)
+		switch {
+		case parts[3] != "":
+			return "- " + parts[1] + ": not a text file"
+		case parts[2] == "1":
+			return "- " + parts[1] + ": 1 line changed"
+		}
+		return "- " + parts[1] + ": " + parts[2] + " lines changed"
+	})
+	return changedSum.ReplaceAllStringFunc(text, func(line string) string {
+		return counted.Replace(strings.TrimSpace(line)) + "."
+	})
 }
 
 // visible is text with each character that would change how the text around it is drawn shown as a mark instead: a
@@ -1729,7 +1755,7 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 	// An entry shows a model's words without their Markdown marks, as its card did, and a call as the worker made it.
 	for at, e := range shown {
 		if e.Kind != permission {
-			shown[at].Subject = unmarked(e.Subject)
+			shown[at].Subject = readable(e.Subject)
 		}
 	}
 	render(w, http.StatusOK, "log", struct {
@@ -3956,10 +3982,10 @@ func (s *server) round(ctx context.Context, dir string) {
 	s.mu.Unlock()
 	added := 0
 	var read []goal
-	// A goal in a folder's goals.md says where it is written, since its check runs in that folder.
+	// A goal in a folder's goals.md says where it is written, since its check runs in that folder, after its own words.
 	from := ""
 	if folder != "" {
-		from = "From " + file + ". Its check runs in " + folder + ".\n\n"
+		from = "\n\nFrom " + file + ". Its check runs in " + folder + "."
 	}
 	// Each level-2 heading and the lines under it, up to the next one, is a goal. What comes before the first is not.
 	for _, part := range strings.Split("\n"+written, "\n## ")[1:] {
@@ -3994,7 +4020,7 @@ func (s *server) round(ctx context.Context, dir string) {
 		// The next try starts from the last one's text, which holds the user's answers to the questions it was asked. The
 		// goal's tries share one budget.
 		task := entry{
-			ID: derived(dir, flat(words), strconv.Itoa(tries)), Subject: cmp.Or(last.Subject, from+words), Dir: dir,
+			ID: derived(dir, flat(words), strconv.Itoa(tries)), Subject: cmp.Or(last.Subject, words+from), Dir: dir,
 			Budget: last.Budget, Total: last.Total,
 		}
 		if s.add(ctx, task) == nil {

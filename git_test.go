@@ -228,6 +228,8 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 			// The pull request goes from the task's branch into the repository's, titled with the task's id, with what the
 			// user wrote as its text. The Tasks page links to it without citing its number.
 			assert.Contains(t, queue, `<a class="review" href="`+pullRequest+`">Review on GitHub</a>`)
+			// The card shows its pull request as that button alone, and not its address again in its text.
+			assert.Equal(t, 1, strings.Count(queue, pullRequest))
 			assert.Contains(t, page(started, cookie, "/tasks").body, `<a href="`+pullRequest+`">On GitHub</a>`)
 			assert.Contains(t, calls(t, bare), "pr create --head hq/"+id+" --base main --title "+id+" --body-file -")
 			body, err := os.ReadFile(filepath.Join(bare, "gh.body"))

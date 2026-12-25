@@ -384,6 +384,8 @@ One line for each piece. A new piece is a new line at the end.
 - With Temporal, work that was not pushed is pushed again after a restart. Once that goes through, a card for that push is checked again, and any other card drops its line that says the work is not pushed. On 2026-12-25 two cards made again after a deploy still said their work was not pushed, for a refusal the deployed `hq` no longer makes.
 - On a device with notifications on, a page opened while `hq` cannot be reached, as from an alert while it restarts, says so in place of the browser's error, and opens what was asked for once `hq` answers.
 - Cards, their phone alerts and the Log show a model's text without Markdown's bold and code marks. On 2026-12-25 four of the four review cards on his Queue held them in the worker's report, though workers are asked for none, and summaries held backticks.
+- A review card lists the files that would land, and how its checks ended, in words, and shows its pull request only as its button. On 2026-12-25 git's own list on the cards wrapped into lines of plus signs on a phone, and each card gave its pull request's address twice.
+- A goal's task leads with the goal's own words, and ends with the file the goal is in. On 2026-12-25 every task from the wallet's goals began with the same line naming that file.
 
 ### Tests
 

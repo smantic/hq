@@ -6510,7 +6510,7 @@ func TestGoalsOfAFolderOfAGitHubRepositoryAreWorkedWithNoTask(t *testing.T) {
 	// met. The other goal is a task whose text says where it is written. The bank's own goal at the root is no task.
 	readings(t, counted, 1)
 	_, worker := goalWorker(t, turns)
-	assert.Equal(t, "From apps/wallet/goals.md. Its check runs in apps/wallet.\n\n"+greetingGoal, worker.stdin)
+	assert.Equal(t, greetingGoal+"\n\nFrom apps/wallet/goals.md. Its check runs in apps/wallet.", worker.stdin)
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<b>bank/apps/wallet</b> <span>3 goals, 2 met</span>")
 	}, patience, tick)

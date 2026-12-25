@@ -1166,13 +1166,13 @@ func (m *merge) script(ctx context.Context) string {
 	)
 	switch {
 	case err == nil:
-		m.ran = "hq ran " + ciScript + " on the worker's commit: passed."
+		m.ran = "hq ran the repository's CI script on the worker's commit, and it passed."
 		m.at.Checks = m.ran
 		return ""
 	case ctx.Err() != nil:
 		return m.halted(ctx.Err())
 	}
-	m.ran = "hq ran " + ciScript + " on the worker's commit: failed."
+	m.ran = "hq ran the repository's CI script on the worker's commit, and it failed."
 	m.at.Checks = m.ran
 	note := "Not merged: " + ciScript + " failed on the worker's commit, as it would in CI. All it printed is in " +
 		scratch + "/ci.log in the worker's worktree, and it ended:\n" + strings.ToValidUTF8(printed, "") + "\n" + err.Error()
@@ -1198,7 +1198,8 @@ func (m *merge) script(ctx context.Context) string {
 	// since the worker began. That merge passing is the work passing.
 	if m.tip != m.before && m.task.Machine == "" &&
 		m.site.passes(ctx, m.task.Dir, m.tip, "", ciScript+" > /dev/null 2>&1") {
-		m.ran = "hq ran " + ciScript + " on the worker's commit merged with the repository's branch: passed."
+		m.ran = "hq ran the repository's CI script on the worker's commit merged with the repository's branch, " +
+			"and it passed."
 		m.at.Checks = m.ran
 		return ""
 	}
@@ -1400,6 +1401,13 @@ func (m *merge) watched(ctx context.Context, run string, required []string, ende
 	return "", false
 }
 
+// concluded is how a job on GitHub ended, in the card's words, by the word GitHub gives, or hq's while it runs. Words
+// such as skipped and cancelled read as GitHub gives them.
+var concluded = map[string]string{
+	"success": "passed", "failure": "failed", "neutral": "ended neutral", "timed_out": "timed out",
+	"pending": "still running",
+}
+
 // list is what the card says of the checks: hq's run of the CI script, then each check on GitHub that counts and how it
 // ended. One hq has no end for, as when another failed first, has no result.
 func (m *merge) list(required []string, ended map[string]string) {
@@ -1413,7 +1421,7 @@ func (m *merge) list(required []string, ended map[string]string) {
 		lines[1] = "Checks on GitHub. The repository's branch requires none, so each that ran counts:"
 	}
 	for _, name := range names {
-		lines = append(lines, "- "+name+": "+cmp.Or(ended[name], "no result"))
+		lines = append(lines, "- "+name+": "+cmp.Or(concluded[ended[name]], ended[name], "no result"))
 	}
 	if len(names) == 0 {
 		lines[1] = "The pull request has no checks on GitHub."

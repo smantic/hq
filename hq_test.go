@@ -1131,7 +1131,7 @@ func TestCardOfATaskSurvivesARestartWithTemporal(t *testing.T) {
 	// The task's workflow holds its place, so the next hq shows the card again and asks the worker nothing.
 	again := start(t, store, home, "-temporal", address)
 	review := waitForCard(t, again, cookie, "Not merged: no GitHub Actions workflow checks this work, and nothing merges untested without you.")
-	assert.Contains(t, page(again, cookie, "/").body, "greeting.txt | 1 ")
+	assert.Contains(t, page(again, cookie, "/").body, "- greeting.txt: 1 line changed")
 	assert.Empty(t, turns)
 
 	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
