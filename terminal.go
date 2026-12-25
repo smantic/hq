@@ -581,7 +581,7 @@ func (c *console) browse(key tea.KeyMsg) tea.Cmd {
 	case "n":
 		c.mode, c.onRepository, c.status, c.form = adding, false, "", uuid.New().String()
 		c.text, c.repository = textinput.New(), textinput.New()
-		c.text.Placeholder, c.repository.Placeholder = "What you want, in your words",
+		c.text.Placeholder, c.repository.Placeholder = "In your words. Leave it empty to work on the repository's goals.",
 			"Repository name, folder, or owner/name on GitHub"
 		c.text.CharLimit, c.repository.CharLimit = 0, 0
 		c.repository.ShowSuggestions = true
@@ -709,20 +709,25 @@ func (c *console) add(key tea.KeyMsg) tea.Cmd {
 			c.text.Blur()
 			return c.repository.Focus()
 		}
-		if strings.TrimSpace(c.text.Value()) == "" || strings.TrimSpace(c.repository.Value()) == "" {
-			c.status = "A task needs what you want and its repository."
+		if strings.TrimSpace(c.repository.Value()) == "" {
+			c.status = "A task needs its repository."
 			return nil
 		}
 		c.status = "Adding the task…"
-		// A name the list offers stands for its folder.
+		// A name the list offers stands for its folder. With no task, hq works on the repository's goals, as from the
+		// Tasks page.
 		dir := strings.TrimSpace(c.repository.Value())
 		if folder, found := c.known.folders[dir]; found {
 			dir = folder
 		}
 		form := url.Values{"id": {c.form}, "text": {c.text.Value()}, "dir": {dir}}
+		note := "Task added."
+		if strings.TrimSpace(c.text.Value()) == "" {
+			note = "hq works toward the repository's goals."
+		}
 		return func() tea.Msg {
 			_, err := c.call(c.ctx, http.MethodPost, "/tasks", form)
-			return sent{note: "Task added.", err: err, from: adding}
+			return sent{note: note, err: err, from: adding}
 		}
 	case tea.KeyShiftTab, tea.KeyUp:
 		if c.onRepository {

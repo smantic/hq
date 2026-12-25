@@ -2516,7 +2516,7 @@ func (s *server) pursue(ctx context.Context, named string) error {
 	s.mu.Lock()
 	err = write(s.asks, entry{
 		ID: goalsID + digest(dir), Kind: "goals", Dir: dir, Repo: repo, Created: now, Answered: now, By: device,
-		Answer: folder, Subject: "hq works the goals in " + path.Join(entry{Dir: dir, Repo: repo}.Where(), file) + ".",
+		Answer: folder, Subject: "hq works toward the goals in " + path.Join(entry{Dir: dir, Repo: repo}.Where(), file) + ".",
 	})
 	s.mu.Unlock()
 	if err == nil {

@@ -6621,6 +6621,10 @@ func TestGoalsOfAFolderOfAGitHubRepositoryAreWorkedWithNoTask(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<b>bank/apps/wallet</b> <span>3 goals, 2 met</span>")
 	}, patience, tick)
+	// The Log keeps the start, in words, and not the folder hq keeps it by.
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, `<p class="answer">Started</p>`+"\n"+`      <p class="about">hq works toward the goals in acme/bank/apps/wallet/goals.md.</p>`)
+	assert.NotContains(t, log, `<p class="answer">apps/wallet</p>`)
 	assert.Empty(t, turns)
 }
 
@@ -6679,7 +6683,7 @@ func TestTasksPageStartsNoGoalsItCannotWork(t *testing.T) {
 			// The reason is in the user's words: no exit status of git's shows.
 			assert.NotContains(t, got.body, "exit status")
 			// hq keeps no folder of goals for the repository, so the Log says nothing of them, and no task was added.
-			assert.NotContains(t, page(started, cookie, "/log").body, "hq works the goals")
+			assert.NotContains(t, page(started, cookie, "/log").body, "hq works toward the goals")
 			assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>#1</span>")
 			assert.Empty(t, turns)
 		})

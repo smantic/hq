@@ -961,6 +961,10 @@ The goals can also be in a folder of the repository, for one that holds other wo
 
 An empty task for a repository with no `goals.md` is refused beside the form, with the repository named as the pages name it, and says to type a task or add `goals.md` first.
 
+The box for the task says that leaving it empty works on the repository's goals. The Log keeps each start of a repository's goals as a goals entry that reads "Started", with the `goals.md` `hq` works toward, and not the folder it keeps them by.
+
+`hq-tui` starts a repository's goals the same way: press n, leave the task empty and give the repository. Its status line then says `hq` works toward the repository's goals.
+
 ## How it works
 
 `POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there. Such a session raises a card only by asking outright, through `POST /ask`.

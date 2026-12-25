@@ -103,7 +103,7 @@
   <details class="entry">
     <summary>
       <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{or (index $.Words .Kind) .Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}}{{if eq .By "device"}} <span>by you</span>{{else if eq .By "orchestrator"}} <span>by the orchestrator</span>{{else if .By}} <span>by {{.By}}</span>{{end}}{{with .Cause}} <span>{{or (index $.Words .) .}}</span>{{end}} <time>{{when .Answered}}</time></header>
-      <p class="answer">{{if and (eq .Kind "permission") (eq .Answer "allow")}}Allow{{else if and (eq .Kind "permission") (eq .Answer "deny")}}Deny{{else if eq .Kind "share"}}{{with .Answer}}{{.}}%{{else}}No cap{{end}}{{else}}{{.Answer}}{{end}}</p>
+      <p class="answer">{{if and (eq .Kind "permission") (eq .Answer "allow")}}Allow{{else if and (eq .Kind "permission") (eq .Answer "deny")}}Deny{{else if eq .Kind "share"}}{{with .Answer}}{{.}}%{{else}}No cap{{end}}{{else if eq .Kind "goals"}}Started{{else}}{{.Answer}}{{end}}</p>
       <p class="about">{{.Lead}}</p>
     </summary>
     <pre>{{.Subject}}</pre>
@@ -215,7 +215,7 @@
   <form method="post" action="/tasks">
     <input type="hidden" name="id" value="{{.Fresh}}">
     <label for="task">What you want</label>
-    <textarea id="task" name="text" placeholder="In your words, or nothing to work the repository’s goals"></textarea>
+    <textarea id="task" name="text" placeholder="In your words. Leave it empty to work on the repository’s goals."></textarea>
     {{if or .Dirs .GitHub}}
     <label for="dir">Repository</label>
     <select id="dir" name="dir">{{range .Dirs}}<option value="{{.Dir}}">{{.Name}}</option>{{end}}{{with .GitHub}}<optgroup label="On GitHub">{{range .}}<option value="{{.}}">{{.}}</option>{{end}}</optgroup>{{end}}<option value="(another)">Another repository…</option></select>

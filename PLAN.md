@@ -398,6 +398,7 @@ One line for each piece. A new piece is a new line at the end.
 - A worker is asked not to say whether its work is pushed or merged, which `hq` does after its report: on 2026-12-25 a card said "not pushed" beside the pull request of that same work.
 - A card for work not pushed because of commits only in his copy names the repository and says to push them, then tap Accept, instead of "Push or fetch in" a folder; refused pushes and merges off GitHub no longer say `origin`.
 - The Principles page gives a day as "Dec 24, 2026", and a grade's verdict from the judge without Markdown marks.
+- The task box says plainly that leaving it empty works on the repository's goals, `hq-tui` starts them that way too instead of saying a task needs words, and the Log's goals entry reads "Started" in place of a folder.
 
 ### Tests
 

@@ -460,6 +460,21 @@ func TestTerminalAddsATask(t *testing.T) {
 	}
 }
 
+func TestTerminalStartsARepositorysGoalsWithNoTask(t *testing.T) {
+	agents(t)
+	counted := filepath.Join(t.TempDir(), "read")
+	bank(t, counted)
+	started := start(t, t.TempDir(), t.TempDir())
+	console := terminal(t, started)
+
+	// The task is left empty, as on the Tasks page, and the repository is one on GitHub.
+	console.press(t, "n", enter, "acme/bank/apps/wallet", enter)
+
+	console.screen.shows(t, "hq works toward the repository's goals.")
+	readings(t, counted, 1)
+	assert.Contains(t, page(started, console.cookie, "/log").body, "hq works toward the goals in acme/bank/apps/wallet/goals.md.")
+}
+
 func TestTerminalShowsAWholeRefusalBelowTheForm(t *testing.T) {
 	agents(t)
 	started := start(t, t.TempDir(), t.TempDir(), "-repo", named(t, "greet"))
