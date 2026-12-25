@@ -40,7 +40,7 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 	// Finished work on GitHub is merged with its branch each time GitHub's webhook says that branch moved, so a conflict
 	// goes back to its worker at once. A worker's question is read again then, as its options may no longer hold.
 	base := ""
-	if j.hosted != "" && (j.at.Kind == review && j.at.Streak < unattended || j.at.Kind == decision) {
+	if j.hosted != "" && (j.at.Kind == review || j.at.Kind == decision) {
 		base, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
 	}
 	pushed := j.listen(base)
@@ -263,7 +263,8 @@ func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (
 		j.at.Phase, j.at.By, j.at.Reply = settling, orchestrator, ""
 		return j.at, true
 	}
-	if clashing == "" {
+	// Work sent back three times in a row since the user last replied stays on its card through a conflict.
+	if clashing == "" || j.at.Streak >= unattended {
 		return position{}, false
 	}
 	// Files the worker left uncommitted would block leaving the merge open, and its card already says so.

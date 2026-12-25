@@ -400,6 +400,7 @@ One line for each piece. A new piece is a new line at the end.
 - A card for work not pushed because of commits only in his copy names the repository and says to push them, then tap Accept, instead of "Push or fetch in" a folder; refused pushes and merges off GitHub no longer say `origin`.
 - The Principles page gives a day as "Dec 24, 2026", and a grade's verdict from the judge without Markdown marks.
 - The task box says plainly that leaving it empty works on the repository's goals, `hq-tui` starts them that way too instead of saying a task needs words, and the Log's goals entry reads "Started" in place of a folder.
+- Work on a `review` card is watched for moves of its branch however often it was sent back. On 2026-12-25 the wallet's pay review, sent back three times in a row before it was held as too large to judge, was never checked again once it fit. A conflict still leaves such work on its card, as a fourth send-back in a row is not made.
 
 ### Tests
 

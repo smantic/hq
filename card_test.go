@@ -557,6 +557,37 @@ func TestPushThatConflictsWithWorkOnACardSendsItBackToItsWorker(t *testing.T) {
 	}
 }
 
+func TestPushThatConflictsWithWorkSentBackThreeTimesInARowLeavesItOnItsCard(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
+	cookie := pair(t, started)
+	id := oversized(t, turns, started, cookie, repo, bare, 3)
+
+	// The branch moves with a words.txt of its own, which clashes with the work's. hq finds the move with no webhook.
+	later := ahead(t, bare)
+	moved := func(commit string) {
+		require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", commit).Run())
+	}
+	clashing := later("words.txt", "short\n")
+	moved(clashing)
+	require.Eventually(t, func() bool {
+		fetched, err := exec.Command("git", "-C", repo, "rev-parse", "refs/remotes/origin/main").Output()
+		return err == nil && strings.TrimSpace(string(fetched)) == clashing
+	}, patience, tick)
+
+	// Then the branch takes the work's words.txt, so the work merges cleanly and fits. The first turn after both moves
+	// is the judge's: the worker was not sent back a fourth time for the conflict.
+	moved(later("words.txt", tooLong))
+	judging := next(t, turns)
+	assert.NotContains(t, judging.flags, "--resume\n"+id+"\n")
+	assert.Contains(t, judging.stdin, "+++ b/greet.go")
+	judging.print <- typed(passed)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	assert.Empty(t, turns)
+}
+
 func TestPushThatMergesCleanlyLeavesTheWorkOnItsCard(t *testing.T) {
 	identity(t)
 	turns := agents(t)
@@ -637,33 +668,58 @@ func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
-func TestWorkTooLargeToJudgeIsJudgedOnceWhatWouldLandOfItFits(t *testing.T) {
-	const held = "Not merged: the diff is too large to judge."
-	identity(t)
-	turns := agents(t)
-	repo, bare := hub(t)
-	started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
-	cookie := pair(t, started)
+// tooLong is a file too large for the judge to read.
+var tooLong = strings.Repeat("long ", 55<<10)
+
+// oversized has a greeting task's worker commit another task's file, too large to judge, beside its own change. Its
+// checks fail the given number of times in a row, each sending the work back, then pass. It returns the task's id.
+func oversized(t *testing.T, turns <-chan turn, started site, cookie, repo, bare string, failed int) string {
+	t.Helper()
 	id := assign(t, started, cookie, greetingTask, repo)
 	worker := begin(t, turns, id)
-	// The work carries another task's large file, which has not landed yet, beside its own small change.
-	large := strings.Repeat("long ", 55<<10)
-	commit(t, worker.dir, "words.txt", large)
+	commit(t, worker.dir, "words.txt", tooLong)
 	commit(t, worker.dir, "greet.go", greetingCode)
+	for range failed {
+		require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.conclusion"), []byte("failure"), 0o600))
+		worker.print <- typed(greetingDone)
+		worker = next(t, turns)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.conclusion"), []byte("success"), 0o600))
 	worker.print <- typed(greetingDone)
-	waitForCard(t, started, cookie, held)
+	waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
+	return id
+}
 
-	// The other task lands the large file as the work has it, so what would land of the work is its own change. hq finds
-	// the move with no webhook, and the judge reads that change alone.
-	later := ahead(t, bare)
-	require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", later("words.txt", large)).Run())
-	judging := next(t, turns)
-	assert.NotContains(t, judging.stdin, "words.txt")
-	assert.Contains(t, judging.stdin, "+++ b/greet.go")
-	judging.print <- typed(passed)
-	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
-	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
-	assert.Empty(t, turns)
+func TestWorkTooLargeToJudgeIsJudgedOnceWhatWouldLandOfItFits(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// failed is how many times in a row the work's checks failed before they passed.
+		failed int
+	}{
+		{"ChecksPassedFirstTime", 0},
+		{"SentBackThreeTimesInARow", 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns := agents(t)
+			repo, bare := hub(t)
+			started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
+			cookie := pair(t, started)
+			id := oversized(t, turns, started, cookie, repo, bare, test.failed)
+
+			// The other task lands the large file as the work has it, so what would land of the work is its own change.
+			// hq finds the move with no webhook, and the judge reads that change alone.
+			later := ahead(t, bare)
+			require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", later("words.txt", tooLong)).Run())
+			judging := next(t, turns)
+			assert.NotContains(t, judging.stdin, "words.txt")
+			assert.Contains(t, judging.stdin, "+++ b/greet.go")
+			judging.print <- typed(passed)
+			require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			assert.Empty(t, turns)
+		})
+	}
 }
 
 func TestOrchestratorAnswersAWorkersQuestionFromAPrinciple(t *testing.T) {
