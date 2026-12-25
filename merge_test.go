@@ -1446,7 +1446,7 @@ func TestWorkWhosePrinciplesHqCannotReadGoesToTheUser(t *testing.T) {
 
 func TestJudgeLookingAgainIsShownItsEarlierReasonAndWhatChanged(t *testing.T) {
 	const turnedDown = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`
-	large := func(letter string) string { return strings.Repeat(strings.Repeat(letter, 59)+"\n", 1000) }
+	large := func(letter string) string { return strings.Repeat(strings.Repeat(letter, 59)+"\n", 2000) }
 	for _, test := range []struct {
 		name string
 		// first is what the worker commits before the judge turns it down, and then what it commits after, if anything.
