@@ -197,7 +197,7 @@ A device on the tailnet is stored in `~/.hq/device` by its Tailscale node, as `t
 
 Tap "Turn on notifications" on the Queue page. `hq` then sends a push the moment a worker's card arrives: nobody sits at a worker's terminal.
 
-A push names the task's repository, for example "shop", and asks one short question, which shows on the lock screen. It is the first question in the first line of what was asked: "Can the worker run git push origin main?" for a command, or the question a card's summary opens with. A first line that asks nothing, such as the worker's report when there is no summary, is followed by the question its card asks, such as "Accept this work?". What was asked is cut to 100 characters. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
+A push names the task's repository, for example "shop", and asks one short question, which shows on the lock screen. It is the first question in the first line of what was asked: "Can the worker run git push origin main?" for a command, or the question a card's summary opens with. A first line that asks nothing, such as the worker's report when there is no summary, is followed, after a colon, by the question its card asks, so the push is one question: "Blog draft ready: accept this work?". What was asked is cut to 100 characters. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
 
 A tap on a notification opens only a page of `hq`'s own. A notification that names any other address opens the Queue.
 
@@ -210,6 +210,8 @@ A digest that did not go while `hq` was off goes when `hq` starts that same even
 The digest also lists each loop that read a repository, after the reviews: the repository, the time and what the loop found. Its count says how many ran, such as "3 loops ran". An idea a loop proposes is a card, and pushes as one.
 
 A tap on a card's notification opens the Queue at that card, with its heading clear of the tabs. A place the Tab key lands scrolls clear of them too.
+
+The Queue page's lines on the Claude sign-in and on your commandments show at the top in amber, as warnings. So does the Principles page's line that no agent is given your commandments.
 
 ## Models
 
@@ -243,6 +245,8 @@ A repository on GitHub that cannot be cloned, such as one whose name is mistyped
 On the Tasks page a task's checklist shows under its text, after the line "hq checks the work against this list:".
 
 The count of open tasks sits just above their list, under the form, nearer to the list than to the form.
+
+An open task's time reads "added", such as "added Dec 24 12:00", so it is not taken for how long it has had its state. A closed task's time follows how it ended, and is when it ended.
 
 ### A task as a workflow
 
@@ -498,6 +502,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 - A GitHub repository that tasks used in two folders shows once, here and in the list of repositories on the Tasks page, as the folder its latest task used. A share set before for the other folder still holds for its tasks.
 - Shares that add up to more than 100% are refused beside the form, which says to lower them.
 - The Log shows each share set as a "budget" entry, with its percent, or "No cap" for one left empty.
+- An empty box reads "No cap", in the Log's words, so it is not taken for a share of nothing.
 
 ### Cards
 
@@ -986,6 +991,8 @@ When `hq` cannot read or write its own files, as on a full disk, a form says so 
 Each worktree is a clone made with `git clone --no-local`, so it shares no git folder and no object file with the repository. `hq` runs its own git in the repository only, and reads a worker's commit by fetching it from the worktree, which runs none of the hooks or settings a worker can put in the worktree's git folder. git runs inside a worktree only where its worker runs: to make it, to see whether the worker left files uncommitted, and to leave a conflict open. With `-workers`, that is the workers' container, so nothing a worker writes in its worktree runs in `hq`'s.
 
 In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as your checkout last fetched them, also after a `git fetch` in the worktree. So `origin/<branch>` is the branch the work merges into. Your checkout's own branches, which can hold commits you never pushed, are not shown there.
+
+A Log entry shows its answer and the first line of what was asked, with a mark at its side, as Closed tasks on the Tasks page have. Tap it to read all of what was asked.
 
 ## Limits
 

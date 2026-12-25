@@ -800,15 +800,18 @@ func (s *server) push(ctx context.Context, card entry, asked string) {
 	if quiet {
 		return
 	}
-	// The lock screen shows a short question: the first one in the first line of what was asked, or that line and
-	// then the question its kind of card asks, which opens the card's legend.
+	// The lock screen shows one short question: the first one in the first line of what was asked, or that line and,
+	// after a colon, the question its kind of card asks, which opens the card's legend.
 	line, _, _ := strings.Cut(strings.TrimSpace(asked), "\n")
 	end := "."
-	if asks, _, found := strings.Cut(legends[card.Kind], "? "); found {
-		end = ". " + asks + "?"
-	}
-	if at := strings.Index(line+" ", "? "); at >= 0 {
+	asks, _, found := strings.Cut(legends[card.Kind], "? ")
+	switch at := strings.Index(line+" ", "? "); {
+	case at >= 0:
 		line, end = line[:at], "?"
+	case found && strings.TrimRight(line, ".!:;, ") != "":
+		end = ": " + strings.ToLower(asks[:1]) + asks[1:] + "?"
+	case found:
+		line, end = asks, "?"
 	}
 	line = strings.TrimRight(line, ".!:;, ")
 	if brief := []rune(line); len(brief) > pushBrief {
@@ -817,7 +820,7 @@ func (s *server) push(ctx context.Context, card entry, asked string) {
 	// A map of strings always encodes.
 	message, _ := json.Marshal(map[string]string{
 		"title": card.Where(),
-		"body":  strings.TrimPrefix(line+end, ". "),
+		"body":  line + end,
 		"url":   "/?" + card.ID + "#" + card.ID,
 	})
 	// Every subscribed device is tried: one that fails does not keep the push from the rest.
