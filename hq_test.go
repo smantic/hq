@@ -1292,6 +1292,34 @@ func TestOldestOpenTasksGetTheWorkersAfterARestart(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestTaskTheOrchestratorHoldsWaitsForTheWorkAheadOfItNotForATaskThatUnblocksThatWork(t *testing.T) {
+	identity(t)
+	turns, orders := crew(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, first)
+	second := assign(t, started, cookie, "Say goodbye", repo)
+	next(t, orders).print <- typed(`{"reply":"","tasks":[],"order":[],"held":[2],"principle":false}`)
+
+	// The first task's work stops on hq's own judge, and the orchestrator adds a task to unblock it, which goes first.
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- ""
+	next(t, turns).print <- typed(`{"text":"Make the judge answer","dir":"` + repo + `"}`)
+	waitForCard(t, started, cookie, "hq added a task to unblock this")
+	begin(t, turns, fixFor(t, started, first))
+
+	// The held task waits for the work the orchestrator put ahead of it, and starts once that work closes, while the
+	// task added to unblock it is still open.
+	tasks := page(started, cookie, "/tasks").body
+	assert.Contains(t, tasks, "<span>waiting for #1 to close</span>")
+	assert.NotContains(t, tasks, "waiting for #3")
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	begin(t, turns, second)
+}
+
 func TestSessionsAreGivenTheAddressHqListensOn(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
