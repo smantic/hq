@@ -552,18 +552,13 @@ func (j *job) leave(ctx context.Context, link string) (position, error) {
 		fence + "\n" + j.subject(j.at.Shown, j.at.Checks, link, j.at.Unpushed, j.at.Note) + "\n" + fence + "\n"
 	var known []string
 	var tasks []entry
-	// A review's answers are its own and Close task, which the card adds.
-	answers := append(slices.Clone(j.at.Options), closeTask)
-	switch j.at.Kind {
-	case decision:
+	if j.at.Kind == decision {
 		j.site.mu.Lock()
 		tasks, _ = answered(j.site.tasks)
 		j.site.mu.Unlock()
 		known = dirs(tasks)
 		prompt += "\nIts options:\n- " + strings.Join(j.at.Options, "\n- ") + "\n" +
 			"\nThe task's directory: " + j.task.Dir + "\nThe directories on hq's list:\n" + about(known)
-	case review:
-		prompt += "\nIts options:\n- " + strings.Join(answers, "\n- ") + "\n"
 	}
 	// The worker's change alone, from where its branch left the user's. One too large is left out, and the card's text
 	// stands.
@@ -572,21 +567,13 @@ func (j *job) leave(ctx context.Context, link string) (position, error) {
 		prompt += "\nThe diff, between two lines that read " + fence + ":\n" + fence + "\n" + diff + "\n" + fence + "\n"
 	}
 	var summary struct {
-		Summary   string `json:"summary"`
-		Move      string `json:"move"`
-		Recommend string `json:"recommend"`
+		Summary string `json:"summary"`
+		Move    string `json:"move"`
 	}
 	// The card holds all it says without a summary, so a turn that fails leaves the summary out.
 	_, err = j.consult(ctx, prompt+"\n"+summaryAsk, summarySchema, summaryRules, &summary)
 	if err == nil {
 		j.at.Summary = flat(summary.Summary)
-	}
-	// A review marks only an answer it offers.
-	if j.at.Kind == review {
-		j.at.Recommend = ""
-		if err == nil && slices.Contains(answers, summary.Recommend) {
-			j.at.Recommend = summary.Recommend
-		}
 	}
 	// The move is offered only to another repository a task has used here, so the turn cannot send the task somewhere new.
 	move := filepath.Clean(strings.TrimSpace(summary.Move))

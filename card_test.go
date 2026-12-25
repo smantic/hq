@@ -329,40 +329,6 @@ func TestReviewCardLeadsWithASummaryOfTheChange(t *testing.T) {
 	}, patience, tick)
 }
 
-func TestReviewCardMarksTheAnswerTheOrchestratorRecommends(t *testing.T) {
-	for _, test := range []struct {
-		name, recommend string
-		// marked is the answer the card marks Recommended, empty for none.
-		marked string
-	}{
-		{"AnAnswerTheCardOffers", "Accept", "Accept"},
-		{"AnAnswerTheCardDoesNotOffer", "Merge it", ""},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			turns, summaries := scribes(t)
-			started := start(t, t.TempDir(), t.TempDir())
-			cookie := pair(t, started)
-			id := assign(t, started, cookie, greetingTask, repository(t))
-			worker := begin(t, turns, id)
-			commit(t, worker.dir, "greeting.txt", "Hello!\n")
-			worker.print <- typed(greetingDone)
-
-			// The turn that writes the summary is shown the card's answers, and picks the one it recommends.
-			summary := next(t, summaries)
-			assert.Contains(t, summary.stdin, "Its options:\n- Accept\n- Retry\n- Close task\n")
-			summary.print <- typed(`{"summary":"Accept the greeting's exclamation mark? It waits for you because hq cannot test it.","recommend":"` + test.recommend + `"}`)
-
-			waitForCard(t, started, cookie, "Accept the greeting&#39;s exclamation mark?")
-			queue := page(started, cookie, "/").body
-			if test.marked == "" {
-				assert.NotContains(t, queue, "<em>Recommended</em>")
-				return
-			}
-			assert.Contains(t, queue, `value="`+test.marked+`" class="recommended">`+test.marked+` <em>Recommended</em>`)
-		})
-	}
-}
-
 func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
 	turns, summaries := scribes(t)
 	repo := repository(t)
