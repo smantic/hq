@@ -4882,6 +4882,7 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.Equal(t, "Say in the worker rules that a task can be canceled", worker.stdin)
 	commit(t, worker.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello!\"\n")
 	worker.print <- typed(doneResult)
+	next(t, turns).print <- typed(passed)
 	waitForCard(t, started, cookie, "Not merged: hq proposed this task itself, so its work merges only with you.")
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>proposal</span> <span>by you</span>")
 	assert.Empty(t, turns)

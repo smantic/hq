@@ -53,6 +53,10 @@ func TestWorkIsPushedWhereItsPullRequestComesFrom(t *testing.T) {
 
 			worker.print <- typed(greetingDone)
 
+			// Work pushed to the fork passes its checks there, and the judge reads it before the rule holds it for the user.
+			if test.forked {
+				next(t, turns).print <- typed(passed)
+			}
 			review := waitForCard(t, started, cookie, test.card)
 			log := calls(t, bare)
 			assert.NotContains(t, log, "pr merge")
