@@ -30,6 +30,7 @@ article { background: var(--card); border: 1px solid var(--line); border-radius:
 article header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 article header span { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 9px; border-radius: 999px; background: var(--grey-back); color: var(--grey); font-size: 12px; font-weight: 600; }
 article header time { margin-left: auto; font-size: 13px; color: var(--soft); }
+article header b { min-width: 0; overflow-wrap: anywhere; }
 /* A card's or a Log entry's first chip takes the colour of its kind, and a task's last chip that of its state. */
 [data-kind] > span:first-of-type { order: -1; }
 [data-kind] > span:first-of-type::before, [data-state] > span:last-of-type::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }

@@ -1111,3 +1111,5 @@ On GitHub, each pull request and each push to `main` runs `golangci-lint` with t
 The same workflow runs `.github/scripts/check-comments`, which fails on a comment over two lines or one naming a ticket, and `deadcode -test ./...`, which fails on a function nothing reaches.
 
 `TestEveryPageWorksOnAPhoneAndForEveryone` draws every page in Chromium, on a 320-pixel phone and a 1280-pixel desktop, with sample tasks and cards. It fails on what axe-core finds under WCAG 2.2 A and AA, such as contrast, target size and labels, on a page that scrolls sideways, and on a focus that shows no outline. It needs Chromium or Chrome on `PATH`. `.github/scripts/screens <folder>` runs it and saves the pictures there. Under the race detector the tests take longer than `go test`'s default ten minutes, so CI's script gives them twenty.
+
+One sample repository has a long name with no place to break, so a page that only fits short names fails it too.

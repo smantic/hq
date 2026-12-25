@@ -551,7 +551,8 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	begin(t, turns, assign(t, started, cookie, greeting, named(t, "greet"))).print <- typed(askResult)
 	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 	asking(t, turns, started, cookie, named(t, "shop"))
-	reviewed := begin(t, turns, assign(t, started, cookie, greetingTask, named(t, "notes")))
+	// A repository whose name has no place to break still fits the narrowest phone.
+	reviewed := begin(t, turns, assign(t, started, cookie, greetingTask, named(t, "familyrecipesandhouseholdnotesarchive")))
 	commit(t, reviewed.dir, "greet.go", greetingCode)
 	// A report longer than a card shows at once is scrolled inside it.
 	report, err := json.Marshal(map[string]any{"status": "done", "report": strings.Repeat("go test ./... passes.\n", 40), "options": []string{}})
