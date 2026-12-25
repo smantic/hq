@@ -19,6 +19,8 @@ nav a[aria-current] svg { stroke-width: 2.2; }
 body > h1 { max-width: 42rem; margin: 0 auto; padding: 28px 20px 0; font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
 main { max-width: 42rem; margin: 0 auto; padding: 14px 12px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .status { margin: -8px 8px 2px; color: var(--soft); font-size: 14px; }
+/* A count under a warning, not the heading, keeps to the list it counts. */
+main > * + #summary .status { margin-top: 6px; }
 /* The count of open tasks heads their list, below the form. */
 [data-page=Tasks] #summary .status { margin: 4px 8px -4px; }
 /* A list's column takes the page's width, not its widest line's, which would push every card past a phone's edge. */
@@ -51,7 +53,7 @@ pre { margin: 0 0 14px; padding: 12px; background: var(--paper); border-radius: 
 [data-page=Tasks] article pre, [data-page=Principles] article pre { padding: 0; background: none; font: 15px/1.5 system-ui, sans-serif; }
 /* The commandments read as a formatted document. */
 .document { overflow-wrap: anywhere; }
-.document > :first-child { margin-top: 0; }
+.document > :first-child, article > p:first-child { margin-top: 0; }
 .document h1 { margin: 0 0 12px; font-size: 22px; line-height: 1.2; }
 .document h2 { margin: 28px 0 6px; font-size: 18px; line-height: 1.3; }
 .document h3, .document h4 { margin: 20px 0 6px; font-size: 16px; }
@@ -118,11 +120,14 @@ main > .review { justify-self: center; margin: 0; }
 details summary { color: var(--soft); min-height: 32px; }
 main > details:not(.end, .more) > summary { display: flex; align-items: center; min-height: 52px; padding: 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); font-weight: 600; list-style: none; cursor: pointer; }
 main > details:not(.end, .more) > summary::-webkit-details-marker { display: none; }
-main > details:not(.end, .more) > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+main > details:not(.end, .more) > summary::after, .entry > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
 main > details:not(.end, .more)[open] > summary { margin-bottom: 12px; }
-main > details:not(.end, .more)[open] > summary::after { transform: rotate(45deg); }
+main > details:not(.end, .more)[open] > summary::after, .entry[open] > summary::after { transform: rotate(45deg); }
 main > details > article + article { margin-top: 12px; }
-.entry summary { color: var(--ink); list-style: none; cursor: pointer; }
+/* An entry opens like the closed tasks do, with the same mark beside it. */
+.entry summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; color: var(--ink); list-style: none; cursor: pointer; }
+.entry summary > * { grid-column: 1; }
+.entry summary::after { grid-column: 2; grid-row: 1 / span 3; }
 .entry summary::-webkit-details-marker { display: none; }
 .entry header { margin-bottom: 6px; }
 .entry p { margin: 0; }
@@ -153,10 +158,12 @@ article > .about + form { margin-top: 14px; }
 /* A server's refusal shows above the tabs, in the failure colour, and leaves the page as it was. */
 .error { margin: 0; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
 form + .error, button + .error { margin-top: 8px; }
-.error .more { margin: 8px 0 0; font-weight: 400; }
+.error .more, .warning .more { margin: 8px 0 0; font-weight: 400; }
 /* A form waiting on hq dims its buttons, unless the answer comes at once. */
 form[aria-busy=true] button { opacity: .6; cursor: progress; transition: opacity .2s .3s; }
-.offline { margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--amber-back); color: var(--amber); font-weight: 600; }
+/* A warning, such as that hq is out of reach, shows in amber. */
+.offline, .warning { margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--amber-back); color: var(--amber); font-weight: 600; }
+article > .warning + * { margin-top: 12px; }
 .notice { margin: 0; padding: 12px 16px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-back); color: var(--green); font-weight: 600; }
 /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
 [data-page=Chat] #exchanges > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }

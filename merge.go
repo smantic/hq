@@ -1177,6 +1177,8 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 		m.at.Checks = m.ran
 		return "Not merged: " + err.Error()
 	}
+	// The work is on origin now, whatever kept it off before.
+	m.at.Unpushed = ""
 	required, err := m.required(ctx)
 	if err != nil {
 		return m.halted(err)

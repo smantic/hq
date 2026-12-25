@@ -1142,6 +1142,45 @@ func TestCardOfATaskSurvivesARestartWithTemporal(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestReviewCardForAFaultOfHqsOwnToolsIsCheckedAgainAfterARestart(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	address, store, home := temporal(t), t.TempDir(), t.TempDir()
+	started := start(t, store, home, "-temporal", address)
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	// The judge does not answer, and the orchestrator finds no task that would put that right.
+	next(t, turns).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
+	waitForCard(t, started, cookie, "the judge did not answer")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	require.Equal(t, 0, started.stop())
+
+	// The card came from a fault of hq's own tool, so the next hq checks the work again. The judge fails again, and
+	// the same card comes back, with no second push.
+	again := start(t, store, home, "-temporal", address)
+	next(t, turns).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
+	waitForCard(t, again, cookie, "the judge did not answer")
+	require.Equal(t, 0, again.stop())
+	assert.Len(t, device.received(), 1)
+
+	// Once the judge answers, the work merges with no card.
+	last := start(t, store, home, "-temporal", address)
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(last, cookie, "/tasks").body, "<span>merged ")
+	}, patience, tick)
+	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+	assert.NotContains(t, page(last, cookie, "/").body, "<article ")
+	assert.Len(t, device.received(), 1)
+}
+
 func TestOpenTaskIsTakenUpByItsWorkflowAfterEachRestart(t *testing.T) {
 	turns := agents(t)
 	repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
