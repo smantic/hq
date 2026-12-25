@@ -1625,12 +1625,16 @@ func TestTapOnANotificationOpensItsCardClearOfTheTabs(t *testing.T) {
 	tab := browser(t, started, cookie)
 	for _, size := range screens {
 		t.Run("on a "+size.name, func(t *testing.T) {
-			require.NoError(t, chromedp.Do(tab,
+			// A tap opens the card in a new window. In the same tab, the same address reloads the page, and the
+			// navigation ends before the reloaded page has scrolled to the card.
+			page, closed := chromedp.NewContext(tab)
+			defer closed()
+			require.NoError(t, chromedp.Do(page,
 				chromedp.EmulateViewport(size.width, 400, chromedp.EmulateScale(size.scale)),
 				chromedp.Navigate(started.url+"/?"+named+"#"+named),
 			))
 			// The card's heading, with its task's number and repository, is on the screen and not under the tabs.
-			hidden, err := chromedp.Run(tab, chromedp.Evaluate[bool](`new Promise(done => requestAnimationFrame(() => {
+			hidden, err := chromedp.Run(page, chromedp.Evaluate[bool](`new Promise(done => requestAnimationFrame(() => {
 				const heading = document.getElementById(`+strconv.Quote(named)+`).querySelector("header").getBoundingClientRect();
 				const tabs = document.querySelector("nav").getBoundingClientRect();
 				done(heading.top < 0 || heading.bottom > innerHeight || heading.bottom > tabs.top && heading.top < tabs.bottom);
