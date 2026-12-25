@@ -241,6 +241,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - Asked whether an idea a loop finds should start as a task on its own, since on 2026-12-20 he chose a card per idea and on 2026-12-23 asked for only high-level issues, he chose "Ask me about each idea": "Each idea stays a card you add or dismiss, as you chose on Dec 20. Its work also comes to you before it merges."
 - "So I think i want the judge to judge on my own taste and expectation. Except its really just about good human friendly design, instead of something ignorant of that." Shown a design standard of nine rules from established practice (Nielsen's heuristics, ISO 9241-110, WCAG 2.2 AA, GOV.UK), with his words beside each, he chose "Yes, build it as the doc says": "The nine rules join your commandments, and hq gets machine checks, before and after pictures and test drives. You grade the first ten visible changes before the judge decides alone." Then: "Also i never want to have an invalid option presented to me", which the standard's rule on cards now says.
 - "Also i never want to have an invalid option presented to me." Every option on a card can be done when he taps it, and a card whose options stop holding changes or goes.
+- "We need a software project that you can just run automonously through the factory so you can identify the weak points and self improve them recursively", then "Can you have it build a wallet interface / CLI for bank? using an API key". Asked whether to build it inside smantic/bank, beside the Bank project's work, he chose "In bank, the wallet only": the factory builds the wallet in bank on its verified core, and bank's own goals, in its root `goals.md`, stay with the Bank project.
 
 ## Status
 
@@ -362,6 +363,7 @@ One line for each piece. A new piece is a new line at the end.
 - The orchestrator's chat cannot answer another agent's question, such as a download request: the answer goes to an asker `hq` cannot check, so only his tap gives it.
 - An agent outside `hq` takes back a question it asked through `/ask` by sending the same body with `DELETE`: the card leaves the Queue unanswered and is not logged. The downloads share app in his homelab asks each download request this way, and takes the card back when he decides the request on its own page or the request runs out.
 - A required check whose run GitHub listed a moment after the others is waited for, and a pull request that conflicts, on which GitHub starts no workflow, goes back to its worker. On 2026-12-24 the first had hq run a task's other checks three times and send it back, which used up its budget, and the second had hq close and reopen its pull request for checks that could not start.
+- The image has Rust, stable with clippy and rustfmt and a pinned nightly with rust-src that `cargo +nightly` finds, and Node 24 with Playwright and its Chromium, so workers and goal checks build and test repositories written in them, such as smantic/bank's crates, its WebAssembly core and its test bank with its page tests.
 
 ### Tests
 
@@ -529,6 +531,7 @@ His decisions of 2026-12-20, in this order. Each step is proven on ripper with a
 - **`hq`'s own goals.md** holds the ten goals, each heading in his words. Each check runs the tests that prove the goal and passes only when every one of them ran and passed, so a renamed or failing test makes the goal unmet again.
 - A program `hq` starts, a worker's tests and the CI script included, is given none of Temporal's settings, so a test that starts `hq` passes on ripper as it does on GitHub.
 - A goal's open task closes once the goal's check passes: its pull request first, so none merges after, then the task with its cards and its worker, so no card asks about a goal that is already met and no worker spends on it.
+- A repository's goals start with no task: an empty task on the Tasks page, from a paired device, with a repository whose branch has a `goals.md`, has `hq` keep where its goals are and read them, at once and at each start. Named as `owner/name/folder`, only that folder's `goals.md` is read and its checks run in that folder, so the factory can build bank's wallet without working bank's own goals. Every file named `goals.md` merges only with him. Starting the goals of every repository `hq`'s login can reach was dropped: giving the login bank for the wallet would have started bank's own goals.
 
 ### Smaller pieces
 

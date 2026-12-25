@@ -4957,6 +4957,29 @@ func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testin
 	assert.Empty(t, turns)
 }
 
+func TestLoopsLookOnlyAtTheFolderWhoseGoalsAreWorked(t *testing.T) {
+	_, loops := fakes(t, loopAsk)
+	counted := filepath.Join(t.TempDir(), "read")
+	bank(t, counted)
+	started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
+	cookie := pair(t, started)
+	require.Equal(t, http.StatusSeeOther, pursue(started, "Cookie", cookie, "acme/bank/apps/wallet").status)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<b>bank/apps/wallet</b> <span>1 goal, 1 met</span>")
+	}, patience, tick)
+
+	require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+
+	// Each loop is told that only the wallet's folder is worked, and where its goals are.
+	for range 3 {
+		loop := next(t, loops)
+		assert.True(t, strings.HasPrefix(loop.stdin, "Repository: bank, only the project in its folder apps/wallet, "+
+			"whose goals are in apps/wallet/goals.md\n\nThe user's principles:\n"))
+		loop.print <- typed(`{"text":"","budget":0}`)
+	}
+	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/log").body, "<span>loop</span>") == 3 }, patience, tick)
+}
+
 func TestLoopsLeaveARepositoryWhoseShareIsUsedUp(t *testing.T) {
 	turns, loops := fakes(t, loopAsk)
 	repo, counted, week := repository(t), filepath.Join(t.TempDir(), "read"), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
@@ -5897,6 +5920,106 @@ func TestGoalsOfARepositoryOnGitHubAreReadFromItsBranchThere(t *testing.T) {
 	readings(t, counted, 1)
 	_, worker := goalWorker(t, turns)
 	assert.Equal(t, greetingGoal, worker.stdin)
+}
+
+// bank makes a repository whose root goals.md is another team's, and whose folder apps/wallet keeps the goals hq is to
+// work, with a README only a check run in that folder finds. A gh first on PATH clones it as any GitHub repository.
+func bank(t *testing.T, counted string, written ...string) {
+	t.Helper()
+	source, bin := repository(t), t.TempDir()
+	commit(t, source, "goals.md", "# Goals\n\n## Build a bank\n\nOne that holds what it owes.\n")
+	require.NoError(t, os.MkdirAll(filepath.Join(source, "apps", "wallet"), 0o700))
+	commit(t, source, "apps/wallet/README.md", "The wallet.\n")
+	goals(t, filepath.Join(source, "apps", "wallet"), counted, written...)
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+		`case "$1 $2" in "repo clone") git clone -q `+source+` "$4" ;; esac`+"\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// pursue sends the Tasks page's form with no task, naming a repository in the box beside the list.
+func pursue(started site, header, value, named string) reply {
+	form := url.Values{"id": {uuid.New().String()}, "text": {""}, "dir": {"(another)"}, "otherdir": {named}}
+	return request(context.Background(), http.MethodPost, started.url+"/tasks", header, value, form.Encode())
+}
+
+func TestGoalsOfAFolderOfAGitHubRepositoryAreWorkedWithNoTask(t *testing.T) {
+	turns := agents(t)
+	counted := filepath.Join(t.TempDir(), "read")
+	bank(t, counted, "The wallet has a README\nCheck: `test -f README.md`", greetingGoal)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	require.Equal(t, http.StatusSeeOther, pursue(started, "Cookie", cookie, "acme/bank/apps/wallet").status)
+
+	// Only the wallet's goals are read, and each check runs in its folder: the README is found there, so that goal is
+	// met. The other goal is a task whose text says where it is written. The bank's own goal at the root is no task.
+	readings(t, counted, 1)
+	_, worker := goalWorker(t, turns)
+	assert.Equal(t, "From apps/wallet/goals.md. Its check runs in apps/wallet.\n\n"+greetingGoal, worker.stdin)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<b>bank/apps/wallet</b> <span>3 goals, 2 met</span>")
+	}, patience, tick)
+	assert.Empty(t, turns)
+}
+
+func TestGoalsStartedWithNoTaskAreReadAgainAtTheNextStart(t *testing.T) {
+	turns := agents(t)
+	store, home, counted := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "read")
+	bank(t, counted)
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	require.Equal(t, http.StatusSeeOther, pursue(started, "Cookie", cookie, "acme/bank/apps/wallet").status)
+	readings(t, counted, 1)
+	require.Equal(t, 0, started.stop())
+
+	// No task holds the repository, and still hq reads its goals as it starts, from the folder the form named.
+	restarted := start(t, store, home)
+	readings(t, counted, 2)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(restarted, cookie, "/tasks").body, "<b>bank/apps/wallet</b> <span>1 goal, 1 met</span>")
+	}, patience, tick)
+	assert.Empty(t, turns)
+}
+
+func TestTasksPageStartsNoGoalsItCannotWork(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		form   url.Values
+		token  bool
+		reason string
+	}{
+		{"FromAnAgentWithTheToken", url.Values{"dir": {"(another)"}, "otherdir": {"acme/bank"}}, true, "the task is empty"},
+		{"OnAnotherMachine", url.Values{
+			"dir": {"(another)"}, "otherdir": {"acme/bank"}, "machine": {"(another)"}, "othermachine": {"box"},
+		}, false, "the task is empty"},
+		{"InAFolderWithNoGoals", url.Values{"dir": {"(another)"}, "otherdir": {"acme/bank/apps/none"}}, false, "has no apps/none/goals.md"},
+		{"InAFolderOutsideTheRepository", url.Values{"dir": {"(another)"}, "otherdir": {"acme/bank/../shop"}}, false, "is not a folder inside"},
+		// A folder says where a repository's goals are, so a task, which is done once, names none.
+		{"InAFolderWithATask", url.Values{
+			"text": {"Fix the wallet"}, "dir": {"(another)"}, "otherdir": {"acme/bank/apps/wallet"},
+		}, false, "acme/bank/apps/wallet"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			bank(t, filepath.Join(t.TempDir(), "read"))
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			header, value := "Cookie", cookie
+			if test.token {
+				header, value = "Authorization", "Bearer "+started.token
+			}
+			test.form.Set("id", uuid.New().String())
+
+			got := request(context.Background(), http.MethodPost, started.url+"/tasks", header, value, test.form.Encode())
+
+			require.Equal(t, http.StatusBadRequest, got.status)
+			assert.Contains(t, got.body, test.reason)
+			// hq keeps no folder of goals for the repository, so the Log says nothing of them, and no task was added.
+			assert.NotContains(t, page(started, cookie, "/log").body, "hq works the goals")
+			assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>#1</span>")
+			assert.Empty(t, turns)
+		})
+	}
 }
 
 func TestGoalsNextTaskKeepsItsBudget(t *testing.T) {

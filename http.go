@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -1957,6 +1958,10 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	order := slices.Clone(s.order)
 	read := maps.Clone(s.goals)
+	folders := map[string]string{}
+	for dir := range read {
+		folders[dir], _ = s.goalsFolder(dir)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1970,9 +1975,9 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
 	number := numbers(tasks)
 	states := worded(tasks, number, waiting, queued)
-	// The repositories hq was started with come first, then those of earlier tasks.
-	offered := projects(tasks, slices.Concat(s.repos, dirs(tasks)))
-	shelves := shelved(offered, read, tasks, states)
+	// The repositories hq was started with come first, then those of earlier tasks, then those whose goals alone it works.
+	offered := projects(tasks, slices.Concat(s.repos, dirs(tasks), slices.Sorted(maps.Keys(read))))
+	shelves := shelved(offered, read, folders, tasks, states)
 	// Then the GitHub repositories its login owns or is a collaborator on, less those already cloned here.
 	// One gh cannot list leaves the list as it was.
 	waited, stop := context.WithTimeout(r.Context(), unanswered)
@@ -2090,15 +2095,17 @@ type standing struct {
 	Task entry
 }
 
-// shelved lists the goals of each repository offered that has any, in the order offered. A goal is met, or stands where
-// its last task does.
-func shelved(offered []project, read map[string][]goal, tasks []entry, states map[string]status) []shelf {
+// shelved lists the goals of each repository offered that has any, in the order offered, named with the folder whose
+// goals.md holds them. A goal is met, or stands where its last task does.
+func shelved(
+	offered []project, read map[string][]goal, folders map[string]string, tasks []entry, states map[string]status,
+) []shelf {
 	var shelves []shelf
 	for _, known := range offered {
 		if _, has := read[known.Dir]; !has {
 			continue
 		}
-		kept := shelf{Name: entry{Dir: known.Dir, Repo: named(tasks, known.Dir)}.Where()}
+		kept := shelf{Name: path.Join(entry{Dir: known.Dir, Repo: named(tasks, known.Dir)}.Where(), folders[known.Dir])}
 		for _, aim := range read[known.Dir] {
 			shown := standing{goal: aim, status: states[aim.Last]}
 			if at := slices.IndexFunc(tasks, func(task entry) bool { return task.ID == aim.Last }); at >= 0 {
@@ -2261,15 +2268,20 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		if machine == another {
 			machine = r.PostForm.Get("othermachine")
 		}
+		text := strings.TrimSpace(r.PostForm.Get("text"))
 		// An agent's task names a repository hq has on its own machine, as over /mcp: nothing is cloned, and nothing
-		// runs on another machine, before the user's approval.
+		// runs on another machine, before the user's approval. With no task, a paired device starts a repository's goals.
 		switch {
 		case agent && strings.TrimSpace(machine) != "":
 			err = errors.New("only a paired device may name another machine")
+		case text == "" && (agent || strings.TrimSpace(machine) != ""):
+			err = errors.New("the task is empty: only a paired device starts a repository's goals, on hq's own machine")
+		case text == "":
+			err = s.pursue(r.Context(), dir)
 		case !agent:
 			dir, err = s.folder(r.Context(), machine, dir)
 		}
-		if err == nil {
+		if err == nil && text != "" {
 			err = s.add(r.Context(), entry{
 				ID: r.PostForm.Get("id"), Subject: r.PostForm.Get("text"), Dir: dir, Machine: machine, Pending: agent,
 			})
@@ -2322,6 +2334,62 @@ func (s *server) folder(ctx context.Context, machine, dir string) (string, error
 		return clone, err
 	}
 	return clone, nil
+}
+
+// pursue has hq work the goals of the repository the form names with no task: it keeps the folder whose goals.md holds
+// them, the root's when none is named, and reads them.
+func (s *server) pursue(ctx context.Context, named string) error {
+	// A GitHub repository may be named with a folder in it, as owner/name/folder.
+	folder, parts := "", strings.SplitN(strings.TrimSpace(named), "/", 3)
+	if len(parts) == 3 && hosted.MatchString(parts[0]+"/"+parts[1]) {
+		named, folder = parts[0]+"/"+parts[1], parts[2]
+	}
+	if folder = path.Clean(folder); !filepath.IsLocal(folder) {
+		return fmt.Errorf("%q is not a folder inside the repository", folder)
+	}
+	if folder == "." {
+		folder = ""
+	}
+	dir, err := s.folder(ctx, "", named)
+	if err != nil {
+		return err
+	}
+	reading, stop := context.WithTimeout(ctx, gitTimeout)
+	defer stop()
+	commit, err := s.branch(reading, dir)
+	if err != nil {
+		return fmt.Errorf("read the branch of %s: %w", named, err)
+	}
+	file := path.Join(folder, goalsFile)
+	_, err = s.run(reading, "", "", dir, "", "git", "cat-file", "-e", commit+":"+file)
+	if err != nil {
+		return fmt.Errorf("the task is empty, and %s has no %s on its branch to work instead: %w", named, file, err)
+	}
+	repo := ""
+	if hosted.MatchString(named) {
+		repo = named
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	err = write(s.asks, entry{
+		ID: goalsID + digest(dir), Kind: "goals", Dir: dir, Repo: repo, Created: now, Answered: now, By: device,
+		Answer: folder, Subject: "hq works the goals in " + path.Join(entry{Dir: dir, Repo: repo}.Where(), file) + ".",
+	})
+	s.mu.Unlock()
+	if err == nil {
+		s.workers.Go(func() { s.round(s.ctx, dir) })
+	}
+	return err
+}
+
+// goalsFolder is the folder of dir whose goals.md holds its goals, as the Tasks page last set it, or "" for the root.
+// The caller holds the lock.
+func (s *server) goalsFolder(dir string) (string, error) {
+	set, err := load(s.asks, goalsID+digest(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return set.Answer, err
 }
 
 // apportion takes the Workers page's Budgets form, which sets each repository's share of the weekly limit.
@@ -3143,11 +3211,17 @@ func (s *server) improve(
 	s.mu.Lock()
 	_, absent := load(s.asks, id)
 	allowed, unknown := s.budget(dir)
+	folder, unread := s.goalsFolder(dir)
 	s.mu.Unlock()
-	if err != nil || absent == nil || unknown == nil && allowed.Share > 0 && allowed.Used >= allowed.Share {
+	spent := unknown == nil && allowed.Share > 0 && allowed.Used >= allowed.Share
+	if errors.Join(err, unread) != nil || absent == nil || spent {
 		return false
 	}
 	where := entry{Dir: dir, Repo: named(tasks, dir)}.Where()
+	// hq works only the project in the folder whose goals.md holds the user's goals, so the loop looks only there.
+	if folder != "" {
+		where += ", only the project in its folder " + folder + ", whose goals are in " + path.Join(folder, goalsFile)
+	}
 	var offered []string
 	for _, done := range logged {
 		if done.Kind == proposal && done.Dir == dir && len(offered) < reviewedProposals {
@@ -3709,11 +3783,16 @@ func (s *server) round(ctx context.Context, dir string) {
 	// A git that waits, on a passphrase or a slow network, would hold the round with no card to show for it.
 	reading, stop := context.WithTimeout(ctx, gitTimeout)
 	defer stop()
+	s.mu.Lock()
+	folder, unread := s.goalsFolder(dir)
+	s.mu.Unlock()
 	commit, err := s.branch(reading, dir)
-	written, missing := s.run(reading, "", "", dir, "", "git", "show", commit+":"+goalsFile)
-	if errors.Join(err, missing) != nil {
-		// A branch with no goals.md has no goals. One that cannot be read keeps those read last.
-		if err == nil {
+	file := path.Join(folder, goalsFile)
+	written, missing := s.run(reading, "", "", dir, "", "git", "show", commit+":"+file)
+	if errors.Join(err, unread, missing) != nil {
+		// A branch with no goals.md has no goals. One that cannot be read keeps those read last, as does a repository
+		// whose goals may be in a folder that cannot be read now.
+		if errors.Join(err, unread) == nil {
 			s.mu.Lock()
 			delete(s.goals, dir)
 			s.touch()
@@ -3726,6 +3805,11 @@ func (s *server) round(ctx context.Context, dir string) {
 	s.mu.Unlock()
 	added := 0
 	var read []goal
+	// A goal in a folder's goals.md says where it is written, since its check runs in that folder.
+	from := ""
+	if folder != "" {
+		from = "From " + file + ". Its check runs in " + folder + ".\n\n"
+	}
 	// Each level-2 heading and the lines under it, up to the next one, is a goal. What comes before the first is not.
 	for _, part := range strings.Split("\n"+written, "\n## ")[1:] {
 		words := strings.TrimSpace(part)
@@ -3739,7 +3823,7 @@ func (s *server) round(ctx context.Context, dir string) {
 		}
 		check := checked.FindStringSubmatch(words)
 		// An open task is not needed once its goal's check passes.
-		if tries > 0 && last.Answered.IsZero() && check != nil && s.passes(ctx, dir, commit, check[1]) &&
+		if tries > 0 && last.Answered.IsZero() && check != nil && s.passes(ctx, dir, commit, folder, check[1]) &&
 			s.retire(ctx, last) == nil {
 			read = append(read, goal{Words: heading, Met: true, Last: last.ID})
 			continue
@@ -3751,7 +3835,7 @@ func (s *server) round(ctx context.Context, dir string) {
 		// A check that cannot run is not met: the goal's task makes it run and pass, and a turn that fails the same way
 		// gets hq's own task to fix it. Only a check hq stopped as it stops adds no task.
 		if check != nil {
-			if met := s.passes(ctx, dir, commit, check[1]); met || ctx.Err() != nil {
+			if met := s.passes(ctx, dir, commit, folder, check[1]); met || ctx.Err() != nil {
 				read = append(read, goal{Words: heading, Met: met, Last: last.ID})
 				continue
 			}
@@ -3759,7 +3843,7 @@ func (s *server) round(ctx context.Context, dir string) {
 		// The next try starts from the last one's text, which holds the user's answers to the questions it was asked. The
 		// goal's tries share one budget.
 		task := entry{
-			ID: derived(dir, flat(words), strconv.Itoa(tries)), Subject: cmp.Or(last.Subject, words), Dir: dir,
+			ID: derived(dir, flat(words), strconv.Itoa(tries)), Subject: cmp.Or(last.Subject, from+words), Dir: dir,
 			Budget: last.Budget, Total: last.Total,
 		}
 		if s.add(ctx, task) == nil {
@@ -3823,13 +3907,13 @@ func derived(parts ...string) string {
 	return id.String()
 }
 
-// passes runs a goal's check on a clone of commit made for that run alone, where workers run and without the GitHub
-// token, as a worker's own tests run. A check that cannot run, such as when the clone cannot be made, does not pass.
-func (s *server) passes(ctx context.Context, dir, commit, check string) bool {
+// passes runs a goal's check in folder of a clone of commit made for that run alone, where workers run, without the
+// GitHub token, as a worker's own tests run. A check that cannot run, as when there is no clone, does not pass.
+func (s *server) passes(ctx context.Context, dir, commit, folder, check string) bool {
 	limited, stop := context.WithTimeout(ctx, checksTimeout)
 	defer stop()
 	return s.inClone(limited, dir, commit, func(clone string) error {
-		_, err := s.run(limited, s.pool, "", clone, "", "sh", "-c", check)
+		_, err := s.run(limited, s.pool, "", filepath.Join(clone, folder), "", "sh", "-c", check)
 		return err
 	}) == nil
 }
