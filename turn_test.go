@@ -509,6 +509,23 @@ func TestTaskThatUsedItsBudgetAsksForMore(t *testing.T) {
 	}
 }
 
+func TestBudgetOfOnePointIsWrittenInTheSingular(t *testing.T) {
+	turns, checks := readers(t)
+	repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	next(t, checks).print <- typed(`{"questions":[],"budget":1}`)
+	// The first run uses 2 points, at a dollar: more than the budget of 1.
+	begin(t, turns, id).print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(greetingAsk, "1")
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+
+	waitForCard(t, started, cookie, `<p class="lead">Add points to this task? It has used its budget: 2 of 1 point.</p>`,
+		`<button name="q0" value="Add 1 point" class="recommended">Add 1 point <em>Recommended</em></button>`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 2 of 1 point</span>")
+}
+
 func TestWorkerStoppedAtItsBudgetAsksForMore(t *testing.T) {
 	turns, checks := readers(t)
 	repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()

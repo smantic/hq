@@ -390,7 +390,7 @@ func (h *held) Notes() []string {
 		notes = append(notes, "When it is done, this should stop: "+h.Stops)
 	}
 	if h.Budget > 0 {
-		notes = append(notes, "If you add it, it may use "+points(h.Budget)+" points.")
+		notes = append(notes, "If you add it, it may use "+points(h.Budget)+".")
 	}
 	if h.Unverified != "" {
 		notes = append(notes, "Not verified: the last review could not tell whether this still happens. "+h.Unverified)

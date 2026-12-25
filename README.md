@@ -516,6 +516,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 - Shares that add up to more than 100% are refused beside the form, which says to lower them.
 - The Log shows each share set as a "budget" entry, with its percent, or "No cap" for one left empty.
 - An empty box reads "No cap", in the Log's words, so it is not taken for a share of nothing.
+- One point reads "1 point", as in "used 0.5 of 1 point" or "it may use 1 point", on every page and card.
 
 ### Cards
 
