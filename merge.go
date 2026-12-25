@@ -1567,12 +1567,13 @@ func (m *merge) blame(ctx context.Context, run, conclusion string) string {
 // against; then the checkout is fast-forwarded to it. A refusal where the branch moved makes for another pass.
 func (m *merge) forward(ctx context.Context) string {
 	// This is the user's own checkout: only a fast-forward, never cut off by a cancel, and no file of theirs replaced.
-	refused, printed, err := "origin refused the push", "", error(nil)
+	const pushRefused = "the remote repository refused the push"
+	refused, printed, err := pushRefused, "", error(nil)
 	if m.pushing {
 		_, err = m.git(context.WithoutCancel(ctx), m.task.Dir, "push", "--no-follow-tags", m.target, m.tip+":"+m.branch)
 	}
 	if err == nil {
-		refused = "the repository refused the merge"
+		refused = "your copy of " + m.task.Where() + " did not take the work"
 		printed, err = m.git(context.WithoutCancel(ctx), m.task.Dir, "merge", "--ff-only", "--no-overwrite-ignore", m.tip)
 	}
 	if err == nil {
@@ -1586,7 +1587,7 @@ func (m *merge) forward(ctx context.Context) string {
 		listed, unread = m.git(ctx, m.task.Dir, "ls-remote", m.target, m.branch)
 		now, _, _ = strings.Cut(listed, "\t")
 	}
-	if unread == nil && now != m.head && (!m.pushing || refused == "origin refused the push") {
+	if unread == nil && now != m.head && (!m.pushing || refused == pushRefused) {
 		return m.overtaken()
 	}
 	m.at.Cause = mergeRefused

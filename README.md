@@ -473,6 +473,7 @@ A worker's question links its task's pull request too, while that pull request i
 - The Tasks page does not offer the login's forks: they hold the work `hq` pushes.
 - `hq` fetches `origin` before it checks what a merge brought in, so a merge of what reached GitHub while the worker ran is pushed.
 - A git command that fails because another git in the same repository moved a ref meanwhile, as two tasks' fetches that overlap can, is run again the same way as one that cannot reach `origin`.
+- Work held back because of commits that are only in your copy of a repository comes with what to do: push them from there, then tap Accept. The card names the repository, not its folder, and says "your copy" where git would say `origin`. A push or merge off GitHub that is refused says so in the same words: "the remote repository refused the push", or "your copy of greet did not take the work".
 
 ### Conflicts GitHub tells hq of
 

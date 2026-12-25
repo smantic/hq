@@ -1148,14 +1148,14 @@ func TestMergeTheRepositoryRefusesIsTheNextCard(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
-	waitForCard(t, started, cookie, "Not merged: the repository refused the merge.")
+	waitForCard(t, started, cookie, "Not merged: your copy of "+filepath.Base(repo)+" did not take the work.")
 	assert.Contains(t, page(started, cookie, "/").body, "Your local changes to the following files would be overwritten by merge")
 	kept, err := os.ReadFile(filepath.Join(repo, "greeting.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "Hello, in progress\n", string(kept))
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
 	// A reply in the user's own words still goes to the worker.
-	again := card(page(started, cookie, "/").body, "Not merged: the repository refused the merge.")
+	again := card(page(started, cookie, "/").body, "Not merged: your copy of "+filepath.Base(repo)+" did not take the work.")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {again}, "q0other": {"Wait for my commit"}}).status)
 	assert.Equal(t, "Wait for my commit", next(t, turns).stdin)
 }
@@ -1583,7 +1583,7 @@ func TestAcceptedWorkLandsOnOriginOnlyAsAStepOnFromWhatOriginHolds(t *testing.T)
 		{"OriginRefusesTheBranch", func(t *testing.T, _, bare string) {
 			require.NoError(t, os.WriteFile(filepath.Join(bare, "hooks", "pre-receive"), []byte("#!/bin/sh\n"+
 				`while read old new ref; do test "$ref" != refs/heads/main || { echo "main takes pull requests only" >&2; exit 1; }; done`+"\n"), 0o700))
-		}, "Not merged: origin refused the push", "", ""},
+		}, "Not merged: the remote repository refused the push", "", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			identity(t)
