@@ -19,6 +19,8 @@ nav a[aria-current] svg { stroke-width: 2.2; }
 body > h1 { max-width: 42rem; margin: 0 auto; padding: 28px 20px 0; font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
 main { max-width: 42rem; margin: 0 auto; padding: 14px 12px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .status { margin: -8px 8px 2px; color: var(--soft); font-size: 14px; }
+/* A count under a warning, not the heading, keeps to the list it counts. */
+main > * + #summary .status { margin-top: 6px; }
 /* The count of open tasks heads their list, below the form. */
 [data-page=Tasks] #summary .status { margin: 4px 8px -4px; }
 /* A list's column takes the page's width, not its widest line's, which would push every card past a phone's edge. */
