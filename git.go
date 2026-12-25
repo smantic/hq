@@ -119,6 +119,8 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 	}
 	shown := ""
 	if err == nil {
+		// A worker may merge what reached origin since hq last fetched, so origin is read as it is now.
+		_, unfetched := j.git(ctx, j.task.Dir, "fetch", "-q", origin)
 		// Commits the user has not pushed themselves are theirs to publish: the branch must start from one origin has,
 		// and a merge the worker resolved must bring in none that origin lacks. The worker's own are the first parents.
 		var theirs string
@@ -128,7 +130,7 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 		merge, failed := j.git(
 			ctx, j.task.Dir, "rev-list", "-n", "1", "--first-parent", "--merges", "--parents", fork+".."+commit,
 		)
-		switch err = errors.Join(err, lost, gone, failed); {
+		switch err = errors.Join(unfetched, err, lost, gone, failed); {
 		case err != nil:
 		case theirs != "":
 			err = errors.New(

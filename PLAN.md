@@ -369,6 +369,7 @@ One line for each piece. A new piece is a new line at the end.
 - An app that should only ask him gets a key of its own in `~/.hq/asker`. `/ask` takes it, to ask and to take a question back, and nothing else does, so the app cannot add or read tasks or send a worker's hook.
 - The image build on `main` finishes even when more work merges meanwhile, so a busy `main` still deploys: GitHub builds the newest push waiting behind it next.
 - A pull request on which no check starts is first checked for a branch that moved since `hq`'s merge, which is then merged again with the branch as it is now. On 2026-12-25 a task's worker was sent a stale merge with nothing to resolve, while its pull request conflicted with a change merged after it.
+- `hq` fetches `origin` before it checks that a worker's merge brings in nothing `origin` lacks. On 2026-12-25 a worker that merged GitHub's newer `main` was refused its push as if it carried the user's own commits.
 
 ### Tests
 

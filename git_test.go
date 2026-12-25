@@ -303,6 +303,33 @@ func TestWorkThatCannotBePushedForReviewIsNotMergedOnGitHub(t *testing.T) {
 	}
 }
 
+func TestMergeOfWhatOriginGainedSinceHqLastFetchedIsPushedForReview(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	// GitHub's branch gains a commit after hq last fetched, and the worker merges it from there.
+	gained := ahead(t, bare)("notes.txt", "Merged on GitHub while the worker ran.\n")
+	require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", gained).Run())
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "fetch", "-q", bare, "main").Run())
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+		"-c", "commit.gpgsign=false", "merge", "-q", "--no-edit", "FETCH_HEAD").Run())
+
+	worker.print <- typed(greetingDone)
+
+	// The merge brings in nothing origin lacks, so the work is pushed for review, then checked, judged and merged, and
+	// what is logged of it says nothing of a push that did not happen.
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
+	}, patience, tick)
+	assert.NotContains(t, page(started, cookie, "/log").body, "Not pushed for review")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+}
+
 func TestReviewBranchFollowsACommitTheWorkerAmended(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)

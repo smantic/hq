@@ -434,6 +434,7 @@ A worker's question links its task's pull request too, while that pull request i
 - On a private repository, GitHub runs no checks on a fork's pull request until its owner turns on "Run workflows from fork pull requests", under Settings, Actions, General. Leave "Send write tokens to workflows from pull requests" and "Send secrets to workflows from pull requests" off, or a fork's checks get them. Until it is on, the checks never start, and `hq` adds a task to fix CI, with no card.
 - A repository's pull request checks must pass without its secrets, since a fork's checks get none.
 - The Tasks page does not offer the login's forks: they hold the work `hq` pushes.
+- `hq` fetches `origin` before it checks what a merge brought in, so a merge of what reached GitHub while the worker ran is pushed.
 
 ### Conflicts GitHub tells hq of
 
@@ -744,7 +745,7 @@ A merge, yours or the orchestrator's, has the same steps:
 20. When no run has started 30 seconds after the push, `hq` first checks whether the pull request would merge, as in steps 5 and 12. GitHub runs no workflow on a pull request that conflicts with your branch. When your branch moved since `hq`'s merge, the steps run again with the branch as it is now, so a worker is sent the conflict with what your branch holds then. Otherwise that work goes back to its worker as in step 12. Either way the pull request is not reopened.
 21. GitHub can list one run of a push a moment after the others. Before `hq` runs any check again because a check GitHub requires has no job of its name, it lists the commit's runs again and waits for each one listed since.
 22. `hq`'s merge of your branch into the work is dated as the later of the two commits it merges. So the same merge made again, as when `hq` restarts while it checks the work, is the same commit, and the pull request keeps the commit GitHub's checks ran on.
-20. A worker that commits nothing gets no pull request, as GitHub opens none for a branch with no commit of its own. Its card says the work changes nothing, and Accept closes the task with nothing merged.
+23. A worker that commits nothing gets no pull request, as GitHub opens none for a branch with no commit of its own. Its card says the work changes nothing, and Accept closes the task with nothing merged.
 
 When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch or the judge does not answer. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
 
