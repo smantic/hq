@@ -234,6 +234,8 @@ Each task on the Tasks page also shows what it took: its worker's turns, how oft
 
 A closed task says how it ended, in the words the evening digest uses: "merged on your Accept", "merged by hq on its own", "merged on GitHub", "closed on GitHub without merging", "canceled by you", "canceled by the orchestrator, on your word" or "closed by hq, as other work met its goal".
 
+A repository on GitHub that cannot be cloned, such as one whose name is mistyped, is refused beside the form: the page says `hq` could not clone it, to check its name and that the GitHub login can read it, and then what went wrong.
+
 ### A task as a workflow
 
 With `-temporal`, every task is a Temporal workflow named `task/<task id>`, whether it runs beside `hq` or on another machine. The workflow holds where the task stands: at a worker's turn, at the settling of its result, or waiting on your card. Each of those is one step, which `hq` carries out.

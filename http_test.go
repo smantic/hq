@@ -3420,6 +3420,47 @@ func TestTasksPageOffersTheGitHubRepositoriesItsLoginWorksInAndClonesOneWhenPick
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
 }
 
+func TestTasksPageSaysWhyAGitHubRepositoryCannotBeCloned(t *testing.T) {
+	for _, test := range []struct {
+		name, machine, reason string
+	}{
+		{"OnThisMachine", "", "hq could not clone acme/nothing from GitHub. Check its name, and that hq's GitHub login can read it. "},
+		{"OnAnotherMachine", "lime", "hq could not clone acme/nothing from GitHub on lime. " +
+			"Check its name, and that the GitHub login there can read it. "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			bin := t.TempDir()
+			// The fake gh finds no such repository, as GitHub answers for a name it does not know.
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+				`case "$1 $2" in`+"\n"+
+				`"repo clone") echo "GraphQL: Could not resolve to a Repository with the name 'acme/nothing'." >&2; exit 1 ;;`+"\n"+
+				"esac\n"), 0o700))
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			form := url.Values{"id": {uuid.New().String()}, "text": {"First task"}, "dir": {"(another)"}, "otherdir": {"acme/nothing"}}
+			var flags []string
+			address := ""
+			if test.machine != "" {
+				address = temporal(t)
+				flags = []string{"-temporal", address}
+				form.Set("machine", test.machine)
+			}
+			started := start(t, t.TempDir(), t.TempDir(), flags...)
+			if test.machine != "" {
+				runner(t, address, test.machine)
+			}
+			cookie := pair(t, started)
+
+			got := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, form.Encode())
+
+			require.Equal(t, http.StatusBadRequest, got.status)
+			assert.Contains(t, got.body, test.reason)
+			assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>#1</span>")
+			assert.Empty(t, turns)
+		})
+	}
+}
+
 func TestRepositoryInTwoFoldersIsNamedOnce(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())

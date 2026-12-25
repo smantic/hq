@@ -2335,13 +2335,20 @@ func (s *server) folder(ctx context.Context, machine, dir string) (string, error
 			cloning, strings.TrimSpace(machine), "", "", "",
 			"sh", "-c", `cd && { [ -d "$1" ] || gh repo clone "$1" "$1" >&2; } && pwd`, "sh", dir,
 		)
-		return filepath.Join(strings.TrimSpace(home), dir), err
+		if err != nil {
+			return "", fmt.Errorf("hq could not clone %s from GitHub on %s. Check its name, and that the GitHub login there "+
+				"can read it. What went wrong: %w", dir, strings.TrimSpace(machine), err)
+		}
+		return filepath.Join(strings.TrimSpace(home), dir), nil
 	}
 	clone := filepath.Join(s.clones, dir)
 	_, missing := os.Stat(clone)
 	if errors.Is(missing, fs.ErrNotExist) {
 		_, err := s.run(cloning, "", "", "", "", "gh", "repo", "clone", dir, clone)
-		return clone, err
+		if err != nil {
+			return "", fmt.Errorf("hq could not clone %s from GitHub. Check its name, and that hq's GitHub login can read it. "+
+				"What went wrong: %w", dir, err)
+		}
 	}
 	return clone, nil
 }
