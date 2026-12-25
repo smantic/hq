@@ -58,6 +58,8 @@ type entry struct {
 	Turns  int           `yaml:"turns,omitempty"`
 	Sent   int           `yaml:"sent,omitempty"`
 	Waited time.Duration `yaml:"waited,omitempty"`
+	// Pushed is the digest of the last card of the task's that the user's devices were sent a push for.
+	Pushed string `yaml:"pushed,omitempty"`
 	// Rules is the version of the rules hq gave its agents when the task was added, so a change to them can be measured.
 	Rules string `yaml:"rules,omitempty"`
 	// Criteria is the checklist the orchestrator wrote from the user's words,

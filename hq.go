@@ -54,6 +54,9 @@ const (
 	// evening's digest.
 	evaluation = "evaluation"
 	digestKind = "digest"
+	// goalsID starts the id of the log entry that holds the folder of a repository whose goals.md hq works, as the Tasks
+	// page set it.
+	goalsID = "goals-"
 
 	accept = "Accept"
 	retry  = "Retry"
@@ -1079,8 +1082,16 @@ func (s *server) resume() error {
 			s.workers.Go(s.converse)
 		}
 	}
-	// Goals edited while hq was off are read again, in each repository on hq's own machine.
-	local := slices.Concat(s.repos, dirs(slices.DeleteFunc(stored, func(task entry) bool { return task.Machine != "" })))
+	// Goals edited while hq was off are read again, in each repository on hq's own machine, with those whose goals the
+	// Tasks page started.
+	logged, err := answered(s.asks)
+	if err != nil {
+		return fmt.Errorf("load the log: %w", err)
+	}
+	pursued := slices.DeleteFunc(logged, func(set entry) bool { return !strings.HasPrefix(set.ID, goalsID) })
+	local := slices.Concat(
+		s.repos, dirs(slices.DeleteFunc(stored, func(task entry) bool { return task.Machine != "" })), dirs(pursued),
+	)
 	slices.Sort(local)
 	s.workers.Go(func() {
 		for _, dir := range slices.Compact(local) {
@@ -1318,7 +1329,22 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	if at.Phase == waiting {
 		return work.wait(ctx, asked)
 	}
-	return work.settle(ctx, asked)
+	// A result held for a usage limit waits in line for the reset, as a worker refused there does, also across a restart.
+	if task.Start.After(time.Now()) {
+		err := work.queue(ctx)
+		if err != nil {
+			return at, err
+		}
+		work.site.free(task.ID)
+	}
+	next, err := work.settle(ctx, asked)
+	// A usage limit that refused a turn deciding where the work goes stopped nothing of the work's: it is settled again
+	// once the limit resets.
+	if err == nil && !work.refused.IsZero() {
+		_, err = work.hold(ctx, work.refused, false)
+		return at, err
+	}
+	return next, err
 }
 
 // squash is gh's flag for a squash merge.

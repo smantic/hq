@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // job is a task in the middle of one step: the task and where it stands, with what every part of the step reads of it.
@@ -19,6 +20,9 @@ type job struct {
 	wrote, brief string
 	// lineage is the task and each it was moved from, whose answers are its own too.
 	lineage []string
+	// refused is when the usage limit resets that refused a turn of this step deciding where the work goes: the judge, a
+	// test drive, an answer to the worker's question, or the turn that adds a task to unblock it.
+	refused time.Time
 }
 
 // onGitHub is the owner and name of the repository at address on GitHub, or empty for one elsewhere. The address is
@@ -62,6 +66,11 @@ func (s *server) job(ctx context.Context, task entry, at position) *job {
 		if task.Cause != "" {
 			worded = "The task the orchestrator made to fix hq's process for that work, which hq sent back three times " +
 				"in a row:\n" + task.Subject
+		}
+		// Such a task has no checklist: the judge holds it to its purpose. One stored for it is dropped.
+		if len(task.Criteria) > 0 {
+			s.amend(task.ID, func(stored *entry) { stored.Criteria = nil })
+			work.task.Criteria = nil
 		}
 	} else if task.Session != "" {
 		message, _ := load(s.chat, task.Session)

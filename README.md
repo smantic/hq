@@ -105,7 +105,7 @@ Run a version of `claude` that `hq` was measured on, as the `Dockerfile` does: i
 
 ## Run in a container
 
-The `Dockerfile` builds an image with `hq`, `claude`, `git`, `gh`, `bws`, Go and `golangci-lint`. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
+The `Dockerfile` builds an image with `hq`, `claude`, `git`, `gh`, `bws`, Go, `golangci-lint`, Chromium, Rust, Node and Playwright. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
 
 A push to `main` runs `go vet` and `go test -race`, then pushes the image to the home cluster's own registry over the tailnet (homelab's `docs/registry.md`), and for now to `ghcr.io/smantic/hq` too, tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
 
@@ -247,6 +247,7 @@ What to know:
 - A workflow that cannot be started when you add a task is started at the next restart of `hq`.
 - What Temporal holds decides what `hq` does next, a merge on your word included. Whoever Temporal takes calls from can forge it: see [Temporal that checks who calls it](#temporal-that-checks-who-calls-it).
 - The orchestrator's questions before a worker starts are asked inside the step of the worker's turn, so the Temporal UI shows that step while their cards wait on you.
+- A card that comes back sends no push: your devices were told of it once. A question the orchestrator asks before a worker starts is read again at the restart, and its card is pushed again.
 
 ### Tasks on another machine
 
@@ -310,7 +311,7 @@ When the judge turns work down a second time and the diff has not changed since 
 
 The judge also says whether it is certain: whether what the diff shows, with the checks that run after it, settles every answer and every checklist item. When an answer turns on code or behaviour that neither the diff shows nor the checks test, it says what is missing. Then `hq` does not merge the work and does not send it back, even if the judge also found it wrong. It puts the work to you on a `review` card, with cause `judge`, which says the judge could not tell from the diff and why.
 
-The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, not named `COMMANDMENTS.md`, not the `goals.md` at the repository's root, and outside hidden directories such as `.github/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
+The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, not named `COMMANDMENTS.md` or `goals.md`, and outside hidden directories such as `.github/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
 
 `hq` checks in code the words the orchestrator gives as yours: they must appear in a principle or in what you wrote for the task, and be at least 12 characters long. Words that fail the check are not logged as yours, and a question that is yours to decide is left to you unless such words settle it. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -457,6 +458,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 - A point is one percent of the weekly limit. Each worker run in a repository with a share has what is left of it as its cap, in dollars at what a point has cost so far, and Claude Code stops the run there. Until a run has said how much of the week it used, no run has a cap.
 - When a repository has used its share, its tasks wait for the week to reset, and the Tasks page marks them "starts Nov 23 09:00". No card comes. Raise the share and they start at once.
 - When a usage limit refuses a worker's turn, the 5-hour one or the weekly one, the task waits for that limit to reset, then runs the same turn again, as Retry does. A task added meanwhile is read by the orchestrator once the limit resets. No card comes for either.
+- When a usage limit refuses one of the orchestrator's turns that decide where a worker's result goes, the judge, a test drive, its answer to the worker's question or the turn that adds a task to unblock the work, the task waits for that limit to reset too, also across a restart, and the result is settled again then. No card comes, and nothing is sent back to the worker for it.
 - A share is a percent above 0 and up to 100. The shares can add up to 100% at most.
 - The page names a repository on GitHub by its owner and name, such as `acme/greet`, here and on every card and page. Any other is named by its folder.
 - Each task also has a budget of its own, in points. The orchestrator gives it when it reads a task before its worker starts, and when it adds one in the chat or to unblock work. It judges from the points the tasks closed in that repository used, which it is shown. No card asks you: it sets the budget for you.
@@ -722,6 +724,8 @@ A merge, yours or the orchestrator's, has the same steps:
 17. A squash merge is named by the worker's first commit, with the pull request's number after it, as GitHub names a squash of one commit. The pull request's own title is the task's id.
 18. When the CI script fails on the work, `hq` runs it on your branch too, in a clone of the commit the work was merged with, where workers run. If it fails there as well, the work waits with no card on a task to fix CI or `hq`, as in step 10. A task on another machine is not compared and goes back to its worker, as is work whose script could not be run on your branch.
 19. Work in one repository that checks stop this way waits on the one task open to fix them there, so a fault on your branch gets one task, not one for each task it stops.
+20. When no run has started 30 seconds after the push, `hq` first asks GitHub whether the pull request would merge. GitHub runs no workflow on a pull request that conflicts with your branch, so that work goes back to its worker as in step 12, and the pull request is not reopened.
+21. GitHub can list one run of a push a moment after the others. Before `hq` runs any check again because a check GitHub requires has no job of its name, it lists the commit's runs again and waits for each one listed since.
 20. A worker that commits nothing gets no pull request, as GitHub opens none for a branch with no commit of its own. Its card says the work changes nothing, and Accept closes the task with nothing merged.
 
 When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch or the judge does not answer. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
@@ -768,6 +772,8 @@ Work is not given up on after three send-backs. When the orchestrator would send
 7. When the orchestrator writes no task, or the work already had a task to unblock it, the work is your card at once.
 
 The judge reads the new task against what you wrote for the work it is for, and it merges under the same rules as any other task.
+
+A task made this way, or to unblock work, has no checklist. Your words for the work it is for would give that work's checklist, which the new task must not do. The judge holds it to its purpose instead.
 
 ### Order
 
@@ -829,11 +835,15 @@ A goal is known by its words. Change them, and it is a new goal: its tasks start
 
 The check runs with `sh -c` in a clone of that commit made for it alone, removed after. It runs where workers run, in the workers' container with `-workers`, and without `hq`'s GitHub token. One still running after 30 minutes is stopped and counts as failed. `hq` reads only whether it passed, never what it printed. A check that cannot run, such as when its clone cannot be made, does not pass, so the goal gets a task like any goal not met, and its worker makes the check run and pass. A worker's turn that fails the same way gets `hq`'s own task to fix what failed. A check is never put to you.
 
-Work that changes `goals.md` at the root of the repository merges only on your Accept, like a change to your principles, since `hq` adds tasks from it without asking you.
+Work that changes a file named `goals.md`, at the root or in any folder, merges only on your Accept, like a change to your principles, since `hq` adds tasks from it without asking you.
 
 A goal's tasks share one budget. The orchestrator gives the first one its budget when it reads it, and each next task starts with that budget and the points the tasks before it used. Once the budget is used, the task asks you for more on its card, so a goal never runs past it without you.
 
 The top of the Tasks page shows each repository's goals as its last reading found them, in the order of its `goals.md`, with how many are met. Each goal shows its heading, the number of its last task with the points its tasks used of their budget, and where it stands: met, not started, or where its last task stands, such as working, waiting on you or closed. A repository whose branch has no `goals.md` shows none.
+
+A repository's goals need no first task. On the Tasks page, leave the task empty and pick the repository, or name one on GitHub in the box beside the list. `hq` clones it if it has not, keeps where its goals are, reads them at once and reads them again at each start. Only a paired device may do this, and only on `hq`'s own machine. A repository whose branch has no `goals.md` there is refused, and so is an empty task from an agent with the token.
+
+The goals can also be in a folder of the repository, for one that holds other work whose goals are not for `hq`. Name it as `owner/name/folder`, such as `smantic/bank/apps/wallet`, with the task empty. `hq` then reads only that folder's `goals.md`, never the one at the root, and runs each goal's check in that folder of its clone. Each goal's task starts with a line that says which file the goal is in. The Tasks page shows the goals under the repository's name and the folder, and the loops are told that only that folder is worked. Naming the repository with no folder puts its goals back at the root.
 
 ## How it works
 
@@ -985,7 +995,7 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 - The review's turn counts against no budget, and neither do the chat, the order and the essay. Only the orchestrator's turns for one task count, against that task's budget.
 - The cap is in dollars, at what a point has cost over the tasks measured. It is as rough as that figure.
 - Shares and the cap rely on the usage of each window in Claude Code's stream, which Claude Code marks as internal. If a later version drops it, no share binds and no run has a cap, and nothing says so.
-- The orchestrator's other turns, the chat, the order, the checklist, the judge, the summaries, the essay and the review, still fail at a usage limit as before. A checklist turn refused there leaves the task without a checklist.
+- The orchestrator's other turns, the chat, the order, the checklist, the summaries, the essay and the review, still fail at a usage limit as before, and so do its turns for a task that waits on your card. A checklist turn refused there leaves the task without a checklist, and a summary refused there leaves its card without one.
 - The Workers page shows each share, not how much of it is used. Each task's file in `<store>/tasks/` holds what its worker used this week.
 - Budgets set in dollars before shares are not read. Give each repository a share again.
 - A check or CI script that fails on your branch too has the work wait on a task to fix it, even when the work broke it as well. `hq` compares the latest run of each workflow, and whether the script fails, not the tests inside them, and a run on your branch that is still going counts as none. Once that task closes the work is checked again, and goes back to its worker if it still fails.

@@ -117,6 +117,10 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 		asked.Answer = "Sent back to the worker. " + j.at.Note
 		merging.back, merging.red = true, true
 	}
+	// What a turn a usage limit refused would have decided is decided once the limit resets.
+	if !j.refused.IsZero() {
+		return j.at, nil
+	}
 	// Work the worker can put right goes back to it without a card, a few times and never unlogged. Then the user sees it.
 	if merging.own != "" && j.at.By == orchestrator && !merging.back {
 		j.unblock(ctx, merging.own, false)
@@ -567,11 +571,11 @@ func (m *merge) files(ctx context.Context) string {
 		// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
 		ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") &&
 			(modes[1] == "100644" || modes[1] == "000000")
-		if !ordinary || !accepted && (strings.EqualFold(path, goalsFile) || slices.ContainsFunc(
+		if !ordinary || !accepted && slices.ContainsFunc(
 			strings.Split(strings.ToLower(path), "/"), func(part string) bool {
-				return strings.HasPrefix(part, ".") || part == strings.ToLower(commandmentsFile)
+				return strings.HasPrefix(part, ".") || part == strings.ToLower(commandmentsFile) || part == goalsFile
 			},
-		)) {
+		) {
 			m.at.Cause = heldByRule
 			return "Not merged: " + path +
 				" is a link, a program, a hidden file, your principles or your goals, and those merge only with you."
@@ -732,7 +736,8 @@ func (m *merge) judge(ctx context.Context) string {
 		return "Not merged: " + err.Error()
 	}
 	var verdict judgement
-	_, err = m.consult(ctx, heard.prompt, judgeSchema, judgeRules, &verdict, heard.flags...)
+	spent, err := m.consult(ctx, heard.prompt, judgeSchema, judgeRules, &verdict, heard.flags...)
+	m.refused = spent.Refused
 	if err != nil {
 		m.own = "the judge did not answer: " + err.Error()
 		m.at.Cause = toolFailed
@@ -1061,6 +1066,7 @@ func (m *merge) drive(ctx context.Context) string {
 			"--settings", `{"env":{"TMPDIR":`+string(temporary)+`}}`, "--append-system-prompt", driveRules,
 		)
 		m.charge(spent.Dollars)
+		m.refused = spent.Refused
 		// The drive's pictures go to the worktree, which outlives the clone.
 		_, copied := m.site.run(
 			context.WithoutCancel(limited), m.site.pool, "", "", "", "sh", "-c",
@@ -1168,7 +1174,7 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 	ended := map[string]string{}
 	runs, note := m.started(ctx, pushed, required)
 	// Checks that could not run are run again, rechecks times, before hq gives up on them.
-	for again := 0; note == ""; again++ {
+	for again := 0; note == ""; {
 		clear(ended)
 		var pending []string
 		for _, run := range strings.Fields(runs) {
@@ -1184,6 +1190,12 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 		if note != "" || len(pending) == 0 && len(missing) == 0 {
 			break
 		}
+		// GitHub can list a run of the commit after its others. One listed since is watched before any is run again.
+		listed, failed := m.started(ctx, pushed, required)
+		if failed != "" || len(strings.Fields(listed)) > len(strings.Fields(runs)) {
+			runs, note = listed, failed
+			continue
+		}
 		times := " each of the " + strconv.Itoa(rechecks+1) + " times hq ran them."
 		what := "the checks on the pull request were still going after " + checksTimeout.String() + "," + times
 		if len(pending) == 0 {
@@ -1195,6 +1207,7 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 			break
 		}
 		note = m.rerun(ctx, runs, pending)
+		again++
 	}
 	m.list(required, ended)
 	switch {
@@ -1272,6 +1285,11 @@ func (m *merge) started(ctx context.Context, pushed string, required []string) (
 	}
 	for since, reopened := time.Now(), 0; err == nil && runs == ""; {
 		if time.Since(since) > startWait*time.Duration(reopened+1) {
+			// GitHub starts no workflow for a pull request that conflicts with its branch, which is the worker's to resolve.
+			found := m.mergeable(ctx)
+			if found != "" {
+				return "", found
+			}
 			if reopened == rechecks {
 				return "", m.stalled(ctx, "no check started on the pull request, even after hq closed and reopened it "+
 					strconv.Itoa(rechecks)+" times to start them.")

@@ -616,6 +616,47 @@ func TestChecklistIsGivenToTheWorkerAndHeldToByTheJudge(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestTaskHqMadeForOtherWorkIsGivenNoChecklist(t *testing.T) {
+	// The work is checked again after the fix has moved the repository on, which takes a merge commit.
+	identity(t)
+	turns, lists := clerks(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	next(t, lists).print <- typed(checked)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	// The judge does not answer, so the orchestrator adds a task to unblock the work.
+	next(t, turns).print <- ""
+	asked := next(t, turns)
+	listed := strings.TrimPrefix(strings.Split(asked.stdin, "\n")[4], "- ")
+	asked.print <- typed(`{"text":"Make the judge answer","dir":"` + listed + `"}`)
+	waitForCard(t, started, cookie, "hq added a task to unblock this")
+	fix := fixFor(t, started, id)
+
+	// The user's words for the work it serves give that work's checklist, so the task hq made is given none.
+	fixer := begin(t, turns, fix)
+	assert.Equal(t, "Make the judge answer", fixer.stdin)
+	commit(t, fixer.dir, "judge.go", "package greet\n")
+	fixer.print <- typed(greetingDone)
+	judge := next(t, turns)
+	assert.NotContains(t, judge.stdin, "The checklist the orchestrator wrote from it")
+	judge.print <- typed(passed)
+
+	// The work it unblocked is still held to its own checklist.
+	again := next(t, turns)
+	assert.Contains(t, again.stdin, "The checklist the orchestrator wrote from it, which the worker was given:\n- "+markItem+"\n- "+aloneItem+"\n")
+	again.print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go ends the greeting with a mark.","criteria":[{"criterion":"mark","met":true},{"criterion":"alone","met":true}]}`)
+	require.Eventually(t, func() bool {
+		stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+		return err == nil && strings.Contains(string(stored), "by: orchestrator\nanswer: Accept\n")
+	}, patience, tick)
+	assert.Empty(t, lists)
+	assert.Empty(t, turns)
+}
+
 func TestWorkerIsGivenTheUsersPrinciples(t *testing.T) {
 	turns := agents(t)
 	store := t.TempDir()

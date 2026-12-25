@@ -319,6 +319,31 @@ func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
 	assert.Equal(t, "Period", strings.TrimSpace(next(t, turns).stdin))
 }
 
+func TestCardShownAgainAfterARestartIsNotPushedAgain(t *testing.T) {
+	turns := agents(t)
+	repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
+	started := start(t, store, home, "-temporal", address)
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- typed(greetingAsk)
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	require.Equal(t, 0, started.stop())
+
+	// The next hq shows the same card again, and sends no push for it. The worker's next question is pushed.
+	again := start(t, store, home, "-temporal", address)
+	asked := waitForCard(t, again, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	next(t, turns).print <- typed(`{"status":"needs_decision","report":"Should the greeting be bold?","options":["Bold","Plain"]}`)
+	waitForCard(t, again, cookie, "Should the greeting be bold?")
+	require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
+	pushes := device.received()
+	assert.Equal(t, "Which mark should the greeting end with?", device.open(t, pushes[0].body)["body"])
+	assert.Equal(t, "Should the greeting be bold?", device.open(t, pushes[1].body)["body"])
+}
+
 func TestTaskMovedToAnotherDirectoryStartsItsNextWorkerThereWithTheEarlierAnswers(t *testing.T) {
 	turns, summaries := scribes(t)
 	repo, other := repository(t), repository(t)
