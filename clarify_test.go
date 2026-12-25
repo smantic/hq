@@ -303,8 +303,13 @@ func TestDetailIsPickedByTheOrchestratorWithItsReasonOnTheLog(t *testing.T) {
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greetingTask, repository(t))
 
-	// No words of the user's settle it, but it is not theirs to decide: no card asks them.
-	next(t, checks).print <- typed(`{"questions":[{"question":"Which mark should the greeting end with?","options":["Period","Exclamation mark"],"quote":"","why":"A period suits\na plain greeting.","important":false}]}`)
+	// No words of the user's settle it, but it is not theirs to decide: no card asks them. Only the answer the
+	// orchestrator recommends can make a choice theirs, not one it would not give.
+	check := next(t, checks)
+	assert.Contains(t, check.flags, "Set important to true only when the user must decide it: the answer you recommend would change "+
+		"a decision of theirs or what they asked for, could not be undone, or would need more budget than you recommend. "+
+		"An answer you do not recommend that would leave out part of what they asked for does not make the choice theirs.")
+	check.print <- typed(`{"questions":[{"question":"Which mark should the greeting end with?","options":["Period","Exclamation mark"],"quote":"","why":"A period suits\na plain greeting.","important":false}]}`)
 
 	assert.Equal(t, greetingTask+"\n\nThe orchestrator answered these for the user:\nWhich mark should the greeting end with? Answer: Period", begin(t, turns, id).stdin)
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")

@@ -752,7 +752,12 @@ func TestOrchestratorAnswersAWorkersQuestionTheUserNeedNotDecide(t *testing.T) {
 			id := assign(t, started, cookie, greetingTask, repository(t))
 			begin(t, turns, id).print <- typed(greetingAsk)
 
-			next(t, answers).print <- typed(`{"answer":"Period","quote":"` + test.quote + `","why":"A period suits\na plain greeting."}`)
+			// Only the option the orchestrator would pick can make the question the user's, not one it would not.
+			answer := next(t, answers)
+			assert.Contains(t, answer.flags, "Leave answer empty, and the user is asked instead, when the option you would pick would change "+
+				"a decision of theirs or what they asked for, could not be undone, or would need more budget than the task has,")
+			assert.Contains(t, answer.flags, "An option you would not pick that would change one of those does not make the question theirs.")
+			answer.print <- typed(`{"answer":"Period","quote":"` + test.quote + `","why":"A period suits\na plain greeting."}`)
 
 			again := next(t, turns)
 			assert.Contains(t, again.flags, "--resume\n"+id+"\n")

@@ -365,12 +365,13 @@ const (
 		"Set answer to one of the options, exactly as written, and why to one sentence on why that one. " +
 		"When the user's own words settle it, one of their principles or what they wrote for the task, " +
 		"set quote to those words, copied exactly; otherwise leave quote empty. " +
-		"Leave answer empty, and the user is asked instead, when an answer would change " +
+		"Leave answer empty, and the user is asked instead, when the option you would pick would change " +
 		"a decision of theirs or what they asked for, could not be undone, or would need more budget than the task has, " +
 		"and the user's words do not settle it; " +
 		"or when the worker asks again something already answered, or keeps asking without getting further. " +
 		"Then set recommend to the option you would pick, exactly as written, or leave it empty if none fits, " +
 		"and say in why, in one sentence of plain words to the user, what makes it theirs to decide. " +
+		"An option you would not pick that would change one of those does not make the question theirs. " +
 		"Set invalid to each option, exactly as written, that cannot be done now, would lose or break work, " +
 		"or goes against what the user said: the user is never shown it. " +
 		"Check each against the repository's latest commits and open pull requests, which you are given. " +
@@ -394,8 +395,9 @@ const (
 		"Offer only answers that can be done now and lose or break nothing. " +
 		"An answer that waits on a task that does not exist cannot be done now, since you cannot add one. " +
 		"A choice with one such answer is not a choice: give it with important false. " +
-		"Set important to true only when the user must decide it: an answer would change a decision of theirs " +
-		"or what they asked for, could not be undone, or would need more budget than you recommend. " +
+		"Set important to true only when the user must decide it: the answer you recommend would change " +
+		"a decision of theirs or what they asked for, could not be undone, or would need more budget than you recommend. " +
+		"An answer you do not recommend that would leave out part of what they asked for does not make the choice theirs. " +
 		"Otherwise set it to false: hq gives the worker your first option, and the user reads your why on the Log. " +
 		"When the user's own words settle a choice, a principle of theirs or the task itself, " +
 		"put the answer they settle first and set quote to those words, copied exactly: the user is not asked. " +

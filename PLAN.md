@@ -717,6 +717,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - `hq` makes itself unreadable to the other programs of its user at every start, not only when it holds Temporal's key, so its GitHub and Bitwarden tokens are kept from its own `claude` runs too.
 - Temporal's own variable names carry the client certificate, from the environment only, so no file of it is left for a worker to read.
 - His words of 2026-12-23, "I want only high level issues to be surfaced to me", and his "Yes, both" of 2026-12-24 on having `hq` fix failed checks itself, are read as replacing his choice of 2026-11-20 that a check failing on the repository's branch too comes to him on a card. Such work now waits on a task to fix CI or `hq`, and `hq`'s own run of the CI script is compared with the branch the same way.
+- A choice is his only when the answer the orchestrator would give changes a decision of his or what he asked for, cannot be undone or needs more budget. One where only an answer it would not give leaves part of his ask out is a detail. On 2026-12-25 the wallet's README task asked him whether to describe every command, though his goal said every command and the answer it recommended kept that.
 
 ## Risks
 

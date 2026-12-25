@@ -371,6 +371,8 @@ A card that holds work by the second rule names the kind of file and the file, s
 
 The judge reads a diff of up to 256 KB, about 130,000 tokens and an eighth of what it can read at once. Work with a larger diff comes to you on a `review` card that says the diff is too large to judge.
 
+A question is yours only when the option the orchestrator would pick changes a decision of yours or what you asked for, cannot be undone or needs more budget. An option it would not pick that would leave part of your ask out does not make it yours, so it answers with the one that keeps it.
+
 ### Changes that show on the pages
 
 The judge holds work that changes how a repository's pages look to the design standard in your principles. You grade such work until the judge agrees with you.
@@ -586,6 +588,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The turn is told to word each question plainly and to say what its answer changes.
 - The read offers only answers that can be done now and lose or break nothing. A choice with one such answer is a detail, which it picks.
 - On GitHub, the task is read again each time the [webhook](#conflicts-github-tells-hq-of) says your branch moved, and the read is shown the question on the card. If nothing is left to ask, the card goes and the worker starts. If the question or its answers changed, it is shown as a new card, with a push of its own. Otherwise the card stays as it is.
+- A choice is yours only when the answer the orchestrator recommends changes a decision of yours or what you asked for, cannot be undone or needs more budget. One where only an answer it does not recommend would leave part of your ask out is a detail, which it picks.
 
 #### `decision`
 
