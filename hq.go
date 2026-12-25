@@ -40,8 +40,8 @@ import (
 
 const (
 	usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... " +
-		"[-evaluate 24h] [-digest 18h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-orchestrator <machine>] " +
-		"[-temporal-ui https://host]] <store>\n" +
+		"[-evaluate 24h] [-digest 18h] [-quiet 30m] [-poll 1m] [-temporal host:7233 [-workers <machine>] " +
+		"[-orchestrator <machine>] [-temporal-ui https://host]] <store>\n" +
 		"       hq -temporal host:7233 -runner <machine>"
 
 	orchestrator = "orchestrator"
@@ -610,6 +610,8 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		"evening's digest of what happened since the last one; 0 turns it off")
 	quiet := flags.Duration("quiet", 30*time.Minute, "how long a worker may hold its slot without a call before "+
 		"the user gets a card about it; 0 turns it off")
+	poll := flags.Duration("poll", time.Minute, "how often hq asks GitHub whether a branch has moved under work that "+
+		"waits on a task to fix CI or hq; 0 turns it off")
 	var repos []string
 	flags.Func("repo", "a repository on this machine to offer on the Tasks page; repeat for more", func(dir string) error {
 		repos = append(repos, filepath.Clean(dir))
@@ -637,7 +639,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	case *machine == "":
 		err = serve(
 			ctx, flags.Arg(0), *listen, *port, *tailnet, *carrier, *pool, *brain, history, repos, *every, *evening, *quiet,
-			opts.Stdout,
+			*poll, opts.Stdout,
 		)
 	default:
 		var reached client.Client
@@ -754,7 +756,7 @@ func serve(
 	port int,
 	tailnet, carrier, pool, brain, history string,
 	repos []string,
-	every, evening, quiet time.Duration,
+	every, evening, quiet, poll time.Duration,
 	out io.Writer,
 ) error {
 	// Every way out of serve ends this context, which is what stops the workers and the held requests.
@@ -764,7 +766,7 @@ func serve(
 	if err != nil {
 		return err
 	}
-	site.pool, site.brain, site.history, site.quiet = pool, brain, history, quiet
+	site.pool, site.brain, site.history, site.quiet, site.poll = pool, brain, history, quiet, poll
 	listener, err := site.bind(ctx, config, host, port)
 	if err != nil {
 		return err
@@ -941,6 +943,7 @@ func newServer(ctx context.Context, store string, repos []string) (*server, stri
 		ctx:          ctx,
 		waiting:      map[string]chan struct{}{},
 		held:         map[string]bool{},
+		parked:       map[string]string{},
 		doing:        map[string]slot{},
 		changed:      make(chan struct{}),
 		cancels:      map[string]context.CancelFunc{},

@@ -694,7 +694,7 @@ func TestRunRejectsBadArguments(t *testing.T) {
 	_, closed, err := net.SplitHostPort(freed.Addr().String())
 	require.NoError(t, err)
 	require.NoError(t, freed.Close())
-	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-digest 18h] [-quiet 30m] [-temporal host:7233 [-workers <machine>] [-orchestrator <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
+	const usage = "usage: hq [-port 8700] [-listen 127.0.0.1] [-tailscale <machine>] [-repo /full/path/to/repository]... [-evaluate 24h] [-digest 18h] [-quiet 30m] [-poll 1m] [-temporal host:7233 [-workers <machine>] [-orchestrator <machine>] [-temporal-ui https://host]] <store>\n       hq -temporal host:7233 -runner <machine>"
 
 	for _, test := range []struct {
 		name     string

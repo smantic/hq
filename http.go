@@ -456,6 +456,7 @@ type server struct {
 	// history is the Temporal UI's address of a task's workflow, less the task id; empty without -temporal-ui
 	history      string
 	quiet        time.Duration // how long a worker may hold its slot with no call before the user gets a card; 0 for never
+	poll         time.Duration // how often hq reads the branch under work waiting on a fix to CI or hq; 0 for never
 	key          string        // made at each start and given to hq's own workers, which send it with a permission prompt
 	device       string
 	vapidPublic  string
@@ -473,6 +474,7 @@ type server struct {
 	doing   map[string]slot               // the slot each task's worker holds
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
 	held    map[string]bool               // open tasks that wait for those ahead of them in their repository to close
+	parked  map[string]string             // the task that finished work waits on with no card, by the work's task id
 	pushed  map[string]chan struct{}      // closed, and dropped, when GitHub says "owner/name branch" moved
 	goals   map[string][]goal             // each repository's goals at its last reading, by directory
 	reread  chan struct{}                 // closed once every repository's goals have been read since hq started
@@ -1970,8 +1972,9 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	for _, card := range s.open {
 		waiting[card.Session] = true
 	}
-	// A task in line for a worker waits for a task ahead of it in its repository, or for its start time.
-	queued := map[string]string{}
+	// A task in line for a worker waits for a task ahead of it in its repository, or for its start time. Finished work
+	// waits for the task to fix CI or hq made for it.
+	queued := maps.Clone(s.parked)
 	for id := range s.waiting {
 		queued[id] = s.ahead(id)
 	}
