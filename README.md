@@ -1171,3 +1171,5 @@ The sample sets a share on the Workers page, so the Log page is drawn and checke
 The sample also has a failure card and the card of a task an agent added, so both are drawn and checked.
 
 axe-core does not measure the hint words in a box, which are the only words some boxes show, such as "Something else". The test measures each against its box and fails under 4.5 to 1. They are drawn in the same grey as other quiet text.
+
+A box with no label of its own, such as "Something else" on a card, is spoken by a name that holds the words it shows, so a voice command that says them reaches it. The test fails on one that is not.

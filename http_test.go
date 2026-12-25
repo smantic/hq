@@ -616,6 +616,12 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 						`return Math.max(hint, under) / Math.min(hint, under) < 4.5 }).map(box => box.placeholder)`))
 					require.NoError(t, err)
 					assert.Empty(t, faint)
+					// A box with no label of its own is spoken by a name that holds the words it shows, so saying them reaches it.
+					unnamed, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`[...document.querySelectorAll("[placeholder]")]`+
+						`.filter(box => box.offsetParent && !box.labels.length && !(box.getAttribute("aria-label") ?? box.placeholder)`+
+						`.toLowerCase().includes(box.placeholder.toLowerCase())).map(box => box.placeholder)`))
+					require.NoError(t, err)
+					assert.Empty(t, unnamed)
 					refused, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`refused`))
 					require.NoError(t, err)
 					assert.Empty(t, refused)
@@ -3572,7 +3578,7 @@ func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, `<label for="dir">Repository</label>
     <select id="dir" name="dir"><option value="`+picked+`">`+filepath.Base(picked)+`</option><option value="(another)">Another repository…</option></select>`)
-	assert.Contains(t, tasks, `<input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name"`)
+	assert.Contains(t, tasks, `<input name="otherdir" aria-label="Another repository: folder, or GitHub owner/name" placeholder="Folder, or GitHub owner/name"`)
 	// The box beside the list is read only when the list's last choice is picked.
 	ignored := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Second task"}, "dir": {picked}, "otherdir": {"/not/a/repository"}}.Encode())
 	require.Equal(t, http.StatusSeeOther, ignored.status)
