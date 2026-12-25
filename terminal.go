@@ -749,8 +749,10 @@ var (
 )
 
 func (c *console) View() string {
-	// Two rows go to the panes' borders and two to the status and help lines below them.
-	inner := max(c.height-4, 3)
+	// The status wraps, so a refusal keeps what to do on a narrow screen. Two rows go to the panes' borders, the rest of
+	// the status and the help line below them.
+	status := lipgloss.NewStyle().Width(c.width).Render(visible(c.status))
+	inner := max(c.height-3-lipgloss.Height(status), 3)
 	// Each pane's width counts its padding, and its border takes a column on each side.
 	left := min(listWidth, c.width/3)
 	right := max(c.width-left-4, 20)
@@ -801,7 +803,7 @@ func (c *console) View() string {
 	case adding:
 		help = "enter next/add · ↑ back to the text · tab complete the repository · esc cancel"
 	}
-	return screen + "\n" + truncate(visible(c.status), c.width) + "\n" + faint.Render(truncate(help, c.width))
+	return screen + "\n" + status + "\n" + faint.Render(truncate(help, c.width))
 }
 
 // detail is the chosen card in full, then its answers.

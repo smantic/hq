@@ -174,6 +174,8 @@ A device let in through Tailscale is let in for as long as Tailscale says it is 
 
 An address `hq` has no page at says so on a paired device, under the pages' tabs, with a link to the Queue. An unpaired device is shown the pairing form there too.
 
+A form sent, or a terminal app still open, on a device that is no longer paired says so, and how to pair it again.
+
 ## Sign in with Tailscale
 
 With `-tailscale <name>`, `hq` joins your tailnet as a machine of that name. On its HTTPS address, Tailscale tells it which user each device belongs to. A device of the user who signed `hq`'s machine in is let in at once, with no code and no cookie. That is every phone, laptop or Chromebox signed in to Tailscale as you. Any other user's device, a tagged machine or a shared one gets the pairing form, and only a code lets it in. The port `hq` listens on still lets in a paired device only.
@@ -397,6 +399,8 @@ A worker is given your principles too, after the task, when its session starts.
 
 Below the principles, the page lists your grades of changes that showed on a repository's pages, newest first: the task, what you did, what the judge would have done, and the pictures you graded. `hq` keeps those pictures in `<store>/graded/`.
 
+Asked to write about principles when none are left, as when another device deleted the last one, the page says to state one on the Chat page first.
+
 ### Shared principles
 
 `hq` reads principles from two places: the document `<store>/principles/COMMANDMENTS.md`, and the messages kept in `<store>/chat/`. The document is plain Markdown, and the orchestrator is given it as it is written. It lives in your dotfiles repository, whose `install.sh` also links it as your `CLAUDE.md`. To use it, and to carry it between machines through git, link the store's folder to that checkout before `hq` first starts with that store:
@@ -464,12 +468,13 @@ On each push to a branch, `hq` looks at every task on that repository whose fini
 
 The Workers page first says how many agents are working, and for each agent its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes itself while an agent works, every four seconds, so the blurbs stay current. The Queue's cards and the Tasks page's open and closed tasks refresh too, as soon as a card arrives or goes or a task is added, ordered or closed. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
 
-Then it lists the machines that run workers. The machine `hq` runs on comes first, by its host name. With `-temporal`, the machine `-workers` names follows, then each machine a task has named, each with the runners Temporal says are polling its queue, by their Temporal identity, or "no runner". A machine no task has named is not listed: Temporal can say who polls a queue, not which queues exist. If Temporal does not answer within two seconds, the page says so and lists only this machine. Without `-temporal`, the page says that workers run on this machine only.
+Then it lists the machines that run workers. The machine `hq` runs on comes first, by its host name. With `-temporal`, the machine `-workers` names follows, then each machine a task has named, each with the runners Temporal says are polling its queue, each named by its host and when it last asked for work, or "no runner". A machine no task has named is not listed: Temporal can say who polls a queue, not which queues exist. If Temporal does not answer within two seconds, the page says so and lists only this machine. Without `-temporal`, the page says that workers run on this machine only.
 
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
 - `hq` takes this from the hook each worker already sends it before every call. Nothing extra is asked of a model.
 - An agent that has not called a tool yet in this run shows as "Thinking".
 - When Temporal does not answer, what went wrong, in its own words, is under Details.
+- How many agents are working shows under the page's title, in the same grey line as the count on the Queue and Tasks pages.
 
 ### Budgets
 
@@ -490,6 +495,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 - Points are what a task cost in dollars, at what a point had cost when it was spent. Until a run has said how much of the week it used, nothing counts toward a budget and no budget is held to.
 - A GitHub repository that tasks used in two folders shows once, here and in the list of repositories on the Tasks page, as the folder its latest task used. A share set before for the other folder still holds for its tasks.
 - Shares that add up to more than 100% are refused beside the form, which says to lower them.
+- The Log shows each share set as a "budget" entry, with its percent, or "No cap" for one left empty.
 
 ### Cards
 
@@ -513,6 +519,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A character in a card's text that would change how the rest is drawn shows as a mark: a control character as its picture, such as ␛ for an escape, and one that turns text around by its code, such as <U+202E>. So text from a worker or an agent cannot hide what the card asks, or act on your terminal. In `hq-tui` an answer shows so too, and goes back as the card gave it.
 - A card shows a worker's text as it is, so each worker is asked to write its report and its questions in plain sentences with no Markdown.
 - A `failure` card leads with what stopped. What went wrong, in the words of what failed, follows under Details.
+- A worker, the orchestrator that sums up a card or asks about a task, and the Chat page's replies never cite a pull request or its number to you: each says what the work does or will do.
 
 #### `question`
 
@@ -586,6 +593,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - When: the task has used its budget, before a worker's turn or because Claude Code stopped the run at what was left of it. The card says how many points it used of how many.
 - On that card, Add raises the budget by as many points as it had, over what the task used, and runs the same turn again. A number you type adds that many instead. Close task ends the task. Other words become the worker's next turn, and the card comes back until you add points.
 - The card leads with what stopped in plain words, such as "The worker's run stopped before it gave a result.", with what went wrong under it.
+- A worker that made no call reads, on its card, "The worker has not read, edited or run anything for 30 minutes", then what it did last. Its phone alert says it has been idle that long and asks whether to run its turn again.
 
 #### `proposal`
 
@@ -614,7 +622,7 @@ Once the review has started, a green line at the top of the Log page says so. A 
 
 The review is a Claude turn with no tools. It is shown the rules `hq` gives its agents and their version, the repositories tasks have used, its last report, the tasks it proposed before and what you did with each, and each closed task: how it closed, its checklist, what it took, and each time `hq` sent its work back or put it to you, with why. Text from workers and tools is handed over between two marker lines made for that turn.
 
-It writes what it found on the Log page, as an `evaluation` entry, and proposes up to three tasks, each to fix a cause that recurs: a project's CLAUDE.md, tests or tooling, or the rules `hq` gives its agents, which are in `hq`'s own source. Each proposal is a card. Only a directory a task has used gets one, and only the first three are kept.
+It writes what it found on the Log page, as a "review of hq's work" entry, and proposes up to three tasks, each to fix a cause that recurs: a project's CLAUDE.md, tests or tooling, or the rules `hq` gives its agents, which are in `hq`'s own source. Each proposal is a card. Only a directory a task has used gets one, and only the first three are kept.
 
 - A proposal is a task only once you tap Add task. A task you added that way never merges without you, whatever the judge says: you get a review card for its work.
 - A proposal waits in `<store>/asks/` until you answer it, so it is on the Queue again after a restart. Answered, it is on the Log page.
@@ -734,6 +742,8 @@ Started while `hq` cannot be reached, `hq-tui` with a device cookie asks for its
 
 Close task, and Cancel on an `approval` card, sit apart below the box for your own answer, in red, as on the Queue page. Enter on it asks once more: Enter again closes the task, and any other key keeps it.
 
+The line under the panes, where `hq-tui` says what happened, wraps when it is longer than the screen is wide, so a refusal keeps what to do next. The panes give up the rows it takes.
+
 ### Merging
 
 A merge, yours or the orchestrator's, has the same steps:
@@ -748,7 +758,7 @@ A merge, yours or the orchestrator's, has the same steps:
 8. Work sent back to its worker, for failed checks, the judge, a conflict or files left uncommitted, also carries a few lines of advice on how to find and put right that kind of fault, such as reading a failed log from its first error and running the same command in the worktree. The Log page shows only why it was sent back.
 9. Before it merges a pull request, `hq` asks GitHub which merge methods the repository allows, with `gh repo view`. It merges with a merge commit when that is allowed, else squashes, else rebases. When `gh` cannot say, the work is your card, with cause `tools`.
 10. Checks that cannot run never come to you. A run that counts and is still going 30 minutes on is cancelled and run again, and a run is run again when a check GitHub requires has no Actions job of its name. `hq` does that twice. When no run has started 30 seconds after the push it closes and reopens the pull request, and once more 30 seconds later. When the checks still cannot run, work whose own change touched `.github` goes back to its worker, with cause `stalled`, what went wrong and advice on reading the workflows it changed, even after your Accept. Other work waits with no card on a task the orchestrator adds to fix CI or `hq` (see [Work sent back three times in a row](#work-sent-back-three-times-in-a-row)), marked "to fix hq's process" on the Tasks page, and once that task closes, merged or not, `hq` runs the work's checks again. When no such task can be added, as for a task made to fix another, the work goes back to its worker. Work sent back for this goes back however often in a row, so only a budget it runs out of reaches you. `hq` reads only the checks of GitHub Actions, so nothing merges unchecked.
-11. When `gh` cannot read the checks, for a network, a sign-in or any other error, `hq` asks again, less often each time down to once a minute, and puts up no card. The Tasks page shows the error on the task until GitHub answers.
+11. When `gh` cannot read the checks, for a network, a sign-in or any other error, `hq` asks again, less often each time down to once a minute, and puts up no card. Until GitHub answers, the Tasks page says so on the task, with what to check if it lasts and the error under Details.
 12. Once the checks pass, `hq` asks GitHub whether the pull request would merge. When GitHub says it conflicts with your branch, or is behind it, `hq` merges your branch into the worker's worktree and sends the work back to the worker, with no card.
 13. A `review` card lists the checks: whether `hq`'s run of the CI script passed, then each check that counts and how it ended.
 14. A repository's CI script is `.github/scripts/ci`, run with no arguments. `hq` runs it in the worker's worktree, where the worker runs, without `hq`'s GitHub token, for at most 30 minutes. If it fails, the work goes back to the worker with the end of what it printed, with no card. In this repository it runs `go vet`, `go test -race`, `golangci-lint`, `.github/scripts/check-comments` and `deadcode -test ./...`, and `lint.yml` and `image.yml` call it for their steps, so `hq` checks a worker's commit as CI does.
@@ -771,6 +781,8 @@ A `gh` that cannot say which merge methods the repository allows also stops the 
 A worker's turn that fails because git or `claude` exited with an error is treated the same way. The orchestrator is shown your words and what the program said, and may add one task to put it right. Its `failure` card says what was added. Once that task merges, `hq` runs the worker's turn again, as Retry does. A run stopped at its share, and a turn that ran but gave no usable result, never get such a task.
 
 A worker's run stopped at its turn limit never gets such a task either.
+
+A fault in `hq`'s own copy of a repository, such as a ref git cannot lock, never gets such a task: a worker changes only its own clone, and cannot reach that copy.
 
 For a repository not on GitHub, the work lands in your checkout alone, with no push, when there is no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.
 
@@ -898,6 +910,8 @@ An empty task for a repository with no `goals.md` is refused beside the form, wi
 
 A worker's card exists only while `hq` runs. An ask becomes a file in `<store>/asks/` when you answer it from the phone, or when the orchestrator settles it for you: YAML frontmatter (`id`, `kind`, `session`, `dir`, `created`, `answered`, `by`, `answer`, and `cause` when there is one) followed by what was asked. The Log page lists those files, newest answer first, 25 to a page, with links to older and newer entries. Each entry shows the answer and the start of what was asked, one line each. Tap an entry to read all of it. The search box keeps the entries that hold every word you type, in what was asked, the answer, the folder, the kind, who answered or the cause. Letter case does not matter.
 
+Each entry names its kind in plain words, such as "budget" for a share or "closing a task" for a card that proposed to close one, and the search finds those words too.
+
 An entry shows a `permission`'s answer in the words of its button, Allow or Deny. Its file keeps `allow` or `deny`, as the card sent it.
 
 An entry for work `hq` sent back or left to you, and for a failure, names its cause, which the list below the search box filters by:
@@ -960,6 +974,8 @@ A page with nothing to show says what you can do, such as "No open tasks. Add on
 What failed, in its own words, follows "What went wrong:" under Details, wherever a page shows it: on a refused form, a failure card, a failed reply on the Chat page, the Queue's line about your commandments and the Workers page.
 
 While a form waits on `hq`, as the essay does for minutes, its buttons dim, so a tap shows it was taken.
+
+When `hq` cannot read or write its own files, as on a full disk, a form says so beside it and a page says so under its heading, with the tabs still there: try again, and if it fails again, what went wrong says what to fix on `hq`'s machine.
 
 Each worktree is a clone made with `git clone --no-local`, so it shares no git folder and no object file with the repository. `hq` runs its own git in the repository only, and reads a worker's commit by fetching it from the worktree, which runs none of the hooks or settings a worker can put in the worktree's git folder. git runs inside a worktree only where its worker runs: to make it, to see whether the worker left files uncommitted, and to leave a conflict open. With `-workers`, that is the workers' container, so nothing a worker writes in its worktree runs in `hq`'s.
 

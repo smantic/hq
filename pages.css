@@ -111,7 +111,6 @@ article header a { font-size: 13px; font-weight: 600; text-decoration: none; }
 .reply { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .doing { margin: 0; overflow-wrap: anywhere; }
 article .doing { margin-top: 8px; padding: 10px 12px; background: var(--paper); border-radius: 10px; color: var(--grey); font: 12.5px/1.5 var(--mono); }
-main > .doing { margin: 8px 8px 0; color: var(--soft); }
 main > .more { margin: -4px 8px 2px; }
 .review { display: inline-flex; align-items: center; min-height: 44px; margin: 0 0 8px; color: var(--go); font-weight: 600; text-decoration: none; }
 main > .review { justify-self: center; margin: 0; }
