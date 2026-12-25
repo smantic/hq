@@ -551,7 +551,8 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(commandments), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(store, "chat", uuid.New().String()+".md"), []byte("---\nkind: principle\ncreated: 2026-01-02T03:04:05Z\nanswered: 2026-01-02T03:04:05Z\nby: import\n---\n\n"+sleepFile), 0o600))
-	begin(t, turns, assign(t, started, cookie, greeting, named(t, "greet"))).print <- typed(askResult)
+	greet := named(t, "greet")
+	begin(t, turns, assign(t, started, cookie, greeting, greet)).print <- typed(askResult)
 	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 	asking(t, turns, started, cookie, named(t, "shop"))
 	// A repository whose name has no place to break still fits the narrowest phone.
@@ -565,6 +566,8 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	sent := say(started, cookie, uuid.New().String(), "Keep every page usable on a phone.")
 	next(t, turns).print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	// A share is logged, so the Log page is drawn with an entry.
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, greet, "", "12.5").status)
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<b>garden</b> <span>1 goal, 1 met</span>")
 	}, patience, tick)
