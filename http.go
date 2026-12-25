@@ -932,7 +932,7 @@ func (s *server) decide(form url.Values, by, evidence string) error {
 	case by == device:
 	// Another agent's question goes back to an asker hq cannot check, so only the user answers it.
 	case ask.Kind == permission || ask.Cause == exhausted || ask.Dir == outside || reserved[[2]string{ask.Kind, label}]:
-		return errors.New("only the user may give this answer, with a tap on the Queue")
+		return errors.New("only you can give this answer: tap it on the Queue")
 	// What a card's close does is recorded as the user's, so the orchestrator closes a task with its own cancel.
 	case ends(ask.Kind, label):
 		return errors.New("to close a task, cancel it by its number")
@@ -3008,7 +3008,7 @@ var numbered = regexp.MustCompile(`#(\d+)`)
 // A quote that names tasks by number must name number, the task it acts on, when that is not 0.
 func spoken(message, quote string, number int) error {
 	if flat(quote) != flat(message) && !quoted(message, quote) {
-		return fmt.Errorf("%q is not the user's words", quote)
+		return fmt.Errorf("%q is not in your message", quote)
 	}
 	numbers := numbered.FindAllStringSubmatch(quote, -1)
 	if number > 0 && len(numbers) > 0 &&

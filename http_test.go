@@ -3044,7 +3044,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Answered.","answers":[{"card":"` + card + `","labels":["Period"],"quote":"Use a period everywhere"}]}`
 			},
-			want: "Not answered: \"Use a period everywhere\" is not the user's words",
+			want: "Not answered: \"Use a period everywhere\" is not in your message",
 		},
 		{
 			name:    "AnswerThatIsNotOnTheCard",
@@ -3076,7 +3076,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Merged.","answers":[{"card":"` + card + `","labels":["Accept"],"quote":"Merge the greeting task"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "AllowOnAPermission",
@@ -3090,7 +3090,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Allowed.","answers":[{"card":"` + card + `","labels":["allow"],"quote":"Let the worker push the greeting"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "AnswerToAnotherAgentsQuestion",
@@ -3104,7 +3104,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Moved.","answers":[{"card":"` + card + `","labels":["Move it"],"quote":"Move the media stack to lime"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "ApproveOnATaskAnAgentAdded",
@@ -3113,7 +3113,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Started.","answers":[{"card":"` + card + `","labels":["Approve"],"quote":"Start the task the agent added"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "AddTaskOnAProposal",
@@ -3129,7 +3129,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Added.","answers":[{"card":"` + card + `","labels":["Add task"],"quote":"Add the proposal about canceling"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "PointsForATaskThatUsedItsBudget",
@@ -3151,7 +3151,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Added.","answers":[{"card":"` + card + `","labels":["Add 2 points"],"quote":"Give the greeting task 2 more points"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "CloseTaskOnACard",
@@ -3187,7 +3187,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(string) string {
 				return `{"reply":"Canceled.","cancels":[{"task":1,"quote":"Cancel the greeting task"}]}`
 			},
-			want: "Not canceled: \"Cancel the greeting task\" is not the user's words",
+			want: "Not canceled: \"Cancel the greeting task\" is not in your message",
 		},
 		{
 			name:    "CancelOfNoTask",
