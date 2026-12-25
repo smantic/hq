@@ -1701,8 +1701,8 @@ func TestChecksHqCannotReadAreReadAgainWithTheErrorOnTheTask(t *testing.T) {
 	// Checks hq cannot read are no fault of the worker's, and no card: the task shows the error while hq asks again.
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/tasks").body,
-			`<p class="unread">hq cannot read the checks on GitHub, and keeps trying. If this lasts, check that hq&#39;s GitHub login can read this repository.</p>
-  <details class="more"><summary>Details</summary><p class="text">What went wrong: gh: exit status 1: HTTP 403: Resource not accessible by personal access token</p></details>`)
+			`<div class="warning">hq cannot read the checks on GitHub, and keeps trying. If this lasts, check that hq&#39;s GitHub login can read this repository.`+
+				`<details class="more"><summary>Details</summary><p class="text">What went wrong: gh: exit status 1: HTTP 403: Resource not accessible by personal access token</p></details></div>`)
 	}, patience, tick)
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	assert.NotContains(t, calls(t, bare), "pr merge")
@@ -1711,7 +1711,7 @@ func TestChecksHqCannotReadAreReadAgainWithTheErrorOnTheTask(t *testing.T) {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, time.Minute, tick)
 	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
-	assert.NotContains(t, page(started, cookie, "/tasks").body, `class="unread"`)
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "hq cannot read the checks on GitHub")
 	assert.Empty(t, turns)
 }
 
@@ -2707,6 +2707,36 @@ func TestAcceptThatPushesTheWorkWaitsForItsChecksToStart(t *testing.T) {
 			assert.Empty(t, turns)
 		})
 	}
+}
+
+func TestWorkPushedAfterItsFirstPushFailedIsNotSaidToBeUnpushed(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	// GitHub refuses the first push of the work once, with an error hq does not try again on the spot.
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin, refused := t.TempDir(), filepath.Join(t.TempDir(), "refused")
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+
+		`case " $* " in *" push "*) if [ ! -f "`+refused+`" ]; then touch "`+refused+`"; echo "remote: Internal Server Error" >&2; exit 1; fi ;; esac`+"\n"+
+		`exec "`+real+`" "$@"`+"\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+
+	worker.print <- typed(greetingDone)
+
+	// The merge pushes the work, so what hq logs of it no longer says the work is not pushed.
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
+	}, patience, tick)
+	_, err = os.Stat(refused)
+	require.NoError(t, err)
+	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+	assert.NotContains(t, page(started, cookie, "/log").body, "Not pushed for review")
 }
 
 func TestWorkWithNoPassingCheckGoesToTheUser(t *testing.T) {

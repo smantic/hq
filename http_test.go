@@ -961,11 +961,12 @@ func TestPushAsksOneShortQuestion(t *testing.T) {
 		wantBody string
 	}{
 		{name: "a first line that asks is sent up to its question", report: "Publish the draft? It is ready.\nIt has 3 posts.", wantBody: "Publish the draft?"},
-		{name: "a first line that does not ask is followed by the question the card asks", report: "Blog draft ready.\nPublish it?", wantBody: "Blog draft ready. What should the worker do?"},
-		{name: "a question mark inside a link does not end the question", report: "See https://example.com/?page=2 for it.", wantBody: "See https://example.com/?page=2 for it. What should the worker do?"},
+		{name: "a first line that does not ask is followed by the question the card asks", report: "Blog draft ready.\nPublish it?", wantBody: "Blog draft ready: what should the worker do?"},
+		{name: "a question mark inside a link does not end the question", report: "See https://example.com/?page=2 for it.", wantBody: "See https://example.com/?page=2 for it: what should the worker do?"},
 		// A long line is cut to 100 characters, counted as characters and not bytes.
 		{name: "a long question is cut and still asks", report: strings.Repeat("é", 150) + "?", wantBody: strings.Repeat("é", 99) + "…?"},
-		{name: "a long line is cut and the question follows", report: strings.Repeat("é", 150) + ".", wantBody: strings.Repeat("é", 99) + "… What should the worker do?"},
+		{name: "a long line is cut and the question follows", report: strings.Repeat("é", 150) + ".", wantBody: strings.Repeat("é", 99) + "…: what should the worker do?"},
+		{name: "an empty report is the question the card asks", report: "", wantBody: "What should the worker do?"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -977,7 +978,7 @@ func TestPushAsksOneShortQuestion(t *testing.T) {
 
 			begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- needs(t, test.report, "Yes")
 
-			waitForCard(t, started, cookie, test.report[:10])
+			waitForCard(t, started, cookie, "What should the worker do?")
 			require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
 			assert.Equal(t, filepath.Base(repo), device.open(t, device.received()[0].body)["title"])
 			assert.Equal(t, test.wantBody, device.open(t, device.received()[0].body)["body"])
@@ -1034,7 +1035,8 @@ func TestQueueWarnsOnceBeforeTheClaudeSignInEnds(t *testing.T) {
 			require.Eventually(t, func() bool { return len(device.received()) >= 3 || !test.warn && len(device.received()) == 2 }, patience, tick)
 
 			queue := page(started, cookie, "/").body
-			line := "The Claude sign-in ends " + test.ends.Local().Format("Jan 2 15:04") + ". Sign in again on the machine hq runs on"
+			// The line asks for something on hq's machine, so it shows as a warning.
+			line := `<p class="warning">The Claude sign-in ends ` + test.ends.Local().Format("Jan 2 15:04") + ". Sign in again on the machine hq runs on"
 			if test.warn {
 				assert.Contains(t, queue, line)
 				assert.Equal(t, 1, signIns())
@@ -1076,10 +1078,10 @@ func TestQueueSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
 				require.NoError(t, os.Remove(rules))
 			}
 
-			assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/").body, missing))
+			assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/").body, `<div class="warning">`+missing))
 			// A folder that is gone fails the Principles page instead, as the test of that says.
 			if !test.gone {
-				assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/principles").body, missing))
+				assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/principles").body, `<p class="warning">`+missing))
 			}
 		})
 	}
@@ -1126,7 +1128,7 @@ func TestPrinciplesCheckoutFollowsItsOriginOrSaysWhyNot(t *testing.T) {
 			}, patience, tick)
 			// What git said is under Details.
 			if test.stale {
-				assert.Contains(t, page(started, cookie, "/").body, `<p class="status">`+behind+`. It tries again each hour.</p>`+"\n"+
+				assert.Contains(t, page(started, cookie, "/").body, `<div class="warning">`+behind+`. It tries again each hour.`+
 					`<details class="more"><summary>Details</summary><p class="text">What went wrong: `)
 			}
 		})
@@ -1442,7 +1444,8 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 		"Never deploy, publish or release anything, such as running a deploy or release target, publishing a package or an image, or creating a release or a tag."}}, given.AutoMode)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
-	assert.Contains(t, tasks, "<b>"+filepath.Base(repo)+"</b> <span>working</span>")
+	// The time beside its state is when it was added, and says so: the task may have been working for less.
+	assert.Contains(t, tasks, "<b>"+filepath.Base(repo)+"</b> <span>working</span> <time>added ")
 	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "id: "+id+"\nkind: task\n")
@@ -1633,12 +1636,16 @@ func TestTapOnANotificationOpensItsCardClearOfTheTabs(t *testing.T) {
 	tab := browser(t, started, cookie)
 	for _, size := range screens {
 		t.Run("on a "+size.name, func(t *testing.T) {
-			require.NoError(t, chromedp.Do(tab,
+			// A tap opens the card in a new window. In the same tab, the same address reloads the page, and the
+			// navigation ends before the reloaded page has scrolled to the card.
+			page, closed := chromedp.NewContext(tab)
+			defer closed()
+			require.NoError(t, chromedp.Do(page,
 				chromedp.EmulateViewport(size.width, 400, chromedp.EmulateScale(size.scale)),
 				chromedp.Navigate(started.url+"/?"+named+"#"+named),
 			))
 			// The card's heading, with its task's number and repository, is on the screen and not under the tabs.
-			hidden, err := chromedp.Run(tab, chromedp.Evaluate[bool](`new Promise(done => requestAnimationFrame(() => {
+			hidden, err := chromedp.Run(page, chromedp.Evaluate[bool](`new Promise(done => requestAnimationFrame(() => {
 				const heading = document.getElementById(`+strconv.Quote(named)+`).querySelector("header").getBoundingClientRect();
 				const tabs = document.querySelector("nav").getBoundingClientRect();
 				done(heading.top < 0 || heading.bottom > innerHeight || heading.bottom > tabs.top && heading.top < tabs.bottom);
@@ -2581,7 +2588,7 @@ func TestWorkersCardIsPushedAtOnce(t *testing.T) {
 	review := waitForCard(t, started, cookie, "go test passes")
 	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
 	// The push names the repository, and asks about the worker's report.
-	assert.Equal(t, map[string]string{"title": filepath.Base(repo), "body": "The greeting ends with an exclamation mark. go test passes. Accept this work?", "url": "/?" + review + "#" + review},
+	assert.Equal(t, map[string]string{"title": filepath.Base(repo), "body": "The greeting ends with an exclamation mark. go test passes: accept this work?", "url": "/?" + review + "#" + review},
 		device.open(t, device.received()[0].body))
 }
 
@@ -3512,13 +3519,13 @@ func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
 	// With no task yet there is nothing to pick, so the repository is typed, and the box says in words what it takes.
 	// Without -temporal there is no other machine to name.
 	first := page(started, cookie, "/tasks").body
-	assert.Contains(t, first, `<input name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub"`)
+	assert.Contains(t, first, `<input name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name"`)
 	assert.NotContains(t, first, `name="machine"`)
 	begin(t, turns, assign(t, started, cookie, "First task", picked))
 
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+filepath.Base(picked)+`</option><option value="(another)">Another repository…</option></select>`)
-	assert.Contains(t, tasks, `<input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub"`)
+	assert.Contains(t, tasks, `<input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name"`)
 	// The box beside the list is read only when the list's last choice is picked.
 	ignored := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Second task"}, "dir": {picked}, "otherdir": {"/not/a/repository"}}.Encode())
 	require.Equal(t, http.StatusSeeOther, ignored.status)
@@ -4310,7 +4317,8 @@ func TestShareIsSetForEachRepositoryOnTheWorkersPage(t *testing.T) {
 	cookie := pair(t, started)
 	begin(t, turns, assign(t, started, cookie, greeting, repo))
 	row := `<label><span>` + filepath.Base(repo) + `</span><input type="hidden" name="dir" value="` + repo + `"><input type="hidden" name="shown" value="%s"><input name="share" value="%s"`
-	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "", ""))
+	// An empty box says it puts no cap, in the words the Log uses for it.
+	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "", "")+` inputmode="decimal" placeholder="No cap"`)
 	assert.NotContains(t, page(started, cookie, "/tasks").body, "Budgets")
 
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "12.5").status)
@@ -4467,9 +4475,9 @@ func TestWorkersPageSaysWhenTemporalCannotBeAsked(t *testing.T) {
 	workers := page(started, cookie, "/workers")
 	assert.Equal(t, http.StatusOK, workers.status)
 	assert.Contains(t, workers.body, "<span>this machine</span>")
-	// What failed, in its own words, is under Details, as on a failure card.
-	assert.Contains(t, workers.body, "hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again.</p>\n"+
-		`    <details class="more"><summary>Details</summary><p class="text">What went wrong: `)
+	// It shows as a warning, with what failed, in its own words, under Details, as on a failure card.
+	assert.Contains(t, workers.body, `<div class="warning">hq could not reach Temporal, so it cannot say which other machines are ready. `+
+		`Reload the page to ask again.<details class="more"><summary>Details</summary><p class="text">What went wrong: `)
 	assert.NotContains(t, workers.body, "<b>pool</b>")
 }
 

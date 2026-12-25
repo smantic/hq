@@ -22,9 +22,8 @@
 
 {{define "queue"}}{{template "head" "Queue"}}
 <main>
-{{with .SignIn}}<p class="status">The Claude sign-in ends {{.}}. Sign in again on the machine hq runs on before then: after it, no agent can run.</p>{{end}}
-{{with .Commandments}}{{with failing .}}<p class="status">{{index . 0}}</p>
-{{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}{{end}}{{end}}
+{{with .SignIn}}<p class="warning">The Claude sign-in ends {{.}}. Sign in again on the machine hq runs on before then: after it, no agent can run.</p>{{end}}
+{{with .Commandments}}{{with failing .}}<div class="warning">{{index . 0}}{{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}</div>{{end}}{{end}}
 <div id="summary" data-live>{{with .Cards}}<p class="status">{{len .}} waiting on you</p>{{end}}</div>
 <div id="cards" data-live>
 {{range .Cards}}{{$card := .}}
@@ -137,7 +136,7 @@
 {{else}}
 <p class="empty">No principles yet. State one on the Chat page.</p>
 {{end}}
-{{with .Missing}}<p class="empty">{{.}}</p>{{end}}
+{{with .Missing}}<p class="warning">{{.}}</p>{{end}}
 {{if .Document}}
 <article>
   <header><span>Your commandments</span></header>
@@ -218,16 +217,16 @@
     <textarea name="text" aria-label="New task" placeholder="New task, in your words, or nothing to work the repository’s goals"></textarea>
     {{if or .Dirs .GitHub}}
     <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.Dir}}">{{.Name}}</option>{{end}}{{with .GitHub}}<optgroup label="On GitHub">{{range .}}<option value="{{.}}">{{.}}</option>{{end}}</optgroup>{{end}}<option value="(another)">Another repository…</option></select>
-    <input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub" autocapitalize="off" autocomplete="off">
+    <input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name" autocapitalize="off" autocomplete="off">
     {{else}}
-    <input name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub" autocapitalize="off" autocomplete="off">
+    <input name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name" autocapitalize="off" autocomplete="off">
     {{end}}
     {{if .Remote}}
     {{if .Machines}}
     <select name="machine" aria-label="Machine"><option value="">This machine</option>{{range .Machines}}<option value="{{.}}">{{.}}</option>{{end}}<option value="(another)">Another machine…</option></select>
     <input name="othermachine" aria-label="Another machine" placeholder="Name of the machine" autocapitalize="off" autocomplete="off">
     {{else}}
-    <input name="machine" aria-label="Machine" placeholder="Machine, if the repository is not on this one" autocapitalize="off" autocomplete="off">
+    <input name="machine" aria-label="Machine" placeholder="Machine, if not this one" autocapitalize="off" autocomplete="off">
     {{end}}
     {{end}}
     <button>Add task</button>
@@ -237,9 +236,8 @@
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header data-state="{{(index $.States .ID).State}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>{{if .Cause}}to fix hq's process for{{else}}to unblock{{end}} #{{index $.Number .Unblocks}}</span>{{end}}{{if .Moved}} <span>moved from #{{index $.Number .Moved}}</span>{{else if .Pending}} <span>added by an agent</span>{{end}} <span>{{(index $.States .ID).Label}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">On GitHub</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
-  {{with .Unread}}{{with failing .}}<p class="unread">{{index . 0}}</p>
-  {{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}{{end}}{{end}}
+  <header data-state="{{(index $.States .ID).State}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>{{if .Cause}}to fix hq's process for{{else}}to unblock{{end}} #{{index $.Number .Unblocks}}</span>{{end}}{{if .Moved}} <span>moved from #{{index $.Number .Moved}}</span>{{else if .Pending}} <span>added by an agent</span>{{end}} <span>{{(index $.States .ID).Label}}</span> <time>added {{.Created.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">On GitHub</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+  {{with .Unread}}{{with failing .}}<div class="warning">{{index . 0}}{{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}</div>{{end}}{{end}}
   <pre>{{.Subject}}</pre>
   {{template "criteria" .}}
   <details class="end">
@@ -284,8 +282,7 @@
   <article>
     <header><b>{{.Host}}</b> <span>this machine</span></header>
     {{if not .Remote}}<p class="about">Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.</p>
-    {{else if .Unreached}}<p class="about">hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again.</p>
-    <details class="more"><summary>Details</summary><p class="text">What went wrong: {{.Unreached}}</p></details>
+    {{else if .Unreached}}<div class="warning">hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again.<details class="more"><summary>Details</summary><p class="text">What went wrong: {{.Unreached}}</p></details></div>
     {{else if not .Machines}}<p class="about">No task has named another machine yet. Pick one when you add a task.</p>
     {{end}}
   </article>
@@ -303,7 +300,7 @@
     <fieldset>
       <legend>Budgets<small>Each repository's share of your weekly limit. Leave it empty for no cap.</small></legend>
       {{range .Projects}}
-      <label><span>{{.Name}}</span><input type="hidden" name="dir" value="{{.Dir}}"><input type="hidden" name="shown" value="{{.Share}}"><input name="share" value="{{.Share}}" inputmode="decimal" placeholder="None" aria-label="Share of the weekly limit for {{.Name}}, in percent"> %</label>
+      <label><span>{{.Name}}</span><input type="hidden" name="dir" value="{{.Dir}}"><input type="hidden" name="shown" value="{{.Share}}"><input name="share" value="{{.Share}}" inputmode="decimal" placeholder="No cap" aria-label="Share of the weekly limit for {{.Name}}, in percent"> %</label>
       {{end}}
     </fieldset>
     <button>Save</button>

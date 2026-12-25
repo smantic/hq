@@ -1067,6 +1067,11 @@ func (s *server) passer(ctx context.Context) (worker.Worker, error) {
 			s.mu.Unlock()
 		}()
 		go beat(ctx)
+		// Given out again, as after hq restarted, a review card that a fault of hq's own tools put up is not shown again:
+		// the work is checked again, as the fault may have passed or this hq may not have it.
+		if activity.GetInfo(ctx).Attempt > 1 && at.Phase == waiting && at.Kind == review && at.Cause == toolFailed {
+			at.Phase, at.By, at.Cause = settling, orchestrator, ""
+		}
 		next, err := s.step(ctx, task, at)
 		// A step that was cut off is not where the task stands: Temporal gives it out again. Closing the task ends
 		// ctx too.
