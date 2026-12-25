@@ -1443,7 +1443,8 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 		"Never deploy, publish or release anything, such as running a deploy or release target, publishing a package or an image, or creating a release or a tag."}}, given.AutoMode)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
-	assert.Contains(t, tasks, "<b>"+filepath.Base(repo)+"</b> <span>working</span>")
+	// The time beside its state is when it was added, and says so: the task may have been working for less.
+	assert.Contains(t, tasks, "<b>"+filepath.Base(repo)+"</b> <span>working</span> <time>added ")
 	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "id: "+id+"\nkind: task\n")
