@@ -391,6 +391,7 @@ One line for each piece. A new piece is a new line at the end.
 - A proposal is asked to begin with one short plain sentence, which leads its card and its phone alert, and a loop's line in the Log says what it read in words. On 2026-12-25 a proposal on his Queue led with a paragraph of about 180 words with file paths and permission names, and each loop's line was a commit's code.
 - Times on the pages, the sign-in alert and the digest read on the 12-hour clock, as "Dec 26 at 8:00 AM", the way times are written in the US, where he is. Until 2026-12-25 they read as 24-hour times.
 - A task's checklist on the Tasks page, the orchestrator's replies on the Chat page, its essay on the Principles page, and its and the judge's answers in the Log show without Markdown's bold and code marks, as cards do.
+- The pictures of the pages, which the judge is shown, give each time in the words the page uses at one fixed moment, such as "waiting 4 minutes", instead of one stand-in date for every time.
 
 ### Tests
 

@@ -582,8 +582,13 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 		Source: `window.refused = []; document.addEventListener("securitypolicyviolation", event => refused.push(event.violatedDirective + " " + event.blockedURI))`,
 	})
 	require.NoError(t, err)
-	// The same look draws the same bytes: no time shows on a picture, and no folder this run made.
-	plain := `time { font-size: 0 !important } time::after { content: "Dec 24 12:00"; font-size: 13px }`
+	// The same look draws the same bytes: each time reads as the page words it, at one fixed moment, also in a header
+	// the page renews, and no folder this run made shows.
+	steady := `const steady = () => { for (const time of document.querySelectorAll("time")) { const shown = time.textContent` +
+		`.replace(/under a second|\d+ (second|minute|hour|day)s?/, "4 minutes")` +
+		`.replace(/[A-Z][a-z]{2} \d{1,2} at \d{1,2}:\d{2} [AP]M/, "Dec 24 at 12:00 PM")` +
+		`.replace(/[A-Z][a-z]{2} \d{1,2} \d{4}/, "Dec 24 2026"); if (shown !== time.textContent) time.textContent = shown } }; ` +
+		`steady(); new MutationObserver(steady).observe(document.body, {subtree: true, childList: true, characterData: true}); `
 	folders := regexp.QuoteMeta(filepath.Dir(store)) + `/\d+`
 	pictures := map[string][]byte{}
 	for _, shown := range pages {
@@ -671,8 +676,7 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 				})
 			}
 			// A page longer than the screen is drawn a screen at a time, as a phone shows it.
-			height, err := chromedp.Run(tab, chromedp.Evaluate[int](`document.activeElement.blur(); `+
-				`const plain = new CSSStyleSheet(); plain.replaceSync(`+strconv.Quote(plain)+`); document.adoptedStyleSheets = [plain]; `+
+			height, err := chromedp.Run(tab, chromedp.Evaluate[int](`document.activeElement.blur(); `+steady+
 				`for (const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); walk.nextNode();) `+
 				`walk.currentNode.nodeValue = walk.currentNode.nodeValue.replace(new RegExp(`+strconv.Quote(folders)+`, "g"), "/home/you"); `+
 				`document.documentElement.scrollHeight`))

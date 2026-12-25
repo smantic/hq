@@ -1204,3 +1204,5 @@ The sample also has a failure card and the card of a task an agent added, so bot
 axe-core does not measure the hint words in a box, which are the only words some boxes show, such as "Something else". The test measures each against its box and fails under 4.5 to 1. They are drawn in the same grey as other quiet text.
 
 A box with no label of its own, such as "Something else" on a card, is spoken by a name that holds the words it shows, so a voice command that says them reaches it. The test fails on one that is not.
+
+On the pictures each time reads as its page words it, at one fixed moment, such as "waiting 4 minutes" on a card and "added Dec 24 at 12:00 PM" on a task, so the same look draws the same bytes and the judge sees what you would.
