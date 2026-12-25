@@ -594,6 +594,16 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 					overflow, err := chromedp.Run(tab, chromedp.Evaluate[int](`document.documentElement.scrollWidth - innerWidth`))
 					require.NoError(t, err)
 					assert.LessOrEqual(t, overflow, 0)
+					// Answers side by side start their names on the same line.
+					uneven, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`const rows = {}; `+
+						`for (const button of document.querySelectorAll("form > button")) { const name = button.firstChild; `+
+						`if (!button.offsetParent || name?.nodeType !== Node.TEXT_NODE || !name.textContent.trim()) continue; `+
+						`const drawn = document.createRange(); drawn.selectNodeContents(name); `+
+						`(rows[button.getBoundingClientRect().top] ??= []).push([name.textContent.trim(), drawn.getBoundingClientRect().top]); } `+
+						`Object.values(rows).filter(row => new Set(row.map(([, top]) => Math.round(top))).size > 1)`+
+						`.map(row => row.map(([name]) => name).join(" and "))`))
+					require.NoError(t, err)
+					assert.Empty(t, uneven)
 					// Each place the Tab key lands shows that it has the focus.
 					var unseen []string
 					for range 40 {

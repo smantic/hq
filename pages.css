@@ -89,6 +89,8 @@ fieldset button, button:has(small) { text-align: left; }
 button:active { filter: brightness(0.94); }
 /* A pair of choices sits side by side, the main one on the right where the thumb lands. */
 form:has(> button[value=allow]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* Side by side, each answer's name starts on the same line, however long what it does is. */
+form:has(> button[value=allow]) button { display: grid; align-content: start; }
 button[value=deny] { order: -1; }
 /* Ending something sits apart from the answers, in the stop colour, and asks once more before it acts. */
 details.end { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); text-align: center; }
