@@ -258,7 +258,7 @@ func TestTerminalShowsACardsTaskAndWhatEachAnswerDoes(t *testing.T) {
 	// The card names its task by number and shows its text, then says what its answers are for.
 	console.screen.shows(t, "#1 · shop")
 	console.screen.shows(t, "Task: "+greeting)
-	console.screen.shows(t, "Your task leaves this open.")
+	console.screen.shows(t, "Your task does not say.")
 
 	// Answering, each answer says what it does, and the one the orchestrator recommends is marked.
 	console.press(t, enter)
