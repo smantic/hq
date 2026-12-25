@@ -1183,6 +1183,108 @@ func TestReviewCardForAFaultOfHqsOwnToolsIsCheckedAgainAfterARestart(t *testing.
 	assert.Len(t, device.received(), 1)
 }
 
+func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {
+	// refusing has GitHub refuse every push while the file it returns is there, with an error hq does not try again
+	// on the spot.
+	refusing := func(t *testing.T) string {
+		t.Helper()
+		real, err := exec.LookPath("git")
+		require.NoError(t, err)
+		bin, refused := t.TempDir(), filepath.Join(t.TempDir(), "refused")
+		require.NoError(t, os.WriteFile(refused, nil, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+
+			`case " $* " in *" push "*) if [ -f "`+refused+`" ]; then echo "remote: Internal Server Error" >&2; exit 1; fi ;; esac`+"\n"+
+			`exec "`+real+`" "$@"`+"\n"), 0o700))
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		return refused
+	}
+
+	t.Run("a card for the push that failed is checked again, and the work merges", func(t *testing.T) {
+		turns := agents(t)
+		repo, bare := hub(t)
+		refused := refusing(t)
+		address, store, home := temporal(t), t.TempDir(), t.TempDir()
+		started := start(t, store, home, "-temporal", address)
+		cookie := pair(t, started)
+		device := newPhone(t, http.StatusCreated)
+		require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+		id := assign(t, started, cookie, greetingTask, repo)
+		worker := begin(t, turns, id)
+		commit(t, worker.dir, "greet.go", greetingCode)
+		worker.print <- typed(greetingDone)
+		waitForCard(t, started, cookie, "Not merged: git: exit status 1: remote: Internal Server Error")
+		require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+		require.Equal(t, 0, started.stop())
+		require.NoError(t, os.Remove(refused))
+
+		// The next hq pushes the work, so it is tested and judged again, and merges with no card.
+		again := start(t, store, home, "-temporal", address)
+		next(t, turns).print <- typed(passed)
+		require.Eventually(t, func() bool {
+			return strings.Contains(page(again, cookie, "/tasks").body, "<span>merged ")
+		}, patience, tick)
+		assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+		assert.NotContains(t, page(again, cookie, "/").body, "<article ")
+		assert.Len(t, device.received(), 1)
+	})
+
+	t.Run("a card left to the user no longer says the work is not pushed", func(t *testing.T) {
+		turns := agents(t)
+		repo := repository(t)
+		bare := origin(t, repo, "git@example.com:acme/greet.git")
+		refused := refusing(t)
+		address, store, home := temporal(t), t.TempDir(), t.TempDir()
+		started := start(t, store, home, "-temporal", address)
+		cookie := pair(t, started)
+		device := newPhone(t, http.StatusCreated)
+		require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+		id := assign(t, started, cookie, greetingTask, repo)
+		worker := begin(t, turns, id)
+		commit(t, worker.dir, "greeting.txt", "Hello!\n")
+		made, err := exec.Command("git", "-C", worker.dir, "rev-parse", "HEAD").Output()
+		require.NoError(t, err)
+		worker.print <- typed(greetingDone)
+		waitForCard(t, started, cookie, "go test passes", "Not pushed for review: git: exit status 1: remote: Internal Server Error")
+		require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+		require.Equal(t, 0, started.stop())
+		require.NoError(t, os.Remove(refused))
+
+		// The next hq pushes the work for review and shows the same card without that line, with no second push.
+		again := start(t, store, home, "-temporal", address)
+		waitForCard(t, again, cookie, "go test passes")
+		pushed, err := exec.Command("git", "-C", bare, "rev-parse", "refs/heads/hq/"+id).Output()
+		require.NoError(t, err)
+		assert.Equal(t, string(made), string(pushed))
+		assert.NotContains(t, page(again, cookie, "/").body, "Not pushed for review")
+		assert.Len(t, device.received(), 1)
+	})
+
+	t.Run("a push hq's own rules refuse is refused again, and its card comes back", func(t *testing.T) {
+		const held = "Not merged: .github/workflows/lint.yml is a hidden file or in a hidden directory, where CI workflows live, and those are not pushed unread"
+		turns := agents(t)
+		repo, bare := hub(t)
+		address, store, home := temporal(t), t.TempDir(), t.TempDir()
+		started := start(t, store, home, "-temporal", address)
+		cookie := pair(t, started)
+		device := newPhone(t, http.StatusCreated)
+		require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+		id := assign(t, started, cookie, greetingTask, repo)
+		worker := begin(t, turns, id)
+		commit(t, worker.dir, ".github/workflows/lint.yml", "on: pull_request\n")
+		worker.print <- typed(greetingDone)
+		waitForCard(t, started, cookie, held)
+		require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+		require.Equal(t, 0, started.stop())
+
+		again := start(t, store, home, "-temporal", address)
+		waitForCard(t, again, cookie, held)
+		assert.Error(t, exec.Command("git", "-C", bare, "rev-parse", "--verify", "-q", "refs/heads/hq/"+id).Run())
+		assert.NotContains(t, calls(t, bare), "pr merge")
+		assert.Empty(t, turns)
+		assert.Len(t, device.received(), 1)
+	})
+}
+
 func TestOpenTaskIsTakenUpByItsWorkflowAfterEachRestart(t *testing.T) {
 	turns := agents(t)
 	repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()

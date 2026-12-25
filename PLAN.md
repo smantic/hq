@@ -373,7 +373,7 @@ One line for each piece. A new piece is a new line at the end.
 - A worker's merge of another task's open work, which `hq` pushed to its fork, is pushed for review. On 2026-12-25 a bank task the orchestrator told to build on another task's branch was refused its push as if that work were the user's.
 - A git command that another git in the repository raced, with "cannot lock ref", is run again. On 2026-12-25 the tasks of one repository fetched at once after a restart, and one worker's turn failed, which made a task to repair a clone that was not broken.
 - The rules for a task that unblocks work say a worker cannot reach `hq`'s own copy of a repository. On 2026-12-25 the orchestrator added a bank task to repair that copy's refs, which its worker could only read.
-- With Temporal, a `review` card that a fault of `hq`'s own tools put up is checked again after a restart instead of shown again. On 2026-12-25 a card from a fault that the deployed `hq` had fixed stayed on his Queue until tapped. A card for a push `hq` refused stays, as those are his by rule or need his push.
+- With Temporal, a `review` card that a fault of `hq`'s own tools put up is checked again after a restart instead of shown again. On 2026-12-25 a card from a fault that the deployed `hq` had fixed stayed on his Queue until tapped.
 - A card no longer says work is not pushed once a later push got it there.
 - A held task waits only for the tasks the orchestrator put ahead of it, not for one `hq` added to unblock other work. On 2026-12-25 the five other goals of smantic/bank's wallet waited behind the task to fix its CI, which waited on his tap.
 - Work that waits on a task to fix CI or `hq` is checked again once its branch on GitHub moves, read every `-poll` as GitHub's webhook cannot reach `hq` on ripper, and it passes when what would land passes. On 2026-12-25 smantic/bank's wallet key waited on such a task after another agent had fixed the branch, and its worker's own commit still held the broken branch.
@@ -381,6 +381,7 @@ One line for each piece. A new piece is a new line at the end.
 - Work that waits on a task to fix CI or `hq` keeps the commit of the branch its checks failed on, and is checked again once the branch on GitHub is elsewhere, also after a restart. Compared with the branch as last fetched, work parked before a restart missed a fix that another task's fetch had brought in first.
 - A question asked before a worker starts, a proposal and a card to close a task send no push when a restart shows them again. On 2026-12-25 one question was asked again in new words, and pushed, at two restarts 28 minutes apart.
 - A card's push is known by what the card asks, so a summary worded anew, or a field `hq` adds to what it keeps of a task, sends no second push. On 2026-12-25 a deploy that added such a field sent the pushes of six waiting cards again.
+- With Temporal, work that was not pushed is pushed again after a restart. Once that goes through, a card for that push is checked again, and any other card drops its line that says the work is not pushed. On 2026-12-25 two cards made again after a deploy still said their work was not pushed, for a refusal the deployed `hq` no longer makes.
 
 ### Tests
 

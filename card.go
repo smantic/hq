@@ -58,7 +58,7 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 	}
 	// A card is known by what it asks, not by its summary, which the orchestrator words anew each time it is put up.
 	told := digest(fmt.Sprintf("%q", append(
-		[]string{j.at.Asked, j.at.Kind, j.at.Report, j.at.Shown, j.at.Note, j.at.Link, j.at.Unpushed, j.at.Checks},
+		[]string{j.at.Asked, j.at.Kind, j.at.Report, j.at.Shown, j.at.Note, j.at.Link, j.at.Checks},
 		j.at.Options...,
 	)))
 	for shown := false; ; {
