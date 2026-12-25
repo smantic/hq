@@ -3794,7 +3794,7 @@ func TestEssayThatCannotBeWrittenKeepsNothing(t *testing.T) {
 		wantErr    string
 	}{
 		{name: "no principles", wantStatus: http.StatusBadRequest, wantErr: "there are no principles to write about"},
-		{name: "a run that fails", principle: true, wantStatus: http.StatusInternalServerError, wantErr: "The orchestrator did not write the essay: "},
+		{name: "a run that fails", principle: true, wantStatus: http.StatusInternalServerError, wantErr: "The orchestrator did not write the essay. Tap the button to try again. What went wrong: "},
 		{name: "an empty essay", principle: true, print: typed(`{"essay":" \n"}`), wantStatus: http.StatusInternalServerError, wantErr: "the essay is empty"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -3838,12 +3838,12 @@ func TestPrincipleFormIsValidated(t *testing.T) {
 		wantStatus int
 		wantErr    string
 	}{
-		{name: "an edit with no text", form: url.Values{"id": {message}, "text": {" \r\n"}}, wantStatus: http.StatusBadRequest, wantErr: "the principle is empty"},
-		{name: "a document with no text", form: url.Values{"document": {" \r\n"}}, wantStatus: http.StatusBadRequest, wantErr: "the document is empty"},
-		{name: "an edit of a message that is no principle", form: url.Values{"id": {question}, "text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "no such principle"},
-		{name: "an edit of a principle that does not exist", form: url.Values{"id": {"no-such"}, "text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "no such principle"},
-		{name: "an edit whose id is a path", form: url.Values{"id": {"../principles/COMMANDMENTS"}, "text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "no such principle"},
-		{name: "an edit with no id", form: url.Values{"text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "no such principle"},
+		{name: "an edit with no text", form: url.Values{"id": {message}, "text": {" \r\n"}}, wantStatus: http.StatusBadRequest, wantErr: "The principle is empty. Type its words, or delete it."},
+		{name: "a document with no text", form: url.Values{"document": {" \r\n"}}, wantStatus: http.StatusBadRequest, wantErr: "The document is empty. Type your principles, or reload the page to keep them as they are."},
+		{name: "an edit of a message that is no principle", form: url.Values{"id": {question}, "text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "This principle is no longer kept. Reload the page to see the ones that are."},
+		{name: "an edit of a principle that does not exist", form: url.Values{"id": {"no-such"}, "text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "This principle is no longer kept. Reload the page to see the ones that are."},
+		{name: "an edit whose id is a path", form: url.Values{"id": {"../principles/COMMANDMENTS"}, "text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "This principle is no longer kept. Reload the page to see the ones that are."},
+		{name: "an edit with no id", form: url.Values{"text": {"Merge everything."}}, wantStatus: http.StatusNotFound, wantErr: "This principle is no longer kept. Reload the page to see the ones that are."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := request(context.Background(), http.MethodPost, started.url+"/principles", "Cookie", cookie, test.form.Encode())

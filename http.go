@@ -287,12 +287,13 @@ const (
 )
 
 // errNothingNew answers a tap to review when no task has closed and no loop has a new commit to read.
-var errNothingNew = errors.New("no task has closed and no repository with goals has changed since the last review")
+var errNothingNew = errors.New("Nothing to review yet: no task has closed and no repository with goals has changed " +
+	"since the last review. Tap again once a task closes.")
 
 // errSettled is an answer to a card that is no longer open, other than the one it was settled with,
 // and errUnstored an answer that could not be stored, which leaves the card open.
 var (
-	errSettled  = errors.New("this card is already settled")
+	errSettled  = errors.New("This card was already answered. Reload the page to see what still waits on you.")
 	errUnstored = errors.New("the answer could not be stored")
 )
 
@@ -301,7 +302,7 @@ var (
 var reserved = map[[2]string]bool{{review, accept}: true, {approval, approve}: true, {proposal, addProposal}: true}
 
 // errUsed answers a form whose id has already stored something else.
-var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
+var errUsed = errors.New("This form was already sent with other text. Reload the page and send it again.")
 
 // choice is the question on a worker's card and the options it offers, each its own submit button. Recommended is the
 // label of the one the card marks, and Why, on a question read from a task, the orchestrator's reason for its first.
@@ -1833,7 +1834,8 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 			// The run goes on under hq's own context: a phone that drops the connection still finds the essay on the page.
 			err = s.compose(s.ctx, document, stated)
 			if err != nil {
-				http.Error(w, "The orchestrator did not write the essay: "+err.Error(), http.StatusInternalServerError)
+				http.Error(w, "The orchestrator did not write the essay. Tap the button to try again. What went wrong: "+
+					err.Error(), http.StatusInternalServerError)
 				return
 			}
 		}
@@ -1852,7 +1854,8 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case rewritten && document == "":
-		http.Error(w, "the document is empty", http.StatusBadRequest)
+		http.Error(w, "The document is empty. Type your principles, or reload the page to keep them as they are.",
+			http.StatusBadRequest)
 		return
 	case rewritten:
 		err = replace(filepath.Join(s.principles, commandmentsFile), []byte(document+"\n"))
@@ -1860,13 +1863,13 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	// A delete sent twice finds nothing the second time, which is what it asked for.
 	case at < 0 && removed:
 	case at < 0:
-		http.Error(w, "no such principle", http.StatusNotFound)
+		http.Error(w, "This principle is no longer kept. Reload the page to see the ones that are.", http.StatusNotFound)
 		return
 	// The file is named from the directory's own listing, never from the form.
 	case removed:
 		err = os.Remove(filepath.Join(s.chat, entries[at].ID+".md"))
 	case text == "":
-		http.Error(w, "the principle is empty", http.StatusBadRequest)
+		http.Error(w, "The principle is empty. Type its words, or delete it.", http.StatusBadRequest)
 		return
 	default:
 		// A reply the orchestrator gave was to the old words, so it goes with them.
