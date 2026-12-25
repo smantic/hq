@@ -623,6 +623,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - Dismiss adds nothing, and the next review is told you dismissed it.
 - A review may withdraw a proposal that has waited more than three days, when the problem it was to fix is fixed. It then leaves the Queue and shows on the Log page, answered by the orchestrator.
 - A loop's proposal shows the budget the loop recommends, and a task added from it starts with that budget.
+- Add task is marked Recommended, as `hq` puts the card up to propose it. It is still your tap alone.
 
 #### `close`
 
@@ -631,6 +632,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - While it waits, the task's own cards, such as its worker's questions, are hidden from the Queue and send no push.
 - Your answers: Close task closes the task, as on the Tasks page. Keep it, or your own text, keeps the task, and its cards come back.
 - The card leads with the day of your decision that goes against the task. It is on the Log page once you answer it.
+- Close task is marked Recommended, as the review puts the card up to propose it.
 
 ### Review of hq's own work
 
