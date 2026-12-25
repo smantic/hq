@@ -543,6 +543,9 @@ type position struct {
 	Asked string
 	// Waits is the open task made to unblock this work, whose merge has the work go on.
 	Waits string
+	// Broken is the commit of the repository's branch that the checks failed on too, for work that waits on a task to
+	// fix CI or hq.
+	Broken string
 	// Cause is why the last result was sent back or left to the user.
 	Cause string
 	// Own is what one of hq's own programs said when it stopped the worker's turn, which a task may put right.
