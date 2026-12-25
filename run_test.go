@@ -568,9 +568,10 @@ func TestSignInPushIsNotSentAgainAfterARestart(t *testing.T) {
 		return strings.TrimSuffix(needs(t, report, "Yes"), "}") + `,"credential_expires_at":"` + ends.UTC().Format(time.RFC3339) + `"}`
 	}
 	alerts := func() []string {
-		var bodies []string
-		for _, sent := range device.received() {
-			bodies = append(bodies, device.open(t, sent.body)["body"])
+		sent := device.received()
+		bodies := make([]string, 0, len(sent))
+		for _, push := range sent {
+			bodies = append(bodies, device.open(t, push.body)["body"])
 		}
 		return bodies
 	}

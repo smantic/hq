@@ -1284,7 +1284,8 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodDelete {
 		s.mu.Lock()
 		s.withdraw(func(h *held) bool { return h.ID == id })
-		if prior, err := load(s.asks, id); err == nil && prior.Answered.IsZero() {
+		prior, missing := load(s.asks, id)
+		if missing == nil && prior.Answered.IsZero() {
 			_ = os.Remove(filepath.Join(s.asks, id+".md"))
 		}
 		s.mu.Unlock()
