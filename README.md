@@ -499,6 +499,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 - A GitHub repository that tasks used in two folders shows once, here and in the list of repositories on the Tasks page, as the folder its latest task used. A share set before for the other folder still holds for its tasks.
 - Shares that add up to more than 100% are refused beside the form, which says to lower them.
 - The Log shows each share set as a "budget" entry, with its percent, or "No cap" for one left empty.
+- An empty box reads "No cap", in the Log's words, so it is not taken for a share of nothing.
 
 ### Cards
 

@@ -302,7 +302,7 @@
     <fieldset>
       <legend>Budgets<small>Each repository's share of your weekly limit. Leave it empty for no cap.</small></legend>
       {{range .Projects}}
-      <label><span>{{.Name}}</span><input type="hidden" name="dir" value="{{.Dir}}"><input type="hidden" name="shown" value="{{.Share}}"><input name="share" value="{{.Share}}" inputmode="decimal" placeholder="None" aria-label="Share of the weekly limit for {{.Name}}, in percent"> %</label>
+      <label><span>{{.Name}}</span><input type="hidden" name="dir" value="{{.Dir}}"><input type="hidden" name="shown" value="{{.Share}}"><input name="share" value="{{.Share}}" inputmode="decimal" placeholder="No cap" aria-label="Share of the weekly limit for {{.Name}}, in percent"> %</label>
       {{end}}
     </fieldset>
     <button>Save</button>

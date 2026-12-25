@@ -4311,7 +4311,8 @@ func TestShareIsSetForEachRepositoryOnTheWorkersPage(t *testing.T) {
 	cookie := pair(t, started)
 	begin(t, turns, assign(t, started, cookie, greeting, repo))
 	row := `<label><span>` + filepath.Base(repo) + `</span><input type="hidden" name="dir" value="` + repo + `"><input type="hidden" name="shown" value="%s"><input name="share" value="%s"`
-	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "", ""))
+	// An empty box says it puts no cap, in the words the Log uses for it.
+	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "", "")+` inputmode="decimal" placeholder="No cap"`)
 	assert.NotContains(t, page(started, cookie, "/tasks").body, "Budgets")
 
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "12.5").status)
