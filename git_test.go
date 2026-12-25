@@ -100,8 +100,30 @@ func TestPushOriginRefusesAndCannotListIsNotTakenForAMove(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
-	waitForCard(t, started, cookie, "Not merged: origin refused the push.")
+	waitForCard(t, started, cookie, "Not merged: the remote repository refused the push.")
 	assert.NotContains(t, page(started, cookie, "/").body, "moved each of the")
+	assert.Empty(t, turns)
+}
+
+func TestTaskStartedFromACommitOnlyInYourCopyIsNotPushed(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo := repository(t)
+	bare := origin(t, repo, "https://git.example/acme/greet.git")
+	// The user's checkout holds a commit they have not pushed, and the task starts from it.
+	commit(t, repo, "notes.txt", "not pushed yet\n")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+
+	worker.print <- typed(greetingDone)
+
+	// The card says where the commit is and what to do, and the remote does not get the task's branch.
+	waitForCard(t, started, cookie, "Not pushed for review: the commit this task started from is only in your copy of "+
+		filepath.Base(repo)+". Push it from there, then tap Accept")
+	assert.Error(t, exec.Command("git", "--git-dir="+bare, "rev-parse", "--verify", "-q", "refs/heads/hq/"+id).Run())
 	assert.Empty(t, turns)
 }
 
@@ -150,7 +172,7 @@ func TestMergeNeverReplacesAFileTheUserKeepsOutOfGit(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
-	waitForCard(t, started, cookie, "Not merged: the repository refused the merge.")
+	waitForCard(t, started, cookie, "Not merged: your copy of "+filepath.Base(repo)+" did not take the work.")
 	kept, err := os.ReadFile(filepath.Join(repo, "local.cfg"))
 	require.NoError(t, err)
 	assert.Equal(t, "mine\n", string(kept))
@@ -280,7 +302,7 @@ func TestWorkThatCannotBePushedForReviewIsNotMergedOnGitHub(t *testing.T) {
 			require.NoError(t, exec.Command("git", "-C", tree, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
 				"-c", "commit.gpgsign=false", "merge", "-q", "--no-edit", "FETCH_HEAD").Run())
 			commit(t, tree, "more.go", "package greet\n")
-		}, "Not pushed for review: the task&#39;s branch holds a merge that carries commits of yours that origin does not have. Push or fetch in "},
+		}, "Not pushed for review: the worker merged in commits of yours that are only in your copy of "},
 		{"OriginRefusesThePush", func(t *testing.T, repo string) {
 			require.NoError(t, exec.Command("git", "-C", repo, "config", "remote.origin.pushurl", filepath.Join(t.TempDir(), "gone")).Run())
 		}, func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },

@@ -187,11 +187,11 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 	}{
 		{"NothingCommitted", func(*testing.T, string) {}, "Not merged: the work changes nothing, so there is nothing to merge. Accept closes the task as it is.", "go test passes"},
 		{"DiffTooLarge", func(t *testing.T, tree string) {
-			commit(t, tree, "greet.go", "package greet\n\n// "+strings.Repeat("long ", 25<<10)+"\n")
+			commit(t, tree, "greet.go", "package greet\n\n// "+strings.Repeat("long ", 55<<10)+"\n")
 		}, "Not merged: the diff is too large to judge.", "greet.go"},
 		// Git would show a binary file as one line. The judge is given its bytes, which here are too many.
 		{"LargeBinaryFile", func(t *testing.T, tree string) {
-			commit(t, tree, "README.md", strings.Repeat("\x00\x01binary", 20<<10))
+			commit(t, tree, "README.md", strings.Repeat("\x00\x01binary", 40<<10))
 		},
 			"Not merged: the diff is too large to judge.", "- README.md: not a text file"},
 		// What kind of file changed decides this in code, whatever a judge would say. A hidden file is not pushed unread,
@@ -1148,14 +1148,14 @@ func TestMergeTheRepositoryRefusesIsTheNextCard(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
-	waitForCard(t, started, cookie, "Not merged: the repository refused the merge.")
+	waitForCard(t, started, cookie, "Not merged: your copy of "+filepath.Base(repo)+" did not take the work.")
 	assert.Contains(t, page(started, cookie, "/").body, "Your local changes to the following files would be overwritten by merge")
 	kept, err := os.ReadFile(filepath.Join(repo, "greeting.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "Hello, in progress\n", string(kept))
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting on you</span>")
 	// A reply in the user's own words still goes to the worker.
-	again := card(page(started, cookie, "/").body, "Not merged: the repository refused the merge.")
+	again := card(page(started, cookie, "/").body, "Not merged: your copy of "+filepath.Base(repo)+" did not take the work.")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {again}, "q0other": {"Wait for my commit"}}).status)
 	assert.Equal(t, "Wait for my commit", next(t, turns).stdin)
 }
@@ -1446,7 +1446,7 @@ func TestWorkWhosePrinciplesHqCannotReadGoesToTheUser(t *testing.T) {
 
 func TestJudgeLookingAgainIsShownItsEarlierReasonAndWhatChanged(t *testing.T) {
 	const turnedDown = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`
-	large := func(letter string) string { return strings.Repeat(strings.Repeat(letter, 59)+"\n", 1000) }
+	large := func(letter string) string { return strings.Repeat(strings.Repeat(letter, 59)+"\n", 2000) }
 	for _, test := range []struct {
 		name string
 		// first is what the worker commits before the judge turns it down, and then what it commits after, if anything.
@@ -1583,7 +1583,7 @@ func TestAcceptedWorkLandsOnOriginOnlyAsAStepOnFromWhatOriginHolds(t *testing.T)
 		{"OriginRefusesTheBranch", func(t *testing.T, _, bare string) {
 			require.NoError(t, os.WriteFile(filepath.Join(bare, "hooks", "pre-receive"), []byte("#!/bin/sh\n"+
 				`while read old new ref; do test "$ref" != refs/heads/main || { echo "main takes pull requests only" >&2; exit 1; }; done`+"\n"), 0o700))
-		}, "Not merged: origin refused the push", "", ""},
+		}, "Not merged: the remote repository refused the push", "", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			identity(t)
@@ -1880,8 +1880,9 @@ const (
 	// blueTask is a task whose work shows on the repository's pages.
 	blueTask = "Make the queue's buttons blue"
 	blueDone = `{"status":"done","report":"The queue's buttons are blue.","options":[]}`
-	// bluePassed passes the work and both rules of the design standard.
-	bluePassed = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"pages/queue-phone-1.png now draws blue buttons.",` +
+	// bluePassed passes the work and both rules of the design standard. It marks a file name as code, as models do, which
+	// no page shows.
+	bluePassed = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"` + "`pages/queue-phone-1.png`" + ` now draws blue buttons.",` +
 		`"criteria":[{"criterion":"first","met":true},{"criterion":"true","met":true}]}`
 	// gradeCard is what a card says when the user grades a change from its pictures.
 	gradeCard = "Grade it from the pictures, before and after: Accept merges it, and your own words send it back to the worker."

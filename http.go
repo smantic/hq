@@ -750,28 +750,28 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	s.hold(w, r, ask)
 }
 
+// working is what a worker is doing with a tool, in plain words, when the call has no words of its own to show.
+var working = map[string]string{
+	"Bash": "Running a command", "Glob": "Searching the files", "Grep": "Searching the files",
+	"StructuredOutput": "Writing its report",
+}
+
 // record notes a call a working worker made: the Workers page says what it is doing, in a few words,
 // and the card that says it went quiet goes.
 func (s *server) record(session, tool string, input json.RawMessage) {
 	var call struct {
-		Path    string `json:"file_path"`
-		Command string `json:"command"`
-		About   string `json:"description"`
-		Pattern string `json:"pattern"`
+		Path  string `json:"file_path"`
+		About string `json:"description"`
 	}
 	_ = json.Unmarshal(input, &call)
-	doing := tool
-	switch tool {
-	case "Read":
+	doing := cmp.Or(working[tool], "Working")
+	switch {
+	case tool == "Read" && call.Path != "":
 		doing = "Reading " + filepath.Base(call.Path)
-	case "Edit", "Write":
+	case (tool == "Edit" || tool == "Write") && call.Path != "":
 		doing = "Editing " + filepath.Base(call.Path)
-	case "Glob", "Grep":
-		doing = "Searching for " + call.Pattern
-	case "Bash":
-		doing = cmp.Or(call.About, call.Command)
-	case "StructuredOutput":
-		doing = "Writing its report"
+	case tool == "Bash" && call.About != "":
+		doing = call.About
 	}
 	// The text is the worker's own choice of words: it is kept short, and anything that does not print is dropped.
 	shown := []rune(strings.Map(func(r rune) rune {
@@ -822,8 +822,8 @@ func (s *server) push(ctx context.Context, card entry, asked string) {
 		line, end = asks, "?"
 	}
 	line = strings.TrimRight(line, ".!:;, ")
-	if brief := []rune(line); len(brief) > pushBrief {
-		line, end = strings.TrimSpace(string(brief[:pushBrief-1]))+"…", strings.TrimPrefix(end, ".")
+	if len([]rune(line)) > pushBrief {
+		line, end = shortened(line, pushBrief), strings.TrimPrefix(end, ".")
 	}
 	// A map of strings always encodes.
 	message, _ := json.Marshal(map[string]string{
@@ -3576,11 +3576,22 @@ func (s *server) digest(ctx context.Context) {
 }
 
 // cut is text on one line, shortened to as much as the review is shown of each entry.
-func cut(text string) string {
-	if line := []rune(flat(text)); len(line) > reviewedText {
-		return string(line[:reviewedText-1]) + "…"
+func cut(text string) string { return shortened(flat(text), reviewedText) }
+
+// shortened is line, or when it is longer than most characters, its whole words that fit and "…". A word longer than
+// that is cut inside.
+func shortened(line string, most int) string {
+	runes := []rune(line)
+	if len(runes) <= most {
+		return line
 	}
-	return flat(text)
+	kept := string(runes[:most])
+	if space := strings.LastIndex(kept, " "); space > 0 {
+		kept = kept[:space]
+	} else {
+		kept = string(runes[:most-1])
+	}
+	return strings.TrimRight(kept, ".!:;, ") + "…"
 }
 
 // earlier is a proposal as the review is shown it: what came of it, what it was to stop and how its task stands.

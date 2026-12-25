@@ -582,8 +582,13 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 		Source: `window.refused = []; document.addEventListener("securitypolicyviolation", event => refused.push(event.violatedDirective + " " + event.blockedURI))`,
 	})
 	require.NoError(t, err)
-	// The same look draws the same bytes: no time shows on a picture, and no folder this run made.
-	plain := `time { font-size: 0 !important } time::after { content: "Dec 24 12:00"; font-size: 13px }`
+	// The same look draws the same bytes: each time reads as the page words it, at one fixed moment, also in a header
+	// the page renews, and no folder this run made shows.
+	steady := `const steady = () => { for (const time of document.querySelectorAll("time")) { const shown = time.textContent` +
+		`.replace(/under a second|\d+ (second|minute|hour|day)s?/, "4 minutes")` +
+		`.replace(/[A-Z][a-z]{2} \d{1,2} at \d{1,2}:\d{2} [AP]M/, "Dec 24 at 12:00 PM")` +
+		`.replace(/[A-Z][a-z]{2} \d{1,2}, \d{4}/, "Dec 24, 2026"); if (shown !== time.textContent) time.textContent = shown } }; ` +
+		`steady(); new MutationObserver(steady).observe(document.body, {subtree: true, childList: true, characterData: true}); `
 	folders := regexp.QuoteMeta(filepath.Dir(store)) + `/\d+`
 	pictures := map[string][]byte{}
 	for _, shown := range pages {
@@ -671,8 +676,7 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 				})
 			}
 			// A page longer than the screen is drawn a screen at a time, as a phone shows it.
-			height, err := chromedp.Run(tab, chromedp.Evaluate[int](`document.activeElement.blur(); `+
-				`const plain = new CSSStyleSheet(); plain.replaceSync(`+strconv.Quote(plain)+`); document.adoptedStyleSheets = [plain]; `+
+			height, err := chromedp.Run(tab, chromedp.Evaluate[int](`document.activeElement.blur(); `+steady+
 				`for (const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); walk.nextNode();) `+
 				`walk.currentNode.nodeValue = walk.currentNode.nodeValue.replace(new RegExp(`+strconv.Quote(folders)+`, "g"), "/home/you"); `+
 				`document.documentElement.scrollHeight`))
@@ -993,6 +997,7 @@ func TestPushAsksOneShortQuestion(t *testing.T) {
 		{name: "a question mark inside a link does not end the question", report: "See https://example.com/?page=2 for it.", wantBody: "See https://example.com/?page=2 for it: what should the worker do?"},
 		// A long line is cut to 100 characters, counted as characters and not bytes.
 		{name: "a long question is cut and still asks", report: strings.Repeat("é", 150) + "?", wantBody: strings.Repeat("é", 99) + "…?"},
+		{name: "a long question is cut between words", report: "Should hq accept the change that splits the pages into one file per page, so that unrelated tasks stop conflicting there?", wantBody: "Should hq accept the change that splits the pages into one file per page, so that unrelated tasks…?"},
 		{name: "a long line is cut and the question follows", report: strings.Repeat("é", 150) + ".", wantBody: strings.Repeat("é", 99) + "…: what should the worker do?"},
 		{name: "an empty report is the question the card asks", report: "", wantBody: "What should the worker do?"},
 	} {
@@ -1449,6 +1454,8 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	}
 	// What it reports is shown on a card as it is, so it is asked for plain sentences.
 	assert.Contains(t, worker.flags, "in plain sentences with no Markdown: the user reads it as it is, on a card.")
+	// hq pushes the work after the report, so the report would be out of date on whether it is pushed.
+	assert.Contains(t, worker.flags, "so never say in the report whether it is pushed or merged.")
 	// The user asks about outcomes, so no agent whose words reach them cites a pull request.
 	assert.Contains(t, worker.flags, "Never cite a pull request or its number to the user, who may not have read it: say what the work does or will do.")
 	// The card marks the recommended answer itself, so an option does not say so in its words.
@@ -3861,8 +3868,8 @@ func TestMessageThatStatesAPrincipleIsKeptWordForWord(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "kind: principle\n")
 	assert.True(t, strings.HasSuffix(string(stored), "---\n\n"+rule+"\n"))
-	// The Principles page shows it under a heading that says what it is.
-	assert.Regexp(t, `<header><span>Kept as a principle</span> <time>[^<]+</time></header>\n  <pre>`+regexp.QuoteMeta(rule)+`</pre>`,
+	// The Principles page shows it under a heading that says what it is, with the day it was kept, as "Dec 24, 2026".
+	assert.Regexp(t, `<header><span>Kept as a principle</span> <time>[A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}</time></header>\n  <pre>`+regexp.QuoteMeta(rule)+`</pre>`,
 		page(started, cookie, "/principles").body)
 	assert.Contains(t, page(started, cookie, "/chat").body, `<p class="reply">Kept as a principle.</p>`)
 	// Every later turn of the orchestrator reads it, on one line.
@@ -4589,16 +4596,19 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 		{"EditingAFile", func() { call("Edit", `{"file_path":"/work/hq/greet.go"}`) }, "Editing greet.go"},
 		{"WritingAFile", func() { call("Write", `{"file_path":"/work/hq/greet_test.go","content":"package greet"}`) }, "Editing greet_test.go"},
 		{"CommandWithItsOwnDescription", func() { call("Bash", `{"command":"go test ./...","description":"Run all Go tests"}`) }, "Run all Go tests"},
-		{"CommandWithNone", func() { call("Bash", `{"command":"go vet ./..."}`) }, "go vet ./..."},
-		{"Searching", func() { call("Grep", `{"pattern":"Greeting"}`) }, "Searching for Greeting"},
+		// A call with no words of its own is said in plain words, never as its command, pattern or tool's name.
+		{"CommandWithNone", func() { call("Bash", `{"command":"go vet ./..."}`) }, "Running a command"},
+		{"Searching", func() { call("Grep", `{"pattern":"func\\s+Greet"}`) }, "Searching the files"},
 		{"Reporting", func() { call("StructuredOutput", `{"status":"done"}`) }, "Writing its report"},
-		{"AnotherTool", func() { call("WebFetch", `{"url":"https://example.com"}`) }, "WebFetch"},
+		{"AToolHqDoesNotKnow", func() { call("WebFetch", `{"url":"https://example.com"}`) }, "Working"},
 		{"TheNewestCallWins", func() {
 			call("Edit", `{"file_path":"/work/a.go"}`)
 			call("Read", `{"file_path":"/work/b.go"}`)
 		}, "Reading b.go"},
 		// The text is the worker's: it is cut to a line and anything that does not print, such as a direction override, is dropped.
-		{"LongCommandWithHiddenCharacters", func() { call("Bash", `{"command":"echo \u202e`+strings.Repeat("x", 100)+`"}`) }, "echo " + strings.Repeat("x", 55)},
+		{"LongDescriptionWithHiddenCharacters", func() {
+			call("Bash", `{"command":"echo","description":"Print \u202e`+strings.Repeat("x", 100)+`"}`)
+		}, "Print " + strings.Repeat("x", 54)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			test.calls()
@@ -5055,7 +5065,9 @@ func TestDigestTellsWhatClosedSinceTheLastOne(t *testing.T) {
 	assert.Contains(t, log, "<b>hq</b> <span>digest</span>")
 	assert.Contains(t, log, "<pre>#2 "+filepath.Base(repo)+" canceled by you: "+greeting+"\n\n"+
 		"#1 "+filepath.Base(repo)+" merged on your Accept: The greeting is in French\nGoal met: The greeting is in French</pre>")
-	later := assign(t, started, cookie, greeting, repo)
+	// A long task is told up to its last whole word that fits.
+	long := strings.Repeat("Greet each reader in French. ", 12)
+	later := assign(t, started, cookie, long, repo)
 	worker = begin(t, turns, later)
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, later).status)
 	stopped(t, worker)
@@ -5069,7 +5081,8 @@ func TestDigestTellsWhatClosedSinceTheLastOne(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">1 task closed</p>`)
 	}, patience, tick)
-	assert.Contains(t, page(started, cookie, "/log").body, "<pre>#3 "+filepath.Base(repo)+" canceled by you: "+greeting+"</pre>")
+	assert.Contains(t, page(started, cookie, "/log").body, "<pre>#3 "+filepath.Base(repo)+" canceled by you: "+
+		strings.Repeat("Greet each reader in French. ", 10)+"Greet…</pre>")
 }
 
 func TestDigestTellsOfEachReviewOfHqsWork(t *testing.T) {

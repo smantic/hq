@@ -145,16 +145,13 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 		switch err = errors.Join(unlisted, err, gone, failed); {
 		case err != nil:
 		case theirs != "":
-			err = errors.New(
-				"the commit this task started from is not on origin. Push or fetch in " + j.task.Dir + " first",
-			)
+			err = errors.New("the commit this task started from is only in your copy of " + j.task.Where() +
+				". Push it from there, then tap Accept")
 		case slices.ContainsFunc(strings.Fields(unpublished), func(commit string) bool {
 			return !slices.Contains(strings.Fields(own), commit)
 		}):
-			err = errors.New(
-				"the task's branch holds a merge that carries commits of yours that origin does not have. " +
-					"Push or fetch in " + j.task.Dir + " first",
-			)
+			err = errors.New("the worker merged in commits of yours that are only in your copy of " + j.task.Where() +
+				". Push them from there, then tap Accept")
 		}
 		// What a merge brought in is the user's, so the worker's change is read from the commit that was merged in last.
 		if parents := strings.Fields(merge); len(parents) == 3 {

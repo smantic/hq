@@ -154,7 +154,7 @@
 {{end}}
 {{range .Principles}}
 <article>
-  <header><span>Kept as a principle</span> <time>{{.Created.Local.Format "Jan 2 2006"}}</time></header>
+  <header><span>Kept as a principle</span> <time>{{.Created.Local.Format "Jan 2, 2006"}}</time></header>
   <pre>{{.Subject}}</pre>
   <div class="tools">
     <details>
@@ -177,10 +177,10 @@
 {{end}}
 {{range .Grades}}
 <article>
-  <header><b>{{.Where}}</b> <span>Your grade</span> <time>{{.Answered.Local.Format "Jan 2 2006"}}</time></header>
+  <header><b>{{.Where}}</b> <span>Your grade</span> <time>{{.Answered.Local.Format "Jan 2, 2006"}}</time></header>
   {{with .Task}}<details class="task"><summary>Task: {{.}}</summary></details>{{end}}
   <p class="answer">{{if .Merged}}You merged it.{{else}}You sent it back: {{.Answer}}{{end}}</p>
-  <p class="about">{{.Verdict}}</p>
+  <p class="about">{{readable .Verdict}}</p>
   {{$card := .ID}}{{range $i, $shown := .Pictures}}<figure><img class="artifact" alt="{{$shown.Caption}}" src="/artifact/{{$card}}/{{$i}}"><figcaption>{{$shown.Caption}}</figcaption></figure>
   {{end}}
 </article>
