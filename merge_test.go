@@ -2146,6 +2146,31 @@ func TestPullRequestGitHubWouldNotMergeGoesBackToTheWorker(t *testing.T) {
 	}
 }
 
+func TestPullRequestThatConflictsAndSoStartsNoCheckGoesBackToTheWorker(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	// GitHub starts no workflow for a pull request that conflicts with its branch, even when it is reopened.
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.mergeable"), []byte("CONFLICTING DIRTY\n"), 0o600))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+
+	worker.print <- typed(greetingDone)
+
+	// When no check has started, hq asks GitHub why. The conflict is the worker's to resolve, so the work goes back to it
+	// with no card, and no check is waited for.
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "--json mergeable,mergeStateStatus") }, time.Minute, tick)
+	again := next(t, turns)
+	assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
+		"Not merged: GitHub says the pull request conflicts with the repository's branch. "+
+		"hq has merged that branch into your work. Resolve each conflict and commit the merge."))
+	assert.NotContains(t, calls(t, bare), "pr reopen")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+}
+
 func TestChecksThatNeverStartAreStartedByReopeningThePullRequest(t *testing.T) {
 	turns := agents(t)
 	repo, bare := hub(t)
@@ -2167,6 +2192,34 @@ func TestChecksThatNeverStartAreStartedByReopeningThePullRequest(t *testing.T) {
 	assert.Contains(t, asked, "run watch 7")
 	judge.print <- typed(passed)
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+}
+
+func TestRunGitHubListsAfterTheOthersIsWaitedFor(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	// The branch requires test and image, and GitHub lists image's run, 8, only once hq watches run 7.
+	for name, content := range map[string]string{
+		"gh.required": "image\ntest\n", "gh.runs": "7\n", "gh.later": "8\n", "gh.jobs.7": "test\tsuccess\n", "gh.jobs.8": "image\tsuccess\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(bare, name), []byte(content), 0o600))
+	}
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+
+	worker.print <- typed(greetingDone)
+
+	// Both checks passed the first time they ran, so none is run again, and the judge reads the work.
+	judge := next(t, turns)
+	assert.Contains(t, judge.stdin, "The diff")
+	asked := calls(t, bare)
+	assert.Contains(t, asked, "run watch 8")
+	assert.NotContains(t, asked, "run rerun")
+	judge.print <- typed(passed)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
 
 func TestChecksThatCannotRunPutUpNoCard(t *testing.T) {
@@ -2562,7 +2615,7 @@ func TestWorkMergesWithoutTheUserOnceItsChecksStartAndPass(t *testing.T) {
 	worker.print <- typed(greetingDone)
 
 	// The checks start and pass before the judge is asked. hq asks again only once it found no run on the commit.
-	require.Eventually(t, func() bool { return strings.Count(calls(t, bare), " --json databaseId ") >= 2 }, patience, tick)
+	require.Eventually(t, func() bool { return strings.Count(calls(t, bare), " --json databaseId ") >= 2 }, time.Minute, tick)
 	assert.NotContains(t, calls(t, bare), "pr merge")
 	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), []byte("7\n"), 0o600))
 	next(t, turns).print <- typed(passed)

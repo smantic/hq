@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -37,6 +38,7 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		base, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
 	}
 	pushed := j.listen(base)
+	told := digest(fmt.Sprint(j.at))
 	for shown := false; ; {
 		// The channel is taken before the task is read, so a close between the two still wakes this.
 		var changed chan struct{}
@@ -56,9 +58,8 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 			j.site.open, shown = append(j.site.open, card), true
 		}
 		j.site.mu.Unlock()
-		// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
 		if showing {
-			j.site.push(ctx, card.entry, cmp.Or(j.at.Summary, j.at.Report))
+			j.tell(ctx, card, told)
 		}
 		if changed != nil && !fix.Answered.IsZero() {
 			if next, goes := j.unblocked(asked, card, fix); goes {
@@ -142,6 +143,16 @@ func (j *job) card(asked entry) *held {
 		}
 	}
 	return card
+}
+
+// tell pushes the card at once, as nobody sits at a worker's terminal. A card whose position, digested as told, was
+// pushed before a restart is not pushed again. A push that fails still leaves the card on the queue.
+func (j *job) tell(ctx context.Context, card *held, told string) {
+	if j.task.Pushed == told {
+		return
+	}
+	j.site.push(ctx, card.entry, cmp.Or(j.at.Summary, j.at.Report))
+	j.site.amend(j.task.ID, func(stored *entry) { stored.Pushed = told })
 }
 
 // listen is the channel GitHub's webhook closes when base moves on the task's repository. With no base there is none.
@@ -552,13 +563,15 @@ func (j *job) unblock(ctx context.Context, own string, mend bool) {
 			Budget float64 `json:"budget"`
 		}
 		fence := rand.Text()
-		_, err = j.consult(
+		var spent spend
+		spent, err = j.consult(
 			ctx,
 			"What the user wrote:\n"+j.wrote+"\n\nDirectories you may add the task in:\n- "+strings.Join(dirs(tasks), "\n- ")+
 				"\n\nWhat stopped the work, between two lines that read "+fence+":\n"+fence+"\n"+own+"\n"+fence+"\n\n"+
 				spending(tasks, j.task.Dir),
 			unblockSchema, rules, &fix,
 		)
+		j.refused = spent.Refused
 		// Only a directory the user has used may get the task, and only while the work it unblocks is still open.
 		fix.Text = strings.TrimSpace(fix.Text)
 		if err == nil && ctx.Err() == nil && fix.Text != "" && slices.Contains(dirs(tasks), filepath.Clean(fix.Dir)) {
@@ -622,13 +635,14 @@ func (j *job) answer(ctx context.Context, asked entry, card *held) string {
 		Why       string   `json:"why"`
 		Invalid   []string `json:"invalid"`
 	}
-	_, err := j.consult(
+	spent, err := j.consult(
 		ctx,
 		"Principles the user has stated:\n"+stated+"\n"+j.brief+"\n"+j.landed(ctx)+
 			"\nQuestions already answered for this task, oldest first:\n"+earlier+
 			"\nThe worker's question:\n"+j.at.Report+"\n\nOptions:\n- "+strings.Join(j.at.Options, "\n- ")+"\n\n"+answerAsk,
 		answerSchema, answerRules, &answer,
 	)
+	j.refused = spent.Refused
 	asked.Subject += "\n\n"
 	// Words are logged as the user's only when hq finds them in a principle or in what the user wrote.
 	if quoted(stated+j.wrote, answer.Quote) {

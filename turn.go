@@ -56,9 +56,36 @@ var branchState = regexp.MustCompile(
 		`\b(CI|checks?|builds?) (all )?(pass|succeed|are green|is green)|\bpass(es)? (CI|(the |all )?checks)`,
 )
 
+// queue waits in line until the task is given a worker slot, and gives up its place in line if ctx ends first.
+func (j *job) queue(ctx context.Context) error {
+	j.site.mu.Lock()
+	wake := j.site.line(j.task.ID)
+	j.site.mu.Unlock()
+	select {
+	case <-wake:
+	case <-ctx.Done():
+	}
+	if ctx.Err() == nil {
+		return nil
+	}
+	j.site.mu.Lock()
+	_, queued := j.site.waiting[j.task.ID]
+	delete(j.site.waiting, j.task.ID)
+	j.site.mu.Unlock()
+	// A slot already handed to a task that has been canceled goes on to the next one.
+	if !queued {
+		j.site.free(j.task.ID)
+	}
+	return ctx.Err()
+}
+
 // list writes the task's checklist from what the user wrote and says whether it did. A turn that fails or gives none
 // leaves the one there was.
 func (j *job) list(ctx context.Context) bool {
+	// What the user wrote for a task hq made is their words for the work it serves, which it must not do itself.
+	if j.task.Unblocks != "" {
+		return false
+	}
 	var written struct {
 		Criteria []string `json:"criteria"`
 	}
@@ -118,23 +145,9 @@ func (j *job) turn(ctx context.Context) (position, error) {
 	if ended {
 		return next, err
 	}
-	j.site.mu.Lock()
-	wake := j.site.line(j.task.ID)
-	j.site.mu.Unlock()
-	select {
-	case <-wake:
-	case <-ctx.Done():
-	}
-	if ctx.Err() != nil {
-		j.site.mu.Lock()
-		_, queued := j.site.waiting[j.task.ID]
-		delete(j.site.waiting, j.task.ID)
-		j.site.mu.Unlock()
-		// A slot already handed to a task that has been canceled goes on to the next one.
-		if !queued {
-			j.site.free(j.task.ID)
-		}
-		return j.at, ctx.Err()
+	err = j.queue(ctx)
+	if err != nil {
+		return j.at, err
 	}
 	// A task that has used its budget asks the user for more. A repository that has used its share waits for the week.
 	j.site.mu.Lock()

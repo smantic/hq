@@ -595,8 +595,8 @@ func github(t *testing.T, bare string) {
 		// gh.clash points main at the commit it names and fails the merge as GitHub does on a conflict; gh.refused fails it.
 		`"pr merge") if [ -f "$at.clash" ]; then git --git-dir="`+bare+`" update-ref refs/heads/main "$(cat "$at.clash")"; rm "$at.clash"; echo "X Pull request acme/greet#1 is not mergeable: the merge commit cannot be cleanly created." >&2; exit 1; fi`+"\n"+
 		`if [ -f "$at.refused" ]; then cat "$at.refused" >&2; exit 1; fi; echo "MERGED `+pullRequest+`" > "$at.state.$(task "$3")" ;;`+"\n"+
-		// A reopened pull request has its runs started, as GitHub starts them.
-		`"pr reopen") echo 7 > "$at.runs" ;;`+"\n"+
+		// A reopened pull request has its runs started, as GitHub starts them, unless it conflicts with its branch.
+		`"pr reopen") case "$(cat "$at.mergeable" 2>/dev/null)" in CONFLICTING*) ;; *) echo 7 > "$at.runs" ;; esac ;;`+"\n"+
 		// gh.state.<task id> is the state of that task's pull request, which a merge marks merged.
 		// gh.mergeable is whether GitHub would merge the pull request, as pr view prints it.
 		`"pr view") case "$*" in *mergeable*) cat "$at.mergeable" 2>/dev/null || echo "MERGEABLE CLEAN" ;; *) cat "$at.state.$(task "$3")" 2>/dev/null || { echo "no pull requests found" >&2; exit 1; } ;; esac ;;`+"\n"+
@@ -609,12 +609,14 @@ func github(t *testing.T, bare string) {
 		`"run list") case "$*" in *--workflow*) cat "$at.base" 2>/dev/null ;; *) cat "$at.runs" 2>/dev/null || echo 7 ;; esac ;;`+"\n"+
 		// gh.pending is how many more times the run is still going when watched. Each rerun takes one off.
 		`"run rerun") n=$(cat "$at.pending" 2>/dev/null || echo 0); [ "$n" -eq 0 ] || echo $((n - 1)) > "$at.pending" ;;`+"\n"+
-		// gh.conclusion is how the run ended, success otherwise, gh.jobs each of its jobs and how it ended, one job named
-		// test that ended the same way otherwise, and gh.log what --log-failed prints. gh.pending keeps it in_progress.
-		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *workflowDatabaseId*) echo 11 ;; *) if [ "$(cat "$at.pending" 2>/dev/null || echo 0)" -gt 0 ]; then echo in_progress; else echo completed; fi; ended=$(cat "$at.conclusion" 2>/dev/null || echo success); echo "$ended"; cat "$at.jobs" 2>/dev/null || printf 'test\t%s\n' "$ended" ;; esac ;;`+"\n"+
+		// gh.conclusion is how the run ended, success otherwise, gh.jobs.<run> or gh.jobs its jobs and how each ended, one
+		// named test that ended so otherwise, and gh.log what --log-failed prints. gh.pending keeps it in_progress.
+		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *workflowDatabaseId*) echo 11 ;; *) if [ "$(cat "$at.pending" 2>/dev/null || echo 0)" -gt 0 ]; then echo in_progress; else echo completed; fi; ended=$(cat "$at.conclusion" 2>/dev/null || echo success); echo "$ended"; cat "$at.jobs.$3" 2>/dev/null || cat "$at.jobs" 2>/dev/null || printf 'test\t%s\n' "$ended" ;; esac ;;`+"\n"+
 		// gh.moves lists commits already in bare: each watch points main at the next, as another merge would, and one
 		// marked unstarted empties gh.runs too.
 		`"run watch") if [ -s "$at.moves" ]; then line=$(head -n 1 "$at.moves"); git --git-dir="`+bare+`" update-ref refs/heads/main "${line%% *}"; tail -n +2 "$at.moves" > "$at.moves.next"; mv "$at.moves.next" "$at.moves"; case "$line" in *" unstarted") : > "$at.runs" ;; esac; fi`+"\n"+
+		// gh.later is runs GitHub lists only once a watch has begun, as it can list a run of a push after the others.
+		`if [ -f "$at.later" ]; then cat "$at.later" >> "$at.runs"; rm "$at.later"; fi`+"\n"+
 		// gh.offline makes that many watches find GitHub out of reach; gh.unreadable makes one fail with what it holds.
 		`if [ -s "$at.offline" ]; then n=$(cat "$at.offline"); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$at.offline"; printf "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n" >&2; exit 1; fi; fi`+"\n"+
 		`if [ -f "$at.unreadable" ]; then cat "$at.unreadable" >&2; exit 1; fi ;;`+"\n"+
