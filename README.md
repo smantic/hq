@@ -401,7 +401,7 @@ ln -sfT ~/dotfiles ~/hq-store/principles
 ```
 
 - A store that is linked somewhere else takes the same command: `-f` replaces the old link. Restart `hq` after it.
-- `hq` pulls that checkout when it starts and every hour, so a document changed on GitHub reaches it with no rebuild and no restart. A folder that is not a checkout of its own is not pulled. When a pull fails, for example over an edit made on this machine that GitHub's copy also changed, the Queue page and the terminal UI say so with git's words, and the agents follow the copy on this machine until a pull succeeds.
+- `hq` pulls that checkout when it starts and every hour, so a document changed on GitHub reaches it with no rebuild and no restart. A folder that is not a checkout of its own is not pulled. When a pull fails, for example over an edit made on this machine that GitHub's copy also changed, the Queue page and the terminal UI say so and that `hq` tries again each hour, with git's words after, under Details on the Queue page. The agents follow the copy on this machine until a pull succeeds.
 - An edit on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
 - A rule that belongs to one machine, such as an employer's, stays out of the document. State it in chat, or put its file in `<store>/chat/`.
 - `hq` reads only `COMMANDMENTS.md` in that folder, whatever else the checkout holds. A folder without one, or with a blank one, has no document: the Queue page, the Principles page and the terminal UI then say that no agent is given your commandments, and the Principles page shows only the messages kept in chat.
@@ -828,7 +828,7 @@ A message still waiting for its reply when `hq` stops is answered at the next st
 
 A task it moves to another repository, with the move a worker's card offers, also closes with `by: orchestrator` in its file. Its copy there waits for your Approve.
 
-When the orchestrator's turn fails, its reply says that it did not answer and that you can send your message again, with what went wrong under that.
+When the orchestrator's turn fails, its reply says that it did not answer and that you can send your message again, with what went wrong under Details.
 
 The Tasks page marks an open task that has its worker "working", as the Workers page counts it.
 

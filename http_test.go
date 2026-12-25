@@ -1093,6 +1093,11 @@ func TestPrinciplesCheckoutFollowsItsOriginOrSaysWhyNot(t *testing.T) {
 				return strings.Contains(page(started, cookie, "/principles").body, test.want) &&
 					strings.Contains(page(started, cookie, "/").body, behind) == test.stale
 			}, patience, tick)
+			// What git said is under Details.
+			if test.stale {
+				assert.Contains(t, page(started, cookie, "/").body, `<p class="status">`+behind+`. It tries again each hour.</p>`+"\n"+
+					`<details class="more"><summary>Details</summary><p class="text">What went wrong: `)
+			}
 		})
 	}
 }
@@ -2611,7 +2616,9 @@ func TestOrchestratorResultThatCannotBeReadAddsNothing(t *testing.T) {
 	next(t, turns).print <- typed(`{"tasks":[{"text":"Greet in French","dir":"` + repo + `","quote":"greet in French"}],"principle":true,"reply":7}`)
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	assert.Contains(t, page(started, cookie, "/chat").body, "The orchestrator did not answer. Send your message again to ask once more.\n\nWhat went wrong: read claude result")
+	chat := page(started, cookie, "/chat").body
+	assert.Contains(t, chat, "The orchestrator did not answer. Send your message again to ask once more.</p>")
+	assert.Contains(t, chat, `<p class="text">What went wrong: read claude result`)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "No open tasks.")
 	assert.NotContains(t, tasks, "<pre>Greet in French</pre>")
@@ -2635,8 +2642,9 @@ func TestMessageIsKeptWhenTheOrchestratorDoesNotAnswer(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 	chat := page(started, cookie, "/chat").body
 	assert.Contains(t, chat, `<p class="answer">What is running?</p>`)
-	// The reply says what to do next, then what went wrong.
-	assert.Contains(t, chat, `<p class="reply">The orchestrator did not answer. Send your message again to ask once more.`+"\n\nWhat went wrong: claude: exit status 22")
+	// The reply says what to do next, and what went wrong, in the words of what failed, is under Details.
+	assert.Contains(t, chat, `<p class="reply">The orchestrator did not answer. Send your message again to ask once more.</p>`+"\n  "+
+		`<details class="more"><summary>Details</summary><p class="text">What went wrong: claude: exit status 22`)
 }
 
 func TestChatShowsTheReplyWhenItLands(t *testing.T) {

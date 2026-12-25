@@ -48,6 +48,14 @@ var pagesHTML string
 var pages = template.Must(
 	template.New("pages").Funcs(template.FuncMap{
 		"points": points, "elapsed": elapsed, "apart": apart, "model": func(name string) string { return models[name] },
+		// failing cuts a page's text where what went wrong starts, in the words of what failed, which shows under Details.
+		"failing": func(text string) [2]string {
+			said, wrong, found := strings.Cut(text, wentWrong)
+			if !found {
+				return [2]string{text, ""}
+			}
+			return [2]string{strings.TrimSpace(said), wentWrong + wrong}
+		},
 	}).Parse(pagesHTML),
 )
 
@@ -1432,7 +1440,7 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		missing = noCommandments
 	case behind != nil:
 		missing = "hq could not bring your commandments up to date with GitHub, " +
-			"so its agents follow the copy on this machine: " + behind.Error()
+			"so its agents follow the copy on this machine. It tries again each hour. " + wentWrong + behind.Error()
 	}
 	if r.Header.Get("Accept") == jsonType {
 		w.Header().Set("Content-Type", jsonType)
@@ -2756,7 +2764,7 @@ func (s *server) orchestrate(ctx context.Context, said entry) {
 	if failed != nil {
 		// A result that could not be read in full does nothing, orders nothing, holds nothing back and keeps no principle.
 		turn = chatTurn{Reply: "The orchestrator did not answer. Send your message again to ask once more.\n\n" +
-			"What went wrong: " + failed.Error()}
+			wentWrong + failed.Error()}
 	}
 	// With no message there is nothing of the user's to act on or to keep: the turn may only order.
 	if said.Subject == "" {
