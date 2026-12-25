@@ -267,7 +267,7 @@ When `hq` restarts, each workflow gives its step out again and the task goes on 
 - A task whose result was being tested or judged is tested and judged again.
 - A task in the middle of a worker's turn has that turn run again, since a worker beside `hq` stops with it. On another machine, or with `-workers`, the turn is joined instead.
 - A task whose `review` card a fault of `hq`'s own tools put up, such as a judge that did not answer or a branch git could not read, is tested and judged again instead of showing that card, since the fault may have passed or the new `hq` may not have it. If the fault is still there, the same card comes back, with no push.
-- A task whose work was not pushed, as when GitHub refused the push, has it pushed again. Once that goes through, a `review` card for the push is tested and judged again, and any other card comes back without saying that the work is not pushed. A push `hq`'s own rules refuse is refused again, so its card comes back.
+- A task whose work was not pushed, as when GitHub refused the push, has it pushed again. Once that goes through, a `review` card for the push is tested and judged again, and any other card comes back without saying that the work is not pushed, in a new summary too. A push `hq`'s own rules refuse is refused again, so its card comes back.
 
 The Temporal UI shows each task as one workflow, with a line for every step. Tasks that were open before `-temporal` was set get their workflow at the next start.
 
@@ -691,7 +691,8 @@ Three loops read each repository that has a `goals.md`: one for design and UX, o
 - Each loop reads each commit once. A loop that did not run is logged with the cause `tools`, and reads the same commit at the next run.
 - A repository whose share of the weekly limit is used up is not read.
 - Each read is a `loop` entry on the Log page, with what the loop found.
-- The entry of a loop that did not run says that its next run reads the same commit. What went wrong is inside the entry.
+- The entry of a loop that did not run says that its next run reads the same commit, or the branch again when the branch could not be read. What went wrong is inside the entry.
+- A fetch of a repository's branch that another git in the same clone raced, as a task's fetch can, is tried again. A loop whose branch still cannot be read is logged as one that did not run, not left out.
 - An entry's line reads "Read the latest commit of the branch.", or "Tried to read" it. The commit itself is inside the entry.
 
 ### A question from another agent

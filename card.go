@@ -580,9 +580,15 @@ func (j *job) leave(ctx context.Context, link string) (position, error) {
 	if j.at.Kind == review {
 		j.at.Accepted, j.at.Conflicts = "", nil
 	}
-	if j.at.Kind != decision && j.at.Kind != review {
-		return j.at, nil
+	if j.at.Kind == decision || j.at.Kind == review {
+		j.summarize(ctx, link)
 	}
+	return j.at, nil
+}
+
+// summarize leads a decision or a review card with a summary in plain words when one can be written, and offers the
+// move the orchestrator finds for a decision.
+func (j *job) summarize(ctx context.Context, link string) {
 	// The card's text and the diff come from another agent. Markers it cannot guess keep either from passing for the end.
 	fence := rand.Text()
 	prompt := j.brief + "\nThe card asks for a " + j.at.Kind + ". Its text, between two lines that read " + fence + ":\n" +
@@ -623,7 +629,6 @@ func (j *job) leave(ctx context.Context, link string) (position, error) {
 			return strings.HasPrefix(label, moveTo)
 		}), moveTo+entry{Dir: move, Repo: to}.Where())
 	}
-	return j.at, nil
 }
 
 // unblock is for a stop that was hq's own, or with mend for work hq would send back a fourth time in a row: once for

@@ -1163,7 +1163,8 @@ func TestReviewCardForAFaultOfHqsOwnToolsIsCheckedAgainAfterARestart(t *testing.
 	next(t, turns).print <- typed(`{"text":"","dir":""}`)
 	next(t, summaries).print <- typed(`{"summary":"The judge could not read the work. Should hq merge it?"}`)
 	waitForCard(t, started, cookie, "The judge could not read the work. Should hq merge it?", "the judge did not answer")
-	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	recorded(t, filepath.Join(store, "tasks", id+".md"))
+	require.Len(t, device.received(), 1)
 	require.Equal(t, 0, started.stop())
 
 	// The card came from a fault of hq's own tool, so the next hq checks the work again. The judge fails again, and
@@ -1217,7 +1218,8 @@ func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {
 		commit(t, worker.dir, "greet.go", greetingCode)
 		worker.print <- typed(greetingDone)
 		waitForCard(t, started, cookie, "Not merged: git: exit status 1: remote: Internal Server Error")
-		require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+		recorded(t, filepath.Join(store, "tasks", id+".md"))
+		require.Len(t, device.received(), 1)
 		require.Equal(t, 0, started.stop())
 		require.NoError(t, os.Remove(refused))
 
@@ -1232,8 +1234,8 @@ func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {
 		assert.Len(t, device.received(), 1)
 	})
 
-	t.Run("a card left to the user no longer says the work is not pushed", func(t *testing.T) {
-		turns := agents(t)
+	t.Run("a card left to the user no longer says the work is not pushed, and is summed up anew", func(t *testing.T) {
+		turns, summaries := scribes(t)
 		repo := repository(t)
 		bare := origin(t, repo, "git@example.com:acme/greet.git")
 		refused := refusing(t)
@@ -1248,19 +1250,28 @@ func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {
 		made, err := exec.Command("git", "-C", worker.dir, "rev-parse", "HEAD").Output()
 		require.NoError(t, err)
 		worker.print <- typed(greetingDone)
-		waitForCard(t, started, cookie, "go test passes", "Not pushed for review: git: exit status 1: remote: Internal Server Error")
-		require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+		next(t, summaries).print <- typed(`{"summary":"Accept the greeting? hq could not push it for review."}`)
+		waitForCard(t, started, cookie, "Accept the greeting? hq could not push it for review.", "Not pushed for review: git: exit status 1: remote: Internal Server Error")
+		recorded(t, filepath.Join(store, "tasks", id+".md"))
+		require.Len(t, device.received(), 1)
 		require.Equal(t, 0, started.stop())
 		require.NoError(t, os.Remove(refused))
 
-		// The next hq pushes the work for review and shows the same card without that line, with no second push.
+		// The next hq pushes the work for review and shows the same card without that line, summed up from what it
+		// says now, with no second push.
 		again := start(t, store, home, "-temporal", address)
-		waitForCard(t, again, cookie, "go test passes")
+		summary := next(t, summaries)
+		assert.NotContains(t, summary.stdin, "Not pushed for review")
+		summary.print <- typed(`{"summary":"Accept the greeting, which ends with an exclamation mark?"}`)
+		waitForCard(t, again, cookie, "Accept the greeting, which ends with an exclamation mark?", "go test passes")
 		pushed, err := exec.Command("git", "-C", bare, "rev-parse", "refs/heads/hq/"+id).Output()
 		require.NoError(t, err)
 		assert.Equal(t, string(made), string(pushed))
-		assert.NotContains(t, page(again, cookie, "/").body, "Not pushed for review")
+		queue := page(again, cookie, "/").body
+		assert.NotContains(t, queue, "Not pushed for review")
+		assert.NotContains(t, queue, "hq could not push it for review")
 		assert.Len(t, device.received(), 1)
+		assert.Empty(t, turns)
 	})
 
 	t.Run("a push hq's own rules refuse is refused again, and its card comes back", func(t *testing.T) {
@@ -1277,7 +1288,8 @@ func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {
 		commit(t, worker.dir, ".github/workflows/lint.yml", "on: pull_request\n")
 		worker.print <- typed(greetingDone)
 		waitForCard(t, started, cookie, held)
-		require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+		recorded(t, filepath.Join(store, "tasks", id+".md"))
+		require.Len(t, device.received(), 1)
 		require.Equal(t, 0, started.stop())
 
 		again := start(t, store, home, "-temporal", address)

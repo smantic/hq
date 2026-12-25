@@ -251,7 +251,8 @@ func TestQuestionOnItsCardWhenHqStopsIsAskedAgainAsItWas(t *testing.T) {
 	next(t, checks).print <- typed(`{"questions":[{"question":"Which mark should the greeting end with?",` +
 		`"options":["Exclamation mark","Period"],"quote":"","why":"It is how greetings end.","important":true}]}`)
 	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
-	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	recorded(t, filepath.Join(store, "tasks", id+".md"))
+	require.Len(t, device.received(), 1)
 	require.Zero(t, started.stop())
 
 	// The next hq shows the same card with no new read of the task, and sends no push for it.

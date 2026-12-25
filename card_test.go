@@ -402,7 +402,8 @@ func TestCardShownAgainAfterARestartIsNotPushedAgain(t *testing.T) {
 	id := assign(t, started, cookie, greetingTask, repo)
 	begin(t, turns, id).print <- typed(greetingAsk)
 	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
-	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	recorded(t, filepath.Join(store, "tasks", id+".md"))
+	require.Len(t, device.received(), 1)
 	require.Equal(t, 0, started.stop())
 
 	// The next hq shows the same card again, and sends no push for it. The worker's next question is pushed.

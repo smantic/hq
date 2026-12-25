@@ -902,6 +902,16 @@ func (p *phone) received() []delivery {
 	return append([]delivery(nil), p.pushes...)
 }
 
+// recorded waits until hq has stored in file, a task's or a proposal's, that its card was pushed. hq records that after
+// the push arrives, so a test that stops hq sooner can see the push sent again, as hq means it to.
+func recorded(t *testing.T, file string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		stored, err := os.ReadFile(file)
+		return err == nil && strings.Contains(string(stored), "\npushed: ")
+	}, patience, tick)
+}
+
 // open decrypts a push the way a browser does (RFC 8291) and returns the notification it carries.
 func (p *phone) open(t *testing.T, body []byte) map[string]string {
 	t.Helper()
@@ -5142,8 +5152,10 @@ func TestProposalIsOnTheQueueAgainAfterARestart(t *testing.T) {
 	device := newPhone(t, http.StatusCreated)
 	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 	review.print <- typed(`{"report":"Two fixes.","proposals":[{"text":"Add a lint step","dir":"` + repo + `"},{"text":"Drop the old script","dir":"` + repo + `"}]}`)
-	waitForCard(t, started, cookie, "Drop the old script")
-	require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
+	for _, proposed := range []string{waitForCard(t, started, cookie, "Add a lint step"), waitForCard(t, started, cookie, "Drop the old script")} {
+		recorded(t, filepath.Join(store, "asks", proposed+".md"))
+	}
+	require.Len(t, device.received(), 2)
 	require.Zero(t, started.stop())
 
 	// The device stays paired across the restart, and its devices were told of both cards once.
@@ -5404,6 +5416,61 @@ func TestLoopsEachReadTheBranchOfARepositoryOnGitHubAsItIsThere(t *testing.T) {
 		loop.print <- typed(`{"text":"","budget":0}`)
 	}
 	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/log").body, "<span>loop</span>") == 3 }, patience, tick)
+}
+
+func TestLoopsWhoseBranchCannotBeFetched(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// failure is what git prints when a fetch of origin fails, and once whether only the first fetch fails.
+		failure string
+		once    bool
+		logged  string
+	}{
+		// Git moves a ref only from the value it read, which an overlapping fetch in the same repository may have moved.
+		{"a fetch another fetch raced is tried again", "error: cannot lock ref 'refs/remotes/origin/main': is at 3c5faa5 but expected c9b34e6", true, "found nothing worth a task."},
+		{"a fetch GitHub refuses is logged", "fatal: unable to access 'https://github.com/acme/greet.git/': The requested URL returned error: 403", false, "did not run, as its branch could not be read. Its next run reads it again."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, loops := fakes(t, loopAsk)
+			repo, _ := hub(t)
+			counted := filepath.Join(t.TempDir(), "read")
+			goals(t, repo, counted)
+			require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+			real, err := exec.LookPath("git")
+			require.NoError(t, err)
+			bin, armed, failed := t.TempDir(), filepath.Join(t.TempDir(), "armed"), filepath.Join(t.TempDir(), "failed")
+			again := ""
+			if test.once {
+				again = ` && [ ! -f "` + failed + `" ]`
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+
+				`case " $* " in *" fetch -q origin "*) if [ -f "`+armed+`" ]`+again+`; then touch "`+failed+`"; echo "`+test.failure+`" >&2; exit 1; fi ;; esac`+"\n"+
+				`exec "`+real+`" "$@"`+"\n"), 0o700))
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			started := start(t, t.TempDir(), t.TempDir(), "-repo", repo, "-evaluate", "0")
+			cookie := pair(t, started)
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>1 goal, 1 met</span>")
+			}, patience, tick)
+			require.NoError(t, os.WriteFile(armed, nil, 0o600))
+
+			// The loops run once, as at the daily review, which comes again only the next day.
+			require.Equal(t, "/log?reviewed=started", await(t, reviewNow(started, cookie)).location)
+
+			if test.once {
+				for range 3 {
+					next(t, loops).print <- typed(`{"text":"","budget":0}`)
+				}
+			}
+			require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/log").body, "<span>loop</span>") == 3 }, patience, tick)
+			log := page(started, cookie, "/log").body
+			for _, loop := range []string{"design and UX", "readable code", "security"} {
+				assert.Contains(t, log, `<p class="answer">The `+loop+` loop `+test.logged+`</p>`)
+			}
+			assert.FileExists(t, failed)
+			assert.Empty(t, loops)
+		})
+	}
 }
 
 func TestLoopsLeaveARepositoryWhoseShareIsUsedUp(t *testing.T) {

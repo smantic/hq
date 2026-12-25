@@ -1400,22 +1400,25 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 }
 
 // again is where a review card Temporal gave out again stands: a card from a fault of hq's own tools is settled again,
-// and unpushed work is pushed again, after which a card for that push is settled and any other loses that line.
+// and unpushed work is pushed again, after which a card for that push is settled and any other is summed up anew.
 func (s *server) again(ctx context.Context, task entry, at position) position {
-	pushed := false
+	settle := at.Cause == toolFailed
 	if at.Cause == pushFailed || at.Unpushed != "" {
 		work := s.job(ctx, task, at)
 		commit, err := work.fetch(ctx)
 		if err == nil {
 			_, _, err = work.publish(ctx, commit, false)
 		}
-		pushed = err == nil
+		if err == nil && !settle && at.Cause != pushFailed {
+			// The card stays, and its summary was written from its line that the work is not pushed.
+			work.at.Unpushed = ""
+			work.summarize(ctx, at.Link)
+			return work.at
+		}
+		settle = settle || err == nil
 	}
-	if pushed {
-		at.Unpushed = ""
-	}
-	if at.Cause == toolFailed || pushed && at.Cause == pushFailed {
-		at.Phase, at.By, at.Cause = settling, orchestrator, ""
+	if settle {
+		at.Phase, at.By, at.Cause, at.Unpushed = settling, orchestrator, "", ""
 	}
 	return at
 }

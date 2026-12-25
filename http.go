@@ -3343,14 +3343,11 @@ func (s *server) loops(
 	for _, dir := range dirs {
 		// A repository's branch is read once for all its loops: fetches at once in one checkout fail on each other.
 		reading, stop := context.WithTimeout(ctx, gitTimeout)
-		commit, err := s.branch(reading, dir)
+		commit, unread := s.branch(reading, dir)
 		stop()
-		if err != nil {
-			continue
-		}
 		for _, loop := range lenses {
 			running.Go(func() {
-				if s.improve(ctx, dir, commit, loop, tasks, logged, said, started) {
+				if s.improve(ctx, dir, commit, unread, loop, tasks, logged, said, started) {
 					ran.Store(true)
 				}
 			})
@@ -3363,18 +3360,18 @@ func (s *server) loops(
 }
 
 // improve has a loop read dir at commit, where its tasks start from, unless it read it already or dir's share is used,
-// and logs at most one idea, as a proposal. It reports whether the loop ran.
+// and logs at most one idea, as a proposal, or that it did not run, as when its branch is unread. It reports if it ran.
 func (s *server) improve(
-	ctx context.Context, dir, commit string, loop lens, tasks, logged []entry, said string, started func(),
+	ctx context.Context, dir, commit string, unread error, loop lens, tasks, logged []entry, said string, started func(),
 ) bool {
 	id := derived(loopKind, dir, loop.Name, commit)
 	s.mu.Lock()
 	_, absent := load(s.asks, id)
 	allowed, unknown := s.budget(dir)
-	folder, unread := s.goalsFolder(dir)
+	folder, unknownFolder := s.goalsFolder(dir)
 	s.mu.Unlock()
 	spent := unknown == nil && allowed.Share > 0 && allowed.Used >= allowed.Share
-	if unread != nil || absent == nil || spent {
+	if unknownFolder != nil || absent == nil || spent {
 		return false
 	}
 	where := entry{Dir: dir, Repo: named(tasks, dir)}.Where()
@@ -3397,17 +3394,20 @@ func (s *server) improve(
 	// A loop reads the repository with tools before it answers, so it is given longer than the review, and a spend.
 	limited, stop := context.WithTimeout(ctx, 10*time.Minute)
 	defer stop()
-	err := s.inClone(limited, dir, commit, func(clone string) error {
-		_, err := s.claude(
-			limited, s.pool, "", clone,
-			"Repository: "+where+"\n\nThe user's principles:\n"+cmp.Or(said, "none written\n")+"\n"+spending(tasks, dir)+
-				"\nIdeas proposed in this repository before, newest first, and what came of them:\n"+
-				cmp.Or(strings.Join(offered, ""), "none yet\n")+"\n"+loopAsk,
-			loopSchema, &idea, modelFlag, orchestratorModel, "--safe-mode", toolsFlag, "Read,Grep,Glob",
-			"--no-session-persistence", "--max-budget-usd", "2.00", "--system-prompt", loopRules+loop.Looks,
-		)
-		return err
-	})
+	err := unread
+	if err == nil {
+		err = s.inClone(limited, dir, commit, func(clone string) error {
+			_, err := s.claude(
+				limited, s.pool, "", clone,
+				"Repository: "+where+"\n\nThe user's principles:\n"+cmp.Or(said, "none written\n")+"\n"+spending(tasks, dir)+
+					"\nIdeas proposed in this repository before, newest first, and what came of them:\n"+
+					cmp.Or(strings.Join(offered, ""), "none yet\n")+"\n"+loopAsk,
+				loopSchema, &idea, modelFlag, orchestratorModel, "--safe-mode", toolsFlag, "Read,Grep,Glob",
+				"--no-session-persistence", "--max-budget-usd", "2.00", "--system-prompt", loopRules+loop.Looks,
+			)
+			return err
+		})
+	}
 	if ctx.Err() != nil {
 		return true
 	}
@@ -3424,6 +3424,10 @@ func (s *server) improve(
 		done.Answer = "The " + loop.Name + " loop did not run. Its next run reads the same commit."
 		done.Subject = "Tried to read the latest commit of the branch.\n\nCommit " + commit + ".\n\n" + wentWrong +
 			err.Error()
+		if unread != nil {
+			done.Answer = "The " + loop.Name + " loop did not run, as its branch could not be read. Its next run reads it again."
+			done.Subject = wentWrong + err.Error()
+		}
 	case text != "":
 		offer = entry{
 			ID: uuid.New().String(), Kind: proposal, Session: id, Dir: dir, Repo: done.Repo, Created: done.Answered,
@@ -4085,7 +4089,7 @@ func (s *server) branch(ctx context.Context, dir string) (string, error) {
 	address, _ := s.run(ctx, "", "", dir, "", "git", "config", "--get", "remote.origin.url")
 	if onGitHub(strings.TrimSpace(address)) != "" {
 		branch, detached := s.run(ctx, "", "", dir, "", "git", "symbolic-ref", "-q", "--short", "HEAD")
-		_, unfetched := s.run(ctx, "", "", dir, "", "git", "fetch", "-q", origin)
+		_, unfetched := (&job{site: s}).limited(ctx, gitTimeout, "", dir, "", "git", "fetch", "-q", origin)
 		unread := errors.Join(detached, unfetched)
 		if unread != nil {
 			return "", fmt.Errorf("fetch the branch of %s: %w", dir, unread)
