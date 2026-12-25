@@ -551,7 +551,8 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(commandments), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(store, "chat", uuid.New().String()+".md"), []byte("---\nkind: principle\ncreated: 2026-01-02T03:04:05Z\nanswered: 2026-01-02T03:04:05Z\nby: import\n---\n\n"+sleepFile), 0o600))
-	begin(t, turns, assign(t, started, cookie, greeting, named(t, "greet"))).print <- typed(askResult)
+	greet := named(t, "greet")
+	begin(t, turns, assign(t, started, cookie, greeting, greet)).print <- typed(askResult)
 	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 	asking(t, turns, started, cookie, named(t, "shop"))
 	// A repository whose name has no place to break still fits the narrowest phone.
@@ -562,9 +563,16 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	require.NoError(t, err)
 	reviewed.print <- typed(string(report))
 	waitForCard(t, started, cookie, "no GitHub Actions workflow checks this work")
+	// A worker that stops short raises a failure card, and an agent's task an approval card.
+	begin(t, turns, assign(t, started, cookie, greeting, named(t, "notes"))).print <- typed(`{"status":"blocked","report":"Waiting on CI","options":[]}`)
+	waitForCard(t, started, cookie, "The worker stopped without finishing its work or asking you anything.")
+	delegated(t, started, "Say goodbye as well", greet)
+	waitForCard(t, started, cookie, "Say goodbye as well")
 	sent := say(started, cookie, uuid.New().String(), "Keep every page usable on a phone.")
 	next(t, turns).print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	// A share is logged, so the Log page is drawn with an entry.
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, greet, "", "12.5").status)
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<b>garden</b> <span>1 goal, 1 met</span>")
 	}, patience, tick)
@@ -3048,7 +3056,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Answered.","answers":[{"card":"` + card + `","labels":["Period"],"quote":"Use a period everywhere"}]}`
 			},
-			want: "Not answered: \"Use a period everywhere\" is not the user's words",
+			want: "Not answered: \"Use a period everywhere\" is not in your message",
 		},
 		{
 			name:    "AnswerThatIsNotOnTheCard",
@@ -3080,7 +3088,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Merged.","answers":[{"card":"` + card + `","labels":["Accept"],"quote":"Merge the greeting task"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "AllowOnAPermission",
@@ -3094,7 +3102,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Allowed.","answers":[{"card":"` + card + `","labels":["allow"],"quote":"Let the worker push the greeting"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "AnswerToAnotherAgentsQuestion",
@@ -3108,7 +3116,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Moved.","answers":[{"card":"` + card + `","labels":["Move it"],"quote":"Move the media stack to lime"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "ApproveOnATaskAnAgentAdded",
@@ -3117,7 +3125,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Started.","answers":[{"card":"` + card + `","labels":["Approve"],"quote":"Start the task the agent added"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "AddTaskOnAProposal",
@@ -3133,7 +3141,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Added.","answers":[{"card":"` + card + `","labels":["Add task"],"quote":"Add the proposal about canceling"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "PointsForATaskThatUsedItsBudget",
@@ -3155,7 +3163,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(card string) string {
 				return `{"reply":"Added.","answers":[{"card":"` + card + `","labels":["Add 2 points"],"quote":"Give the greeting task 2 more points"}]}`
 			},
-			want: "Not answered: only the user may give this answer, with a tap on the Queue",
+			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
 			name:    "CloseTaskOnACard",
@@ -3191,7 +3199,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			result: func(string) string {
 				return `{"reply":"Canceled.","cancels":[{"task":1,"quote":"Cancel the greeting task"}]}`
 			},
-			want: "Not canceled: \"Cancel the greeting task\" is not the user's words",
+			want: "Not canceled: \"Cancel the greeting task\" is not in your message",
 		},
 		{
 			name:    "CancelOfNoTask",
@@ -3408,7 +3416,7 @@ func TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound(t *testing.
 		form    url.Values
 		wantErr string
 	}{
-		{name: "a machine with no runner", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {repo}, "machine": {"ripper"}}, wantErr: "no runner on ripper took the command. Start one there with: hq -temporal <address> -runner ripper"},
+		{name: "a machine with no runner", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {repo}, "machine": {"ripper"}}, wantErr: "no runner on ripper took the command. Start hq's runner there, as Tasks on another machine in hq's README says"},
 		{name: "a directory that is not a repository there", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {plain}, "machine": {"lime"}}, wantErr: " is not the full path of a git repository on lime. Clone it there first, then give that folder, such as /home/you/project. What went wrong: git: exit status 128"},
 		{name: "a directory given by a relative path", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"."}, "machine": {"lime"}}, wantErr: " is not the full path of a git repository on lime. Clone it there first, then give that folder, such as /home/you/project"},
 	} {
@@ -3440,7 +3448,7 @@ func TestTaskAndMessageFormsAreValidated(t *testing.T) {
 		{name: "a task in a directory given by a relative path", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"."}}, wantErr: cloneFirst},
 		{name: "a task in a repository given by its address", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"git@github.com:me/shop.git"}}, wantErr: cloneFirst},
 		{name: "a task in a directory under a tilde", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"~/shop"}}, wantErr: cloneFirst},
-		{name: "a task on another machine with no temporal to reach it", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {repo}, "machine": {"lime"}}, wantErr: "hq was started without -temporal, so it cannot reach lime"},
+		{name: "a task on another machine with no temporal to reach it", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {repo}, "machine": {"lime"}}, wantErr: "hq is not set up to run work on other machines, so it cannot reach lime. To set it up, follow Tasks on another machine in hq's README"},
 		{name: "a task with no directory", path: "/tasks", form: url.Values{"id": {fresh}, "text": {greeting}}, wantErr: cloneFirst},
 		{name: "a task whose id is not a UUID", path: "/tasks", form: url.Values{"id": {"../asks/x"}, "text": {greeting}, "dir": {repo}}, wantErr: "bad task id"},
 		{name: "a cancel for a task that does not exist", path: "/tasks", form: url.Values{"cancel": {fresh}}, wantErr: fresh},
@@ -4406,7 +4414,7 @@ func TestWorkersPageListsTheRunnersOnEachMachinesQueue(t *testing.T) {
 	// -workers names a machine before any task does. Nothing polls its queue yet.
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, "<header><b>pool</b> <span>runs the workers of tasks that name no machine</span> <span>no runner</span></header>")
-	assert.NotContains(t, workers, "without -temporal")
+	assert.NotContains(t, workers, "not set up to run work on other machines")
 	assert.NotContains(t, workers, "<b>lime</b>")
 
 	runner(t, address, "lime")
@@ -5228,7 +5236,9 @@ func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testin
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, `<p class="answer">The design and UX loop proposed a task.</p>`)
 	assert.Contains(t, log, `<p class="answer">The readable code loop found nothing worth a task.</p>`)
-	assert.Contains(t, log, `<p class="answer">The security loop did not run: `)
+	assert.Contains(t, log, `<p class="answer">The security loop did not run. Its next run reads the same commit.</p>`)
+	assert.Contains(t, log, `<p class="about">Tried to read `)
+	assert.Contains(t, log, ".\n\nWhat went wrong: ")
 
 	// Only the loop that did not run reads the same commit again.
 	require.Eventually(t, starts, patience, tick)
@@ -5352,7 +5362,11 @@ func TestReviewThatFailsIsLoggedAndItsTasksAreReviewedNextTime(t *testing.T) {
 	assert.Contains(t, again.stdin, "Your last report: none, this is the first review.")
 	assert.Contains(t, again.stdin, "closed cancel by device")
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>review of hq&#39;s work</span> <span>by the orchestrator</span> <span>a tool failed</span>")
-	assert.Contains(t, page(started, cookie, "/log").body, "The review did not run: claude: exit status 22")
+	// It says what comes next. What failed is inside the entry.
+	failed := page(started, cookie, "/log").body
+	assert.Contains(t, failed, `<p class="answer">The review did not run. The next review reads these tasks too.</p>`)
+	assert.Contains(t, failed, `<p class="about">Tried to review each task closed since the last review, 1 in all.</p>`)
+	assert.Contains(t, failed, "\n\nWhat went wrong: claude: exit status 22")
 	again.print <- typed(`{"report":"Nothing recurs.","proposals":[]}`)
 
 	// Once a review has run, the next one waits for a task to close after it.

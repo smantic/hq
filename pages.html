@@ -237,7 +237,7 @@
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header data-state="{{(index $.States .ID).State}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>{{if .Cause}}to fix hq's process for{{else}}to unblock{{end}} #{{index $.Number .Unblocks}}</span>{{end}}{{if .Moved}} <span>moved from #{{index $.Number .Moved}}</span>{{else if .Pending}} <span>added by an agent</span>{{end}} <span>{{(index $.States .ID).Label}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">pull request {{.Pull}}</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+  <header data-state="{{(index $.States .ID).State}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>{{if .Cause}}to fix hq's process for{{else}}to unblock{{end}} #{{index $.Number .Unblocks}}</span>{{end}}{{if .Moved}} <span>moved from #{{index $.Number .Moved}}</span>{{else if .Pending}} <span>added by an agent</span>{{end}} <span>{{(index $.States .ID).Label}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">On GitHub</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
   {{with .Unread}}{{with failing .}}<p class="unread">{{index . 0}}</p>
   {{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}{{end}}{{end}}
   <pre>{{.Subject}}</pre>
@@ -256,7 +256,7 @@
   <div id="closed" data-live>
   {{range .Closed}}
   <article id="{{.ID}}">
-    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}} <span>{{(index $.States .ID).Label}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">pull request {{.Pull}}</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}} <span>{{(index $.States .ID).Label}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">On GitHub</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <pre>{{.Subject}}</pre>
     {{template "criteria" .}}
   </article>

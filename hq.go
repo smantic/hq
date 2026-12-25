@@ -64,7 +64,8 @@ const (
 
 	accept = "Accept"
 	retry  = "Retry"
-	// closeTask is the choice on a question, decision or review card that cancels its task at once, and ended says so.
+	// closeTask is the choice on a question, decision, review or failure card that cancels its task at once, and ended
+	// says so.
 	closeTask = "Close task"
 	ended     = "Ends the task. Its other cards go with it."
 	// inShort leads the summary hq writes at the top of a card's text, which the card shows as its first line.
@@ -543,6 +544,9 @@ type position struct {
 	Asked string
 	// Waits is the open task made to unblock this work, whose merge has the work go on.
 	Waits string
+	// Broken is the commit of the repository's branch that the checks failed on too, for work that waits on a task to
+	// fix CI or hq.
+	Broken string
 	// Cause is why the last result was sent back or left to the user.
 	Cause string
 	// Own is what one of hq's own programs said when it stopped the worker's turn, which a task may put right.
