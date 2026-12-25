@@ -504,6 +504,7 @@ var axe string
 // pages lists each page of hq's with the name its pictures take.
 var pages = []struct{ path, name string }{
 	{"/", "queue"}, {"/tasks", "tasks"}, {"/workers", "workers"}, {"/log", "log"}, {"/chat", "chat"}, {"/principles", "principles"},
+	{"/nowhere", "missing"},
 }
 
 // screens are the sizes each page is drawn at: a phone as narrow as WCAG's rule on reflow asks a page to fit, and a laptop.
@@ -1236,7 +1237,7 @@ func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 
 	// Whichever page it opens, it is shown the form, with no tabs: none of them opens until it is paired.
-	for _, path := range []string{"/", "/tasks", "/workers", "/chat", "/log", "/principles"} {
+	for _, path := range []string{"/", "/tasks", "/workers", "/chat", "/log", "/principles", "/nowhere"} {
 		shown := page(started, "", path)
 
 		assert.Equal(t, http.StatusUnauthorized, shown.status)
@@ -1262,6 +1263,17 @@ func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
 	assert.Contains(t, opened.body, "</form>\n  <p class=\"error\" role=\"alert\">"+refusal+"</p>")
 	// The form submits the code the same way the printed link does.
 	assert.Equal(t, http.StatusOK, page(started, pair(t, started), "/").status)
+}
+
+func TestAddressWithNoPageSaysSoUnderThePagesTabs(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+
+	shown := page(started, cookie, "/queue")
+
+	assert.Equal(t, http.StatusNotFound, shown.status)
+	assert.Contains(t, shown.body, `<nav aria-label="Pages">`)
+	assert.Contains(t, shown.body, `<p class="empty">hq has no page at this address. <a href="/">The Queue</a> shows what waits on you.</p>`)
 }
 
 func TestScannedPairingLinkFillsInTheCode(t *testing.T) {

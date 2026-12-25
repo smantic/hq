@@ -57,7 +57,7 @@ pre { margin: 0 0 14px; padding: 12px; background: var(--paper); border-radius: 
 .document code { padding: 1px 4px; border-radius: 4px; background: var(--paper); font: 13px var(--mono); }
 [data-page=Principles] .document pre { padding: 12px; background: var(--paper); font: 13px/1.5 var(--mono); }
 .document pre code { padding: 0; background: none; }
-.document a { color: var(--go); }
+.document a, .empty a { color: var(--go); }
 /* A card leads with what it asks, in large type, and its details follow as text. */
 .lead { margin: 0 0 10px; font-size: 18px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; white-space: pre-wrap; }
 .text { margin: 0 0 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
