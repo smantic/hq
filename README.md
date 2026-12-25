@@ -211,6 +211,8 @@ The digest also lists each loop that read a repository, after the reviews: the r
 
 A tap on a card's notification opens the Queue at that card, with its heading clear of the tabs. A place the Tab key lands scrolls clear of them too.
 
+The Queue page's lines on the Claude sign-in and on your commandments show at the top in amber, as warnings.
+
 ## Models
 
 The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers, the summaries on cards and checks of a command. A worker runs on `claude-opus-5-5`.

@@ -153,10 +153,11 @@ article > .about + form { margin-top: 14px; }
 /* A server's refusal shows above the tabs, in the failure colour, and leaves the page as it was. */
 .error { margin: 0; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
 form + .error, button + .error { margin-top: 8px; }
-.error .more { margin: 8px 0 0; font-weight: 400; }
+.error .more, .warning .more { margin: 8px 0 0; font-weight: 400; }
 /* A form waiting on hq dims its buttons, unless the answer comes at once. */
 form[aria-busy=true] button { opacity: .6; cursor: progress; transition: opacity .2s .3s; }
-.offline { margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--amber-back); color: var(--amber); font-weight: 600; }
+/* A warning, such as that hq is out of reach, shows in amber. */
+.offline, .warning { margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--amber-back); color: var(--amber); font-weight: 600; }
 .notice { margin: 0; padding: 12px 16px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-back); color: var(--green); font-weight: 600; }
 /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
 [data-page=Chat] #exchanges > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }

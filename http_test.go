@@ -1034,7 +1034,8 @@ func TestQueueWarnsOnceBeforeTheClaudeSignInEnds(t *testing.T) {
 			require.Eventually(t, func() bool { return len(device.received()) >= 3 || !test.warn && len(device.received()) == 2 }, patience, tick)
 
 			queue := page(started, cookie, "/").body
-			line := "The Claude sign-in ends " + test.ends.Local().Format("Jan 2 15:04") + ". Sign in again on the machine hq runs on"
+			// The line asks for something on hq's machine, so it shows as a warning.
+			line := `<p class="warning">The Claude sign-in ends ` + test.ends.Local().Format("Jan 2 15:04") + ". Sign in again on the machine hq runs on"
 			if test.warn {
 				assert.Contains(t, queue, line)
 				assert.Equal(t, 1, signIns())
@@ -1076,7 +1077,7 @@ func TestQueueSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
 				require.NoError(t, os.Remove(rules))
 			}
 
-			assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/").body, missing))
+			assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/").body, `<div class="warning">`+missing))
 			// A folder that is gone fails the Principles page instead, as the test of that says.
 			if !test.gone {
 				assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/principles").body, missing))
