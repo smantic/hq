@@ -830,6 +830,8 @@ A goal's tasks share one budget. The orchestrator gives the first one its budget
 
 The top of the Tasks page shows each repository's goals as its last reading found them, in the order of its `goals.md`, with how many are met. Each goal shows its heading, the number of its last task with the points its tasks used of their budget, and where it stands: met, not started, or where its last task stands, such as open, waiting on you or closed. A repository whose branch has no `goals.md` shows none.
 
+`hq` keeps each repository's last reading in `<store>/goals`. When it starts again, the Tasks page shows that reading until the goals are read again, which takes as long as their checks take to run.
+
 ## How it works
 
 `POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there. Such a session raises a card only by asking outright, through `POST /ask`.
