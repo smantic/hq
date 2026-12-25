@@ -1145,37 +1145,40 @@ func TestCardOfATaskSurvivesARestartWithTemporal(t *testing.T) {
 func TestReviewCardForAFaultOfHqsOwnToolsIsCheckedAgainAfterARestart(t *testing.T) {
 	turns := agents(t)
 	repo, bare := hub(t)
-	// GitHub refuses every push while refusing exists, as when it fails for a while. The real git runs otherwise.
-	real, err := exec.LookPath("git")
-	require.NoError(t, err)
-	bin, refusing := t.TempDir(), filepath.Join(t.TempDir(), "refusing")
-	require.NoError(t, os.WriteFile(refusing, nil, 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+
-		`case " $* " in *" push "*) if [ -f "`+refusing+`" ]; then echo "remote: Internal Server Error" >&2; exit 1; fi ;; esac`+"\n"+
-		`exec "`+real+`" "$@"`+"\n"), 0o700))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	address, store, home := temporal(t), t.TempDir(), t.TempDir()
 	started := start(t, store, home, "-temporal", address)
 	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 	id := assign(t, started, cookie, greetingTask, repo)
 	worker := begin(t, turns, id)
 	commit(t, worker.dir, "greet.go", greetingCode)
 	worker.print <- typed(greetingDone)
-	waitForCard(t, started, cookie, "Not merged: git: exit status 1: remote: Internal Server Error")
-	require.NoError(t, os.Remove(refusing))
+	// The judge does not answer, and the orchestrator finds no task that would put that right.
+	next(t, turns).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
+	waitForCard(t, started, cookie, "the judge did not answer")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
 	require.Equal(t, 0, started.stop())
 
-	// The card came from a push that failed, not from the work, so the next hq checks the work again, judges it and
-	// merges it. What it logs says nothing of a push that did not happen.
+	// The card came from a fault of hq's own tool, so the next hq checks the work again. The judge fails again, and
+	// the same card comes back, with no second push.
 	again := start(t, store, home, "-temporal", address)
+	next(t, turns).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
+	waitForCard(t, again, cookie, "the judge did not answer")
+	require.Equal(t, 0, again.stop())
+	assert.Len(t, device.received(), 1)
+
+	// Once the judge answers, the work merges with no card.
+	last := start(t, store, home, "-temporal", address)
 	next(t, turns).print <- typed(passed)
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(again, cookie, "/tasks").body, "<span>merged ")
+		return strings.Contains(page(last, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
-	require.NoError(t, exec.Command("git", "--git-dir="+bare, "rev-parse", "--verify", "-q", "refs/heads/hq/"+id).Run())
 	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
-	assert.NotContains(t, page(again, cookie, "/log").body, "Not pushed for review")
-	assert.NotContains(t, page(again, cookie, "/").body, "<article ")
+	assert.NotContains(t, page(last, cookie, "/").body, "<article ")
+	assert.Len(t, device.received(), 1)
 }
 
 func TestOpenTaskIsTakenUpByItsWorkflowAfterEachRestart(t *testing.T) {

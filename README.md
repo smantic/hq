@@ -253,7 +253,7 @@ When `hq` restarts, each workflow gives its step out again and the task goes on 
 - A task waiting on you shows the same card again, and its worker is asked nothing.
 - A task whose result was being tested or judged is tested and judged again.
 - A task in the middle of a worker's turn has that turn run again, since a worker beside `hq` stops with it. On another machine, or with `-workers`, the turn is joined instead.
-- A task whose `review` card a fault of `hq`'s own tools put up, such as a push or a fetch that failed, is tested and judged again instead of showing that card, since the fault may have passed or the new `hq` may not have it.
+- A task whose `review` card a fault of `hq`'s own tools put up, such as a judge that did not answer or a branch git could not read, is tested and judged again instead of showing that card, since the fault may have passed or the new `hq` may not have it. If the fault is still there, the same card comes back, with no push.
 
 The Temporal UI shows each task as one workflow, with a line for every step. Tasks that were open before `-temporal` was set get their workflow at the next start.
 

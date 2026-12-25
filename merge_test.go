@@ -2601,6 +2601,36 @@ func TestAcceptThatPushesTheWorkWaitsForItsChecksToStart(t *testing.T) {
 	}
 }
 
+func TestWorkPushedAfterItsFirstPushFailedIsNotSaidToBeUnpushed(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	// GitHub refuses the first push of the work, with an error no second try within it would get past.
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin, refused := t.TempDir(), filepath.Join(t.TempDir(), "refused")
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+
+		`case " $* " in *" push "*) if [ ! -f "`+refused+`" ]; then touch "`+refused+`"; echo "remote: Internal Server Error" >&2; exit 1; fi ;; esac`+"\n"+
+		`exec "`+real+`" "$@"`+"\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+
+	worker.print <- typed(greetingDone)
+
+	// The merge pushes the work, so what hq logs of it no longer says the work is not pushed.
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
+	}, patience, tick)
+	_, err = os.Stat(refused)
+	require.NoError(t, err)
+	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+	assert.NotContains(t, page(started, cookie, "/log").body, "Not pushed for review")
+}
+
 func TestWorkWithNoPassingCheckGoesToTheUser(t *testing.T) {
 	for _, test := range []struct {
 		name string
