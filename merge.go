@@ -1254,7 +1254,7 @@ func (m *merge) rerun(ctx context.Context, runs string, pending []string) string
 		case ctx.Err() != nil:
 			return m.halted(ctx.Err())
 		case err != nil:
-			return m.stalled(ctx, "hq could not run run "+run+" on the pull request again: "+err.Error())
+			return m.stalled(ctx, "hq could not start the checks' run "+run+" on the pull request again: "+err.Error())
 		}
 	}
 	return ""
