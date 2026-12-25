@@ -718,6 +718,8 @@ A card shows its task's number in the list and above its text. The task's text, 
 
 When `hq` cannot be reached, the status line says so and that the cards may be out of date. It says when `hq` answers again. An answer or a task that could not be sent stays open with what you typed: press Enter to send it again.
 
+Started while `hq` cannot be reached, `hq-tui` with a device cookie asks for its passphrase and says that `hq` has not sent its cards yet, then shows them once it answers. With no cookie it says `hq` could not be reached and to run it again once `hq` answers, and asks for no passphrase, even with a pairing code, which stays good.
+
 ### Merging
 
 A merge, yours or the orchestrator's, has the same steps:

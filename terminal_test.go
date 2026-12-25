@@ -156,6 +156,33 @@ func TestTerminalRejectsBadArguments(t *testing.T) {
 	assert.NotEmpty(t, pairingCode(page(started, cookie, "/").body))
 }
 
+func TestTerminalStartedWhileHqCannotBeReachedSaysWhatToDo(t *testing.T) {
+	// The address of an hq that is down: nothing answers there.
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	for _, test := range []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"never paired", []string{gone.URL}, "hq could not be reached at " + gone.URL + ". Run the same command again once it " +
+			"answers. Unless this terminal is on hq's tailnet, pair it too. On a paired device tap Pair another device"},
+		{"with a pairing code", []string{"-pair", "CODE", gone.URL}, "hq could not be reached at " + gone.URL + ", so this " +
+			"terminal is not paired yet. The pairing code is still good: run the same command again once hq answers."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("XDG_CONFIG_HOME", "")
+			var errors bytes.Buffer
+			code := hq.Terminal(context.Background(), test.args, hq.Options{Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: &errors})
+			assert.NotEqual(t, 0, code)
+			assert.Contains(t, errors.String(), test.wantErr)
+			// No passphrase is asked for, since there is nothing yet to lock or open with it.
+			assert.NotContains(t, errors.String(), "Choose a passphrase")
+		})
+	}
+}
+
 func TestTerminalOpensItsCookieOnlyWithThePassphrase(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	paired := terminal(t, started)
@@ -326,6 +353,27 @@ func TestTerminalSaysWhenHqCannotBeReachedAndWhenItAnswersAgain(t *testing.T) {
 	link.mend()
 	console.screen.shows(t, "Move the media stack to lime?")
 	console.screen.shows(t, "hq answers again. These cards are up to date.")
+	console.press(t, enter, enter)
+	assert.Equal(t, "Move it", await(t, held).body)
+}
+
+func TestTerminalStartedWhileHqCannotBeReachedShowsItsCardsOnceItAnswers(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	first, link := relayed(t, started)
+	first.press(t, "q")
+	require.Equal(t, 0, first.exit())
+	held := ask(started, outsideAsk)
+
+	link.sever()
+	console := run(t, first.home, []string{link.server.URL}, phrase)
+	console.screen.shows(t, "hq has not sent its cards yet.")
+	console.screen.shows(t, "be reached")
+	// It cannot know what waits, so it never says that nothing does.
+	assert.NotContains(t, console.screen.String(), "Nothing is waiting on you.")
+
+	link.mend()
+	console.screen.shows(t, "Move the media stack to lime?")
+	console.screen.shows(t, "1 waiting on you")
 	console.press(t, enter, enter)
 	assert.Equal(t, "Move it", await(t, held).body)
 }

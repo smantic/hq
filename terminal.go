@@ -132,20 +132,21 @@ func Terminal(ctx context.Context, args []string, opts Options) int {
 		client:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 	// Over the tailnet hq lets in every machine of its own Tailscale user with no cookie, so there no passphrase is asked.
-	_, err := link.call(ctx, http.MethodGet, "/", nil)
-	if *code != "" || err != nil {
-		link.cookie, err = paired(ctx, link, *code, opts)
+	_, reached := link.call(ctx, http.MethodGet, "/", nil)
+	if *code != "" || reached != nil {
+		cookie, err := paired(ctx, link, *code, reached, opts)
 		if err != nil {
 			_, _ = fmt.Fprintln(opts.Stderr, err)
 			return 1
 		}
+		link.cookie = cookie
 	}
 	program := tea.NewProgram(&console{remote: link, ctx: ctx, width: defaultWidth, height: defaultHeight},
 		tea.WithContext(ctx), tea.WithInput(opts.Stdin), tea.WithOutput(opts.Stdout), tea.WithAltScreen())
 	watching, stop := context.WithCancel(ctx)
 	defer stop()
 	go link.watch(watching, program)
-	_, err = program.Run()
+	_, err := program.Run()
 	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		_, _ = fmt.Fprintln(opts.Stderr, err)
 		return 1
@@ -153,9 +154,9 @@ func Terminal(ctx context.Context, args []string, opts Options) int {
 	return 0
 }
 
-// paired returns the cookie this terminal holds for the hq at the link's address, pairing first when given a code.
-// The cookie answers prompts and a worker may read the file, so the file holds it only locked by the user's passphrase.
-func paired(ctx context.Context, link remote, code string, opts Options) (string, error) {
+// paired returns the cookie this terminal holds for hq, pairing first with a code; reached is how a call without ended.
+// A worker may read the user's files, so the file holds the cookie only locked by the user's passphrase.
+func paired(ctx context.Context, link remote, code string, reached error, opts Options) (string, error) {
 	config, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("find the config folder: %w", err)
@@ -169,6 +170,13 @@ func paired(ctx context.Context, link remote, code string, opts Options) (string
 		"On a paired device tap Pair another device at the bottom of the Queue page, then run: hq-tui -pair <code> %s",
 		link.address,
 	)
+	// An hq that did not answer at all has spent no code, and may let this terminal in with none, as over its tailnet.
+	var unanswered *url.Error
+	lost := errors.As(reached, &unanswered)
+	if lost && code != "" {
+		return "", fmt.Errorf("hq could not be reached at %s, so this terminal is not paired yet. The pairing code is "+
+			"still good: run the same command again once hq answers.\nWhat went wrong: %w", link.address, unanswered)
+	}
 	var kept []string
 	for line := range strings.Lines(string(stored)) {
 		fields := strings.Fields(line)
@@ -180,6 +188,10 @@ func paired(ctx context.Context, link remote, code string, opts Options) (string
 			continue
 		}
 		return reopen(opts, link.address, fields, again)
+	}
+	if code == "" && lost {
+		return "", fmt.Errorf("hq could not be reached at %s. Run the same command again once it answers. Unless this "+
+			"terminal is on hq's tailnet, pair it too. %s\nWhat went wrong: %w", link.address, again, unanswered)
 	}
 	if code == "" {
 		return "", fmt.Errorf("this terminal is not paired with %s. %s", link.address, again)
@@ -453,9 +465,10 @@ type console struct {
 	chosen        int
 	scroll        int
 	status        string
-	// stale marks a status that says the cards may be out of date, which the next cards from hq put right.
-	stale bool
-	mode  mode
+	// stale marks a status that says the cards may be out of date, which the next cards from hq put right. Heard is
+	// whether hq has sent its cards yet.
+	stale, heard bool
+	mode         mode
 	// For an answer: the question being answered, the row the cursor is on,
 	// and the answers given so far as the page's form fields.
 	question int
@@ -522,6 +535,7 @@ func (c *console) refresh(message fetched) {
 	if c.stale {
 		c.status, c.stale = "hq answers again. These cards are up to date.", false
 	}
+	c.heard = true
 	// The cursor stays on the card it was on, wherever the card has moved to.
 	chosen := ""
 	if c.chosen < len(c.cards) {
@@ -723,11 +737,15 @@ func (c *console) View() string {
 		}
 		list = append(list, line)
 	}
-	if len(c.cards) == 0 {
-		list = append(list, faint.Render("Nothing is waiting on you."))
+	heading, empty := fmt.Sprintf("%d waiting on you", len(c.cards)), "Nothing is waiting on you."
+	// Until hq first sends its cards, the screen does not know what waits.
+	if !c.heard {
+		heading, empty = "Waiting for hq", "hq has not sent its cards yet."
 	}
-	heading := bold.Render(fmt.Sprintf("%d waiting on you", len(c.cards)))
-	list = append([]string{heading, ""}, list...)
+	if len(c.cards) == 0 {
+		list = append(list, faint.Render(empty))
+	}
+	list = append([]string{bold.Render(heading), ""}, list...)
 	if c.signIn != "" {
 		list = append(list, "", "The Claude sign-in ends "+c.signIn+".", "Sign in again on hq's machine.")
 	}
