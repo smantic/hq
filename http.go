@@ -496,8 +496,7 @@ type server struct {
 	changed chan struct{}                 // closed, and replaced, whenever the cards or the tasks may have changed
 	// signIn is when the Claude sign-in on hq's machine ends, as its latest run said; zero until one says
 	signIn time.Time
-	warned time.Time // the end of the sign-in a push has gone out for
-	behind error     // why the last pull of the principles' checkout failed, nil once one succeeds
+	behind error // why the last pull of the principles' checkout failed, nil once one succeeds
 
 	// turn is held for one orchestrator turn over the task list, so each sees what the one before it did.
 	turn sync.Mutex
@@ -1288,7 +1287,13 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 	id := outsideID + digest(string(body))
 	// The asker takes its question back with the same body: the card leaves the Queue unanswered, and is not logged.
 	if r.Method == http.MethodDelete {
-		s.release(func(h *held) bool { return h.ID == id })
+		s.mu.Lock()
+		s.withdraw(func(h *held) bool { return h.ID == id })
+		prior, missing := load(s.asks, id)
+		if missing == nil && prior.Answered.IsZero() {
+			_ = os.Remove(filepath.Join(s.asks, id+".md"))
+		}
+		s.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -1297,7 +1302,7 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 	at := slices.IndexFunc(s.open, func(h *held) bool { return h.ID == id })
 	var card *held
 	switch {
-	case err == nil:
+	case err == nil && !prior.Answered.IsZero():
 	case at >= 0:
 		card = s.open[at]
 	default:
@@ -1316,13 +1321,25 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 		for _, label := range sent.Options {
 			card.Choices[0].Options = append(card.Choices[0].Options, option{Label: label})
 		}
+		// A card kept from before a restart was pushed then, and has waited since it was first asked.
+		if err == nil {
+			card.entry = prior
+		}
 		s.open = append(s.open, card)
 	}
 	s.mu.Unlock()
 	if card != nil {
-		// The card is on the queue already, so its push goes out even if the caller hangs up.
-		if at < 0 {
+		// The card is on the queue already, so its push goes out even if the caller hangs up. It is kept once pushed,
+		// unless answered or taken back by then, so the same body sent after a restart joins it with no second push.
+		if at < 0 && err != nil {
 			s.push(context.WithoutCancel(r.Context()), card.entry, sent.Question)
+			s.mu.Lock()
+			if slices.Contains(s.open, card) {
+				kept := card.entry
+				kept.Pushed = digest(sent.Question)
+				_ = write(s.asks, kept)
+			}
+			s.mu.Unlock()
 		}
 		select {
 		case <-card.done:
@@ -1332,7 +1349,7 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 		prior, err = load(s.asks, id)
 		s.mu.Unlock()
 	}
-	if err != nil {
+	if err != nil || prior.Answered.IsZero() {
 		http.Error(w, "not answered yet: ask again with the same body", http.StatusServiceUnavailable)
 		return
 	}

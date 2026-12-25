@@ -5834,9 +5834,33 @@ func TestAskSentAgainIsTheSameCard(t *testing.T) {
 	assert.Contains(t, page(next, cookie, "/").body, "Nothing is waiting on you.")
 }
 
+func TestAskSentAgainAfterARestartIsNotPushedAgain(t *testing.T) {
+	store, home := t.TempDir(), t.TempDir()
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	ask(started, outsideAsk)
+	id := waitForCard(t, started, cookie, "Move the media stack to lime?")
+	recorded(t, filepath.Join(store, "asks", id+".md"))
+	require.Len(t, device.received(), 1)
+	require.Equal(t, 0, started.stop())
+
+	// The asker sends the same body to the next hq, as it is told to after a restart. The card is back, unpushed.
+	next := start(t, store, home)
+	again := ask(next, outsideAsk)
+	assert.Equal(t, id, waitForCard(t, next, cookie, "Move the media stack to lime?"))
+	require.Equal(t, http.StatusSeeOther, tap(next, cookie, url.Values{"id": {id}, "q0": {"Move it"}}).status)
+	assert.Equal(t, "Move it", await(t, again).body)
+	assert.Len(t, device.received(), 1)
+	assert.Equal(t, 1, strings.Count(page(next, cookie, "/log").body, "Move the media stack to lime?"))
+}
+
 func TestAskTakenBackLeavesTheQueue(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 	held := ask(started, outsideAsk)
 	id := waitForCard(t, started, cookie, "Move the media stack to lime?")
 
@@ -5856,6 +5880,11 @@ func TestAskTakenBackLeavesTheQueue(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 	assert.Equal(t, http.StatusConflict, tap(started, cookie, url.Values{"id": {id}, "q0": {"Move it"}}).status)
 	assert.NotContains(t, page(started, cookie, "/log").body, "Move the media stack to lime?")
+
+	// Asked again after that, it is a new question, and is pushed again.
+	ask(started, outsideAsk)
+	assert.Equal(t, id, waitForCard(t, started, cookie, "Move the media stack to lime?"))
+	require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
 }
 
 func TestAskersKeyOnlyRaisesAndTakesBackQuestions(t *testing.T) {

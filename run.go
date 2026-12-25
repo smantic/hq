@@ -223,19 +223,18 @@ func (s *server) claude(
 		// The output is read before the exit status: a run stopped at its budget fails and still says what it spent.
 		err := json.Unmarshal([]byte(lines[len(lines)-1]), &turn)
 		// The sign-in on hq's own machine ends on a date use does not move. The user hears of each date once, inside
-		// the notice.
+		// the notice: its push is kept in the store, so a restart does not send it again.
 		ends, unread := time.Parse(time.RFC3339, turn.Ends)
 		if unread == nil && machine == "" {
+			told := entry{ID: "sign-in-" + digest(turn.Ends), Repo: "hq", Kind: "sign-in", Created: time.Now().UTC(),
+				Subject: "The Claude sign-in on hq's machine ends " + when(ends) + ": can you sign in again before then?"}
 			s.mu.Lock()
 			s.signIn = ends
-			warn := time.Until(ends) <= signInNotice && !ends.Equal(s.warned)
-			if warn {
-				s.warned = ends
-			}
+			_, untold := load(s.asks, told.ID)
+			warn := time.Until(ends) <= signInNotice && untold != nil && write(s.asks, told) == nil
 			s.mu.Unlock()
 			if warn {
-				s.push(ctx, entry{Repo: "hq", Kind: "sign-in"}, "The Claude sign-in on hq's machine ends "+
-					when(ends)+": can you sign in again before then?")
+				s.push(ctx, told, told.Subject)
 			}
 		}
 		spent.Dollars = turn.Cost

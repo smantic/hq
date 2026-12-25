@@ -218,6 +218,8 @@ A tap on a card's notification opens the Queue at that card, with its heading cl
 
 The Queue page's lines on the Claude sign-in and on your commandments show at the top in amber, as warnings. So does the Principles page's line that no agent is given your commandments.
 
+The push for a sign-in's date is kept in the store, so a restart in those ten days does not send it again.
+
 ## Models
 
 The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers, the summaries on cards and checks of a command. A worker runs on `claude-opus-5-5`.
@@ -727,6 +729,8 @@ The orchestrator never answers these, and no summary is written for them.
 
 An app that should only ask, such as one open to the internet, sends the key in `~/.hq/asker` in place of the token. `/ask` takes it, to ask and to take a question back, and nothing else does: with it an app cannot add or read tasks, or send a worker's hook. It can still ask as many questions as the token can.
 
+A question is kept in the store once its push has gone, until you answer it or the agent takes it back. So the same body sent after a restart puts the card back on the Queue as it was, with no second push.
+
 ### A task from another agent
 
 An agent can add a task for you with the same token: a Claude session you run yourself, or a script. It posts the Tasks page's form to `/tasks`, with an `id` of its own, the task's `text` and the repository's `dir`.
@@ -1135,7 +1139,7 @@ On a device with notifications on, a page opened while `hq` cannot be reached, a
 - The CI script runs once more, on your branch, after each failure on the work, so a failing script takes twice as long to report.
 - A worker has no GitHub token in its environment, so its own `gh` cannot read an issue or a run with it, and a build that fetches private modules with that token fails. A `gh` login kept on disk still works for it.
 - The one rule that asks, `Bash(gh pr merge *)`, matches the command as written. A merge written another way, such as `gh -R owner/name pr merge` or through `gh api`, does not ask, and is auto mode's call.
-- The sign-in can end up to three days before the date the Queue page shows. Only runs on `hq`'s own machine are read: a runner's machine has a sign-in of its own, and nothing warns before it ends. A restart can send the push for a date again. Claude Code before 2.1.318 gives no date, and then nothing shows.
+- The sign-in can end up to three days before the date the Queue page shows. Only runs on `hq`'s own machine are read: a runner's machine has a sign-in of its own, and nothing warns before it ends. Claude Code before 2.1.318 gives no date, and then nothing shows.
 - Checks that ran against an older state of the repository's branch, because the work waited on a card for hours, are not seen: `hq` cannot tell which state of the branch a run was made against. The branch is read again only for moves while the merge steps run.
 - A short gap remains between the last read of the repository's branch and GitHub's merge. A merge that lands in it is not checked with the work.
 - On a second look the judge holds to what changed since it last turned the work down. Something it missed before, in lines the worker has not changed since, stays missed. CI and the rules in code still hold.

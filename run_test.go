@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -552,6 +553,50 @@ func TestWorkerRefusedAtAUsageLimitRunsTheSameTurnOnceItResets(t *testing.T) {
 	require.NoError(t, err)
 	// The refused run did no turn's work.
 	assert.Contains(t, string(stored), "turns: 2\n")
+}
+
+func TestSignInPushIsNotSentAgainAfterARestart(t *testing.T) {
+	turns := agents(t)
+	repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
+	started := start(t, store, home, "-temporal", address)
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	// Each run says on its result line, which Claude Code prints last, that the sign-in ends in five days.
+	ends := time.Now().Add(5 * 24 * time.Hour).Truncate(time.Second)
+	result := func(report string) string {
+		return strings.TrimSuffix(needs(t, report, "Yes"), "}") + `,"credential_expires_at":"` + ends.UTC().Format(time.RFC3339) + `"}`
+	}
+	alerts := func() []string {
+		sent := device.received()
+		bodies := make([]string, 0, len(sent))
+		for _, push := range sent {
+			bodies = append(bodies, device.open(t, push.body)["body"])
+		}
+		return bodies
+	}
+	signIn := "The Claude sign-in on hq's machine ends " + ends.Local().Format("Jan 2 at 3:04 PM") +
+		": can you sign in again before then?"
+	signIns := func() []string { return slices.DeleteFunc(alerts(), func(body string) bool { return body != signIn }) }
+	id := assign(t, started, cookie, greeting, repo)
+	begin(t, turns, id).print <- result("Blog draft ready.")
+	waitForCard(t, started, cookie, "Blog draft ready.")
+	recorded(t, filepath.Join(store, "tasks", id+".md"))
+	require.Equal(t, []string{signIn}, signIns())
+	require.Equal(t, 0, started.stop())
+
+	// The next hq's first run gives the same date. Only the worker's new card is pushed.
+	again := start(t, store, home, "-temporal", address)
+	asked := waitForCard(t, again, cookie, "Blog draft ready.")
+	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {asked}, "q0": {"Yes"}}).status)
+	next(t, turns).print <- result("Second draft ready.")
+	waitForCard(t, again, cookie, "Second draft ready.")
+	require.Eventually(t, func() bool {
+		return slices.ContainsFunc(alerts(), func(body string) bool { return strings.HasPrefix(body, "Second draft ready") })
+	}, patience, tick)
+	assert.Len(t, alerts(), 3)
+	assert.Equal(t, []string{signIn}, signIns())
+	assert.Contains(t, page(again, cookie, "/").body, `<p class="warning">The Claude sign-in ends `+ends.Local().Format("Jan 2 at 3:04 PM"))
 }
 
 func TestRunnerCarriesAWorkersUsageAndResultHowEverMuchItPrinted(t *testing.T) {
