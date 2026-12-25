@@ -4593,7 +4593,7 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(log, "<article>"))
 	// What the proposal says should stop shows on its card and in the review's entry, and is no part of the task's text.
 	assert.Contains(t, queue, `<p class="about">When it is done, this should stop: Tasks canceled before their first turn ends, 1 of 1</p>`)
-	assert.Contains(t, log, "Say in the worker rules that a task can be canceled\nWhen it is done, this should stop: Tasks canceled before their first turn ends, 1 of 1")
+	assert.Contains(t, log, "Proposed, in acme/greet:\nSay in the worker rules that a task can be canceled\nWhen it is done, this should stop: Tasks canceled before their first turn ends, 1 of 1")
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {proposed}, "q0": {"Add task"}}).status)
 
@@ -5117,11 +5117,14 @@ func TestReviewProposesToCloseAnOpenTaskALaterDecisionGoesAgainst(t *testing.T) 
 			assert.Contains(t, queue, `<button name="q0" value="Keep it">Keep it<small>Keeps the task. Its other cards come back.</small></button>`)
 			// The task's own question is hidden until the user answers the card that proposes to close it.
 			assert.Empty(t, card(queue, "Which key should SOPS use?"))
-			// The card and the Log name the repository and the decision's day in words.
+			// The card leads with the decision's day, and the Log names the repository and that day in words.
 			day := time.Now().UTC().Format("Jan 2")
-			assert.Contains(t, queue, "Your decision of "+day+" goes against this open task")
-			assert.Contains(t, page(started, cookie, "/log").body, "Proposed to close, in "+filepath.Base(repo)+
+			assert.Contains(t, queue, `<p class="lead">Your decision of `+day+` goes against this task.</p>`)
+			logged := page(started, cookie, "/log").body
+			assert.Contains(t, logged, "Proposed to close, in "+filepath.Base(repo)+
 				": Encrypt the secrets into git with SOPS\nIt goes against the decision of "+day+":")
+			// The card is in the Log only once it is answered.
+			assert.NotContains(t, logged, `<header data-kind="close">`)
 
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {closing}, "q0": {test.answer}}).status)
 			require.Eventually(t, func() bool {
@@ -5129,6 +5132,7 @@ func TestReviewProposesToCloseAnOpenTaskALaterDecisionGoesAgainst(t *testing.T) 
 				return err == nil && strings.Contains(string(stored), "answer: cancel") == test.closed &&
 					(card(page(started, cookie, "/").body, "Which key should SOPS use?") == "") == test.closed
 			}, patience, tick)
+			assert.Contains(t, page(started, cookie, "/log").body, `<header data-kind="close">`)
 			assert.Empty(t, turns)
 		})
 	}

@@ -575,6 +575,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The card shows the task, your decision and the review's reason.
 - While it waits, the task's own cards, such as its worker's questions, are hidden from the Queue and send no push.
 - Your answers: Close task closes the task, as on the Tasks page. Keep it, or your own text, keeps the task, and its cards come back.
+- The card leads with the day of your decision that goes against the task. It is on the Log page once you answer it.
 
 ### Review of hq's own work
 

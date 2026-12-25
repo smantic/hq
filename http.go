@@ -1204,7 +1204,7 @@ func (s *server) searchLog(words string) (string, error) {
 		return "", err
 	}
 	_, entries = told(tasks, entries)
-	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Kind == proposal && e.Answered.IsZero() })
+	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Answered.IsZero() })
 	found := searched(entries, tasks, words)
 	number := numbers(tasks)
 	// numberedEntry is an entry with the number of its task, if it has one.
@@ -1629,8 +1629,8 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// A proposal is in the log once it is answered. Until then it is a card.
-	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Kind == proposal && e.Answered.IsZero() })
+	// A proposal, or a card to close a task, is in the log once it is answered. Until then it is a card.
+	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Answered.IsZero() })
 	// The filter offers each cause the log holds.
 	var causes []string
 	for _, e := range entries {
@@ -3068,7 +3068,7 @@ func (s *server) evaluate(ctx context.Context, started func()) error {
 				Subject: text,
 				Stops:   stops,
 			})
-			done.Subject += "\n\nProposed, in " + filepath.Clean(task.Dir) + ":\n" + text
+			done.Subject += "\n\nProposed, in " + proposed[len(proposed)-1].Where() + ":\n" + text
 			if stops != "" {
 				done.Subject += "\nWhen it is done, this should stop: " + stops
 			}
@@ -3621,9 +3621,8 @@ func closings(tasks []entry, later map[string][]ruling, found []contradiction, n
 			Machine: task.Machine,
 			Created: now,
 			By:      orchestrator,
-			Subject: "Your decision of " + made.day.Format("Jan 2") + " goes against this open task, so the " +
-				"review proposes to close it. Its questions wait until you answer.\n\nDecision: " + made.text +
-				"\n\nWhy: " + strings.TrimSpace(against.Why),
+			Subject: "Your decision of " + made.day.Format("Jan 2") + " goes against this task.\n\nDecision: " +
+				made.text + "\n\nWhy: " + strings.TrimSpace(against.Why) + "\n\nIts questions wait until you answer.",
 		})
 		told += "\n\nProposed to close, in " + task.Where() + ": " + cut(task.Subject) +
 			"\nIt goes against the decision of " + made.day.Format("Jan 2") + ": " + cut(made.text)

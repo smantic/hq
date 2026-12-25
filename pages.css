@@ -127,6 +127,8 @@ main > details > article + article { margin-top: 12px; }
 .task:not([open]) summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .about { color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
 article > .about { margin: 0; }
+/* What a card says about its task stands apart from the question its answers open with. */
+[data-page=Queue] .about + form { margin-top: 14px; }
 /* A share sits beside its repository's name, the number lined up on the right. */
 .shares label { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto; gap: 8px; align-items: center; font-weight: 600; overflow-wrap: anywhere; }
 .shares input { text-align: right; }
