@@ -3801,10 +3801,7 @@ func (s *server) round(ctx context.Context, dir string) {
 		// A branch with no goals.md has no goals. One that cannot be read keeps those read last, as does a repository
 		// whose goals may be in a folder that cannot be read now.
 		if errors.Join(err, unread) == nil {
-			s.mu.Lock()
-			delete(s.goals, dir)
-			s.touch()
-			s.mu.Unlock()
+			s.remember(dir, nil, false)
 		}
 		return
 	}
@@ -3860,13 +3857,27 @@ func (s *server) round(ctx context.Context, dir string) {
 		}
 		read = append(read, goal{Words: heading, Last: last.ID})
 	}
-	s.mu.Lock()
-	s.goals[dir] = read
-	s.touch()
-	s.mu.Unlock()
+	s.remember(dir, read, true)
 	// As for a task from the form, one added beside another open task waits for the orchestrator to order them.
 	if added > 0 && open+added > 1 {
 		s.reorder(ctx)
+	}
+}
+
+// remember keeps dir's goals as a reading found them, or none when found is false, and writes every repository's to
+// the store, which hq shows at its next start until it reads them again. A reading not written still stands.
+func (s *server) remember(dir string, read []goal, found bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if found {
+		s.goals[dir] = read
+	} else {
+		delete(s.goals, dir)
+	}
+	s.touch()
+	written, err := json.Marshal(s.goals)
+	if err == nil {
+		_ = replace(filepath.Join(filepath.Dir(s.chat), goalsRead), written)
 	}
 }
 
