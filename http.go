@@ -2073,7 +2073,7 @@ func worded(tasks []entry, number map[string]int, waiting map[string]bool, queue
 			states[task.ID] = status{inLine, "waiting for #" + strconv.Itoa(number[ahead]) + " to close"}
 		default:
 			// With no cap on workers, a task that waits on neither has its worker already, or within the instant.
-			states[task.ID] = status{stillOpen, stillOpen}
+			states[task.ID] = status{stillOpen, "working"}
 		}
 	}
 	return states

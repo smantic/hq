@@ -1354,7 +1354,7 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 		"Never deploy, publish or release anything, such as running a deploy or release target, publishing a package or an image, or creating a release or a tag."}}, given.AutoMode)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "<pre>"+greeting+"</pre>")
-	assert.Contains(t, tasks, "<b>"+filepath.Base(repo)+"</b> <span>open</span>")
+	assert.Contains(t, tasks, "<b>"+filepath.Base(repo)+"</b> <span>working</span>")
 	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "id: "+id+"\nkind: task\n")
@@ -1517,7 +1517,7 @@ func TestReplyOnAReviewGoesBackToTheWorker(t *testing.T) {
 	again := next(t, turns)
 	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
 	assert.Equal(t, "Use a period instead", again.stdin)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>open</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>working</span>")
 }
 
 func TestQueueShowsItsCardsWhenATaskFileCannotBeRead(t *testing.T) {
@@ -1648,7 +1648,7 @@ func TestWorkersOptionNamedAcceptDoesNotCloseTheTask(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Accept"}}).status)
 
 	assert.Equal(t, "Accept", next(t, turns).stdin)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>open</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>working</span>")
 }
 
 func TestWorkerThatCannotGiveAResultRaisesAFailureCard(t *testing.T) {
@@ -4162,7 +4162,7 @@ func TestTasksAndWorkersPagesLinkEachTaskToItsWorkflow(t *testing.T) {
 	link := `<a href="http://temporal.example:8233/namespaces/default/workflows/task%2F` + id + `">Workflow</a></header>`
 
 	assert.Contains(t, page(started, cookie, "/workers").body, "<span>#1</span> <b>"+filepath.Base(repo)+"</b> "+link)
-	assert.Regexp(t, `<span>open</span> <time>[^<]+</time> `+regexp.QuoteMeta(link), page(started, cookie, "/tasks").body)
+	assert.Regexp(t, `<span>working</span> <time>[^<]+</time> `+regexp.QuoteMeta(link), page(started, cookie, "/tasks").body)
 
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
 	stopped(t, worker)
@@ -5658,7 +5658,7 @@ func TestEachGoalThatIsNotMetBecomesATask(t *testing.T) {
 	_, worker := goalWorker(t, turns)
 	assert.Equal(t, greetingGoal, worker.stdin)
 	tasks := page(started, pair(t, started), "/tasks").body
-	assert.Equal(t, 1, strings.Count(tasks, "<b>"+filepath.Base(repo)+"</b> <span>open</span>"))
+	assert.Equal(t, 1, strings.Count(tasks, "<b>"+filepath.Base(repo)+"</b> <span>working</span>"))
 	assert.Empty(t, turns)
 }
 
@@ -5841,7 +5841,7 @@ func TestTasksPageShowsWhereEachGoalStands(t *testing.T) {
 	}, patience, tick)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, `<p class="answer">The greeting ends with an exclamation mark</p>
-    <header data-state="open"><span>#1</span> <span>open</span></header>`)
+    <header data-state="open"><span>#1</span> <span>working</span></header>`)
 	assert.Contains(t, tasks, `<p class="answer">Each reading is counted</p>
     <header data-state="met"><span></span> <span>met</span></header>`)
 }

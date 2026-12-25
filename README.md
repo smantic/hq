@@ -799,6 +799,8 @@ A task it moves to another repository, with the move a worker's card offers, als
 
 When the orchestrator's turn fails, its reply says that it did not answer and that you can send your message again, with what went wrong under that.
 
+The Tasks page marks an open task that has its worker "working", as the Workers page counts it.
+
 ### Goals
 
 A repository can keep your goals for it in `goals.md`, at its root. Each goal starts at a heading of level two and runs to the next one. A line of its own that reads `Check:` and then a command between backquotes says how to tell the goal is met: the command passes. Text before the first such heading is not a goal.
@@ -831,7 +833,7 @@ Work that changes `goals.md` at the root of the repository merges only on your A
 
 A goal's tasks share one budget. The orchestrator gives the first one its budget when it reads it, and each next task starts with that budget and the points the tasks before it used. Once the budget is used, the task asks you for more on its card, so a goal never runs past it without you.
 
-The top of the Tasks page shows each repository's goals as its last reading found them, in the order of its `goals.md`, with how many are met. Each goal shows its heading, the number of its last task with the points its tasks used of their budget, and where it stands: met, not started, or where its last task stands, such as open, waiting on you or closed. A repository whose branch has no `goals.md` shows none.
+The top of the Tasks page shows each repository's goals as its last reading found them, in the order of its `goals.md`, with how many are met. Each goal shows its heading, the number of its last task with the points its tasks used of their budget, and where it stands: met, not started, or where its last task stands, such as working, waiting on you or closed. A repository whose branch has no `goals.md` shows none.
 
 ## How it works
 
