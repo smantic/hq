@@ -467,7 +467,7 @@ var does = map[[2]string]string{
 	{permission, allow}:     "Runs it once.",
 	{permission, deny}:      "Keeps it from running. The worker goes on without it.",
 	{review, accept}:        "Merges the work, if it changes anything, and closes the task.",
-	{review, retry}:         "Runs the judge and the checks again, with no turn of the worker.",
+	{review, retry}:         "Checks the work again, as when its worker reported it.",
 	{failure, retry}:        "Runs the step that stopped again.",
 	{approval, approve}:     "A worker starts it.",
 	{approval, cancel}:      "Closes it without starting it.",

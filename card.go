@@ -337,6 +337,11 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 		_ = j.site.settle(j.task.ID, canceled, device)
 		return position{Done: true}
 	}
+	// hq, not the worker, left the conflict on a review's card open in the worker's clone. The next pass merges the
+	// branch in again, so the open merge is undone first, or it would read as files the worker left uncommitted.
+	if j.at.Kind == review && j.at.Cause == conflicted {
+		_, _ = j.worked(context.WithoutCancel(ctx), "merge", "--abort")
+	}
 	// Words that ask to merge on a review are Accept, by the method they name. Words that ask for a change first send the
 	// worker that change alone, and its work merges once it passes the judge and the checks, with no card.
 	if j.at.Kind == review {
@@ -357,7 +362,7 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 			answer = retry
 		}
 	}
-	// Retry on a review has the orchestrator check the same work again, with no turn of the worker's.
+	// Retry on a review has the orchestrator check the same work again, as when its worker reported it.
 	if j.at.Kind == review && answer == retry {
 		j.at.Phase, j.at.By, j.at.Reply, j.at.Streak = settling, orchestrator, "", 0
 		return j.at

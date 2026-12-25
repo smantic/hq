@@ -406,6 +406,7 @@ One line for each piece. A new piece is a new line at the end.
 - A `review` or `decision` card left to him marks the answer the orchestrator would give, from the turn that sums the card up, except a change he grades before he sees the judge's verdict. On 2026-12-25 none of the six review cards on his Queue marked an answer. A card already up when this was deployed marks none until it is put up again.
 - Held work whose card's reason stops holding is checked again even when it now conflicts, so the conflict is met as at any merge. On 2026-12-25 the wallet's pay card, sent back three times in a row, still said it was too large to judge after it fit, while the real stop was a clash with the bank's own new work.
 - Work a restart pushed again is where its task stands from then on, so a later restart neither pushes it nor sums its card up again. On 2026-12-25 task #99's card was summed up anew at every deploy, at a cost to its budget each time, since Temporal kept the step's first position.
+- An answer on a review card that a conflict holds undoes the merge hq left open in the worker's clone, so the next check finds the conflict again and sends it to the worker as a conflict, not as files left uncommitted. Retry's text on a review card now says it checks the work again as when its worker reported it, which holds on such a card too.
 
 ### Tests
 

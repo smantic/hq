@@ -41,7 +41,7 @@ func TestRetryOnAReviewHasTheOrchestratorCheckTheWorkAgain(t *testing.T) {
 	next(t, turns).print <- typed(`{"text":"","dir":""}`)
 	review := waitForCard(t, started, cookie, "Not merged: the judge did not answer")
 	assert.Contains(t, page(started, cookie, "/").body,
-		`<button name="q0" value="Retry">Retry<small>Runs the judge and the checks again, with no turn of the worker.</small></button>`)
+		`<button name="q0" value="Retry">Retry<small>Checks the work again, as when its worker reported it.</small></button>`)
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Retry"}}).status)
 
@@ -57,6 +57,39 @@ func TestRetryOnAReviewHasTheOrchestratorCheckTheWorkAgain(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(stored), "Changes you asked for:")
 	assert.Empty(t, turns)
+}
+
+func TestAnswerOnAReviewOfWorkThatConflictsSendsItsWorkerTheConflict(t *testing.T) {
+	for _, answer := range []string{"Retry", "Accept"} {
+		t.Run(answer, func(t *testing.T) {
+			identity(t)
+			turns := agents(t)
+			repo, bare := hub(t)
+			started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
+			cookie := pair(t, started)
+			id := besideGreeting(t, turns, started, cookie, repo, bare, "words.txt", tooLong, 3)
+			waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
+
+			// Another task lands the large file and a clashing greeting. The orchestrator writes no task to fix hq's
+			// process, so the conflict is the user's card.
+			later := ahead(t, bare)
+			later("words.txt", tooLong)
+			clashing := later("greet.go", "package greet\n\nconst Greeting = \"Good day\"\n")
+			require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", clashing).Run())
+			next(t, turns).print <- typed(`{"text":"","dir":""}`)
+			review := waitForCard(t, started, cookie, "Not merged: the repository&#39;s branch changed the same lines as the work.")
+			assert.Contains(t, page(started, cookie, "/").body,
+				`<button name="q0" value="Retry">Retry<small>Checks the work again, as when its worker reported it.</small></button>`)
+
+			// Either answer has the work checked again, and its worker is sent the conflict to keep both changes.
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {answer}}).status)
+			told := next(t, turns)
+			assert.Contains(t, told.flags, "--resume\n"+id+"\n")
+			assert.Contains(t, told.stdin, "with conflicts in:\ngreet.go\n")
+			assert.NotContains(t, told.stdin, "uncommitted")
+			assert.Empty(t, turns)
+		})
+	}
 }
 
 // unblocking finishes a greeting task whose judge does not answer, and returns the orchestrator's turn that is asked for a task to put that right.
