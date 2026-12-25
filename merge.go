@@ -1454,7 +1454,8 @@ func (m *merge) reach(ctx context.Context, limit time.Duration, args ...string) 
 		}
 		failed = true
 		m.site.amend(m.task.ID, func(stored *entry) {
-			stored.Unread = "hq cannot read the checks on GitHub, and keeps trying: " + err.Error()
+			stored.Unread = "hq cannot read the checks on GitHub, and keeps trying. If this lasts, check that hq's " +
+				"GitHub login can read this repository. " + wentWrong + err.Error()
 		})
 		select {
 		case <-ctx.Done():

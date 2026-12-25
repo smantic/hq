@@ -1619,7 +1619,8 @@ func TestChecksHqCannotReadAreReadAgainWithTheErrorOnTheTask(t *testing.T) {
 	// Checks hq cannot read are no fault of the worker's, and no card: the task shows the error while hq asks again.
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/tasks").body,
-			`<p class="unread">hq cannot read the checks on GitHub, and keeps trying: gh: exit status 1: HTTP 403: Resource not accessible by personal access token</p>`)
+			`<p class="unread">hq cannot read the checks on GitHub, and keeps trying. If this lasts, check that hq&#39;s GitHub login can read this repository.</p>
+  <details class="more"><summary>Details</summary><p class="text">What went wrong: gh: exit status 1: HTTP 403: Resource not accessible by personal access token</p></details>`)
 	}, patience, tick)
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	assert.NotContains(t, calls(t, bare), "pr merge")
