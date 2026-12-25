@@ -118,11 +118,14 @@ main > .review { justify-self: center; margin: 0; }
 details summary { color: var(--soft); min-height: 32px; }
 main > details:not(.end, .more) > summary { display: flex; align-items: center; min-height: 52px; padding: 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); font-weight: 600; list-style: none; cursor: pointer; }
 main > details:not(.end, .more) > summary::-webkit-details-marker { display: none; }
-main > details:not(.end, .more) > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+main > details:not(.end, .more) > summary::after, .entry > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
 main > details:not(.end, .more)[open] > summary { margin-bottom: 12px; }
-main > details:not(.end, .more)[open] > summary::after { transform: rotate(45deg); }
+main > details:not(.end, .more)[open] > summary::after, .entry[open] > summary::after { transform: rotate(45deg); }
 main > details > article + article { margin-top: 12px; }
-.entry summary { color: var(--ink); list-style: none; cursor: pointer; }
+/* An entry opens like the closed tasks do, with the same mark beside it. */
+.entry summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; color: var(--ink); list-style: none; cursor: pointer; }
+.entry summary > * { grid-column: 1; }
+.entry summary::after { grid-column: 2; grid-row: 1 / span 3; }
 .entry summary::-webkit-details-marker { display: none; }
 .entry header { margin-bottom: 6px; }
 .entry p { margin: 0; }

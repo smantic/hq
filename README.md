@@ -988,6 +988,8 @@ Each worktree is a clone made with `git clone --no-local`, so it shares no git f
 
 In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as your checkout last fetched them, also after a `git fetch` in the worktree. So `origin/<branch>` is the branch the work merges into. Your checkout's own branches, which can hold commits you never pushed, are not shown there.
 
+A Log entry shows its answer and the first line of what was asked, with a mark at its side, as Closed tasks on the Tasks page have. Tap it to read all of what was asked.
+
 ## Limits
 
 - Without `-temporal`, cards do not survive an `hq` restart. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you. The count of send-backs starts again too, so a task that fails its tests can take three more turns before you see it.
