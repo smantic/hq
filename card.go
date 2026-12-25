@@ -259,10 +259,10 @@ func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (
 		return position{}, false
 	}
 	// Work held only for what merges with the user alone is checked again once the branch holds that as the work does,
-	// and work too large to judge once what would land of it fits.
+	// and work too large to judge once what would land of it fits. A conflict is then met as at any merge.
 	probe := *j
-	again := clashing == "" && j.at.Recommend == accept && (&merge{job: &probe, head: head, tip: tip}).reserved(ctx) == ""
-	if clashing == "" && j.at.Note == tooLarge {
+	again := j.at.Recommend == accept && (&merge{job: &probe, head: head, tip: tip}).reserved(ctx) == ""
+	if j.at.Note == tooLarge {
 		landing, err := j.git(ctx, j.task.Dir, "diff", "--text", "--no-ext-diff", "--no-textconv", head, tip)
 		again = err == nil && len(landing) <= diffLimit
 	}

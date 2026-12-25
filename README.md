@@ -502,6 +502,7 @@ On each push to a branch, `hq` looks at every task on that repository whose fini
 - Without the webhook, `hq` still finds each move of the branch under work on a `review` card: it reads the branch on GitHub every `-poll`, and once after each start, and merges it into the work as above.
 - Work that waits on its card only because it changes a file that merges with you alone, with Accept marked Recommended, is checked again once the branch holds that file as the work has it, as when another task you accepted landed it. If the judge and the checks pass it, it merges with no card.
 - Work on its card because its diff was too large to judge is checked again once what would land of it fits, as when another task landed part of it. If the judge and the checks pass it, it merges with no card.
+- Either of these checks runs even when the work now conflicts, however often it was sent back. The conflict is then met as at any merge: the worker resolves it, or, after three send-backs in a row, the work waits on a task to fix `hq`'s process.
 
 ### Who is working
 

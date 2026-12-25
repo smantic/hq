@@ -639,9 +639,11 @@ func TestPushThatConflictsWithWorkSentBackThreeTimesInARowLeavesItOnItsCard(t *t
 	repo, bare := hub(t)
 	started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
 	cookie := pair(t, started)
-	id := oversized(t, turns, started, cookie, repo, bare, 3)
+	id := besideGreeting(t, turns, started, cookie, repo, bare, "words.txt", tooLong, 3)
+	waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
 
-	// The branch moves with a words.txt of its own, which clashes with the work's. hq finds the move with no webhook.
+	// The branch moves with a words.txt of its own, which clashes with the work's, and the work is still too large to
+	// judge. hq finds the move with no webhook.
 	later := ahead(t, bare)
 	moved := func(commit string) {
 		require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", commit).Run())
@@ -662,6 +664,57 @@ func TestPushThatConflictsWithWorkSentBackThreeTimesInARowLeavesItOnItsCard(t *t
 	judging.print <- typed(passed)
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
 	assert.Empty(t, turns)
+}
+
+func TestHeldWorkSentBackThreeTimesInARowThatNowConflictsWaitsOnATaskThatFixesHqsProcess(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// file is what the worker commits beside its greeting, as another task's work has it, and held is the reason
+		// the work's card gives for it.
+		file, content, held string
+		// judged says whether the judge reads the work before its card.
+		judged bool
+	}{
+		{"TooLargeToJudge", "words.txt", tooLong, "Not merged: the diff is too large to judge.", false},
+		{
+			"HiddenFile", ".gitignore", "/target\n",
+			"Not merged: this work changes a hidden file, .gitignore, and hidden files merge only with you.", true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns := agents(t)
+			repo, bare := hub(t)
+			// The work is pushed to hq's login's fork, the one place a hidden file is pushed for review.
+			fork := t.TempDir()
+			require.NoError(t, exec.Command("git", "init", "-q", "--bare", fork).Run())
+			require.NoError(t, exec.Command("git", "-C", repo, "config", "url."+fork+".insteadOf", "git@github.com:factory/greet.git").Run())
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.repo"), []byte("User false\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.fork"), []byte("factory/greet\n"), 0o600))
+			started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
+			cookie := pair(t, started)
+			id := besideGreeting(t, turns, started, cookie, repo, bare, test.file, test.content, 3)
+			if test.judged {
+				next(t, turns).print <- typed(passed)
+			}
+			waitForCard(t, started, cookie, test.held)
+
+			// Another task lands the file as the work has it, so the card's reason no longer holds, and a clashing greeting.
+			// As at any merge, the orchestrator is asked for a task that fixes hq's process, not for a fourth send-back.
+			later := ahead(t, bare)
+			later(test.file, test.content)
+			clashing := later("greet.go", "package greet\n\nconst Greeting = \"Good day\"\n")
+			require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", clashing).Run())
+			asked := next(t, turns)
+			assert.Contains(t, asked.flags, "hq adds one task that fixes its own process")
+			assert.Contains(t, asked.stdin, "Not merged: the repository's branch changed the same lines as the work")
+			assert.Contains(t, asked.stdin, "greet.go")
+			asked.print <- typed(`{"text":"Tell workers to merge the branch before they report","dir":"` + repo + `"}`)
+			require.Eventually(t, func() bool { return fixFor(t, started, id) != "" }, patience, tick)
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>to fix hq's process for #1</span>")
+		})
+	}
 }
 
 func TestPushThatMergesCleanlyLeavesTheWorkOnItsCard(t *testing.T) {
@@ -747,13 +800,13 @@ func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
 // tooLong is a file too large for the judge to read.
 var tooLong = strings.Repeat("long ", 55<<10)
 
-// oversized has a greeting task's worker commit another task's file, too large to judge, beside its own change. Its
-// checks fail the given number of times in a row, each sending the work back, then pass. It returns the task's id.
-func oversized(t *testing.T, turns <-chan turn, started site, cookie, repo, bare string, failed int) string {
+// besideGreeting has a greeting task's worker commit another task's file beside its own change. Its checks fail the
+// given number of times in a row, each sending the work back, then pass. It returns the task's id.
+func besideGreeting(t *testing.T, turns <-chan turn, started site, cookie, repo, bare, file, content string, failed int) string {
 	t.Helper()
 	id := assign(t, started, cookie, greetingTask, repo)
 	worker := begin(t, turns, id)
-	commit(t, worker.dir, "words.txt", tooLong)
+	commit(t, worker.dir, file, content)
 	commit(t, worker.dir, "greet.go", greetingCode)
 	for range failed {
 		require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.conclusion"), []byte("failure"), 0o600))
@@ -762,7 +815,6 @@ func oversized(t *testing.T, turns <-chan turn, started site, cookie, repo, bare
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.conclusion"), []byte("success"), 0o600))
 	worker.print <- typed(greetingDone)
-	waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
 	return id
 }
 
@@ -781,7 +833,8 @@ func TestWorkTooLargeToJudgeIsJudgedOnceWhatWouldLandOfItFits(t *testing.T) {
 			repo, bare := hub(t)
 			started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
 			cookie := pair(t, started)
-			id := oversized(t, turns, started, cookie, repo, bare, test.failed)
+			id := besideGreeting(t, turns, started, cookie, repo, bare, "words.txt", tooLong, test.failed)
+			waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
 
 			// The other task lands the large file as the work has it, so what would land of the work is its own change.
 			// hq finds the move with no webhook, and the judge reads that change alone.
