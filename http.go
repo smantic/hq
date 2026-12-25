@@ -2476,7 +2476,8 @@ func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
 		total += math.Round(percent * 100)
 	}
 	if err == nil && total > 10000 {
-		err = fmt.Errorf("the shares add up to %g%%, more than the whole weekly limit", total/100)
+		err = fmt.Errorf("the shares add up to %g%%, more than the whole weekly limit. Lower them to 100%% or less in all",
+			total/100)
 	}
 	for dir, share := range changed {
 		if err != nil {

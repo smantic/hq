@@ -482,6 +482,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 - The Tasks page shows what each task used, such as "used 3.2 of 10 points", or "used 3.2 points" for a task with no budget.
 - Points are what a task cost in dollars, at what a point had cost when it was spent. Until a run has said how much of the week it used, nothing counts toward a budget and no budget is held to.
 - A GitHub repository that tasks used in two folders shows once, here and in the list of repositories on the Tasks page, as the folder its latest task used. A share set before for the other folder still holds for its tasks.
+- Shares that add up to more than 100% are refused beside the form, which says to lower them.
 
 ### Cards
 

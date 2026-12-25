@@ -4289,7 +4289,7 @@ func TestShareFormIsValidated(t *testing.T) {
 		{"MoreThanTheWholeLimit", row(repo, "101"), "is not a share of the weekly limit"},
 		{"NotANumber", row(repo, "NaN"), "is not a share of the weekly limit"},
 		{"Infinite", row(repo, "Inf"), "is not a share of the weekly limit"},
-		{"SharesAddUpToMoreThanTheLimit", row(repo, "50"), "the shares add up to 110%, more than the whole weekly limit"},
+		{"SharesAddUpToMoreThanTheLimit", row(repo, "50"), "the shares add up to 110%, more than the whole weekly limit. Lower them to 100% or less in all"},
 		{"RowsDoNotMatch", url.Values{"dir": {repo, other}, "shown": {""}, "share": {"5"}}, "the form's rows do not match"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
