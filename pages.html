@@ -194,7 +194,7 @@
 
 {{define "spent"}}{{if .Budget}} <span>used {{points .Total}} of {{points .Budget}} points</span>{{else if .Total}} <span>used {{points .Total}} points</span>{{end}}{{end}}
 
-{{define "criteria"}}{{with .Criteria}}<ul class="about" aria-label="What hq checks the work against">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
+{{define "criteria"}}{{with .Criteria}}<p class="about">hq checks the work against this list:</p><ul class="about">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
 
 {{define "tasks"}}{{template "head" "Tasks"}}
 <main>

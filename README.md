@@ -236,6 +236,8 @@ A closed task says how it ended, in the words the evening digest uses: "merged o
 
 A repository on GitHub that cannot be cloned, such as one whose name is mistyped, is refused beside the form: the page says `hq` could not clone it, to check its name and that the GitHub login can read it, and then what went wrong.
 
+On the Tasks page a task's checklist shows under its text, after the line "hq checks the work against this list:".
+
 ### A task as a workflow
 
 With `-temporal`, every task is a Temporal workflow named `task/<task id>`, whether it runs beside `hq` or on another machine. The workflow holds where the task stands: at a worker's turn, at the settling of its result, or waiting on your card. Each of those is one step, which `hq` carries out.

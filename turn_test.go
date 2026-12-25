@@ -604,7 +604,9 @@ func TestChecklistIsGivenToTheWorkerAndHeldToByTheJudge(t *testing.T) {
 	list.print <- typed(checked)
 	worker := begin(t, turns, id)
 	assert.Equal(t, greetingTask+"\n\nhq checks your finished work against this list:\n- "+markItem+"\n- "+aloneItem, worker.stdin)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<li>"+markItem+"</li><li>"+aloneItem+"</li>")
+	// The Tasks page shows the list under the task, under a line that says what it is.
+	assert.Contains(t, page(started, cookie, "/tasks").body,
+		`<p class="about">hq checks the work against this list:</p><ul class="about"><li>`+markItem+"</li><li>"+aloneItem+"</li></ul>")
 	commit(t, worker.dir, "greet.go", greetingCode)
 	worker.print <- typed(greetingDone)
 
