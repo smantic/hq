@@ -25,9 +25,6 @@
 {{with .SignIn}}<p class="status">The Claude sign-in ends {{.}}. Sign in again on the machine hq runs on before then: after it, no agent can run.</p>{{end}}
 {{with .Commandments}}<p class="status">{{.}}</p>{{end}}
 <div id="summary" data-live>{{with .Cards}}<p class="status">{{len .}} waiting on you</p>{{end}}</div>
-{{if .Key}}
-<button id="notify" class="quiet" data-key="{{.Key}}">Turn on notifications</button>
-{{end}}
 <div id="cards" data-live>
 {{range .Cards}}{{$card := .}}
 <article id="{{.ID}}">
@@ -71,6 +68,9 @@
 <p class="empty">Nothing is waiting on you. Add a task on the Tasks page, and anything it needs from you shows here.</p>
 {{end}}
 </div>
+{{if .Key}}
+<button id="notify" class="quiet" data-key="{{.Key}}">Turn on notifications</button>
+{{end}}
 {{if .Code}}
 <article>
   <p>On the device to pair, scan this QR code to open the pairing form with the code filled in, or open this page's address and enter the code below. It works once.</p>

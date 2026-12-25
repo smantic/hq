@@ -1186,6 +1186,23 @@ func TestQueueOffersNotificationsUntilTheDeviceSubscribes(t *testing.T) {
 	assert.NotContains(t, after, `data-key=`)
 }
 
+func TestQueueShowsWhatWaitsOnTheUserBeforeWhatSetsUpTheDevice(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	held := ask(started, outsideAsk)
+	id := waitForCard(t, started, cookie, "Move the media stack to lime?")
+
+	queue := page(started, cookie, "/").body
+
+	// The card comes first. Turning on notifications and pairing another device come after it.
+	asked, notify, another := strings.Index(queue, "Move the media stack to lime?"), strings.Index(queue, `<button id="notify"`), strings.Index(queue, "Pair another device")
+	require.NotEqual(t, -1, asked)
+	assert.Less(t, asked, notify)
+	assert.Less(t, notify, another)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0": {"Move it"}}).status)
+	assert.Equal(t, "Move it", await(t, held).body)
+}
+
 func TestSubscribeIsValidated(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
