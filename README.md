@@ -554,7 +554,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A `claude` that was killed (`exit status 143`) is run again first, three times in all and two seconds apart.
 - So is a worker whose session was lost and whose fresh session failed. The card comes only then, and says how many were tried.
 - When: the worker's run reached 1000 turns, the most `hq` gives one run. Retry runs the same turn again in the same session.
-- When: a worker on `hq`'s machine, or on the workers' runner, held its slot and made no call for the time `-quiet` sets, while no card of its task was open. The card names its last call.
+- When: a worker on `hq`'s machine, or on the workers' runner, held its slot and made no call for the time `-quiet` sets, while no card of its task was open. The card leads with how long it has made none, and names its last call under that.
 - On that card, Retry stops the worker and runs the same turn again. Your own text stops it too, and is sent in place of that turn. The card goes by itself when the worker makes a call or its turn ends. `hq` never stops a worker without your tap.
 - When: the task has used its budget, before a worker's turn or because Claude Code stopped the run at what was left of it. The card says how many points it used of how many.
 - On that card, Add raises the budget by as many points as it had, over what the task used, and runs the same turn again. A number you type adds that many instead. Close task ends the task. Other words become the worker's next turn, and the card comes back until you add points.
