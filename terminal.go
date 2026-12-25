@@ -419,8 +419,11 @@ type sent struct {
 	task bool
 }
 
-// offered is the list of repositories the Tasks page offers.
-type offered []string
+// offered is the list of repositories the Tasks page offers: their names, in its order, and the folder of each name.
+type offered struct {
+	names   []string
+	folders map[string]string
+}
 
 // second redraws the screen, so how long each card has waited stays true.
 type second struct{}
@@ -454,10 +457,12 @@ type console struct {
 	row      int
 	answers  url.Values
 	typed    textinput.Model
-	// For a new task: its text, its repository, the form's id, and which of the two has the cursor.
+	// For a new task: its text, its repository, the form's id, which of the two has the cursor, and the repositories
+	// offered, whose names the box takes.
 	text, repository textinput.Model
 	form             string
 	onRepository     bool
+	known            offered
 }
 
 func (c *console) Init() tea.Cmd { return tea.Batch(c.fetch(c.ctx), tick()) }
@@ -492,9 +497,10 @@ func (c *console) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			c.scroll = 0
 		}
 	case offered:
-		c.repository.SetSuggestions(message)
-		if c.repository.Value() == "" && len(message) > 0 {
-			c.repository.SetValue(message[0])
+		c.known = message
+		c.repository.SetSuggestions(message.names)
+		if c.repository.Value() == "" && len(message.names) > 0 {
+			c.repository.SetValue(message.names[0])
 		}
 	case sent:
 		if message.err != nil {
@@ -547,19 +553,24 @@ func (c *console) browse(key tea.KeyMsg) tea.Cmd {
 		c.mode, c.onRepository, c.status, c.form = adding, false, "", uuid.New().String()
 		c.text, c.repository = textinput.New(), textinput.New()
 		c.text.Placeholder, c.repository.Placeholder = "What you want, in your words",
-			"Full path of a repository, or owner/name on GitHub"
+			"Repository name, folder, or owner/name on GitHub"
 		c.text.CharLimit, c.repository.CharLimit = 0, 0
 		c.repository.ShowSuggestions = true
 		c.text.Focus()
 		return func() tea.Msg {
 			body, err := c.call(c.ctx, http.MethodGet, "/tasks", nil)
 			var tasks struct {
-				Repositories []string `json:"repositories"`
+				Repositories []project `json:"repositories"`
 			}
+			listed := offered{folders: map[string]string{}}
 			if err != nil || json.Unmarshal([]byte(body), &tasks) != nil {
-				return offered(nil)
+				return listed
 			}
-			return offered(tasks.Repositories)
+			for _, known := range tasks.Repositories {
+				listed.names = append(listed.names, known.Name)
+				listed.folders[known.Name] = known.Dir
+			}
+			return listed
 		}
 	}
 	return nil
@@ -651,7 +662,12 @@ func (c *console) add(key tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		c.status = "Adding the task…"
-		form := url.Values{"id": {c.form}, "text": {c.text.Value()}, "dir": {strings.TrimSpace(c.repository.Value())}}
+		// A name the list offers stands for its folder.
+		dir := strings.TrimSpace(c.repository.Value())
+		if folder, found := c.known.folders[dir]; found {
+			dir = folder
+		}
+		form := url.Values{"id": {c.form}, "text": {c.text.Value()}, "dir": {dir}}
 		return func() tea.Msg {
 			_, err := c.call(c.ctx, http.MethodPost, "/tasks", form)
 			return sent{note: "Task added.", err: err, task: err == nil}

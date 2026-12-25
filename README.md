@@ -689,7 +689,7 @@ On a machine signed in to Tailscale as you, with `hq` started with `-tailscale`,
 A worker on that machine is let in the same way, cookie or not, so the passphrase protects nothing there. Tag a machine that runs workers, so that it is not you on the tailnet; there `hq-tui` pairs with a code and keeps its cookie locked by a passphrase.
 
 - ↑ and ↓ choose a card. Enter opens its answers: Allow and Deny for a permission, else the card's options and a box for your own text. Enter sends, Esc goes back.
-- n adds a task: what you want, then its repository. The box starts on the first repository the Tasks page offers, and Tab completes another from that list. It takes a full path or `owner/name` on GitHub, as the Tasks page does.
+- n adds a task: what you want, then its repository. The box starts on the name of the first repository the Tasks page offers, and Tab completes another name from that list. It also takes a repository's full path or `owner/name` on GitHub, as the Tasks page does.
 - Page Up and Page Down scroll a long card. r reloads. q quits.
 
 A card's pictures and videos are not shown in the terminal: it says how many there are, and the Queue page shows them. A task added here cannot name a machine. A link to review on GitHub is shown as text.

@@ -1995,12 +1995,12 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// The terminal UI offers the same repositories when it adds a task.
 	if r.Header.Get("Accept") == jsonType {
-		repositories := []string{}
-		for _, known := range offered {
-			repositories = append(repositories, known.Dir)
+		repositories := append([]project{}, offered...)
+		for _, name := range github {
+			repositories = append(repositories, project{name, name})
 		}
 		w.Header().Set("Content-Type", jsonType)
-		_ = json.NewEncoder(w).Encode(map[string]any{"repositories": slices.Concat(repositories, github)})
+		_ = json.NewEncoder(w).Encode(map[string]any{"repositories": repositories})
 		return
 	}
 	render(w, http.StatusOK, "tasks", struct {

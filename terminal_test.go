@@ -262,17 +262,33 @@ func TestTerminalSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
 
 func TestTerminalAddsATask(t *testing.T) {
 	agents(t)
-	repo := repository(t)
-	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
-	console := terminal(t, started)
+	for _, test := range []struct {
+		name string
+		// folder clears the repository box and types the other repository's folder, which no task has named.
+		folder bool
+		want   string
+	}{
+		{"the box starts on the name of the first repository the Tasks page offers", false, "greet"},
+		{"a folder typed in the box is used as it is typed", true, "shop"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo, other := named(t, "greet"), named(t, "shop")
+			started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
+			console := terminal(t, started)
 
-	// The repository box starts on the first repository the Tasks page offers.
-	console.press(t, "n")
-	console.screen.shows(t, repo)
-	console.press(t, "Say hello from the terminal", enter, enter)
+			// The box names the repository, as the pages do, and not its folder.
+			console.press(t, "n")
+			console.screen.shows(t, "> greet ")
+			console.press(t, "Say hello from the terminal", enter)
+			if test.folder {
+				console.press(t, "\x15", other)
+			}
+			console.press(t, enter)
 
-	console.screen.shows(t, "Task added.")
-	assert.Contains(t, page(started, console.cookie, "/tasks").body, "Say hello from the terminal")
+			console.screen.shows(t, "Task added.")
+			assert.Regexp(t, `<b>`+test.want+`</b>[^\n]*</header>\s*<pre>Say hello from the terminal</pre>`, page(started, console.cookie, "/tasks").body)
+		})
+	}
 }
 
 func TestTerminalNeedsNoCodeOnAMachineOfHqsOwnTailscaleUser(t *testing.T) {
