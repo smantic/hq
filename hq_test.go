@@ -487,7 +487,11 @@ func temporal(t *testing.T) string {
 	t.Setenv("USER", "test")
 	server, err := testsuite.StartDevServer(context.Background(), testsuite.DevServerOptions{LogLevel: "error", Stdout: io.Discard, Stderr: io.Discard})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = server.Stop() })
+	// Stop leaves open the server's own client, which would go on dialing its port after the test.
+	t.Cleanup(func() {
+		server.Client().Close()
+		_ = server.Stop()
+	})
 	return server.FrontendHostPort()
 }
 
