@@ -349,9 +349,22 @@ const (
 func fakes(t *testing.T, kinds ...string) (<-chan turn, <-chan turn) {
 	t.Helper()
 	turns, apart, over := make(chan turn, 16), make(chan turn, 16), make(chan struct{})
+	var strays []string
+	var straying sync.Mutex
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		prompt, _ := io.ReadAll(r.Body)
+		prompt, unread := io.ReadAll(r.Body)
 		flags, _ := base64.StdEncoding.DecodeString(r.Header.Get("Flags"))
+		// Only a whole run of the script below is a turn. A run hq stopped before it sent its prompt is not, and anything
+		// else that reaches this port is refused and named once the test ends.
+		if r.Header.Get("Fake") != "claude" || len(flags) == 0 {
+			straying.Lock()
+			strays = append(strays, fmt.Sprintf("%s %s from %q with flags %q", r.Method, r.URL, r.UserAgent(), r.Header.Get("Flags")))
+			straying.Unlock()
+		}
+		if r.Header.Get("Fake") != "claude" || len(flags) == 0 || unread != nil {
+			http.NotFound(w, r)
+			return
+		}
 		print := make(chan string, 1)
 		started := turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), tokens: r.Header.Get("Tokens"), environ: r.Header.Get("Environ"), print: print, gone: r.Context().Done()}
 		kind := slices.IndexFunc([]string{orderAsk, summaryAsk, clarifyAsk, criteriaAsk, answerAsk, loopAsk}, func(last string) bool {
@@ -388,6 +401,7 @@ func fakes(t *testing.T, kinds ...string) (<-chan turn, <-chan turn) {
 	t.Cleanup(func() {
 		close(over)
 		fake.Close()
+		assert.Empty(t, strays)
 	})
 	bin := t.TempDir()
 	// The script hands the test its flags and directory as headers and the prompt as the body, has a child as the real
@@ -397,7 +411,7 @@ func fakes(t *testing.T, kinds ...string) (<-chan turn, <-chan turn) {
 		`trap 'touch "$0.stopped"; rm -f "$out"; exit 143' TERM`+"\n"+
 		// A background command reads /dev/null unless it is handed the prompt on a descriptor saved beforehand.
 		"exec 3<&0\n"+
-		`curl -sS --fail-with-body --max-time 30 -o "$out" --data-binary @- -H "Dir: $(pwd)" -H "Tokens: $GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN$BWS_ACCESS_TOKEN$TEMPORAL_TLS_CLIENT_KEY_DATA" -H "Environ: $(cat /proc/$PPID/environ >/dev/null 2>&1 && echo readable)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
+		`curl -sS --fail-with-body --max-time 30 -o "$out" --data-binary @- -H "Fake: claude" -H "Dir: $(pwd)" -H "Tokens: $GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN$BWS_ACCESS_TOKEN$TEMPORAL_TLS_CLIENT_KEY_DATA" -H "Environ: $(cat /proc/$PPID/environ >/dev/null 2>&1 && echo readable)" -H "Flags: $(printf '%s\n' "$@" | base64 | tr -d '\n')" `+fake.URL+" <&3 &\n"+
 		"wait $!\n"+
 		"status=$?\n"+
 		`first=$(head -n 1 "$out" 2>/dev/null)`+"\n"+

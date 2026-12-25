@@ -777,6 +777,8 @@ A worker's turn that fails because git or `claude` exited with an error is treat
 
 A worker's run stopped at its turn limit never gets such a task either.
 
+A fault in `hq`'s own copy of a repository, such as a ref git cannot lock, never gets such a task: a worker changes only its own clone, and cannot reach that copy.
+
 For a repository not on GitHub, the work lands in your checkout alone, with no push, when there is no `origin`, when `origin` cannot be read, or when your checkout holds commits `origin` does not have. Those commits are yours to publish. If `origin` refuses the push, nothing lands in the checkout either, and you get a card that says why.
 
 What protects your checkout:
