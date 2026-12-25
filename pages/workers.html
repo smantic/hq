@@ -1,0 +1,48 @@
+{{define "workers"}}{{template "head" "Workers"}}
+<main>
+<div id="working" data-live>
+  <article>
+    <header><b>{{.Host}}</b> <span>this machine</span></header>
+    {{if not .Remote}}<p class="about">Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.</p>
+    {{else if .Unreached}}<p class="about">hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again. What went wrong: {{.Unreached}}</p>
+    {{else if not .Machines}}<p class="about">No task has named another machine yet. Pick one when you add a task.</p>
+    {{end}}
+  </article>
+  {{range .Machines}}
+  <article>
+    <header><b>{{.Name}}</b>
+      {{- if .Pool}} <span>runs the workers of tasks that name no machine</span>{{end}}
+      {{- " "}}<span>{{if .Runners}}{{len .Runners}} {{if eq (len .Runners) 1}}runner{{else}}runners{{end}}{{else}}no runner{{end}}</span>
+    {{- ""}}</header>
+    {{range .Runners}}<p class="doing">{{.}}</p>
+    {{end}}
+  </article>
+  {{end}}
+  <p class="doing"><b>{{.Busy}}</b> {{if eq .Busy 1}}agent{{else}}agents{{end}} working{{with .Waiting}}, <b>{{.}}</b> waiting on you{{end}}</p>
+  {{range .Working}}
+  <article>
+    <header{{if .Waits}} data-state="{{.State}}"{{end}}><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if .Waits}} <span>{{.Label}}</span>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+    <p class="answer">{{.Task}}</p>
+    {{if not .Waits}}<p class="doing">{{.Doing}}</p>{{end}}
+  </article>
+  {{else}}
+  <p class="empty">No agent is working. Add a task on the Tasks page, and an agent starts on it.</p>
+  {{end}}
+</div>
+{{if .Projects}}
+<article>
+  <form method="post" action="/workers" class="shares">
+    <fieldset>
+      <legend>Budgets<small>Each repository's share of your weekly limit. Leave it empty for no cap.</small></legend>
+      {{range .Projects}}
+      <label><span>{{.Name}}</span><input type="hidden" name="dir" value="{{.Dir}}"><input type="hidden" name="shown" value="{{.Share}}"><input name="share" value="{{.Share}}" inputmode="decimal" placeholder="None" aria-label="Share of the weekly limit for {{.Name}}, in percent"> %</label>
+      {{end}}
+    </fieldset>
+    <button>Save</button>
+  </form>
+</article>
+{{end}}
+</main>
+</body>
+</html>
+{{end}}

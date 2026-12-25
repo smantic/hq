@@ -1,0 +1,70 @@
+{{define "queue"}}{{template "head" "Queue"}}
+<main>
+{{with .SignIn}}<p class="status">The Claude sign-in ends {{.}}. Sign in again on the machine hq runs on before then: after it, no agent can run.</p>{{end}}
+{{with .Commandments}}<p class="status">{{.}}</p>{{end}}
+<div id="summary" data-live>{{with .Cards}}<p class="status">{{len .}} waiting on you</p>{{end}}</div>
+{{if .Key}}
+<button id="notify" class="quiet" data-key="{{.Key}}">Turn on notifications</button>
+{{end}}
+<div id="cards" data-live>
+{{range .Cards}}{{$card := .}}
+<article id="{{.ID}}">
+  <header data-kind="{{.Kind}}">
+    {{- with index $.Number .Session}}<span>#{{.}}</span> {{end}}
+    {{- ""}}<b>{{.Where}}</b>
+    {{- " "}}<time>waiting {{.Waiting}}</time>
+  {{- ""}}</header>
+  {{if ne .Kind "approval"}}{{with index $.Tasks .Session}}<details class="task"><summary>Task: {{.}}</summary></details>{{end}}{{end}}
+  {{if eq .Kind "permission"}}{{range .Choices}}<p class="lead">{{.Question}}</p>{{end}}<pre>{{.Subject}}</pre>
+  {{else}}<p class="lead">{{.Lead}}</p>
+  {{with .Rest}}{{if or (eq $card.Kind "decision") (eq $card.Kind "review")}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{else}}<p class="text">{{.}}</p>{{end}}{{end}}
+  {{end}}
+  {{with .Stops}}<p class="about">When it is done, this should stop: {{.}}</p>{{end}}
+  {{with .Budget}}<p class="about">If you add it, it may use {{points .}} points.</p>{{end}}
+  {{with .Unverified}}<p class="about">Not verified: the last review could not tell whether this still happens. {{.}}</p>{{end}}
+  {{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card.ID}}/{{$i}}"></video>{{else}}{{with $shown.Caption}}<figure><img class="artifact" alt="{{.}}" src="/artifact/{{$card.ID}}/{{$i}}"><figcaption>{{.}}</figcaption></figure>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card.ID}}/{{$i}}">{{end}}{{end}}
+  {{end}}
+  {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
+  <form method="post" action="/answer">
+    <input type="hidden" name="id" value="{{.ID}}">
+    {{if eq .Kind "permission"}}{{range .Choices}}{{range .Options}}
+    <button name="answer" value="{{if eq .Label "Deny"}}deny{{else}}allow{{end}}">{{.Label}}<small>{{.Does}}</small></button>
+    {{end}}{{end}}
+    {{else}}
+    <button class="enter" tabindex="-1" aria-hidden="true">Send</button>
+    {{range $i, $choice := .Choices}}
+    <fieldset>
+      <legend>{{$choice.Question}}</legend>
+      {{range $choice.Options}}{{if not ($card.Apart .Label)}}
+      <button name="q{{$i}}" value="{{.Label}}"{{if eq .Label $choice.Recommended}} class="recommended"{{end}}>{{.Label}}{{if eq .Label $choice.Recommended}} <em>Recommended</em>{{end}}{{with .Does}}<small>{{.}}</small>{{end}}</button>
+      {{end}}{{end}}
+      <input name="q{{$i}}other" aria-label="Your own answer" placeholder="Something else">
+    </fieldset>
+    {{end}}
+    <button class="quiet">Send</button>
+    {{end}}
+  </form>
+  {{range $i, $choice := .Choices}}{{range $choice.Options}}{{if $card.Apart .Label}}
+  <details class="end">
+    <summary>Close this task</summary>
+    <form method="post" action="/answer"><input type="hidden" name="id" value="{{$card.ID}}"><p>{{.Does}}</p><button name="q{{$i}}" value="{{.Label}}" class="stop">Close task{{with index $.Number $card.Session}} #{{.}}{{end}}</button></form>
+  </details>
+  {{end}}{{end}}{{end}}
+</article>
+{{else}}
+<p class="empty">Nothing is waiting on you. Add a task on the Tasks page, and anything it needs from you shows here.</p>
+{{end}}
+</div>
+{{if .Code}}
+<article>
+  <p>On the device to pair, scan this QR code to open the pairing form with the code filled in, or open this page's address and enter the code below. It works once.</p>
+  {{.QR}}
+  <pre id="pairing">{{.Code}}</pre>
+</article>
+{{else}}
+<form method="post" action="/pair"><button class="quiet">Pair another device</button></form>
+{{end}}
+</main>
+</body>
+</html>
+{{end}}

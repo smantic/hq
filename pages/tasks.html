@@ -1,0 +1,98 @@
+{{define "took"}}
+  {{- with .Turns}} <span>{{.}} {{if eq . 1}}turn{{else}}turns{{end}}</span>{{end}}
+  {{- template "spent" .}}
+  {{- with .Sent}} <span>sent back {{if eq . 1}}once{{else}}{{.}} times{{end}}</span>{{end}}
+  {{- with .Waited}} <span>waited on you {{elapsed .}}</span>{{end}}
+{{- end}}
+
+{{define "spent"}}{{if .Budget}} <span>used {{points .Total}} of {{points .Budget}} points</span>{{else if .Total}} <span>used {{points .Total}} points</span>{{end}}{{end}}
+
+{{define "criteria"}}{{with .Criteria}}<ul class="about" aria-label="What hq checks the work against">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
+
+{{define "tasks"}}{{template "head" "Tasks"}}
+<main>
+<div id="goals" data-live>
+{{range .Goals}}
+<article>
+  <header><b>{{.Name}}</b> <span>{{len .Goals}} {{if eq (len .Goals) 1}}goal{{else}}goals{{end}}{{with .Met}}, {{.}} met{{end}}</span></header>
+  {{range .Goals}}
+  <section class="goal">
+    <p class="answer">{{.Words}}</p>
+    <header data-state="{{.State}}"><span>{{with .Task.ID}}#{{index $.Number .}}{{end}}</span>{{template "spent" .Task}} <span>{{.Label}}</span></header>
+  </section>
+  {{end}}
+</article>
+{{end}}
+</div>
+<div id="summary" data-live>{{with .Open}}<p class="status">{{len .}} open</p>{{end}}</div>
+<article>
+  <form method="post" action="/tasks">
+    <input type="hidden" name="id" value="{{.Fresh}}">
+    <textarea name="text" required aria-label="New task" placeholder="New task, in your words"></textarea>
+    {{if or .Dirs .GitHub}}
+    <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.Dir}}">{{.Name}}</option>{{end}}{{with .GitHub}}<optgroup label="On GitHub">{{range .}}<option value="{{.}}">{{.}}</option>{{end}}</optgroup>{{end}}<option value="(another)">Another repository…</option></select>
+    <input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub" autocapitalize="off" autocomplete="off">
+    {{else}}
+    <input name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub" autocapitalize="off" autocomplete="off">
+    {{end}}
+    {{if .Remote}}
+    {{if .Machines}}
+    <select name="machine" aria-label="Machine"><option value="">This machine</option>{{range .Machines}}<option value="{{.}}">{{.}}</option>{{end}}<option value="(another)">Another machine…</option></select>
+    <input name="othermachine" aria-label="Another machine" placeholder="Name of the machine" autocapitalize="off" autocomplete="off">
+    {{else}}
+    <input name="machine" aria-label="Machine" placeholder="Machine, if the repository is not on this one" autocapitalize="off" autocomplete="off">
+    {{end}}
+    {{end}}
+    <button>Add task</button>
+  </form>
+</article>
+<div id="open" data-live>
+{{range .Open}}
+<article id="{{.ID}}">
+  <header data-state="{{(index $.States .ID).State}}"><span>#{{index $.Number .ID}}</span>
+    {{- " "}}<b>{{.Where}}</b>
+    {{- if .Model}} <span>{{.Model}}</span>{{end}}
+    {{- template "took" .}}
+    {{- if .Unblocks}} <span>{{if .Cause}}to fix hq's process for{{else}}to unblock{{end}} #{{index $.Number .Unblocks}}</span>{{end}}
+    {{- if .Moved}} <span>moved from #{{index $.Number .Moved}}</span>{{else if .Pending}} <span>added by an agent</span>{{end}}
+    {{- " "}}<span>{{(index $.States .ID).Label}}</span>
+    {{- " "}}<time>{{.Created.Local.Format "Jan 2 15:04"}}</time>
+    {{- if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">pull request {{.Pull}}</a>{{end}}
+    {{- if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}
+  {{- ""}}</header>
+  {{with .Unread}}<p class="unread">{{.}}</p>{{end}}
+  <pre>{{.Subject}}</pre>
+  {{template "criteria" .}}
+  <details class="end">
+    <summary>Close this task</summary>
+    <form method="post" action="/tasks"><p>Its worker stops, and its cards leave the Queue.</p><button name="cancel" value="{{.ID}}" class="stop">Close task #{{index $.Number .ID}}</button></form>
+  </details>
+</article>
+{{else}}
+<p class="empty">No open tasks. Add one above, in your own words.</p>
+{{end}}
+</div>
+<details class="closed">
+  <summary>Closed tasks</summary>
+  <div id="closed" data-live>
+  {{range .Closed}}
+  <article id="{{.ID}}">
+    <header data-state="closed"><span>#{{index $.Number .ID}}</span>
+      {{- " "}}<b>{{.Where}}</b>
+      {{- if .Model}} <span>{{.Model}}</span>{{end}}
+      {{- template "took" .}}
+      {{- " "}}<span>{{(index $.States .ID).Label}}</span>
+      {{- " "}}<time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>
+      {{- if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">pull request {{.Pull}}</a>{{end}}
+      {{- if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}
+    {{- ""}}</header>
+    <pre>{{.Subject}}</pre>
+    {{template "criteria" .}}
+  </article>
+  {{end}}
+  </div>
+</details>
+</main>
+</body>
+</html>
+{{end}}

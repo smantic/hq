@@ -42,11 +42,13 @@ import (
 	"go.temporal.io/sdk/client"
 )
 
-//go:embed pages.html
-var pagesHTML string
+// pageFiles holds each page's markup, one file a page.
+//
+//go:embed pages/*.html
+var pageFiles embed.FS
 
 var pages = template.Must(
-	template.New("pages").Funcs(template.FuncMap{"points": points, "elapsed": elapsed}).Parse(pagesHTML),
+	template.New("pages").Funcs(template.FuncMap{"points": points, "elapsed": elapsed}).ParseFS(pageFiles, "pages/*.html"),
 )
 
 // static holds what a browser fetches without the device cookie: the pages' style and script, the push worker and

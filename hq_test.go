@@ -353,8 +353,23 @@ func fakes(t *testing.T, kinds ...string) (<-chan turn, <-chan turn) {
 		prompt, _ := io.ReadAll(r.Body)
 		flags, _ := base64.StdEncoding.DecodeString(r.Header.Get("Flags"))
 		print := make(chan string, 1)
-		started := turn{flags: string(flags), dir: r.Header.Get("Dir"), stdin: string(prompt), tokens: r.Header.Get("Tokens"), environ: r.Header.Get("Environ"), print: print, gone: r.Context().Done()}
-		kind := slices.IndexFunc([]string{orderAsk, summaryAsk, clarifyAsk, criteriaAsk, answerAsk, loopAsk}, func(last string) bool {
+		started := turn{
+			flags:   string(flags),
+			dir:     r.Header.Get("Dir"),
+			stdin:   string(prompt),
+			tokens:  r.Header.Get("Tokens"),
+			environ: r.Header.Get("Environ"),
+			print:   print,
+			gone:    r.Context().Done(),
+		}
+		kind := slices.IndexFunc([]string{
+			orderAsk,
+			summaryAsk,
+			clarifyAsk,
+			criteriaAsk,
+			answerAsk,
+			loopAsk,
+		}, func(last string) bool {
 			return strings.HasSuffix(started.stdin, last)
 		})
 		switch {

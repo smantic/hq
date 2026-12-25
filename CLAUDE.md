@@ -29,7 +29,17 @@ Tasks that run side by side conflicted when they added to the same place: new te
 - `run.go`: running `claude` and commands on a machine, through a runner, with retries and usage limits.
 - `http.go`, `terminal.go` and `store.go`: the pages and endpoints, the terminal UI and the store.
 
-A new test goes in the test file of the code file it tests, after the test closest to it in subject, never at the end of the file. A new constant or variable goes next to its only user, in that user's file. The shared `const` block in `hq.go` holds only constants used in more than one file. A new subcommand in the fake `gh` in `hq_test.go` is a case of its own, in name order. A new file, code or test, needs a subject none of these covers.
+A new test goes in the test file of the code file it tests, after the test closest to it in subject, never at the end of the file. A new constant or variable goes next to its only user, in that user's file. The shared `const` block in `hq.go` holds only constants used in more than one file. A new subcommand in the fake `gh` in `hq_test.go` is a case of its own, in name order. A new field of the fake `claude`'s `turn`, or a new kind of hq's own runs, is a line of its own. A new file, code or test, needs a subject none of these covers.
+
+## Where page markup goes
+
+Each page's markup is a file of its own in `pages/`, which `http.go` reads whole. Every page loads the same `pages.css` and `pages.js`, which hq serves as files, so a page runs only hq's own script.
+
+- `pages/page.html`: the head and the tabs every page shares.
+- `pages/queue.html`, `tasks.html`, `workers.html`, `chat.html`, `log.html`, `principles.html` and `pair.html`: that page alone. The Queue's cards are in `queue.html`, a task's chips in `tasks.html`.
+- `pages.css` and `pages.js`: a new rule or function goes after the one for the element closest to it, never at the end of the file.
+
+A header or other line that lists items holds one item a line, so tasks that change different items change different lines. Each item's line starts with `{{-`, which drops the line break before it, so the page reads as before: `{{- if .Model}} <span>{{.Model}}</span>{{end}}`. An item that always shows starts with `{{- " "}}` for its space, and the last line is `{{- ""}}</header>`. Add an item after the one closest to it in meaning, not at the end.
 
 ## Design
 

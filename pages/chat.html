@@ -1,0 +1,25 @@
+{{define "chat"}}{{template "head" "Chat"}}
+<main>
+<div id="exchanges" data-live>
+{{range .Exchanges}}
+<article>
+  <p class="answer">{{.Subject}}</p>
+  {{if .Answer}}<p class="reply">{{.Answer}}</p>{{else}}<p class="empty">No reply yet.</p>{{end}}
+</article>
+{{else}}
+<p class="empty">No messages yet. Ask the orchestrator about your tasks, or state a principle for it to keep.</p>
+{{end}}
+</div>
+<form method="post" action="/chat">
+  <input type="hidden" name="id" value="{{.Fresh}}">
+  <textarea name="message" required aria-label="Message to the orchestrator" placeholder="Tell the orchestrator what you need"></textarea>
+  <button>Send</button>
+</form>
+{{with .Last}}<details class="end">
+  <summary>Clear the conversation</summary>
+  <form method="post" action="/chat"><p>The messages leave this page and the orchestrator's view. A principle stated in them is still kept.</p><button name="clear" value="{{.}}" class="stop">Clear the conversation</button></form>
+</details>{{end}}
+</main>
+</body>
+</html>
+{{end}}

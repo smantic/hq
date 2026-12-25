@@ -1,0 +1,70 @@
+{{define "principles"}}{{template "head" "Principles"}}
+<main>
+{{if or .Document .Principles}}
+<article>
+  <header><span>In the orchestrator's words</span></header>
+  {{if .Essay}}<p class="reply">{{.Essay}}</p>{{end}}
+  {{if not .Current}}
+  <p class="about">{{if .Essay}}Written before your latest change to the principles.{{else}}The orchestrator has not written about your principles yet.{{end}}</p>
+  <form method="post" action="/principles">
+    <button name="essay" value="1" class="quiet">{{if .Essay}}Have it write them again{{else}}Have it write them in its own words{{end}}</button>
+    <p class="about">This takes a few minutes.</p>
+  </form>
+  {{end}}
+</article>
+{{else}}
+<p class="empty">No principles yet. State one on the Chat page.</p>
+{{end}}
+{{with .Missing}}<p class="empty">{{.}}</p>{{end}}
+{{if .Document}}
+<article>
+  <header><span>Your commandments</span></header>
+  <div class="document">{{.Formatted}}</div>
+  <div class="tools">
+    <details>
+      <summary aria-label="Edit the document" title="Edit"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M13.5 6.5l4 4"/></svg></summary>
+      <form method="post" action="/principles">
+        <textarea name="document" required aria-label="The document">{{.Document}}</textarea>
+        <button>Save</button>
+      </form>
+    </details>
+  </div>
+</article>
+{{end}}
+{{range .Principles}}
+<article>
+  <header><time>{{.Created.Local.Format "Jan 2 2006"}}</time></header>
+  <pre>{{.Subject}}</pre>
+  <div class="tools">
+    <details>
+      <summary aria-label="Edit this principle" title="Edit"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M13.5 6.5l4 4"/></svg></summary>
+      <form method="post" action="/principles">
+        <input type="hidden" name="id" value="{{.ID}}">
+        <textarea name="text" required aria-label="The principle">{{.Subject}}</textarea>
+        <button>Save</button>
+      </form>
+    </details>
+    <details class="delete">
+      <summary aria-label="Delete this principle" title="Delete"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></summary>
+      <form method="post" action="/principles">
+        <input type="hidden" name="id" value="{{.ID}}">
+        <button name="delete" value="1" class="stop">Delete this principle</button>
+      </form>
+    </details>
+  </div>
+</article>
+{{end}}
+{{range .Grades}}
+<article>
+  <header><b>{{.Where}}</b> <span>Your grade</span> <time>{{.Answered.Local.Format "Jan 2 2006"}}</time></header>
+  {{with .Task}}<details class="task"><summary>Task: {{.}}</summary></details>{{end}}
+  <p class="answer">{{if .Merged}}You merged it.{{else}}You sent it back: {{.Answer}}{{end}}</p>
+  <p class="about">{{.Verdict}}</p>
+  {{$card := .ID}}{{range $i, $shown := .Pictures}}<figure><img class="artifact" alt="{{$shown.Caption}}" src="/artifact/{{$card}}/{{$i}}"><figcaption>{{$shown.Caption}}</figcaption></figure>
+  {{end}}
+</article>
+{{end}}
+</main>
+</body>
+</html>
+{{end}}
