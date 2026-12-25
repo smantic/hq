@@ -58,7 +58,11 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 	}
 	// Work stalled on the commit its checks failed on waits until the branch leaves it.
 	seen := j.at.Broken
-	told := digest(fmt.Sprint(j.at))
+	// A card is known by what it asks, not by its summary, which the orchestrator words anew each time it is put up.
+	told := digest(fmt.Sprintf("%q", append(
+		[]string{j.at.Asked, j.at.Kind, j.at.Report, j.at.Shown, j.at.Note, j.at.Link, j.at.Checks},
+		j.at.Options...,
+	)))
 	for shown := false; ; {
 		fix, changed, err := j.show(ctx, card, told, &shown)
 		if err != nil {
@@ -201,7 +205,7 @@ func (j *job) card(asked entry) *held {
 	return card
 }
 
-// tell pushes the card at once, as text, since nobody sits at a worker's terminal. A card whose position, digested as
+// tell pushes the card at once, as text, since nobody sits at a worker's terminal. A card whose question, digested as
 // told, was pushed before a restart is not pushed again. A push that fails still leaves the card on the queue.
 func (j *job) tell(ctx context.Context, card *held, told, text string) {
 	if j.task.Pushed == told {

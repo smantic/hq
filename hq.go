@@ -1068,10 +1068,8 @@ func (s *server) passer(ctx context.Context) (worker.Worker, error) {
 			s.mu.Unlock()
 		}()
 		go beat(ctx)
-		// Given out again, as after hq restarted, a review card that a fault of hq's own tools put up is not shown again:
-		// the work is checked again, as the fault may have passed or this hq may not have it.
-		if activity.GetInfo(ctx).Attempt > 1 && at.Phase == waiting && at.Kind == review && at.Cause == toolFailed {
-			at.Phase, at.By, at.Cause = settling, orchestrator, ""
+		if activity.GetInfo(ctx).Attempt > 1 && at.Phase == waiting && at.Kind == review {
+			at = s.again(ctx, task, at)
 		}
 		next, err := s.step(ctx, task, at)
 		// A step that was cut off is not where the task stands: Temporal gives it out again. Closing the task ends
@@ -1393,6 +1391,27 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		return at, err
 	}
 	return next, err
+}
+
+// again is where a review card Temporal gave out again stands: a card from a fault of hq's own tools is settled again,
+// and unpushed work is pushed again, after which a card for that push is settled and any other loses that line.
+func (s *server) again(ctx context.Context, task entry, at position) position {
+	pushed := false
+	if at.Cause == pushFailed || at.Unpushed != "" {
+		work := s.job(ctx, task, at)
+		commit, err := work.fetch(ctx)
+		if err == nil {
+			_, _, err = work.publish(ctx, commit, false)
+		}
+		pushed = err == nil
+	}
+	if pushed {
+		at.Unpushed = ""
+	}
+	if at.Cause == toolFailed || pushed && at.Cause == pushFailed {
+		at.Phase, at.By, at.Cause = settling, orchestrator, ""
+	}
+	return at
 }
 
 // squash is gh's flag for a squash merge.
