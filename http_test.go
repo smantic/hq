@@ -2589,7 +2589,10 @@ func TestOrchestratorCannotSendAWorkerToADirectoryNoTaskHasUsed(t *testing.T) {
 	next(t, turns).print <- typed(`{"reply":"On it.","tasks":[{"text":"Fix the build","dir":"` + repo + `","quote":"Fix the build"}]}`)
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	assert.Contains(t, page(started, cookie, "/chat").body, "On it.\nNot added: no task has used")
+	// The reply names the repository as the pages do, and says where to add its first task.
+	chat := page(started, cookie, "/chat").body
+	assert.Contains(t, chat, "On it.\nNot added: no task has used "+filepath.Base(repo)+" yet; add the first one there on the Tasks page")
+	assert.NotContains(t, chat, repo)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
 	assert.Empty(t, turns)
 }

@@ -2885,7 +2885,7 @@ func (s *server) act(ctx context.Context, said entry, turn chatTurn, known, list
 		}
 		// Only a directory the user typed into the form may be used, so the model cannot send a worker somewhere new.
 		if err == nil && !slices.Contains(known, filepath.Clean(task.Dir)) {
-			err = fmt.Errorf("no task has used %q yet; add the first one there with the form", task.Dir)
+			err = fmt.Errorf("no task has used %s yet; add the first one there on the Tasks page", entry{Dir: task.Dir}.Where())
 		}
 		if err == nil {
 			err = s.add(ctx, entry{
