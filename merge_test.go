@@ -2604,7 +2604,7 @@ func TestAcceptThatPushesTheWorkWaitsForItsChecksToStart(t *testing.T) {
 func TestWorkPushedAfterItsFirstPushFailedIsNotSaidToBeUnpushed(t *testing.T) {
 	turns := agents(t)
 	repo, bare := hub(t)
-	// GitHub refuses the first push of the work, with an error no second try within it would get past.
+	// GitHub refuses the first push of the work once, with an error hq does not try again on the spot.
 	real, err := exec.LookPath("git")
 	require.NoError(t, err)
 	bin, refused := t.TempDir(), filepath.Join(t.TempDir(), "refused")
