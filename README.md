@@ -859,6 +859,8 @@ A repository's goals need no first task. On the Tasks page, leave the task empty
 
 The goals can also be in a folder of the repository, for one that holds other work whose goals are not for `hq`. Name it as `owner/name/folder`, such as `smantic/bank/apps/wallet`, with the task empty. `hq` then reads only that folder's `goals.md`, never the one at the root, and runs each goal's check in that folder of its clone. Each goal's task starts with a line that says which file the goal is in. The Tasks page shows the goals under the repository's name and the folder, and the loops are told that only that folder is worked. Naming the repository with no folder puts its goals back at the root.
 
+An empty task for a repository with no `goals.md` is refused beside the form, with the repository named as the pages name it, and says to type a task or add `goals.md` first.
+
 ## How it works
 
 `POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there. Such a session raises a card only by asking outright, through `POST /ask`.

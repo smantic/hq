@@ -2370,14 +2370,15 @@ func (s *server) pursue(ctx context.Context, named string) error {
 	if err != nil {
 		return fmt.Errorf("read the branch of %s: %w", named, err)
 	}
-	file := path.Join(folder, goalsFile)
-	_, err = s.run(reading, "", "", dir, "", "git", "cat-file", "-e", commit+":"+file)
-	if err != nil {
-		return fmt.Errorf("the task is empty, and %s has no %s on its branch to work instead: %w", named, file, err)
-	}
 	repo := ""
 	if hosted.MatchString(named) {
 		repo = named
+	}
+	file := path.Join(folder, goalsFile)
+	_, err = s.run(reading, "", "", dir, "", "git", "cat-file", "-e", commit+":"+file)
+	if err != nil {
+		return fmt.Errorf("the task is empty, and %s has no %s on its branch to work instead. Type a task, or add %s first",
+			entry{Dir: dir, Repo: repo}.Where(), file, file)
 	}
 	now := time.Now().UTC()
 	s.mu.Lock()

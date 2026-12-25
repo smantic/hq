@@ -6221,6 +6221,8 @@ func TestTasksPageStartsNoGoalsItCannotWork(t *testing.T) {
 
 			require.Equal(t, http.StatusBadRequest, got.status)
 			assert.Contains(t, got.body, test.reason)
+			// The reason is in the user's words: no exit status of git's shows.
+			assert.NotContains(t, got.body, "exit status")
 			// hq keeps no folder of goals for the repository, so the Log says nothing of them, and no task was added.
 			assert.NotContains(t, page(started, cookie, "/log").body, "hq works the goals")
 			assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>#1</span>")
