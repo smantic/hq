@@ -248,6 +248,8 @@ The count of open tasks sits just above their list, under the form, nearer to th
 
 An open task's time reads "added", such as "added Dec 24 12:00", so it is not taken for how long it has had its state. A closed task's time follows how it ended, and is when it ended.
 
+The form names each box above it, "What you want" and "Repository", and "Machine" with `-temporal`, as `hq-tui` names them, so a box says what it is for once you have typed in it.
+
 ### A task as a workflow
 
 With `-temporal`, every task is a Temporal workflow named `task/<task id>`, whether it runs beside `hq` or on another machine. The workflow holds where the task stands: at a worker's turn, at the settling of its result, or waiting on your card. Each of those is one step, which `hq` carries out.
