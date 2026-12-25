@@ -14,7 +14,7 @@ import (
 )
 
 func TestWorkIsPushedWhereItsPullRequestComesFrom(t *testing.T) {
-	const held = "Not merged: .github/workflows/lint.yml is a hidden file or in a hidden directory, where CI workflows live, and those are not pushed unread"
+	const held = "Not merged: .github/workflows/lint.yml is a hidden file, as CI workflows are, and hidden files are not pushed before you read them"
 	for _, test := range []struct {
 		name string
 		// repository is the owner's type and whether hq's login administers it, as GitHub answers; open is whether the
@@ -266,7 +266,7 @@ func TestWorkThatCannotBePushedForReviewIsNotMergedOnGitHub(t *testing.T) {
 		{"WorkflowFile", func(*testing.T, string) {}, func(t *testing.T, tree string) {
 			require.NoError(t, os.MkdirAll(filepath.Join(tree, ".github", "workflows"), 0o700))
 			commit(t, tree, ".github/workflows/ci.yml", "on: push\n")
-		}, "Not pushed for review: .github/workflows/ci.yml is a hidden file or in a hidden directory, where CI workflows live, and those are not pushed unread"},
+		}, "Not pushed for review: .github/workflows/ci.yml is a hidden file, as CI workflows are, and hidden files are not pushed before you read them"},
 		// A merge of the user's own unpushed commit, with the worker's later commit on top of it.
 		{"MergeOfTheUsersUnpushedCommit", func(*testing.T, string) {}, func(t *testing.T, tree string) {
 			commit(t, tree, "greet.go", greetingCode)

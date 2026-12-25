@@ -199,7 +199,7 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 		{"FileInAHiddenDirectory", func(t *testing.T, tree string) {
 			require.NoError(t, os.MkdirAll(filepath.Join(tree, ".github"), 0o700))
 			commit(t, tree, ".github/check.go", "package check\n")
-		}, "Not merged: .github/check.go is a hidden file or in a hidden directory, where CI workflows live, and those are not pushed unread",
+		}, "Not merged: .github/check.go is a hidden file, as CI workflows are, and hidden files are not pushed before you read them",
 			".github/check.go | 1 "},
 	} {
 		t.Run(test.name, func(t *testing.T) {
