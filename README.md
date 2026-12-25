@@ -996,6 +996,8 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 
 A Log entry shows its answer and the first line of what was asked, with a mark at its side, as Closed tasks on the Tasks page have. Tap it to read all of what was asked.
 
+On a device with notifications on, a page opened while `hq` cannot be reached, as from an alert while it restarts, says "hq cannot be reached" in place of the browser's error. It tries again every few seconds and shows what you opened, at the card an alert named, once `hq` answers.
+
 ## Limits
 
 - Without `-temporal`, cards do not survive an `hq` restart. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you. The count of send-backs starts again too, so a task that fails its tests can take three more turns before you see it.

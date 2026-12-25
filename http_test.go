@@ -1606,6 +1606,38 @@ func TestPageSaysWhenHqCannotBeReached(t *testing.T) {
 	require.NoError(t, chromedp.Do(limited, chromedp.WaitVisible(chromedp.CSS(`main > .offline[role=status]`))))
 }
 
+func TestPageOpenedWhileHqCannotBeReachedSaysSoAndTriesAgain(t *testing.T) {
+	store, home := t.TempDir(), t.TempDir()
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	tab := browser(t, started, cookie)
+	limited, stop := context.WithTimeout(tab, patience)
+	defer stop()
+	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/"), chromedp.WaitReady(chromedp.CSS(`#cards`))))
+	// A device that turned notifications on runs hq's service worker.
+	_, err := chromedp.Run(limited, chromedp.Evaluate[bool](
+		`navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).then(() => true)`, chromedp.EvalAwaitPromise))
+	require.NoError(t, err)
+
+	started.stop()
+	// A tapped alert opens its card's address while hq restarts.
+	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/?card#card")))
+	heading, err := chromedp.Run(limited, chromedp.Evaluate[string](`document.querySelector("h1").textContent`))
+	require.NoError(t, err)
+	assert.Equal(t, "hq cannot be reached", heading)
+
+	// Once hq answers at its address again, the page opens what was asked for, with no tap.
+	address, err := url.Parse(started.url)
+	require.NoError(t, err)
+	start(t, store, home, "-port", address.Port())
+	again, stop := context.WithTimeout(tab, patience)
+	defer stop()
+	require.NoError(t, chromedp.Do(again, chromedp.WaitReady(chromedp.CSS(`#cards`))))
+	opened, err := chromedp.Run(again, chromedp.Evaluate[string](`location.href`))
+	require.NoError(t, err)
+	assert.Equal(t, started.url+"/?card#card", opened)
+}
+
 func TestTapOnANotificationOpensOnlyHqsOwnPages(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
