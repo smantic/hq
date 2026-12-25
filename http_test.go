@@ -605,12 +605,14 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 						`.map(row => row.map(([name]) => name).join(" and "))`))
 					require.NoError(t, err)
 					assert.Empty(t, uneven)
-					// Each place the Tab key lands shows that it has the focus.
+					// Each place the Tab key lands shows that it has the focus, and is not under the tabs.
 					var unseen []string
 					for range 40 {
 						require.NoError(t, chromedp.Do(tab, chromedp.KeyEvent("\t")))
-						at, err := chromedp.Run(tab, chromedp.Evaluate[string](`document.activeElement === document.body || `+
-							`getComputedStyle(document.activeElement).outlineStyle !== "none" ? "" : document.activeElement.outerHTML.slice(0, 80)`))
+						at, err := chromedp.Run(tab, chromedp.Evaluate[string](`(() => { const focused = document.activeElement, `+
+							`drawn = focused.getBoundingClientRect(), tabs = document.querySelector("nav").getBoundingClientRect(); `+
+							`return focused === document.body || getComputedStyle(focused).outlineStyle !== "none" && `+
+							`(focused.closest("nav") || drawn.bottom <= tabs.top || drawn.top >= tabs.bottom) ? "" : focused.outerHTML.slice(0, 80) })()`))
 						require.NoError(t, err)
 						if at != "" {
 							unseen = append(unseen, at)
@@ -1373,6 +1375,8 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 		"--tools\nRead,Edit,Write,Glob,Grep,Bash\n", "--settings\n{\"hooks\":{\"PermissionRequest\":", "--output-format\nstream-json\n", "--verbose\n", "--json-schema\n"} {
 		assert.Contains(t, worker.flags, flag)
 	}
+	// What it reports is shown on a card as it is, so it is asked for plain sentences.
+	assert.Contains(t, worker.flags, "in plain sentences with no Markdown: the user reads it as it is, on a card.")
 	// No list of commands is given: what a worker may run is auto mode's call.
 	assert.NotContains(t, worker.flags, "--allowedTools")
 	// Beside its three hooks, a merge asks and auto mode blocks a push to the default branch and a release, each of which the user can still allow.
@@ -1509,6 +1513,34 @@ func TestTapOnANotificationOpensOnlyHqsOwnPages(t *testing.T) {
 			})()`, chromedp.EvalAwaitPromise))
 			require.NoError(t, err)
 			assert.Equal(t, test.opened, opened)
+		})
+	}
+}
+
+func TestTapOnANotificationOpensItsCardClearOfTheTabs(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// Three cards on a short screen, so the one the notification names is off the screen until it is scrolled to.
+	for _, name := range []string{"greet", "shop", "notes"} {
+		asking(t, turns, started, cookie, named(t, name))
+	}
+	named := waitForCard(t, started, cookie, "git push origin main", "<b>shop</b>")
+	tab := browser(t, started, cookie)
+	for _, size := range screens {
+		t.Run("on a "+size.name, func(t *testing.T) {
+			require.NoError(t, chromedp.Do(tab,
+				chromedp.EmulateViewport(size.width, 400, chromedp.EmulateScale(size.scale)),
+				chromedp.Navigate(started.url+"/?"+named+"#"+named),
+			))
+			// The card's heading, with its task's number and repository, is on the screen and not under the tabs.
+			hidden, err := chromedp.Run(tab, chromedp.Evaluate[bool](`new Promise(done => requestAnimationFrame(() => {
+				const heading = document.getElementById(`+strconv.Quote(named)+`).querySelector("header").getBoundingClientRect();
+				const tabs = document.querySelector("nav").getBoundingClientRect();
+				done(heading.top < 0 || heading.bottom > innerHeight || heading.bottom > tabs.top && heading.top < tabs.bottom);
+			}))`, chromedp.EvalAwaitPromise))
+			require.NoError(t, err)
+			assert.False(t, hidden)
 		})
 	}
 }
@@ -3388,6 +3420,47 @@ func TestTasksPageOffersTheGitHubRepositoriesItsLoginWorksInAndClonesOneWhenPick
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
 }
 
+func TestTasksPageSaysWhyAGitHubRepositoryCannotBeCloned(t *testing.T) {
+	for _, test := range []struct {
+		name, machine, reason string
+	}{
+		{"OnThisMachine", "", "hq could not clone acme/nothing from GitHub. Check its name, and that hq's GitHub login can read it. "},
+		{"OnAnotherMachine", "lime", "hq could not clone acme/nothing from GitHub on lime. " +
+			"Check its name, and that the GitHub login there can read it. "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			bin := t.TempDir()
+			// The fake gh finds no such repository, as GitHub answers for a name it does not know.
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+				`case "$1 $2" in`+"\n"+
+				`"repo clone") echo "GraphQL: Could not resolve to a Repository with the name 'acme/nothing'." >&2; exit 1 ;;`+"\n"+
+				"esac\n"), 0o700))
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			form := url.Values{"id": {uuid.New().String()}, "text": {"First task"}, "dir": {"(another)"}, "otherdir": {"acme/nothing"}}
+			var flags []string
+			address := ""
+			if test.machine != "" {
+				address = temporal(t)
+				flags = []string{"-temporal", address}
+				form.Set("machine", test.machine)
+			}
+			started := start(t, t.TempDir(), t.TempDir(), flags...)
+			if test.machine != "" {
+				runner(t, address, test.machine)
+			}
+			cookie := pair(t, started)
+
+			got := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, form.Encode())
+
+			require.Equal(t, http.StatusBadRequest, got.status)
+			assert.Contains(t, got.body, test.reason)
+			assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>#1</span>")
+			assert.Empty(t, turns)
+		})
+	}
+}
+
 func TestRepositoryInTwoFoldersIsNamedOnce(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())
@@ -4168,6 +4241,21 @@ func TestWorkersPageSaysNoOtherMachineIsReachableWithoutTemporal(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/workers").body, "<b>1</b> agent working</p>")
 }
 
+func TestWorkersPageShowsWhoIsWorkingBeforeTheMachines(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
+
+	workers := page(started, cookie, "/workers").body
+
+	// How many agents work, and on what, come first. The machines they run on come after.
+	count, task, machine := strings.Index(workers, "<b>1</b> agent working"), strings.Index(workers, "First task"), strings.Index(workers, "<span>this machine</span>")
+	require.NotEqual(t, -1, count)
+	assert.Less(t, count, task)
+	assert.Less(t, task, machine)
+}
+
 func TestWorkersPageListsTheRunnersOnEachMachinesQueue(t *testing.T) {
 	turns := agents(t)
 	repo, address := repository(t), temporal(t)
@@ -4365,12 +4453,12 @@ func TestOneRepositorysUseDoesNotCountAgainstAnothers(t *testing.T) {
 
 func TestWorkerRunsOnTheModelTheOrchestratorNamedForItsTask(t *testing.T) {
 	for _, test := range []struct {
-		name, model, want string
+		name, model, want, shown string
 	}{
-		{"An easier task", "claude-sonnet-5-5", "claude-sonnet-5-5"},
-		{"No model named", "", "claude-opus-5-5"},
-		{"A model the orchestrator may not name", "claude-fable-5-2", "claude-opus-5-5"},
-		{"A model that does not exist", "some-other-model", "claude-opus-5-5"},
+		{"An easier task", "claude-sonnet-5-5", "claude-sonnet-5-5", "Sonnet"},
+		{"No model named", "", "claude-opus-5-5", ""},
+		{"A model the orchestrator may not name", "claude-fable-5-2", "claude-opus-5-5", ""},
+		{"A model that does not exist", "some-other-model", "claude-opus-5-5", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -4390,6 +4478,12 @@ func TestWorkerRunsOnTheModelTheOrchestratorNamedForItsTask(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 			resumed := next(t, turns)
 			assert.Contains(t, resumed.flags, "--model\n"+test.want+"\n")
+			// The Tasks page names a model the orchestrator chose as the user does, never by its code.
+			tasks := page(started, cookie, "/tasks").body
+			assert.NotContains(t, tasks, "claude-")
+			if test.shown != "" {
+				assert.Contains(t, tasks, "<span>"+test.shown+"</span>")
+			}
 			resumed.print <- ""
 		})
 	}
@@ -6168,6 +6262,8 @@ func TestTasksPageStartsNoGoalsItCannotWork(t *testing.T) {
 
 			require.Equal(t, http.StatusBadRequest, got.status)
 			assert.Contains(t, got.body, test.reason)
+			// The reason is in the user's words: no exit status of git's shows.
+			assert.NotContains(t, got.body, "exit status")
 			// hq keeps no folder of goals for the repository, so the Log says nothing of them, and no task was added.
 			assert.NotContains(t, page(started, cookie, "/log").body, "hq works the goals")
 			assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>#1</span>")

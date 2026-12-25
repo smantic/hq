@@ -46,7 +46,9 @@ import (
 var pagesHTML string
 
 var pages = template.Must(
-	template.New("pages").Funcs(template.FuncMap{"points": points, "elapsed": elapsed}).Parse(pagesHTML),
+	template.New("pages").Funcs(template.FuncMap{
+		"points": points, "elapsed": elapsed, "model": func(name string) string { return models[name] },
+	}).Parse(pagesHTML),
 )
 
 // static holds what a browser fetches without the device cookie: the pages' style and script, the push worker and
@@ -2333,13 +2335,20 @@ func (s *server) folder(ctx context.Context, machine, dir string) (string, error
 			cloning, strings.TrimSpace(machine), "", "", "",
 			"sh", "-c", `cd && { [ -d "$1" ] || gh repo clone "$1" "$1" >&2; } && pwd`, "sh", dir,
 		)
-		return filepath.Join(strings.TrimSpace(home), dir), err
+		if err != nil {
+			return "", fmt.Errorf("hq could not clone %s from GitHub on %s. Check its name, and that the GitHub login there "+
+				"can read it. What went wrong: %w", dir, strings.TrimSpace(machine), err)
+		}
+		return filepath.Join(strings.TrimSpace(home), dir), nil
 	}
 	clone := filepath.Join(s.clones, dir)
 	_, missing := os.Stat(clone)
 	if errors.Is(missing, fs.ErrNotExist) {
 		_, err := s.run(cloning, "", "", "", "", "gh", "repo", "clone", dir, clone)
-		return clone, err
+		if err != nil {
+			return "", fmt.Errorf("hq could not clone %s from GitHub. Check its name, and that hq's GitHub login can read it. "+
+				"What went wrong: %w", dir, err)
+		}
 	}
 	return clone, nil
 }
@@ -2368,14 +2377,15 @@ func (s *server) pursue(ctx context.Context, named string) error {
 	if err != nil {
 		return fmt.Errorf("read the branch of %s: %w", named, err)
 	}
-	file := path.Join(folder, goalsFile)
-	_, err = s.run(reading, "", "", dir, "", "git", "cat-file", "-e", commit+":"+file)
-	if err != nil {
-		return fmt.Errorf("the task is empty, and %s has no %s on its branch to work instead: %w", named, file, err)
-	}
 	repo := ""
 	if hosted.MatchString(named) {
 		repo = named
+	}
+	file := path.Join(folder, goalsFile)
+	_, err = s.run(reading, "", "", dir, "", "git", "cat-file", "-e", commit+":"+file)
+	if err != nil {
+		return fmt.Errorf("the task is empty, and %s has no %s on its branch to work instead. Type a task, or add %s first",
+			entry{Dir: dir, Repo: repo}.Where(), file, file)
 	}
 	now := time.Now().UTC()
 	s.mu.Lock()
@@ -2552,7 +2562,7 @@ func (s *server) add(ctx context.Context, task entry) error {
 		return errors.New("the task is empty")
 	}
 	task.Machine = strings.TrimSpace(task.Machine)
-	if !slices.Contains(models, task.Model) {
+	if _, named := models[task.Model]; !named {
 		task.Model = ""
 	}
 	err = s.cloned(ctx, task.Machine, task.Dir)

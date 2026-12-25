@@ -205,11 +205,15 @@ A digest that did not go while `hq` was off goes when `hq` starts that same even
 
 The digest also lists each loop that read a repository, after the reviews: the repository, the time and what the loop found. Its count says how many ran, such as "3 loops ran". An idea a loop proposes is a card, and pushes as one.
 
+A tap on a card's notification opens the Queue at that card, with its heading clear of the tabs. A place the Tab key lands scrolls clear of them too.
+
 ## Models
 
 The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers, the summaries on cards and checks of a command. A worker runs on `claude-opus-5-5`.
 
 When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier one. The task shows its model. The orchestrator can name no other model, and a name it makes up is dropped. A task you add on the Tasks page always runs on Opus. The names are constants in `hq.go`.
+
+The Tasks page names a model the orchestrator chose in plain words, such as Sonnet, not by its code.
 
 ## Tasks
 
@@ -229,6 +233,10 @@ The GitHub list is what `gh api user/repos?affiliation=owner,collaborator` retur
 Each task on the Tasks page also shows what it took: its worker's turns, how often `hq` sent its work back, and how long its cards waited on you. Its file keeps the same, with `rules`, the version of the rules `hq` gave its agents when the task was added. That version changes whenever one of those rules changes, so the review can compare tasks run under each.
 
 A closed task says how it ended, in the words the evening digest uses: "merged on your Accept", "merged by hq on its own", "merged on GitHub", "closed on GitHub without merging", "canceled by you", "canceled by the orchestrator, on your word" or "closed by hq, as other work met its goal".
+
+A repository on GitHub that cannot be cloned, such as one whose name is mistyped, is refused beside the form: the page says `hq` could not clone it, to check its name and that the GitHub login can read it, and then what went wrong.
+
+On the Tasks page a task's checklist shows under its text, after the line "hq checks the work against this list:".
 
 ### A task as a workflow
 
@@ -446,9 +454,9 @@ On each push to a branch, `hq` looks at every task on that repository whose fini
 
 ### Who is working
 
-The Workers page first lists the machines that run workers. The machine `hq` runs on comes first, by its host name. With `-temporal`, the machine `-workers` names follows, then each machine a task has named, each with the runners Temporal says are polling its queue, by their Temporal identity, or "no runner". A machine no task has named is not listed: Temporal can say who polls a queue, not which queues exist. If Temporal does not answer within two seconds, the page says so and lists only this machine. Without `-temporal`, the page says that workers run on this machine only.
+The Workers page first says how many agents are working, and for each agent its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes itself while an agent works, every four seconds, so the blurbs stay current. The Queue's cards and the Tasks page's open and closed tasks refresh too, as soon as a card arrives or goes or a task is added, ordered or closed. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
 
-Then it says how many agents are working, and for each agent its task's number, repository and text, and what it is doing: the file it is reading or editing, or the command it is running, in the agent's own short description of it. The list refreshes itself while an agent works, every four seconds, so the blurbs stay current. The Queue's cards and the Tasks page's open and closed tasks refresh too, as soon as a card arrives or goes or a task is added, ordered or closed. A refresh does not disturb what you are typing: a card or task that is still there keeps its place in the page, and only its top line is renewed.
+Then it lists the machines that run workers. The machine `hq` runs on comes first, by its host name. With `-temporal`, the machine `-workers` names follows, then each machine a task has named, each with the runners Temporal says are polling its queue, by their Temporal identity, or "no runner". A machine no task has named is not listed: Temporal can say who polls a queue, not which queues exist. If Temporal does not answer within two seconds, the page says so and lists only this machine. Without `-temporal`, the page says that workers run on this machine only.
 
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
 - `hq` takes this from the hook each worker already sends it before every call. Nothing extra is asked of a model.
@@ -493,6 +501,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The heading over the answers opens with the question the card asks, such as "Accept this work?".
 - A `permission` card asks "Can the worker do this?" in large type over the call's box, which holds the call and auto mode's reason alone. Under Allow it says "Runs it once.", and under Deny that the worker goes on without it.
 - A character in a card's text that would change how the rest is drawn shows as a mark: a control character as its picture, such as ␛ for an escape, and one that turns text around by its code, such as <U+202E>. So text from a worker or an agent cannot hide what the card asks, or act on your terminal. In `hq-tui` an answer shows so too, and goes back as the card gave it.
+- A card shows a worker's text as it is, so each worker is asked to write its report and its questions in plain sentences with no Markdown.
 
 #### `question`
 
@@ -854,6 +863,8 @@ The top of the Tasks page shows each repository's goals as its last reading foun
 A repository's goals need no first task. On the Tasks page, leave the task empty and pick the repository, or name one on GitHub in the box beside the list. `hq` clones it if it has not, keeps where its goals are, reads them at once and reads them again at each start. Only a paired device may do this, and only on `hq`'s own machine. A repository whose branch has no `goals.md` there is refused, and so is an empty task from an agent with the token.
 
 The goals can also be in a folder of the repository, for one that holds other work whose goals are not for `hq`. Name it as `owner/name/folder`, such as `smantic/bank/apps/wallet`, with the task empty. `hq` then reads only that folder's `goals.md`, never the one at the root, and runs each goal's check in that folder of its clone. Each goal's task starts with a line that says which file the goal is in. The Tasks page shows the goals under the repository's name and the folder, and the loops are told that only that folder is worked. Naming the repository with no folder puts its goals back at the root.
+
+An empty task for a repository with no `goals.md` is refused beside the form, with the repository named as the pages name it, and says to type a task or add `goals.md` first.
 
 ## How it works
 

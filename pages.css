@@ -7,6 +7,8 @@
   --bar: calc(61px + env(safe-area-inset-bottom));
 }
 * { box-sizing: border-box; }
+/* The card a tapped alert opens, and each place the Tab key lands, scroll clear of the tabs. */
+html { scroll-padding: 16px 0 calc(var(--bar) + 16px); }
 body { margin: 0; padding-bottom: calc(var(--bar) + 24px); background: var(--paper); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
 :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
 nav { position: fixed; z-index: 1; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(6, minmax(min-content, 1fr)); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
@@ -122,7 +124,9 @@ main > details > article + article { margin-top: 12px; }
 .entry p { margin: 0; }
 .entry:not([open]) p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .entry[open] .about { display: none; }
-.entry pre { margin: 10px 0 0; }
+/* What was asked reads as the card did, in prose. A command a worker asked to run keeps the type of code. */
+.entry pre { margin: 10px 0 0; font: 15px/1.5 system-ui, sans-serif; }
+.entry:has([data-kind=permission]) pre { font: 13px/1.5 var(--mono); }
 /* A card's task is one line until tapped, then its whole text. */
 .task { margin: 0 0 10px; font-size: 14px; }
 .task summary { cursor: pointer; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -157,6 +161,7 @@ form + .error, button + .error { margin-top: 8px; }
 /* A wide screen has room for the tabs along the top. */
 @media (min-width: 48rem) {
   :root { --bar: 0px; }
+  html { scroll-padding-top: calc(61px + 16px); }
   body { padding-bottom: 32px; }
   nav { position: sticky; top: 0; bottom: auto; display: flex; justify-content: center; gap: 4px; padding: 8px 16px; border-top: 0; border-bottom: 1px solid var(--line); }
   nav a { flex-direction: row; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 10px; font-size: 15px; }

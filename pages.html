@@ -194,7 +194,7 @@
 
 {{define "spent"}}{{if .Budget}} <span>used {{points .Total}} of {{points .Budget}} points</span>{{else if .Total}} <span>used {{points .Total}} points</span>{{end}}{{end}}
 
-{{define "criteria"}}{{with .Criteria}}<ul class="about" aria-label="What hq checks the work against">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
+{{define "criteria"}}{{with .Criteria}}<p class="about">hq checks the work against this list:</p><ul class="about">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
 
 {{define "tasks"}}{{template "head" "Tasks"}}
 <main>
@@ -236,7 +236,7 @@
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header data-state="{{(index $.States .ID).State}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>{{if .Cause}}to fix hq's process for{{else}}to unblock{{end}} #{{index $.Number .Unblocks}}</span>{{end}}{{if .Moved}} <span>moved from #{{index $.Number .Moved}}</span>{{else if .Pending}} <span>added by an agent</span>{{end}} <span>{{(index $.States .ID).Label}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">pull request {{.Pull}}</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+  <header data-state="{{(index $.States .ID).State}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>{{if .Cause}}to fix hq's process for{{else}}to unblock{{end}} #{{index $.Number .Unblocks}}</span>{{end}}{{if .Moved}} <span>moved from #{{index $.Number .Moved}}</span>{{else if .Pending}} <span>added by an agent</span>{{end}} <span>{{(index $.States .ID).Label}}</span> <time>{{.Created.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">pull request {{.Pull}}</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
   {{with .Unread}}<p class="unread">{{.}}</p>{{end}}
   <pre>{{.Subject}}</pre>
   {{template "criteria" .}}
@@ -254,7 +254,7 @@
   <div id="closed" data-live>
   {{range .Closed}}
   <article id="{{.ID}}">
-    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{if .Model}} <span>{{.Model}}</span>{{end}}{{template "took" .}} <span>{{(index $.States .ID).Label}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">pull request {{.Pull}}</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}} <span>{{(index $.States .ID).Label}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">pull request {{.Pull}}</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <pre>{{.Subject}}</pre>
     {{template "criteria" .}}
   </article>
@@ -269,6 +269,16 @@
 {{define "workers"}}{{template "head" "Workers"}}
 <main>
 <div id="working" data-live>
+  <p class="doing"><b>{{.Busy}}</b> {{if eq .Busy 1}}agent{{else}}agents{{end}} working{{with .Waiting}}, <b>{{.}}</b> waiting on you{{end}}</p>
+  {{range .Working}}
+  <article>
+    <header{{if .Waits}} data-state="{{.State}}"{{end}}><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if .Waits}} <span>{{.Label}}</span>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+    <p class="answer">{{.Task}}</p>
+    {{if not .Waits}}<p class="doing">{{.Doing}}</p>{{end}}
+  </article>
+  {{else}}
+  <p class="empty">No agent is working. Add a task on the Tasks page, and an agent starts on it.</p>
+  {{end}}
   <article>
     <header><b>{{.Host}}</b> <span>this machine</span></header>
     {{if not .Remote}}<p class="about">Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.</p>
@@ -282,16 +292,6 @@
     {{range .Runners}}<p class="doing">{{.}}</p>
     {{end}}
   </article>
-  {{end}}
-  <p class="doing"><b>{{.Busy}}</b> {{if eq .Busy 1}}agent{{else}}agents{{end}} working{{with .Waiting}}, <b>{{.}}</b> waiting on you{{end}}</p>
-  {{range .Working}}
-  <article>
-    <header{{if .Waits}} data-state="{{.State}}"{{end}}><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if .Waits}} <span>{{.Label}}</span>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
-    <p class="answer">{{.Task}}</p>
-    {{if not .Waits}}<p class="doing">{{.Doing}}</p>{{end}}
-  </article>
-  {{else}}
-  <p class="empty">No agent is working. Add a task on the Tasks page, and an agent starts on it.</p>
   {{end}}
 </div>
 {{if .Projects}}

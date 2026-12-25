@@ -82,6 +82,7 @@ const (
 		"If you are then told you may retry, make the same call again, unchanged. " +
 		"When the task is finished, commit your work on the current branch, then return status " + finished +
 		" with a short report of what you changed and how you checked it. " +
+		"Write the report, and any question, in plain sentences with no Markdown: the user reads it as it is, on a card. " +
 		"Never push, merge or switch branches. " +
 		"If you need a decision only the user can make, return status " + asking +
 		" with the question in report and two to four options. " +
@@ -416,9 +417,9 @@ const (
 	orchestratorModel = fable
 )
 
-// models are the ones the orchestrator may name for a task. Anything else it writes is dropped, since the choice spends
-// the user's money.
-var models = []string{sonnet, opus}
+// models are the ones the orchestrator may name for a task, each with the name the Tasks page gives it. Anything else
+// it writes is dropped, since the choice spends the user's money.
+var models = map[string]string{sonnet: "Sonnet", opus: "Opus"}
 
 // legends heads the answers on each kind of card, and says what words typed there do.
 var legends = map[string]string{
