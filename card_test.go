@@ -368,10 +368,11 @@ func TestReviewCardMarksTheAnswerTheOrchestratorWouldGive(t *testing.T) {
 	for _, test := range []struct {
 		name      string
 		recommend string
-		marks     bool
+		marked    string
 	}{
-		{name: "an answer the card offers is marked", recommend: "Accept", marks: true},
-		{name: "an answer the card does not offer marks none", recommend: "Merge it now", marks: false},
+		{name: "an answer the card offers is marked", recommend: "Retry", marked: `<button name="q0" value="Retry" class="recommended">Retry <em>Recommended</em>`},
+		{name: "Accept, which only the judge's pass marks, is not marked", recommend: "Accept"},
+		{name: "an answer the card does not offer marks none", recommend: "Merge it now"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns, summaries := scribes(t)
@@ -390,8 +391,10 @@ func TestReviewCardMarksTheAnswerTheOrchestratorWouldGive(t *testing.T) {
 
 			waitForCard(t, started, cookie, `<p class="lead">Accept the greeting?</p>`)
 			queue := page(started, cookie, "/").body
-			assert.Equal(t, test.marks, strings.Contains(queue, `<button name="q0" value="Accept" class="recommended">Accept <em>Recommended</em>`))
-			assert.Equal(t, test.marks, strings.Contains(queue, `class="recommended"`))
+			assert.Equal(t, test.marked != "", strings.Contains(queue, `class="recommended"`))
+			if test.marked != "" {
+				assert.Contains(t, queue, test.marked)
+			}
 		})
 	}
 }

@@ -191,7 +191,11 @@ func (j *job) card(asked entry) *held {
 		labels = append(labels, closeTask)
 	}
 	offered := choices(j.at.Kind, labels)
-	offered.Recommended = cmp.Or(j.at.Recommend, j.at.Advice)
+	// Accept is marked only on the judge's pass: the turn that sums a card up does not vouch for the work.
+	offered.Recommended = j.at.Recommend
+	if j.at.Advice != accept {
+		offered.Recommended = cmp.Or(j.at.Recommend, j.at.Advice)
+	}
 	// Typed words wait for points on a task that used its budget, so only a number is asked for there.
 	if j.at.Cause == exhausted {
 		offered.Question = "How many points? Its worker goes on with them. Pick an answer, or type another number."

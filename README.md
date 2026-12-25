@@ -570,7 +570,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The Log shows the orchestrator's and the judge's answers, and a verdict kept from you, without those marks too. An answer of yours shows as you wrote it.
 - A worker is asked not to say in its report whether its work is pushed or merged. `hq` does both after the report, and the card says where the work stands, so a report that said "not pushed" would be out of date by the time you read it.
 - A card a restart shows again says how long it has waited since it was first put up, and the Tasks page counts that time. A card put up again after you answered it waits from then.
-- A `review` or `decision` card left to you marks the answer the orchestrator would give, picked by the turn that sums the card up, from what you asked for, the card and the diff. A card for a change you grade marks none, so your grade is your own.
+- A `review` or `decision` card left to you marks the answer the orchestrator would give, picked by the turn that sums the card up, from what you asked for, the card and the diff. That turn never marks Accept, which only the judge's pass marks, as it does not vouch for the work. A card for a change you grade marks none, so your grade is your own.
 
 #### `question`
 
