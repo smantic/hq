@@ -368,6 +368,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq`'s merge of the branch into a worker's commit is the same commit each time it is made from the same two commits. On 2026-12-25 a restart during a task's checks had `hq` merge again and push a new commit over one whose checks had just passed.
 - An app that should only ask him gets a key of its own in `~/.hq/asker`. `/ask` takes it, to ask and to take a question back, and nothing else does, so the app cannot add or read tasks or send a worker's hook.
 - The image build on `main` finishes even when more work merges meanwhile, so a busy `main` still deploys: GitHub builds the newest push waiting behind it next.
+- A pull request on which no check starts is first checked for a branch that moved since `hq`'s merge, which is then merged again with the branch as it is now. On 2026-12-25 a task's worker was sent a stale merge with nothing to resolve, while its pull request conflicted with a change merged after it.
 
 ### Tests
 

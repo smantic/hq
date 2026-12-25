@@ -2171,6 +2171,37 @@ func TestPullRequestThatConflictsAndSoStartsNoCheckGoesBackToTheWorker(t *testin
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
 
+func TestPullRequestThatConflictsWithTheBranchAsItMovedSinceIsMergedWithItAgain(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	// GitHub starts no workflow for the pull request, as it conflicts with the branch.
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.mergeable"), []byte("CONFLICTING DIRTY\n"), 0o600))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	commit(t, repo, "notes.txt", "Written while the worker ran.\n")
+	require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+	worker.print <- typed(greetingDone)
+	pushedMerge(t, bare, id)
+	// Once hq has pushed its merge, the branch moves on with a change to the same lines as the work.
+	clashing := ahead(t, bare)("greet.go", "package greet\n\nconst Greeting = \"Good day\"\n")
+	require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", clashing).Run())
+
+	// When no check has started, hq merges the branch as it is now into the work, and the worker is told which file
+	// clashes, with no card.
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/log").body, "Sent back to the worker. Not merged: the repository&#39;s branch changed the same lines")
+	}, time.Minute, tick)
+	again := next(t, turns)
+	assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
+		"Not merged: the repository's branch changed the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\ngreet.go\n"))
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+}
+
 func TestChecksThatNeverStartAreStartedByReopeningThePullRequest(t *testing.T) {
 	turns := agents(t)
 	repo, bare := hub(t)

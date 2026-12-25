@@ -1218,12 +1218,6 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 		m.at.Cause = heldByRule
 		return "Not merged: no check on the pull request passed, and nothing merges untested without you."
 	}
-	// The merge lands on origin's branch as it is then. One that moved since the work was merged with it has not been
-	// checked with the work.
-	listed, err := m.git(ctx, m.task.Dir, "ls-remote", origin, m.branch)
-	if err == nil && !strings.HasPrefix(listed, m.head+"\t") {
-		return m.overtaken()
-	}
 	return m.mergeable(ctx)
 }
 
@@ -1372,9 +1366,15 @@ func (m *merge) list(required []string, ended map[string]string) {
 	m.at.Checks = strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-// mergeable is why GitHub would not merge the pull request into its branch: a conflict, or a branch out of date. The
-// pull request holds hq's merge already, so the branch is merged into the worker's worktree and the work goes back.
+// mergeable is why the pull request would not merge into its branch: the branch moved since the work was merged with
+// it, or GitHub finds a conflict or a branch out of date, for which the branch is merged into the worker's worktree.
 func (m *merge) mergeable(ctx context.Context) string {
+	// The merge lands on origin's branch as it is then. One that moved since the work was merged with it has not been
+	// checked with the work, and is merged again with the branch as it is now.
+	listed, err := m.git(ctx, m.task.Dir, "ls-remote", origin, m.branch)
+	if err == nil && !strings.HasPrefix(listed, m.head+"\t") {
+		return m.overtaken()
+	}
 	// GitHub works out whether a pull request merges a moment after a push, and says UNKNOWN until then.
 	state := "UNKNOWN"
 	for asked := 0; strings.HasPrefix(state, "UNKNOWN") && asked < unknownLimit; asked++ {
@@ -1404,7 +1404,7 @@ func (m *merge) mergeable(ctx context.Context) string {
 		return ""
 	}
 	m.at.Cause = conflicted
-	err := m.replay(ctx, m.head)
+	err = m.replay(ctx, m.head)
 	if err != nil {
 		m.at.Cause = toolFailed
 		return found + " hq could not merge that branch into the worktree: " + err.Error()
