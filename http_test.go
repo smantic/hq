@@ -5202,6 +5202,31 @@ func TestLoopsLookOnlyAtTheFolderWhoseGoalsAreWorked(t *testing.T) {
 	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/log").body, "<span>loop</span>") == 3 }, patience, tick)
 }
 
+func TestLoopsEachReadTheBranchOfARepositoryOnGitHubAsItIsThere(t *testing.T) {
+	_, loops := fakes(t, loopAsk)
+	repo, bare := hub(t)
+	counted, elsewhere := filepath.Join(t.TempDir(), "read"), t.TempDir()
+	goals(t, repo, counted)
+	require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo, "-evaluate", "0")
+	cookie := pair(t, started)
+	readings(t, counted, 1)
+	// The branch moves on GitHub after hq last fetched it.
+	require.NoError(t, exec.Command("git", "clone", "-q", "-b", "main", bare, elsewhere).Run())
+	commit(t, elsewhere, "README.md", "Greets the user.\n")
+	require.NoError(t, exec.Command("git", "-C", elsewhere, "push", "-q", "origin", "main").Run())
+
+	require.Eventually(t, func() bool { return await(t, reviewNow(started, cookie)).status == http.StatusSeeOther }, patience, tick)
+
+	// Every loop reads the branch as it is there now.
+	for range 3 {
+		loop := next(t, loops)
+		assert.FileExists(t, filepath.Join(loop.dir, "README.md"))
+		loop.print <- typed(`{"text":"","budget":0}`)
+	}
+	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/log").body, "<span>loop</span>") == 3 }, patience, tick)
+}
+
 func TestLoopsLeaveARepositoryWhoseShareIsUsedUp(t *testing.T) {
 	turns, loops := fakes(t, loopAsk)
 	repo, counted, week := repository(t), filepath.Join(t.TempDir(), "read"), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()

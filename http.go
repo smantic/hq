@@ -3213,9 +3213,16 @@ func (s *server) loops(
 	var running sync.WaitGroup
 	var ran atomic.Bool
 	for _, dir := range dirs {
+		// A repository's branch is read once for all its loops: fetches at once in one checkout fail on each other.
+		reading, stop := context.WithTimeout(ctx, gitTimeout)
+		commit, err := s.branch(reading, dir)
+		stop()
+		if err != nil {
+			continue
+		}
 		for _, loop := range lenses {
 			running.Go(func() {
-				if s.improve(ctx, dir, loop, tasks, logged, said, started) {
+				if s.improve(ctx, dir, commit, loop, tasks, logged, said, started) {
 					ran.Store(true)
 				}
 			})
@@ -3227,14 +3234,11 @@ func (s *server) loops(
 	}
 }
 
-// improve has a loop read dir at the commit its tasks start from, unless it read it already or dir's share is used,
+// improve has a loop read dir at commit, where its tasks start from, unless it read it already or dir's share is used,
 // and logs at most one idea, as a proposal. It reports whether the loop ran.
 func (s *server) improve(
-	ctx context.Context, dir string, loop lens, tasks, logged []entry, said string, started func(),
+	ctx context.Context, dir, commit string, loop lens, tasks, logged []entry, said string, started func(),
 ) bool {
-	reading, stop := context.WithTimeout(ctx, gitTimeout)
-	commit, err := s.branch(reading, dir)
-	stop()
 	id := derived(loopKind, dir, loop.Name, commit)
 	s.mu.Lock()
 	_, absent := load(s.asks, id)
@@ -3242,7 +3246,7 @@ func (s *server) improve(
 	folder, unread := s.goalsFolder(dir)
 	s.mu.Unlock()
 	spent := unknown == nil && allowed.Share > 0 && allowed.Used >= allowed.Share
-	if errors.Join(err, unread) != nil || absent == nil || spent {
+	if unread != nil || absent == nil || spent {
 		return false
 	}
 	where := entry{Dir: dir, Repo: named(tasks, dir)}.Where()
@@ -3265,7 +3269,7 @@ func (s *server) improve(
 	// A loop reads the repository with tools before it answers, so it is given longer than the review, and a spend.
 	limited, stop := context.WithTimeout(ctx, 10*time.Minute)
 	defer stop()
-	err = s.inClone(limited, dir, commit, func(clone string) error {
+	err := s.inClone(limited, dir, commit, func(clone string) error {
 		_, err := s.claude(
 			limited, s.pool, "", clone,
 			"Repository: "+where+"\n\nThe user's principles:\n"+cmp.Or(said, "none written\n")+"\n"+spending(tasks, dir)+
