@@ -1174,7 +1174,7 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 	ended := map[string]string{}
 	runs, note := m.started(ctx, pushed, required)
 	// Checks that could not run are run again, rechecks times, before hq gives up on them.
-	for again := 0; note == ""; again++ {
+	for again := 0; note == ""; {
 		clear(ended)
 		var pending []string
 		for _, run := range strings.Fields(runs) {
@@ -1190,6 +1190,12 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 		if note != "" || len(pending) == 0 && len(missing) == 0 {
 			break
 		}
+		// GitHub can list a run of the commit after its others. One listed since is watched before any is run again.
+		listed, failed := m.started(ctx, pushed, required)
+		if failed != "" || len(strings.Fields(listed)) > len(strings.Fields(runs)) {
+			runs, note = listed, failed
+			continue
+		}
 		times := " each of the " + strconv.Itoa(rechecks+1) + " times hq ran them."
 		what := "the checks on the pull request were still going after " + checksTimeout.String() + "," + times
 		if len(pending) == 0 {
@@ -1201,6 +1207,7 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 			break
 		}
 		note = m.rerun(ctx, runs, pending)
+		again++
 	}
 	m.list(required, ended)
 	switch {
@@ -1278,6 +1285,11 @@ func (m *merge) started(ctx context.Context, pushed string, required []string) (
 	}
 	for since, reopened := time.Now(), 0; err == nil && runs == ""; {
 		if time.Since(since) > startWait*time.Duration(reopened+1) {
+			// GitHub starts no workflow for a pull request that conflicts with its branch, which is the worker's to resolve.
+			found := m.mergeable(ctx)
+			if found != "" {
+				return "", found
+			}
 			if reopened == rechecks {
 				return "", m.stalled(ctx, "no check started on the pull request, even after hq closed and reopened it "+
 					strconv.Itoa(rechecks)+" times to start them.")

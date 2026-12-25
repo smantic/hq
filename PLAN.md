@@ -361,6 +361,7 @@ One line for each piece. A new piece is a new line at the end.
 - A card's picture or video is opened without waiting, so a pipe the worker left in its place is refused at once instead of holding the request open.
 - The orchestrator's chat cannot answer another agent's question, such as a download request: the answer goes to an asker `hq` cannot check, so only his tap gives it.
 - An agent outside `hq` takes back a question it asked through `/ask` by sending the same body with `DELETE`: the card leaves the Queue unanswered and is not logged. The downloads share app in his homelab asks each download request this way, and takes the card back when he decides the request on its own page or the request runs out.
+- A required check whose run GitHub listed a moment after the others is waited for, and a pull request that conflicts, on which GitHub starts no workflow, goes back to its worker. On 2026-12-24 the first had hq run a task's other checks three times and send it back, which used up its budget, and the second had hq close and reopen its pull request for checks that could not start.
 
 ### Tests
 
