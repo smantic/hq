@@ -171,8 +171,8 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 				if slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
 					return strings.HasPrefix(part, ".")
 				}) {
-					err = errors.New(path + " is a hidden file or in a hidden directory, where CI workflows live, " +
-						"and those are not pushed unread")
+					err = errors.New(path + " is a hidden file, as CI workflows are, " +
+						"and hidden files are not pushed before you read them")
 				}
 			}
 		}

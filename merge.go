@@ -531,6 +531,20 @@ func (m *merge) rules(ctx context.Context) string {
 	return ""
 }
 
+// reservedFiles says, for each kind of file that merges only with the user, what a card calls the change to one, by its
+// git mode or by its name.
+var reservedFiles = map[string]string{
+	"120000":                          "a link, %s, and links merge only with you.",
+	"100755":                          "a program, %s, and programs merge only with you.",
+	"160000":                          "a repository inside this one, %s, and those merge only with you.",
+	hiddenFile:                        "a hidden file, %s, and hidden files merge only with you.",
+	strings.ToLower(commandmentsFile): "your principles, %s, and they change only with you.",
+	goalsFile:                         "the goals hq works toward, %s, and they change only with you.",
+}
+
+// hiddenFile is the kind of a file whose name, or a folder's above it, starts with a dot.
+const hiddenFile = "hidden"
+
 // reserved is why the work merges only with the user whatever a judge says. Their word to merge settles a task hq
 // proposed and a secret it made, not a link, a program, a hidden file such as a workflow, their principles or goals.
 func (m *merge) reserved(ctx context.Context) string {
@@ -585,15 +599,29 @@ func (m *merge) reserved(ctx context.Context) string {
 		// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
 		ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") &&
 			(modes[1] == "100644" || modes[1] == "000000")
-		if !ordinary || !accepted && slices.ContainsFunc(
-			strings.Split(strings.ToLower(path), "/"), func(part string) bool {
-				return strings.HasPrefix(part, ".") || part == strings.ToLower(commandmentsFile) || part == goalsFile
-			},
-		) {
-			m.at.Cause = heldByRule
-			return "Not merged: " + path +
-				" is a link, a program, a hidden file, your principles or your goals, and those merge only with you."
+		parts := strings.Split(strings.ToLower(path), "/")
+		named := slices.IndexFunc(parts, func(part string) bool {
+			return strings.HasPrefix(part, ".") || part == strings.ToLower(commandmentsFile) || part == goalsFile
+		})
+		kind := ""
+		switch {
+		case !ordinary && len(modes) == 5 && modes[1] != "100644" && modes[1] != "000000":
+			kind = modes[1]
+		case !ordinary && len(modes) == 5:
+			// A file that stops being a link or a program changes one as much as a file that becomes one.
+			kind = strings.TrimPrefix(modes[0], ":")
+		case !ordinary:
+			// A change git shows in no form read here is still no ordinary file.
+		case accepted || named < 0:
+			continue
+		case parts[named] == strings.ToLower(commandmentsFile) || parts[named] == goalsFile:
+			kind = parts[named]
+		default:
+			kind = hiddenFile
 		}
+		m.at.Cause = heldByRule
+		return "Not merged: this work changes " +
+			fmt.Sprintf(cmp.Or(reservedFiles[kind], "%s, which is not an ordinary file, and those merge only with you."), path)
 	}
 	return ""
 }
