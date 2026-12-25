@@ -902,6 +902,16 @@ func (p *phone) received() []delivery {
 	return append([]delivery(nil), p.pushes...)
 }
 
+// recorded waits until hq has stored in file, a task's or a proposal's, that its card was pushed. hq records that after
+// the push arrives, so a test that stops hq sooner can see the push sent again, as hq means it to.
+func recorded(t *testing.T, file string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		stored, err := os.ReadFile(file)
+		return err == nil && strings.Contains(string(stored), "\npushed: ")
+	}, patience, tick)
+}
+
 // open decrypts a push the way a browser does (RFC 8291) and returns the notification it carries.
 func (p *phone) open(t *testing.T, body []byte) map[string]string {
 	t.Helper()
@@ -5133,8 +5143,10 @@ func TestProposalIsOnTheQueueAgainAfterARestart(t *testing.T) {
 	device := newPhone(t, http.StatusCreated)
 	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 	review.print <- typed(`{"report":"Two fixes.","proposals":[{"text":"Add a lint step","dir":"` + repo + `"},{"text":"Drop the old script","dir":"` + repo + `"}]}`)
-	waitForCard(t, started, cookie, "Drop the old script")
-	require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
+	for _, proposed := range []string{waitForCard(t, started, cookie, "Add a lint step"), waitForCard(t, started, cookie, "Drop the old script")} {
+		recorded(t, filepath.Join(store, "asks", proposed+".md"))
+	}
+	require.Len(t, device.received(), 2)
 	require.Zero(t, started.stop())
 
 	// The device stays paired across the restart, and its devices were told of both cards once.

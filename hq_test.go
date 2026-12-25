@@ -1163,7 +1163,8 @@ func TestReviewCardForAFaultOfHqsOwnToolsIsCheckedAgainAfterARestart(t *testing.
 	next(t, turns).print <- typed(`{"text":"","dir":""}`)
 	next(t, summaries).print <- typed(`{"summary":"The judge could not read the work. Should hq merge it?"}`)
 	waitForCard(t, started, cookie, "The judge could not read the work. Should hq merge it?", "the judge did not answer")
-	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	recorded(t, filepath.Join(store, "tasks", id+".md"))
+	require.Len(t, device.received(), 1)
 	require.Equal(t, 0, started.stop())
 
 	// The card came from a fault of hq's own tool, so the next hq checks the work again. The judge fails again, and
@@ -1217,7 +1218,8 @@ func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {
 		commit(t, worker.dir, "greet.go", greetingCode)
 		worker.print <- typed(greetingDone)
 		waitForCard(t, started, cookie, "Not merged: git: exit status 1: remote: Internal Server Error")
-		require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+		recorded(t, filepath.Join(store, "tasks", id+".md"))
+		require.Len(t, device.received(), 1)
 		require.Equal(t, 0, started.stop())
 		require.NoError(t, os.Remove(refused))
 
@@ -1249,7 +1251,8 @@ func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {
 		require.NoError(t, err)
 		worker.print <- typed(greetingDone)
 		waitForCard(t, started, cookie, "go test passes", "Not pushed for review: git: exit status 1: remote: Internal Server Error")
-		require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+		recorded(t, filepath.Join(store, "tasks", id+".md"))
+		require.Len(t, device.received(), 1)
 		require.Equal(t, 0, started.stop())
 		require.NoError(t, os.Remove(refused))
 
@@ -1277,7 +1280,8 @@ func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {
 		commit(t, worker.dir, ".github/workflows/lint.yml", "on: pull_request\n")
 		worker.print <- typed(greetingDone)
 		waitForCard(t, started, cookie, held)
-		require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+		recorded(t, filepath.Join(store, "tasks", id+".md"))
+		require.Len(t, device.received(), 1)
 		require.Equal(t, 0, started.stop())
 
 		again := start(t, store, home, "-temporal", address)
