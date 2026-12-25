@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -45,6 +46,9 @@ const (
 
 	orchestrator = "orchestrator"
 	device       = "device"
+
+	// goalsRead holds, in the store, each repository's goals as its last reading found them.
+	goalsRead = "goals"
 
 	// allow and deny are the answers on a permission card.
 	allow = "Allow"
@@ -1098,8 +1102,21 @@ func (s *server) resume() error {
 		s.repos, dirs(slices.DeleteFunc(stored, func(task entry) bool { return task.Machine != "" })), dirs(pursued),
 	)
 	slices.Sort(local)
+	local = slices.Compact(local)
+	// Until a repository's goals are read again, the Tasks page shows them as the last reading found them.
+	var kept map[string][]goal
+	written, err := os.ReadFile(filepath.Join(filepath.Dir(s.chat), goalsRead))
+	if err == nil && json.Unmarshal(written, &kept) == nil {
+		s.mu.Lock()
+		for _, dir := range local {
+			if read, has := kept[dir]; has {
+				s.goals[dir] = read
+			}
+		}
+		s.mu.Unlock()
+	}
 	s.workers.Go(func() {
-		for _, dir := range slices.Compact(local) {
+		for _, dir := range local {
 			s.round(s.ctx, dir)
 		}
 		close(s.reread)

@@ -5919,6 +5919,30 @@ func TestTasksPageShowsWhereEachGoalStands(t *testing.T) {
     <header data-state="met"><span></span> <span>met</span></header>`)
 }
 
+func TestTasksPageShowsTheLastReadingOfTheGoalsUntilTheyAreReadAgain(t *testing.T) {
+	store, home, repo, counted := t.TempDir(), t.TempDir(), repository(t), filepath.Join(t.TempDir(), "read")
+	goals(t, repo, counted)
+	first := start(t, store, home, "-repo", repo)
+	cookie := pair(t, first)
+	shown := "<b>" + filepath.Base(repo) + "</b> <span>1 goal, 1 met</span>"
+	require.Eventually(t, func() bool { return strings.Contains(page(first, cookie, "/tasks").body, shown) }, patience, tick)
+	require.Equal(t, 0, first.stop())
+	// The goal's check now waits until the test reads what it writes, so the next reading cannot end before that.
+	require.NoError(t, os.Remove(counted))
+	require.NoError(t, syscall.Mkfifo(counted, 0o600))
+
+	second := start(t, store, home, "-repo", repo)
+
+	assert.Contains(t, page(second, cookie, "/tasks").body, shown)
+	reading, err := os.Open(counted)
+	require.NoError(t, err)
+	read, err := io.ReadAll(reading)
+	require.NoError(t, err)
+	require.NoError(t, reading.Close())
+	assert.Equal(t, "read\n", string(read))
+	assert.Contains(t, page(second, cookie, "/tasks").body, shown)
+}
+
 func TestGoalWhoseCheckCannotRunIsWorkedOn(t *testing.T) {
 	agents(t)
 	store, repo := t.TempDir(), repository(t)
