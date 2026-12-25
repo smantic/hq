@@ -342,10 +342,11 @@
 </html>
 {{end}}
 
-{{define "missing"}}{{template "head" "Not found"}}
+{{define "missing"}}{{template "head" .Page}}
 <main>
-<p class="empty">hq has no page at this address. <a href="/">The Queue</a> shows what waits on you.</p>
-</main>
+{{with .Error}}{{with failing .}}<div class="error" role="alert">{{index . 0}}<details class="more"><summary>Details</summary><p class="text">{{index . 1}}</p></details></div>{{end}}
+{{else}}<p class="empty">hq has no page at this address. <a href="/">The Queue</a> shows what waits on you.</p>
+{{end}}</main>
 </body>
 </html>
 {{end}}

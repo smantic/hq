@@ -304,11 +304,19 @@ var errNothingNew = errors.New("nothing to review yet: no task has closed and no
 	"since the last review, so try again once a task closes")
 
 // errSettled is an answer to a card that is no longer open, other than the one it was settled with,
-// and errUnstored an answer that could not be stored, which leaves the card open.
+// and errUnstored a change from a form that hq could not store in its files: an answer's card stays open.
 var (
 	errSettled  = errors.New("this card was already answered: reload the page to see what still waits on you")
-	errUnstored = errors.New("the answer could not be stored")
+	errUnstored = errors.New("not stored")
 )
+
+// filesFailed starts the answer to a page or form that failed on hq's own files, which a retry may get past.
+const filesFailed = "hq could not read or write its files on the machine it runs on. Try again. If it fails again, " +
+	"what went wrong below says what to fix there. " + wentWrong
+
+// unpaired refuses a device that is not paired, or no longer is, and says how to pair it.
+const unpaired = "this device is not paired with hq. Tap Pair another device on the Queue page of a paired device, " +
+	"and pair this one with the code it shows"
 
 // reserved are the answers only the user's own tap gives: the orchestrator tells the user to tap them.
 // A permission card is the user's alone, whatever the answer.
@@ -536,7 +544,7 @@ func (s *server) touch() {
 // The first line goes at once, so a page that reconnects catches up on what it missed.
 func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -883,7 +891,7 @@ func (s *server) withdraw(match func(*held) bool) {
 // answer records the phone's answer and hands it to the waiting hook request.
 func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
@@ -897,7 +905,7 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errSettled):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, errUnstored):
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, filesFailed+err.Error(), http.StatusInternalServerError)
 	case err != nil:
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	default:
@@ -948,7 +956,7 @@ func (s *server) decide(form url.Values, by, evidence string) error {
 		err = write(s.asks, stored)
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %w", errUnstored, err)
+		return fmt.Errorf("the answer was %w: %w", errUnstored, err)
 	}
 	s.open = slices.Delete(s.open, at, at+1)
 	s.touch()
@@ -1323,7 +1331,7 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 // Only a paired device may ask, and the code is shown on the queue page alone.
 func (s *server) invite(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	s.mu.Lock()
@@ -1362,7 +1370,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	err = s.save()
 	if err != nil {
 		s.devices = previous
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, filesFailed+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.code = ""
@@ -1382,7 +1390,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 func (s *server) subscribe(w http.ResponseWriter, r *http.Request) {
 	hash, ok := s.paired(r)
 	if !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	var device subscriber
@@ -1403,7 +1411,7 @@ func (s *server) subscribe(w http.ResponseWriter, r *http.Request) {
 	err = s.save()
 	if err != nil {
 		s.devices[hash] = previous
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, filesFailed+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -1587,7 +1595,7 @@ func listCards(cards []*held, number map[string]int, text map[string]string) []s
 // A link the worktree holds may not lead out of it.
 func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	index, err := strconv.Atoi(r.PathValue("index"))
@@ -1649,7 +1657,7 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 	}
 	entries, err := answered(s.asks)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		unshown(w, r, "Log", err)
 		return
 	}
 	// A proposal, or a card to close a task, is in the log once it is answered. Until then it is a card.
@@ -1730,7 +1738,7 @@ func searched(entries, tasks []entry, query string) []entry {
 // at the user's tap on the Log page, and says once it has started.
 func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	// A tap while a review runs, such as a form sent twice, finds that review in the log once it is done.
@@ -1749,7 +1757,7 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errNothingNew):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case err != nil:
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, filesFailed+err.Error(), http.StatusInternalServerError)
 	default:
 		http.Redirect(w, r, "/log?reviewed=started", http.StatusSeeOther)
 	}
@@ -1769,7 +1777,7 @@ func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 	var formatted bytes.Buffer
 	err = errors.Join(err, unread, goldmark.Convert([]byte(document), &formatted))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		unshown(w, r, "Principles", err)
 		return
 	}
 	// The user's grades are the judge's examples of their taste, newest first, each with the task and its pictures.
@@ -1827,7 +1835,7 @@ func (s *server) stated() (string, []entry, string, bool, error) {
 // a kept message's removal, or a call for the orchestrator's essay.
 func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
@@ -1846,7 +1854,7 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 		document, stated, _, current, err := s.stated()
 		switch {
 		case err != nil:
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			http.Error(w, filesFailed+err.Error(), http.StatusInternalServerError)
 			return
 		case document == "" && len(stated) == 0:
 			http.Error(w, "there are no principles to write about. State one on the Chat page first", http.StatusBadRequest)
@@ -1899,7 +1907,7 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 		err = write(s.chat, entries[at])
 	}
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, filesFailed+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	http.Redirect(w, r, "/principles", http.StatusSeeOther)
@@ -1946,7 +1954,7 @@ func (s *server) chatPage(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	err = errors.Join(err, failed)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		unshown(w, r, "Chat", err)
 		return
 	}
 	exchanges = slices.DeleteFunc(exchanges, func(said entry) bool { return loaded(said) || !said.Created.After(cleared) })
@@ -1989,7 +1997,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		unshown(w, r, "Tasks", err)
 		return
 	}
 	// Closed tasks come first from the store, newest close first; open ones follow, in the order their workers get a slot.
@@ -2167,7 +2175,7 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		unshown(w, r, "Workers", err)
 		return
 	}
 	number := numbers(tasks)
@@ -2212,7 +2220,7 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		set, err := load(s.asks, shareID+digest(known.Dir))
 		s.mu.Unlock()
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			unshown(w, r, "Workers", err)
 			return
 		}
 		budgets = append(budgets, shared{known, set.Answer})
@@ -2280,7 +2288,7 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 	_, ok := s.paired(r)
 	agent := !ok && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) == 1
 	if !ok && !agent {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
@@ -2325,11 +2333,14 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	if errors.Is(err, errUsed) {
+	switch {
+	case errors.Is(err, errUsed):
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
-	}
-	if err != nil {
+	case errors.Is(err, errUnstored):
+		http.Error(w, filesFailed+err.Error(), http.StatusInternalServerError)
+		return
+	case err != nil:
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -2441,7 +2452,7 @@ func (s *server) goalsFolder(dir string) (string, error) {
 // apportion takes the Workers page's Budgets form, which sets each repository's share of the weekly limit.
 func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
@@ -2462,7 +2473,9 @@ func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
 		set, _ := load(s.asks, shareID+digest(dir))
 		stored[dir] = set.Answer
 	}
-	err = failed
+	if failed != nil {
+		err = fmt.Errorf("the shares were %w: %w", errUnstored, failed)
+	}
 	if len(rows) != len(shares) || len(shown) != len(shares) {
 		err = errors.New("the form's rows do not match")
 	}
@@ -2507,7 +2520,11 @@ func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
 	s.hand()
 	s.touch()
 	s.mu.Unlock()
-	if err != nil {
+	switch {
+	case errors.Is(err, errUnstored):
+		http.Error(w, filesFailed+err.Error(), http.StatusInternalServerError)
+		return
+	case err != nil:
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -2541,7 +2558,10 @@ func (s *server) allot(tasks []entry, dir, share string) error {
 			err = errors.Join(err, write(s.tasks, task))
 		}
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("the share was %w: %w", errUnstored, err)
+	}
+	return nil
 }
 
 // allowance is a repository's share of the weekly limit in points, zero for none, and the points its workers used in
@@ -2614,7 +2634,7 @@ func (s *server) add(ctx context.Context, task entry) error {
 	if task.unapproved() {
 		tasks, failed := answered(s.tasks)
 		if failed != nil {
-			return failed
+			return fmt.Errorf("the task was %w: %w", errUnstored, failed)
 		}
 		// The token adds a task only where the user has had one, so no git, goal or worker of hq's runs anywhere new.
 		if !slices.Contains(slices.Concat(s.repos, dirs(tasks)), task.Dir) {
@@ -2629,7 +2649,7 @@ func (s *server) add(ctx context.Context, task entry) error {
 	}
 	err = write(s.tasks, task)
 	if err != nil {
-		return err
+		return fmt.Errorf("the task was %w: %w", errUnstored, err)
 	}
 	// A new task waits behind the open ones in its repository until the orchestrator says it may run beside them.
 	s.held[task.ID] = true
@@ -2650,6 +2670,9 @@ func (s *server) settle(id, answer, by string) error {
 	if err == nil && (task.Answered.IsZero() || answer == accept && task.Answer != accept) {
 		task.Answer, task.Answered, task.By = answer, time.Now().UTC(), by
 		err = write(s.tasks, task)
+		if err != nil {
+			err = fmt.Errorf("the task's end was %w: %w", errUnstored, err)
+		}
 	}
 	if err == nil {
 		// A task between two steps has nothing to stop, and is closed all the same.
@@ -2671,7 +2694,7 @@ func (s *server) settle(id, answer, by string) error {
 // talk takes a message to the orchestrator and stores its reply. Go checks and stores whatever the turn adds.
 func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
@@ -2696,7 +2719,7 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			http.Error(w, err.Error(), http.StatusBadRequest)
 		case failed != nil:
-			http.Error(w, failed.Error(), http.StatusInternalServerError)
+			http.Error(w, filesFailed+failed.Error(), http.StatusInternalServerError)
 		default:
 			http.Redirect(w, r, "/chat", http.StatusSeeOther)
 		}
@@ -2729,7 +2752,7 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 	s.touch()
 	s.mu.Unlock()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, filesFailed+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	// The page shows the reply when it lands: a turn that reads hq takes minutes, and a phone may drop the connection.
@@ -4304,7 +4327,7 @@ func digest(value string) string {
 // bar to paste a link into. A scanned QR code fills in its code. The terminal UI asks for data, so it is told in words.
 func stranger(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Accept") == jsonType {
-		http.Error(w, "this device is not paired", http.StatusUnauthorized)
+		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
 	render(w, http.StatusUnauthorized, "pair", map[string]string{"Code": r.URL.Query().Get("code")})
@@ -4316,7 +4339,18 @@ func (s *server) missing(w http.ResponseWriter, r *http.Request) {
 		stranger(w, r)
 		return
 	}
-	render(w, http.StatusNotFound, "missing", nil)
+	render(w, http.StatusNotFound, "missing", map[string]string{"Page": "Not found"})
+}
+
+// unshown answers a page that failed on hq's own files. A browser is told under the page's heading and the tabs.
+func unshown(w http.ResponseWriter, r *http.Request, page string, err error) {
+	if r.Header.Get("Accept") == jsonType {
+		http.Error(w, filesFailed+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	render(w, http.StatusInternalServerError, "missing", map[string]string{
+		"Page": page, "Error": filesFailed + err.Error(),
+	})
 }
 
 // policy is the content security policy of every page.

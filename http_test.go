@@ -1296,7 +1296,13 @@ func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
 	// The terminal UI asks for data, and is told in words.
 	told := request(context.Background(), http.MethodGet, started.url+"/tasks", "Accept", "application/json", "")
 	assert.Equal(t, http.StatusUnauthorized, told.status)
-	assert.Equal(t, "this device is not paired\n", told.body)
+	const unpaired = "this device is not paired with hq. Tap Pair another device on the Queue page of a paired device, " +
+		"and pair this one with the code it shows\n"
+	assert.Equal(t, unpaired, told.body)
+	// A form sent from a device that is no longer paired says the same beside it.
+	sent := request(context.Background(), http.MethodPost, started.url+"/answer", "Cookie", "hq=gone", "id=x&answer=Allow")
+	assert.Equal(t, http.StatusUnauthorized, sent.status)
+	assert.Equal(t, unpaired, sent.body)
 	// A code that does not work says why, and where a new one comes from.
 	const refusal = "That code does not work. Each code works once, and a restart of hq ends it. " +
 		"For a new one, tap Pair another device on the Queue page of a paired device."
@@ -1697,6 +1703,29 @@ func TestQueueShowsItsCardsWhenATaskFileCannotBeRead(t *testing.T) {
 	assert.Contains(t, queue.body, "Which mark should the greeting end with?")
 	assert.NotContains(t, queue.body, "<span>#1</span>")
 	assert.NotContains(t, queue.body, "Task: "+greeting)
+}
+
+func TestPageOrFormThatHqsFilesFailSaysWhatToDo(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	const said = "hq could not read or write its files on the machine it runs on. Try again. If it fails again, " +
+		"what went wrong below says what to fix there."
+	// A task whose file is taken by a folder cannot be stored, so the form that adds it says what to do.
+	id := uuid.New().String()
+	require.NoError(t, os.Mkdir(filepath.Join(started.store, "tasks", id+".md"), 0o700))
+	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie,
+		url.Values{"id": {id}, "text": {greeting}, "dir": {repository(t)}}.Encode())
+	assert.Equal(t, http.StatusInternalServerError, added.status)
+	assert.True(t, strings.HasPrefix(added.body, said+" What went wrong: the task was not stored: "))
+
+	// A page that lists the tasks cannot read that folder as a task, and says so under its heading and the tabs.
+	for _, test := range []struct{ path, heading string }{{"/tasks", "Tasks"}, {"/workers", "Workers"}} {
+		shown := page(started, cookie, test.path)
+		assert.Equal(t, http.StatusInternalServerError, shown.status)
+		assert.Contains(t, shown.body, `<nav aria-label="Pages">`)
+		assert.Contains(t, shown.body, "<h1>"+test.heading+"</h1>\n\n<main>\n"+`<div class="error" role="alert">`+said+
+			`<details class="more"><summary>Details</summary><p class="text">What went wrong: `)
+	}
 }
 
 func TestWorkersQuestionIsAnsweredFromThePhone(t *testing.T) {

@@ -174,6 +174,8 @@ A device let in through Tailscale is let in for as long as Tailscale says it is 
 
 An address `hq` has no page at says so on a paired device, under the pages' tabs, with a link to the Queue. An unpaired device is shown the pairing form there too.
 
+A form sent, or a terminal app still open, on a device that is no longer paired says so, and how to pair it again.
+
 ## Sign in with Tailscale
 
 With `-tailscale <name>`, `hq` joins your tailnet as a machine of that name. On its HTTPS address, Tailscale tells it which user each device belongs to. A device of the user who signed `hq`'s machine in is let in at once, with no code and no cookie. That is every phone, laptop or Chromebox signed in to Tailscale as you. Any other user's device, a tagged machine or a shared one gets the pairing form, and only a code lets it in. The port `hq` listens on still lets in a paired device only.
@@ -970,6 +972,8 @@ A page with nothing to show says what you can do, such as "No open tasks. Add on
 What failed, in its own words, follows "What went wrong:" under Details, wherever a page shows it: on a refused form, a failure card, a failed reply on the Chat page, the Queue's line about your commandments and the Workers page.
 
 While a form waits on `hq`, as the essay does for minutes, its buttons dim, so a tap shows it was taken.
+
+When `hq` cannot read or write its own files, as on a full disk, a form says so beside it and a page says so under its heading, with the tabs still there: try again, and if it fails again, what went wrong says what to fix on `hq`'s machine.
 
 Each worktree is a clone made with `git clone --no-local`, so it shares no git folder and no object file with the repository. `hq` runs its own git in the repository only, and reads a worker's commit by fetching it from the worktree, which runs none of the hooks or settings a worker can put in the worktree's git folder. git runs inside a worktree only where its worker runs: to make it, to see whether the worker left files uncommitted, and to leave a conflict open. With `-workers`, that is the workers' container, so nothing a worker writes in its worktree runs in `hq`'s.
 
