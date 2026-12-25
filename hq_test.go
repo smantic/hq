@@ -1142,6 +1142,42 @@ func TestCardOfATaskSurvivesARestartWithTemporal(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestReviewCardForAFaultOfHqsOwnToolsIsCheckedAgainAfterARestart(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	// GitHub refuses every push while refusing exists, as when it fails for a while. The real git runs otherwise.
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin, refusing := t.TempDir(), filepath.Join(t.TempDir(), "refusing")
+	require.NoError(t, os.WriteFile(refusing, nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+
+		`case " $* " in *" push "*) if [ -f "`+refusing+`" ]; then echo "remote: Internal Server Error" >&2; exit 1; fi ;; esac`+"\n"+
+		`exec "`+real+`" "$@"`+"\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	address, store, home := temporal(t), t.TempDir(), t.TempDir()
+	started := start(t, store, home, "-temporal", address)
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	waitForCard(t, started, cookie, "Not merged: git: exit status 1: remote: Internal Server Error")
+	require.NoError(t, os.Remove(refusing))
+	require.Equal(t, 0, started.stop())
+
+	// The card came from a push that failed, not from the work, so the next hq checks the work again, judges it and
+	// merges it. What it logs says nothing of a push that did not happen.
+	again := start(t, store, home, "-temporal", address)
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(again, cookie, "/tasks").body, "<span>merged ")
+	}, patience, tick)
+	require.NoError(t, exec.Command("git", "--git-dir="+bare, "rev-parse", "--verify", "-q", "refs/heads/hq/"+id).Run())
+	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
+	assert.NotContains(t, page(again, cookie, "/log").body, "Not pushed for review")
+	assert.NotContains(t, page(again, cookie, "/").body, "<article ")
+}
+
 func TestOpenTaskIsTakenUpByItsWorkflowAfterEachRestart(t *testing.T) {
 	turns := agents(t)
 	repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
