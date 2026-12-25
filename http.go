@@ -2668,7 +2668,8 @@ func (s *server) orchestrate(ctx context.Context, said entry) {
 	}
 	if failed != nil {
 		// A result that could not be read in full does nothing, orders nothing, holds nothing back and keeps no principle.
-		turn = chatTurn{Reply: "The orchestrator did not answer: " + failed.Error()}
+		turn = chatTurn{Reply: "The orchestrator did not answer. Send your message again to ask once more.\n\n" +
+			"What went wrong: " + failed.Error()}
 	}
 	// With no message there is nothing of the user's to act on or to keep: the turn may only order.
 	if said.Subject == "" {

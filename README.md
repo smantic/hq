@@ -797,6 +797,8 @@ A message still waiting for its reply when `hq` stops is answered at the next st
 
 A task it moves to another repository, with the move a worker's card offers, also closes with `by: orchestrator` in its file. Its copy there waits for your Approve.
 
+When the orchestrator's turn fails, its reply says that it did not answer and that you can send your message again, with what went wrong under that.
+
 ### Goals
 
 A repository can keep your goals for it in `goals.md`, at its root. Each goal starts at a heading of level two and runs to the next one. A line of its own that reads `Check:` and then a command between backquotes says how to tell the goal is met: the command passes. Text before the first such heading is not a goal.
