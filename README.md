@@ -291,6 +291,7 @@ What is different for such a task:
 - A runner cut off for more than ten minutes fails the turn, yet its worker runs on until the runner is back. A Retry in that time puts two workers in one worktree.
 - Anyone the Temporal server takes calls from can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only, and have it take calls only with a certificate.
 - A folder that is not a git repository there is refused beside the form, which says to clone it there first and give that folder, with what git said under Details.
+- A machine with no runner is refused beside the form, which says to start `hq`'s runner there as this section says. So is any other machine, when `hq` runs without Temporal.
 
 ### Temporal that checks who calls it
 
