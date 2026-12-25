@@ -3183,16 +3183,18 @@ func (s *server) evaluate(ctx context.Context, started func()) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	scope := fmt.Sprintf("each task closed since the last review, %d in all", len(closed))
 	done := entry{
 		ID: evaluation + "-" + uuid.New().String(), Kind: evaluation, Dir: everywhere, Created: since,
 		Answered: time.Now().UTC(), By: orchestrator,
 		Answer: fmt.Sprintf("%d of %d tasks merged with no help from you. ", unhelped(closed, logged), len(closed)) +
 			strings.TrimSpace(turn.Report),
-		Subject: fmt.Sprintf("Reviewed %d tasks closed since the last review.", len(closed)),
+		Subject: "Reviewed " + scope + ".",
 	}
 	// A review that fails is logged, and its tasks are reviewed the next time.
 	if err != nil {
-		done.Answer, done.Cause = "The review did not run: "+err.Error(), toolFailed
+		done.Answer, done.Cause = "The review did not run. The next review reads these tasks too.", toolFailed
+		done.Subject = "Tried to review " + scope + ".\n\n" + wentWrong + err.Error()
 	}
 	var proposed []entry
 	for _, task := range turn.Proposals {
@@ -3201,15 +3203,8 @@ func (s *server) evaluate(ctx context.Context, started func()) error {
 			slices.Contains(dirs(tasks), filepath.Clean(task.Dir)) {
 			stops := strings.TrimSpace(task.Stops)
 			proposed = append(proposed, entry{
-				ID:      uuid.New().String(),
-				Kind:    proposal,
-				Session: done.ID,
-				Dir:     filepath.Clean(task.Dir),
-				Repo:    named(tasks, filepath.Clean(task.Dir)),
-				Created: done.Answered,
-				By:      orchestrator,
-				Subject: text,
-				Stops:   stops,
+				ID: uuid.New().String(), Kind: proposal, Session: done.ID, Created: done.Answered, By: orchestrator,
+				Dir: filepath.Clean(task.Dir), Repo: named(tasks, filepath.Clean(task.Dir)), Subject: text, Stops: stops,
 			})
 			done.Subject += "\n\nProposed, in " + proposed[len(proposed)-1].Where() + ":\n" + text
 			if stops != "" {
@@ -3340,7 +3335,8 @@ func (s *server) improve(
 	// A loop that did not run is logged under an id of its own, so the next run reads the same commit again.
 	case err != nil:
 		done.ID, done.Cause = loopKind+"-"+uuid.New().String(), toolFailed
-		done.Answer = "The " + loop.Name + " loop did not run: " + err.Error()
+		done.Answer = "The " + loop.Name + " loop did not run. Its next run reads the same commit."
+		done.Subject = "Tried to read " + commit + ".\n\n" + wentWrong + err.Error()
 	case text != "":
 		offer = entry{
 			ID: uuid.New().String(), Kind: proposal, Session: id, Dir: dir, Repo: done.Repo, Created: done.Answered,

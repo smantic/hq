@@ -637,6 +637,7 @@ It writes what it found on the Log page, as a "review of hq's work" entry, and p
 - Each review is told how many of the tasks closed since the last one merged by `hq`'s own rule with no card you answered. The Approve that a task an agent added needs does not count as help. Its entry on the Log page starts with that count, such as "3 of 5 tasks merged with no help from you."
 - Its rules have it propose what raises that count most, and name in its report each closed task whose work a later task had to repair.
 - It is shown the loops' proposals beside its own, with what you did with each.
+- The entry of a review that failed says the review did not run and that the next one reads these tasks too. What went wrong is inside the entry.
 
 ### Loops
 
@@ -649,6 +650,7 @@ Three loops read each repository that has a `goals.md`: one for design and UX, o
 - Each loop reads each commit once. A loop that did not run is logged with the cause `tools`, and reads the same commit at the next run.
 - A repository whose share of the weekly limit is used up is not read.
 - Each read is a `loop` entry on the Log page, with what the loop found.
+- The entry of a loop that did not run says that its next run reads the same commit. What went wrong is inside the entry.
 
 ### A question from another agent
 

@@ -5224,7 +5224,9 @@ func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testin
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, `<p class="answer">The design and UX loop proposed a task.</p>`)
 	assert.Contains(t, log, `<p class="answer">The readable code loop found nothing worth a task.</p>`)
-	assert.Contains(t, log, `<p class="answer">The security loop did not run: `)
+	assert.Contains(t, log, `<p class="answer">The security loop did not run. Its next run reads the same commit.</p>`)
+	assert.Contains(t, log, `<p class="about">Tried to read `)
+	assert.Contains(t, log, ".\n\nWhat went wrong: ")
 
 	// Only the loop that did not run reads the same commit again.
 	require.Eventually(t, starts, patience, tick)
@@ -5348,7 +5350,11 @@ func TestReviewThatFailsIsLoggedAndItsTasksAreReviewedNextTime(t *testing.T) {
 	assert.Contains(t, again.stdin, "Your last report: none, this is the first review.")
 	assert.Contains(t, again.stdin, "closed cancel by device")
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>review of hq&#39;s work</span> <span>by the orchestrator</span> <span>a tool failed</span>")
-	assert.Contains(t, page(started, cookie, "/log").body, "The review did not run: claude: exit status 22")
+	// It says what comes next. What failed is inside the entry.
+	failed := page(started, cookie, "/log").body
+	assert.Contains(t, failed, `<p class="answer">The review did not run. The next review reads these tasks too.</p>`)
+	assert.Contains(t, failed, `<p class="about">Tried to review each task closed since the last review, 1 in all.</p>`)
+	assert.Contains(t, failed, "\n\nWhat went wrong: claude: exit status 22")
 	again.print <- typed(`{"report":"Nothing recurs.","proposals":[]}`)
 
 	// Once a review has run, the next one waits for a task to close after it.
