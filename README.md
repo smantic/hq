@@ -722,6 +722,8 @@ When `hq` cannot be reached, the status line says so and that the cards may be o
 
 Started while `hq` cannot be reached, `hq-tui` with a device cookie asks for its passphrase and says that `hq` has not sent its cards yet, then shows them once it answers. With no cookie it says `hq` could not be reached and to run it again once `hq` answers, and asks for no passphrase, even with a pairing code, which stays good.
 
+Close task, and Cancel on an `approval` card, sit apart below the box for your own answer, in red, as on the Queue page. Enter on it asks once more: Enter again closes the task, and any other key keeps it.
+
 ### Merging
 
 A merge, yours or the orchestrator's, has the same steps:

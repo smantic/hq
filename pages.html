@@ -48,7 +48,7 @@
     {{range $i, $choice := .Choices}}
     <fieldset>
       <legend>{{$choice.Question}}</legend>
-      {{range $choice.Options}}{{if not ($card.Apart .Label)}}
+      {{range $choice.Options}}{{if not (apart $card.Kind .Label)}}
       <button name="q{{$i}}" value="{{.Label}}"{{if eq .Label $choice.Recommended}} class="recommended"{{end}}>{{.Label}}{{if eq .Label $choice.Recommended}} <em>Recommended</em>{{end}}{{with .Does}}<small>{{.}}</small>{{end}}</button>
       {{end}}{{end}}
       <input name="q{{$i}}other" aria-label="Your own answer" placeholder="Something else">
@@ -57,7 +57,7 @@
     <button class="quiet">Send</button>
     {{end}}
   </form>
-  {{range $i, $choice := .Choices}}{{range $choice.Options}}{{if $card.Apart .Label}}
+  {{range $i, $choice := .Choices}}{{range $choice.Options}}{{if apart $card.Kind .Label}}
   <details class="end">
     <summary>Close this task</summary>
     <form method="post" action="/answer"><input type="hidden" name="id" value="{{$card.ID}}"><p>{{.Does}}</p><button name="q{{$i}}" value="{{.Label}}" class="stop">Close task{{with index $.Number $card.Session}} #{{.}}{{end}}</button></form>

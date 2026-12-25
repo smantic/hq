@@ -47,7 +47,7 @@ var pagesHTML string
 
 var pages = template.Must(
 	template.New("pages").Funcs(template.FuncMap{
-		"points": points, "elapsed": elapsed, "model": func(name string) string { return models[name] },
+		"points": points, "elapsed": elapsed, "apart": apart, "model": func(name string) string { return models[name] },
 	}).Parse(pagesHTML),
 )
 

@@ -266,6 +266,30 @@ func TestTerminalShowsACardsTaskAndWhatEachAnswerDoes(t *testing.T) {
 	console.screen.shows(t, "Period · Recommended")
 }
 
+func TestTerminalSetsClosingTheTaskApartAndAsksOnceMore(t *testing.T) {
+	_, checks := readers(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	console := terminal(t, started)
+	assign(t, started, console.cookie, greeting, named(t, "shop"))
+	next(t, checks).print <- typed(`{"questions":[{"question":"Which mark should the greeting end with?","options":["Period","Exclamation mark"],"quote":"","why":"","important":true}],"budget":1}`)
+	console.screen.shows(t, "Which mark should the greeting end with?")
+
+	// Close task comes after the typed answer, as it sits below the form on the Queue page, and asks once more.
+	console.press(t, enter, down, down, down, enter)
+	console.screen.shows(t, "Press enter again to close this task. Any other key keeps it.")
+
+	// Any other key keeps the task: up moves to the typed answer, where enter asks for its text.
+	console.press(t, "\x1b[A", enter)
+	console.screen.shows(t, "Type an answer first, or pick one above it.")
+	console.press(t, down, enter)
+	console.screen.shows(t, "Press enter again to close this task.", "Type an answer first")
+	assert.Contains(t, page(started, console.cookie, "/").body, "Which mark should the greeting end with?")
+
+	console.press(t, enter)
+	console.screen.shows(t, "Answered.")
+	assert.Contains(t, page(started, console.cookie, "/tasks").body, `<header data-state="closed"><span>#1</span>`)
+}
+
 func TestTerminalShowsWhatAProposalSaysUnderItsText(t *testing.T) {
 	store := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(store, "asks"), 0o700))

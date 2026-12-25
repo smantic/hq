@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -605,23 +606,43 @@ func (c *console) browse(key tea.KeyMsg) tea.Cmd {
 }
 
 // choices is what the cursor can pick for the question being answered: Allow and Deny for a permission,
-// else the options and a typed answer.
+// else the options and a typed answer, then an answer that closes the task apart from them.
 func (c *console) choices() []string {
 	card := c.cards[c.chosen]
 	if card.Kind == permission {
 		return []string{allow, deny}
 	}
-	var options []string
-	if c.question < len(card.Options) {
-		options = card.Options[c.question]
+	listed, ending := []string{}, []string{}
+	for _, label := range c.options() {
+		if apart(card.Kind, label) {
+			ending = append(ending, label)
+		} else {
+			listed = append(listed, label)
+		}
 	}
-	return append(append([]string{}, options...), typedAnswer)
+	return slices.Concat(listed, []string{typedAnswer}, ending)
 }
+
+// options are the answers hq offers to the question being answered, in its order.
+func (c *console) options() []string {
+	card := c.cards[c.chosen]
+	if c.question < len(card.Options) {
+		return card.Options[c.question]
+	}
+	return nil
+}
+
+// closingAsked is the status an answer that closes the task asks with. Only a second enter while it shows sends it.
+const closingAsked = "Press enter again to close this task. Any other key keeps it."
 
 // answer moves through a card's answers, and sends them once the last question has one.
 func (c *console) answer(key tea.KeyMsg) tea.Cmd {
 	choices := c.choices()
 	typing := choices[c.row] == typedAnswer
+	sure := c.status == closingAsked
+	if sure {
+		c.status = ""
+	}
 	// Every other key types into the answer box, when it is open.
 	//exhaustive:ignore
 	switch key.Type {
@@ -637,6 +658,9 @@ func (c *console) answer(key tea.KeyMsg) tea.Cmd {
 		switch {
 		case card.Kind == permission:
 			c.answers.Set("answer", strings.ToLower(choices[c.row]))
+		case apart(card.Kind, choices[c.row]) && !sure:
+			c.status = closingAsked
+			return nil
 		case typing && strings.TrimSpace(c.typed.Value()) == "":
 			c.status = "Type an answer first, or pick one above it."
 			return nil
@@ -721,6 +745,7 @@ var (
 	selected = lipgloss.NewStyle().Reverse(true)
 	faint    = lipgloss.NewStyle().Faint(true)
 	bold     = lipgloss.NewStyle().Bold(true)
+	red      = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 )
 
 func (c *console) View() string {
@@ -818,9 +843,14 @@ func (c *console) detail(width int) string {
 		if at == c.row {
 			row = selected.Render("> " + shown)
 		}
+		// An answer that closes the task sits apart, in red, as on the Queue page.
+		if apart(card.Kind, choice) {
+			row = "\n" + red.Render(row)
+		}
 		// What an answer does follows it, as under its button on the Queue page.
-		if c.question < len(card.Does) && at < len(card.Does[c.question]) && card.Does[c.question][at] != "" {
-			row += faint.Render(" · " + card.Does[c.question][at])
+		if offered := slices.Index(c.options(), choice); offered >= 0 && c.question < len(card.Does) &&
+			offered < len(card.Does[c.question]) && card.Does[c.question][offered] != "" {
+			row += faint.Render(" · " + card.Does[c.question][offered])
 		}
 		text.WriteString(row + "\n")
 		if choice == typedAnswer {
