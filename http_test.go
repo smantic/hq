@@ -2647,6 +2647,8 @@ func TestChatShowsTheReplyWhenItLands(t *testing.T) {
 	require.NoError(t, posted.err)
 	require.Equal(t, http.StatusSeeOther, posted.status)
 	orchestrator := next(t, turns)
+	// The reply is shown as it is, so it is asked for plain sentences.
+	assert.Contains(t, orchestrator.flags, "plain sentences with no Markdown: the user reads your reply as it is.")
 	waiting := page(started, cookie, "/chat").body
 	assert.Contains(t, waiting, `<div id="exchanges" data-live>`)
 	assert.Contains(t, waiting, "No reply yet.")

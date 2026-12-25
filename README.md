@@ -830,6 +830,8 @@ When the orchestrator's turn fails, its reply says that it did not answer and th
 
 The Tasks page marks an open task that has its worker "working", as the Workers page counts it.
 
+The page shows a reply as it is, so the orchestrator is asked to reply in plain sentences with no Markdown.
+
 ### Goals
 
 A repository can keep your goals for it in `goals.md`, at its root. Each goal starts at a heading of level two and runs to the next one. A line of its own that reads `Check:` and then a command between backquotes says how to tell the goal is met: the command passes. Text before the first such heading is not a goal.
