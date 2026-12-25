@@ -12,11 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"hq"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -237,6 +239,26 @@ func TestTerminalShowsACardsTaskAndWhatEachAnswerDoes(t *testing.T) {
 	console.screen.shows(t, "Period · Recommended")
 }
 
+func TestTerminalShowsWhatAProposalSaysUnderItsText(t *testing.T) {
+	store := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(store, "asks"), 0o700))
+	id := uuid.New().String()
+	stored := "---\nid: " + id + "\nkind: proposal\nsession: evaluation-earlier\ndir: " + repository(t) +
+		"\ncreated: " + time.Now().UTC().Format(time.RFC3339) + "\nby: orchestrator\nbudget: 3\nstops: Lint fails, 3 of 10" +
+		"\nunverified: No task since ran the linter.\n---\n\nAdd a lint step\n"
+	require.NoError(t, os.WriteFile(filepath.Join(store, "asks", id+".md"), []byte(stored), 0o600))
+	started := start(t, store, t.TempDir())
+
+	console := terminal(t, started)
+
+	// As on its card on the Queue page: what should stop once its task is done, what it may use, and what is not verified.
+	console.screen.shows(t, "Add a lint step")
+	console.screen.shows(t, "When it is done, this should stop: Lint fails, 3 of 10")
+	console.screen.shows(t, "If you add it, it may use 3 points.")
+	console.screen.shows(t, "Not verified: the last review could not tell")
+	console.screen.shows(t, "No task since ran the linter.")
+}
+
 func TestTerminalFollowsTheQueueLive(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	console := terminal(t, started)
@@ -252,6 +274,81 @@ func TestTerminalFollowsTheQueueLive(t *testing.T) {
 	console.screen.shows(t, "Nothing is waiting on you.", "Move the media stack to lime?")
 }
 
+// wire is the link between a terminal UI and hq, which a test can cut and mend. Cut, it closes each connection it has
+// and each one it is asked for, with no reply, as when hq's machine goes away.
+type wire struct {
+	cut    atomic.Bool
+	server *httptest.Server
+}
+
+func (w *wire) sever() {
+	w.cut.Store(true)
+	w.server.CloseClientConnections()
+}
+
+func (w *wire) mend() { w.cut.Store(false) }
+
+// relayed runs a terminal UI that reaches the started hq over a wire.
+func relayed(t *testing.T, started site) (console, *wire) {
+	t.Helper()
+	address, err := url.Parse(started.url)
+	require.NoError(t, err)
+	forward := httputil.NewSingleHostReverseProxy(address)
+	link := &wire{}
+	link.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !link.cut.Load() {
+			forward.ServeHTTP(w, r)
+			return
+		}
+		connection, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = connection.Close()
+		}
+	}))
+	t.Cleanup(link.server.Close)
+	cookie := pair(t, started)
+	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, started.url+"/pair", "Cookie", cookie, "").status)
+	console := run(t, t.TempDir(), []string{"-pair", pairingCode(page(started, cookie, "/").body), link.server.URL}, phrase, phrase)
+	console.screen.shows(t, "waiting on you")
+	return console, link
+}
+
+func TestTerminalSaysWhenHqCannotBeReachedAndWhenItAnswersAgain(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	console, link := relayed(t, started)
+	console.screen.shows(t, "Nothing is waiting on you.")
+
+	link.sever()
+	console.screen.shows(t, "hq cannot be reached, so these cards may be out of date")
+
+	// A card asked while hq was out of reach shows once it answers again, and the status line says the cards are current.
+	held := ask(started, outsideAsk)
+	link.mend()
+	console.screen.shows(t, "Move the media stack to lime?")
+	console.screen.shows(t, "hq answers again. These cards are up to date.")
+	console.press(t, enter, enter)
+	assert.Equal(t, "Move it", await(t, held).body)
+}
+
+func TestTerminalKeepsAnAnswerThatCouldNotBeSent(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	held := ask(started, outsideAsk)
+	console, link := relayed(t, started)
+	console.screen.shows(t, "Move the media stack to lime?")
+	console.press(t, enter, down, down, "Ask me next week")
+	console.screen.shows(t, "Ask me next week")
+
+	link.sever()
+	console.press(t, enter)
+	console.screen.shows(t, "hq could not be reached")
+
+	// The answer is still open with what was typed, so Enter sends it once hq answers.
+	link.mend()
+	console.press(t, enter)
+	assert.Equal(t, "Ask me next week", await(t, held).body)
+	console.screen.shows(t, "Answered.")
+}
+
 func TestTerminalSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 
@@ -262,17 +359,33 @@ func TestTerminalSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
 
 func TestTerminalAddsATask(t *testing.T) {
 	agents(t)
-	repo := repository(t)
-	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
-	console := terminal(t, started)
+	for _, test := range []struct {
+		name string
+		// folder clears the repository box and types the other repository's folder, which no task has named.
+		folder bool
+		want   string
+	}{
+		{"the box starts on the name of the first repository the Tasks page offers", false, "greet"},
+		{"a folder typed in the box is used as it is typed", true, "shop"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo, other := named(t, "greet"), named(t, "shop")
+			started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
+			console := terminal(t, started)
 
-	// The repository box starts on the first repository the Tasks page offers.
-	console.press(t, "n")
-	console.screen.shows(t, repo)
-	console.press(t, "Say hello from the terminal", enter, enter)
+			// The box names the repository, as the pages do, and not its folder.
+			console.press(t, "n")
+			console.screen.shows(t, "> greet ")
+			console.press(t, "Say hello from the terminal", enter)
+			if test.folder {
+				console.press(t, "\x15", other)
+			}
+			console.press(t, enter)
 
-	console.screen.shows(t, "Task added.")
-	assert.Contains(t, page(started, console.cookie, "/tasks").body, "Say hello from the terminal")
+			console.screen.shows(t, "Task added.")
+			assert.Regexp(t, `<b>`+test.want+`</b>[^\n]*</header>\s*<pre>Say hello from the terminal</pre>`, page(started, console.cookie, "/tasks").body)
+		})
+	}
 }
 
 func TestTerminalNeedsNoCodeOnAMachineOfHqsOwnTailscaleUser(t *testing.T) {

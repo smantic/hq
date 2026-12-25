@@ -32,9 +32,12 @@ document.onvisibilitychange = refresh;
 // A form is sent from here, so an error shows just after what was sent, with what was typed kept, until the next send.
 function showError(text, near) {
   const error = document.createElement('p');
+  // hq writes its reasons as Go errors are written, so each shows as a sentence: a capital first, unless it opens with
+  // hq's own name, and a full stop last.
+  const opened = text.startsWith('hq ') ? text : text.charAt(0).toUpperCase() + text.slice(1);
   error.className = 'error';
   error.setAttribute('role', 'alert');
-  error.textContent = text;
+  error.textContent = /[.!?]$/.test(opened) ? opened : opened + '.';
   if (near) near.after(error); else document.querySelector('main').prepend(error);
 }
 async function send(url, options, near) {

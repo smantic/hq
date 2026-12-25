@@ -57,7 +57,7 @@ pre { margin: 0 0 14px; padding: 12px; background: var(--paper); border-radius: 
 .document code { padding: 1px 4px; border-radius: 4px; background: var(--paper); font: 13px var(--mono); }
 [data-page=Principles] .document pre { padding: 12px; background: var(--paper); font: 13px/1.5 var(--mono); }
 .document pre code { padding: 0; background: none; }
-.document a { color: var(--go); }
+.document a, .empty a { color: var(--go); }
 /* A card leads with what it asks, in large type, and its details follow as text. */
 .lead { margin: 0 0 10px; font-size: 18px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; white-space: pre-wrap; }
 .text { margin: 0 0 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -89,6 +89,8 @@ fieldset button, button:has(small) { text-align: left; }
 button:active { filter: brightness(0.94); }
 /* A pair of choices sits side by side, the main one on the right where the thumb lands. */
 form:has(> button[value=allow]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* Side by side, each answer's name starts on the same line, however long what it does is. */
+form:has(> button[value=allow]) button { display: grid; align-content: start; }
 button[value=deny] { order: -1; }
 /* Ending something sits apart from the answers, in the stop colour, and asks once more before it acts. */
 details.end { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); text-align: center; }
@@ -126,7 +128,9 @@ main > details > article + article { margin-top: 12px; }
 .task summary { cursor: pointer; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task:not([open]) summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .about { color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
-article > .about { margin: 0; }
+article > .about, form > .about { margin: 0; }
+/* A note stands apart from the form under it, and one under a button sits by it, as the form's own parts do. */
+article > .about + form { margin-top: 14px; }
 /* A share sits beside its repository's name, the number lined up on the right. */
 .shares label { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto; gap: 8px; align-items: center; font-weight: 600; overflow-wrap: anywhere; }
 .shares input { text-align: right; }

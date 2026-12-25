@@ -25,9 +25,6 @@
 {{with .SignIn}}<p class="status">The Claude sign-in ends {{.}}. Sign in again on the machine hq runs on before then: after it, no agent can run.</p>{{end}}
 {{with .Commandments}}<p class="status">{{.}}</p>{{end}}
 <div id="summary" data-live>{{with .Cards}}<p class="status">{{len .}} waiting on you</p>{{end}}</div>
-{{if .Key}}
-<button id="notify" class="quiet" data-key="{{.Key}}">Turn on notifications</button>
-{{end}}
 <div id="cards" data-live>
 {{range .Cards}}{{$card := .}}
 <article id="{{.ID}}">
@@ -37,9 +34,7 @@
   {{else}}<p class="lead">{{.Lead}}</p>
   {{with .Rest}}{{if or (eq $card.Kind "decision") (eq $card.Kind "review")}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{else}}<p class="text">{{.}}</p>{{end}}{{end}}
   {{end}}
-  {{with .Stops}}<p class="about">When it is done, this should stop: {{.}}</p>{{end}}
-  {{with .Budget}}<p class="about">If you add it, it may use {{points .}} points.</p>{{end}}
-  {{with .Unverified}}<p class="about">Not verified: the last review could not tell whether this still happens. {{.}}</p>{{end}}
+  {{range .Notes}}<p class="about">{{.}}</p>{{end}}
   {{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card.ID}}/{{$i}}"></video>{{else}}{{with $shown.Caption}}<figure><img class="artifact" alt="{{.}}" src="/artifact/{{$card.ID}}/{{$i}}"><figcaption>{{.}}</figcaption></figure>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card.ID}}/{{$i}}">{{end}}{{end}}
   {{end}}
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
@@ -73,6 +68,9 @@
 <p class="empty">Nothing is waiting on you. Add a task on the Tasks page, and anything it needs from you shows here.</p>
 {{end}}
 </div>
+{{if .Key}}
+<button id="notify" class="quiet" data-key="{{.Key}}">Turn on notifications</button>
+{{end}}
 {{if .Code}}
 <article>
   <p>On the device to pair, scan this QR code to open the pairing form with the code filled in, or open this page's address and enter the code below. It works once.</p>
@@ -106,7 +104,7 @@
     <summary>
       <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}}{{if eq .By "device"}} <span>by you</span>{{else if eq .By "orchestrator"}} <span>by the orchestrator</span>{{else if .By}} <span>by {{.By}}</span>{{end}}{{with .Cause}} <span>{{or (index $.Words .) .}}</span>{{end}} <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
       <p class="answer">{{if and (eq .Kind "permission") (eq .Answer "allow")}}Allow{{else if and (eq .Kind "permission") (eq .Answer "deny")}}Deny{{else}}{{.Answer}}{{end}}</p>
-      <p class="about">{{printf "%.80s" .Lead}}</p>
+      <p class="about">{{.Lead}}</p>
     </summary>
     <pre>{{.Subject}}</pre>
     {{with .Verdict}}<p class="about">Kept from you until you answered: {{.}}</p>{{end}}
@@ -192,7 +190,7 @@
 </html>
 {{end}}
 
-{{define "took"}}{{with .Turns}} <span>{{.}} {{if eq . 1}}turn{{else}}turns{{end}}</span>{{end}}{{template "spent" .}}{{with .Sent}} <span>sent back {{.}}</span>{{end}}{{with .Waited}} <span>waited on you {{elapsed .}}</span>{{end}}{{end}}
+{{define "took"}}{{with .Turns}} <span>{{.}} {{if eq . 1}}turn{{else}}turns{{end}}</span>{{end}}{{template "spent" .}}{{with .Sent}} <span>sent back {{if eq . 1}}once{{else}}{{.}} times{{end}}</span>{{end}}{{with .Waited}} <span>waited on you {{elapsed .}}</span>{{end}}{{end}}
 
 {{define "spent"}}{{if .Budget}} <span>used {{points .Total}} of {{points .Budget}} points</span>{{else if .Total}} <span>used {{points .Total}} points</span>{{end}}{{end}}
 
@@ -335,6 +333,14 @@
   <summary>Clear the conversation</summary>
   <form method="post" action="/chat"><p>The messages leave this page and the orchestrator's view. A principle stated in them is still kept.</p><button name="clear" value="{{.}}" class="stop">Clear the conversation</button></form>
 </details>{{end}}
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "missing"}}{{template "head" "Not found"}}
+<main>
+<p class="empty">hq has no page at this address. <a href="/">The Queue</a> shows what waits on you.</p>
 </main>
 </body>
 </html>

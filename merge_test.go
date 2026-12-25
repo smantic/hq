@@ -2727,7 +2727,7 @@ func TestTaskKeepsWhatItTook(t *testing.T) {
 	}, patience, tick)
 	assert.Contains(t, stored, "\nturns: 3\nsent: 1\nwaited: ")
 	assert.Regexp(t, "\nrules: [0-9a-f]{12}\n", stored)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>3 turns</span> <span>sent back 1</span> <span>waited on you ")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>3 turns</span> <span>sent back once</span> <span>waited on you ")
 	// The merge itself names no cause: nothing stopped it.
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>by the orchestrator</span> <time>")
 	assert.Empty(t, turns)

@@ -330,6 +330,21 @@ func ends(kind, answer string) bool {
 // Apart reports whether an answer closes the task on a card that asks something else, so the card sets it apart.
 func (h *held) Apart(label string) bool { return h.Kind != closing && ends(h.Kind, label) }
 
+// Notes are what a proposal's card says under its text, on the Queue page and in the terminal UI alike.
+func (h *held) Notes() []string {
+	var notes []string
+	if h.Stops != "" {
+		notes = append(notes, "When it is done, this should stop: "+h.Stops)
+	}
+	if h.Budget > 0 {
+		notes = append(notes, "If you add it, it may use "+points(h.Budget)+" points.")
+	}
+	if h.Unverified != "" {
+		notes = append(notes, "Not verified: the last review could not tell whether this still happens. "+h.Unverified)
+	}
+	return notes
+}
+
 // phrase is fixed words a typed answer is read by: Close task or Accept, and gh's flag for the merge method they name.
 // Words that ask for neither, such as "rebase", bring the work up to date with its branch, as every merge does.
 type phrase struct{ words, does, method string }

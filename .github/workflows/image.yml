@@ -6,9 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to a pull request stops its older build. On main each build finishes, so merges that come faster than a
+# build still deploy: GitHub keeps only the newest waiting one.
 concurrency:
   group: image-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

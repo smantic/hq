@@ -483,7 +483,7 @@ func TestTaskThatUsedItsBudgetAsksForMore(t *testing.T) {
 			asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 
-			spent := waitForCard(t, started, cookie, `<p class="lead">This task has used its budget: 2 of 2 points. Add points, and its worker goes on.`,
+			spent := waitForCard(t, started, cookie, `<p class="lead">This task has used its budget: 2 of 2 points.</p>`, "Add points, and its worker goes on.",
 				`<button name="q0" value="Add 2 points" class="recommended">Add 2 points <em>Recommended</em></button>`)
 			assert.Empty(t, turns)
 			test.answer.Set("id", spent)

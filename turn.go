@@ -260,7 +260,7 @@ func (j *job) spent() position {
 	more := "Add " + points(stored.Budget) + " points"
 	return position{
 		Phase: waiting, By: device, Turn: j.at.Turn, Streak: j.at.Streak, Kind: failure, Cause: exhausted,
-		Report: "This task has used its budget: " + points(stored.Total) + " of " + points(stored.Budget) + " points. " +
+		Report: "This task has used its budget: " + points(stored.Total) + " of " + points(stored.Budget) + " points.\n\n" +
 			"Add points, and its worker goes on. You can type another number of points instead.",
 		Options: []string{more, closeTask}, Recommend: more,
 		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
@@ -446,7 +446,7 @@ func (j *job) watch(ctx, turn context.Context, end context.CancelFunc) string {
 					ID: uuid.New().String(), Kind: failure, Session: j.task.ID, Dir: j.task.Dir, Repo: j.task.Repo,
 					Created: time.Now().UTC(), Cause: wentQuiet,
 					Subject: "The worker has made no call for " + elapsed(j.site.quiet) +
-						". Its last call: " + cmp.Or(last.doing, "none in this turn") +
+						".\n\nIts last call: " + cmp.Or(last.doing, "none in this turn") +
 						"\n\nThis card goes by itself when it makes a call.",
 				},
 				Choices: []choice{{

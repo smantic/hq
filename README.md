@@ -34,7 +34,7 @@ A device let in through Tailscale is counted once it turns on notifications.
 
 `-tailscale` puts `hq` on your tailnet as a machine of its own, with no proxy: `./hq -tailscale hq ~/hq-store`. It serves HTTPS at `https://hq.<tailnet>.ts.net`, and every device signed in to Tailscale as you is let in there without a pairing code. See [Sign in with Tailscale](#sign-in-with-tailscale).
 
-It keeps seven files in `~/.hq/`: `url`, the address its workers post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; `vapid`, the secret its push key is derived from; `github`, the secret GitHub signs its webhook with (see [Conflicts GitHub tells hq of](#conflicts-github-tells-hq-of)); and `orchestrator`, the key the orchestrator's chat turns read `hq` with. The path is fixed on purpose, so `hq` and its workers agree whatever `XDG_CONFIG_HOME` says.
+It keeps eight files in `~/.hq/`: `url`, the address its workers post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; `vapid`, the secret its push key is derived from; `github`, the secret GitHub signs its webhook with (see [Conflicts GitHub tells hq of](#conflicts-github-tells-hq-of)); `orchestrator`, the key the orchestrator's chat turns read `hq` with; and `asker`, the key of an app that may only ask you (see [A question from another agent](#a-question-from-another-agent)). The path is fixed on purpose, so `hq` and its workers agree whatever `XDG_CONFIG_HOME` says.
 
 With `-tailscale`, `~/.hq/tailscale/` holds the state and HTTPS certificate of `hq`'s machine on the tailnet. Delete it to sign that machine out.
 
@@ -113,6 +113,8 @@ Each push to `main`, each pull request and a daily run also check the code and i
 
 In the home cluster, Flux watches that registry and rolls out each new image by itself. A deploy restarts `hq` and ends any worker that runs beside it.
 
+A build on `main` is never stopped for a newer push, so work that merges faster than a build takes still deploys. The newest push waiting behind it builds next, and those between are skipped.
+
 Pages show times, and the evening digest goes, in the container's time zone. Set it with `TZ`, such as `TZ=America/Chicago`; the image holds the time zone names. Without it, both are in UTC.
 
 ### Workers in a container of their own
@@ -167,6 +169,8 @@ A pairing link whose code no longer works opens the pairing page with the code s
 Devices are not named, so one cannot be removed alone. To unpair them all, stop `hq`, delete `~/.hq/device` and start it again.
 
 A device let in through Tailscale is let in for as long as Tailscale says it is yours. To shut it out, remove it from the tailnet.
+
+An address `hq` has no page at says so on a paired device, under the pages' tabs, with a link to the Queue. An unpaired device is shown the pairing form there too.
 
 ## Sign in with Tailscale
 
@@ -556,7 +560,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A `claude` that was killed (`exit status 143`) is run again first, three times in all and two seconds apart.
 - So is a worker whose session was lost and whose fresh session failed. The card comes only then, and says how many were tried.
 - When: the worker's run reached 1000 turns, the most `hq` gives one run. Retry runs the same turn again in the same session.
-- When: a worker on `hq`'s machine, or on the workers' runner, held its slot and made no call for the time `-quiet` sets, while no card of its task was open. The card names its last call.
+- When: a worker on `hq`'s machine, or on the workers' runner, held its slot and made no call for the time `-quiet` sets, while no card of its task was open. The card leads with how long it has made none, and names its last call under that.
 - On that card, Retry stops the worker and runs the same turn again. Your own text stops it too, and is sent in place of that turn. The card goes by itself when the worker makes a call or its turn ends. `hq` never stops a worker without your tap.
 - When: the task has used its budget, before a worker's turn or because Claude Code stopped the run at what was left of it. The card says how many points it used of how many.
 - On that card, Add raises the budget by as many points as it had, over what the task used, and runs the same turn again. A number you type adds that many instead. Close task ends the task. Other words become the worker's next turn, and the card comes back until you add points.
@@ -577,6 +581,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The card shows the task, your decision and the review's reason.
 - While it waits, the task's own cards, such as its worker's questions, are hidden from the Queue and send no push.
 - Your answers: Close task closes the task, as on the Tasks page. Keep it, or your own text, keeps the task, and its cards come back.
+- The card leads with the day of your decision that goes against the task. It is on the Log page once you answer it.
 
 ### Review of hq's own work
 
@@ -633,6 +638,8 @@ If the call is cut off, or `hq` restarts, send the very same body again. While t
 To take a question back, such as one settled somewhere else, send the very same body with `DELETE`. A reply of 204 means no card for it is on the Queue any more. The card goes unanswered and is not logged, and a call still waiting on it gets 503.
 
 The orchestrator never answers these, and no summary is written for them.
+
+An app that should only ask, such as one open to the internet, sends the key in `~/.hq/asker` in place of the token. `/ask` takes it, to ask and to take a question back, and nothing else does: with it an app cannot add or read tasks, or send a worker's hook. It can still ask as many questions as the token can.
 
 ### A task from another agent
 
@@ -691,14 +698,16 @@ On a machine signed in to Tailscale as you, with `hq` started with `-tailscale`,
 A worker on that machine is let in the same way, cookie or not, so the passphrase protects nothing there. Tag a machine that runs workers, so that it is not you on the tailnet; there `hq-tui` pairs with a code and keeps its cookie locked by a passphrase.
 
 - ↑ and ↓ choose a card. Enter opens its answers: Allow and Deny for a permission, else the card's options and a box for your own text. Enter sends, Esc goes back.
-- n adds a task: what you want, then its repository. The box starts on the first repository the Tasks page offers, and Tab completes another from that list. It takes a full path or `owner/name` on GitHub, as the Tasks page does.
+- n adds a task: what you want, then its repository. The box starts on the name of the first repository the Tasks page offers, and Tab completes another name from that list. It also takes a repository's full path or `owner/name` on GitHub, as the Tasks page does.
 - Page Up and Page Down scroll a long card. r reloads. q quits.
 
 A card's pictures and videos are not shown in the terminal: it says how many there are, and the Queue page shows them. A task added here cannot name a machine. A link to review on GitHub is shown as text.
 
-What a proposal of the review says should stop is not shown in the terminal either. The Queue page shows it.
+A proposal of the review shows under its text what should stop once its task is done, the points it may use and what the last review could not verify, as on the Queue page.
 
 A card shows its task's number in the list and above its text. The task's text, the heading over the answers and, once you press Enter, what each answer does show as on the Queue page.
+
+When `hq` cannot be reached, the status line says so and that the cards may be out of date. It says when `hq` answers again. An answer or a task that could not be sent stays open with what you typed: press Enter to send it again.
 
 ### Merging
 
@@ -803,6 +812,10 @@ A message still waiting for its reply when `hq` stops is answered at the next st
 
 A task it moves to another repository, with the move a worker's card offers, also closes with `by: orchestrator` in its file. Its copy there waits for your Approve.
 
+When the orchestrator's turn fails, its reply says that it did not answer and that you can send your message again, with what went wrong under that.
+
+The Tasks page marks an open task that has its worker "working", as the Workers page counts it.
+
 ### Goals
 
 A repository can keep your goals for it in `goals.md`, at its root. Each goal starts at a heading of level two and runs to the next one. A line of its own that reads `Check:` and then a command between backquotes says how to tell the goal is met: the command passes. Text before the first such heading is not a goal.
@@ -835,8 +848,9 @@ Work that changes a file named `goals.md`, at the root or in any folder, merges 
 
 A goal's tasks share one budget. The orchestrator gives the first one its budget when it reads it, and each next task starts with that budget and the points the tasks before it used. Once the budget is used, the task asks you for more on its card, so a goal never runs past it without you.
 
-The top of the Tasks page shows each repository's goals as its last reading found them, in the order of its `goals.md`, with how many are met. Each goal shows its heading, the number of its last task with the points its tasks used of their budget, and where it stands: met, not started, or where its last task stands, such as open, waiting on you or closed. A repository whose branch has no `goals.md` shows none.
+The top of the Tasks page shows each repository's goals as its last reading found them, in the order of its `goals.md`, with how many are met. Each goal shows its heading, the number of its last task with the points its tasks used of their budget, and where it stands: met, not started, or where its last task stands, such as working, waiting on you or closed. A repository whose branch has no `goals.md` shows none.
 
+`hq` keeps each repository's last reading in `<store>/goals`. When it starts again, the Tasks page shows that reading until the goals are read again, which takes as long as their checks take to run.
 A repository's goals need no first task. On the Tasks page, leave the task empty and pick the repository, or name one on GitHub in the box beside the list. `hq` clones it if it has not, keeps where its goals are, reads them at once and reads them again at each start. Only a paired device may do this, and only on `hq`'s own machine. A repository whose branch has no `goals.md` there is refused, and so is an empty task from an agent with the token.
 
 The goals can also be in a folder of the repository, for one that holds other work whose goals are not for `hq`. Name it as `owner/name/folder`, such as `smantic/bank/apps/wallet`, with the task empty. `hq` then reads only that folder's `goals.md`, never the one at the root, and runs each goal's check in that folder of its clone. Each goal's task starts with a line that says which file the goal is in. The Tasks page shows the goals under the repository's name and the folder, and the loops are told that only that folder is worked. Naming the repository with no folder puts its goals back at the root.

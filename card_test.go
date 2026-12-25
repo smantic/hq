@@ -533,7 +533,7 @@ func TestOrchestratorAnswersAWorkersQuestionFromAPrinciple(t *testing.T) {
 	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
 	assert.Equal(t, "Period", again.stdin)
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>open</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>working</span>")
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "<span>decision</span> <span>#1</span> <span>by the orchestrator</span>")
 	assert.Contains(t, log, `<p class="answer">Period</p>`)

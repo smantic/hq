@@ -288,12 +288,13 @@ const (
 )
 
 // errNothingNew answers a tap to review when no task has closed and no loop has a new commit to read.
-var errNothingNew = errors.New("no task has closed and no repository with goals has changed since the last review")
+var errNothingNew = errors.New("nothing to review yet: no task has closed and no repository with goals has changed " +
+	"since the last review, so try again once a task closes")
 
 // errSettled is an answer to a card that is no longer open, other than the one it was settled with,
 // and errUnstored an answer that could not be stored, which leaves the card open.
 var (
-	errSettled  = errors.New("this card is already settled")
+	errSettled  = errors.New("this card was already answered: reload the page to see what still waits on you")
 	errUnstored = errors.New("the answer could not be stored")
 )
 
@@ -433,6 +434,7 @@ type server struct {
 	ctx        context.Context
 	workers    sync.WaitGroup
 	token      string
+	asker      string        // the key of an app that may only ask the user through /ask, and take its question back
 	signing    string        // the secret GitHub signs each webhook delivery with
 	temporal   client.Client // carries commands to the runners on other machines; nil when hq was started without one
 	pool       string        // the machine whose runner runs the workers of tasks that name none; it shares hq's disk
@@ -503,6 +505,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /workers", s.workerPage)
 	mux.HandleFunc("GET /chat", s.chatPage)
 	mux.HandleFunc("GET /{$}", s.queue)
+	mux.HandleFunc("GET /", s.missing)
 	mux.HandleFunc("GET /artifact/{card}/{index}", s.artifact)
 	mux.HandleFunc("GET /events", s.events)
 	// The cookie is sent by any page on a sibling port or host of the same site, so only same-origin posts pass.
@@ -1205,7 +1208,7 @@ func (s *server) searchLog(words string) (string, error) {
 		return "", err
 	}
 	_, entries = told(tasks, entries)
-	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Kind == proposal && e.Answered.IsZero() })
+	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Answered.IsZero() })
 	found := searched(entries, tasks, words)
 	number := numbers(tasks)
 	// numberedEntry is an entry with the number of its task, if it has one.
@@ -1224,7 +1227,9 @@ func (s *server) searchLog(words string) (string, error) {
 // ask raises a decision card for an agent that is not a worker of hq's, and replies with the user's answer once given.
 // The card outlives the request: a caller cut off asks again with the same body and joins it, or reads the answer.
 func (s *server) ask(w http.ResponseWriter, r *http.Request) {
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) != 1 {
+	authorization := []byte(r.Header.Get("Authorization"))
+	if subtle.ConstantTimeCompare(authorization, []byte("Bearer "+s.token)) != 1 &&
+		subtle.ConstantTimeCompare(authorization, []byte("Bearer "+s.asker)) != 1 {
 		http.Error(w, "bad token", http.StatusUnauthorized)
 		return
 	}
@@ -1533,6 +1538,7 @@ type shownCard struct {
 	Subject   string     `json:"subject"`
 	Created   time.Time  `json:"created"`
 	Link      string     `json:"link,omitempty"`
+	Notes     []string   `json:"notes,omitempty"`
 	Questions []string   `json:"questions,omitempty"`
 	Options   [][]string `json:"options,omitempty"`
 	Does      [][]string `json:"does,omitempty"`
@@ -1547,7 +1553,7 @@ func listCards(cards []*held, number map[string]int, text map[string]string) []s
 	for _, card := range cards {
 		listed := shownCard{
 			ID: card.ID, Kind: card.Kind, Where: card.Where(), Number: number[card.Session], Task: text[card.Session],
-			Subject: card.Subject, Created: card.Created, Link: card.Link, Artifacts: len(card.Artifacts),
+			Subject: card.Subject, Created: card.Created, Link: card.Link, Notes: card.Notes(), Artifacts: len(card.Artifacts),
 		}
 		for _, asked := range card.Choices {
 			labels, does := []string{}, []string{}
@@ -1630,8 +1636,8 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// A proposal is in the log once it is answered. Until then it is a card.
-	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Kind == proposal && e.Answered.IsZero() })
+	// A proposal, or a card to close a task, is in the log once it is answered. Until then it is a card.
+	entries = slices.DeleteFunc(entries, func(e entry) bool { return e.Answered.IsZero() })
 	// The filter offers each cause the log holds.
 	var causes []string
 	for _, e := range entries {
@@ -1834,7 +1840,8 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 			// The run goes on under hq's own context: a phone that drops the connection still finds the essay on the page.
 			err = s.compose(s.ctx, document, stated)
 			if err != nil {
-				http.Error(w, "The orchestrator did not write the essay: "+err.Error(), http.StatusInternalServerError)
+				http.Error(w, "The orchestrator did not write the essay. Tap the button to try again. What went wrong: "+
+					err.Error(), http.StatusInternalServerError)
 				return
 			}
 		}
@@ -1853,7 +1860,8 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case rewritten && document == "":
-		http.Error(w, "the document is empty", http.StatusBadRequest)
+		http.Error(w, "The document is empty. Type your principles, or reload the page to keep them as they are.",
+			http.StatusBadRequest)
 		return
 	case rewritten:
 		err = replace(filepath.Join(s.principles, commandmentsFile), []byte(document+"\n"))
@@ -1861,13 +1869,13 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 	// A delete sent twice finds nothing the second time, which is what it asked for.
 	case at < 0 && removed:
 	case at < 0:
-		http.Error(w, "no such principle", http.StatusNotFound)
+		http.Error(w, "This principle is no longer kept. Reload the page to see the ones that are.", http.StatusNotFound)
 		return
 	// The file is named from the directory's own listing, never from the form.
 	case removed:
 		err = os.Remove(filepath.Join(s.chat, entries[at].ID+".md"))
 	case text == "":
-		http.Error(w, "the principle is empty", http.StatusBadRequest)
+		http.Error(w, "The principle is empty. Type its words, or delete it.", http.StatusBadRequest)
 		return
 	default:
 		// A reply the orchestrator gave was to the old words, so it goes with them.
@@ -2000,12 +2008,12 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// The terminal UI offers the same repositories when it adds a task.
 	if r.Header.Get("Accept") == jsonType {
-		repositories := []string{}
-		for _, known := range offered {
-			repositories = append(repositories, known.Dir)
+		repositories := append([]project{}, offered...)
+		for _, name := range github {
+			repositories = append(repositories, project{name, name})
 		}
 		w.Header().Set("Content-Type", jsonType)
-		_ = json.NewEncoder(w).Encode(map[string]any{"repositories": slices.Concat(repositories, github)})
+		_ = json.NewEncoder(w).Encode(map[string]any{"repositories": repositories})
 		return
 	}
 	render(w, http.StatusOK, "tasks", struct {
@@ -2075,7 +2083,7 @@ func worded(tasks []entry, number map[string]int, waiting map[string]bool, queue
 			states[task.ID] = status{inLine, "waiting for #" + strconv.Itoa(number[ahead]) + " to close"}
 		default:
 			// With no cap on workers, a task that waits on neither has its worker already, or within the instant.
-			states[task.ID] = status{stillOpen, stillOpen}
+			states[task.ID] = status{stillOpen, "working"}
 		}
 	}
 	return states
@@ -2736,7 +2744,8 @@ func (s *server) orchestrate(ctx context.Context, said entry) {
 	}
 	if failed != nil {
 		// A result that could not be read in full does nothing, orders nothing, holds nothing back and keeps no principle.
-		turn = chatTurn{Reply: "The orchestrator did not answer: " + failed.Error()}
+		turn = chatTurn{Reply: "The orchestrator did not answer. Send your message again to ask once more.\n\n" +
+			"What went wrong: " + failed.Error()}
 	}
 	// With no message there is nothing of the user's to act on or to keep: the turn may only order.
 	if said.Subject == "" {
@@ -3136,7 +3145,7 @@ func (s *server) evaluate(ctx context.Context, started func()) error {
 				Subject: text,
 				Stops:   stops,
 			})
-			done.Subject += "\n\nProposed, in " + filepath.Clean(task.Dir) + ":\n" + text
+			done.Subject += "\n\nProposed, in " + proposed[len(proposed)-1].Where() + ":\n" + text
 			if stops != "" {
 				done.Subject += "\nWhen it is done, this should stop: " + stops
 			}
@@ -3695,9 +3704,8 @@ func closings(tasks []entry, later map[string][]ruling, found []contradiction, n
 			Machine: task.Machine,
 			Created: now,
 			By:      orchestrator,
-			Subject: "Your decision of " + made.day.Format("Jan 2") + " goes against this open task, so the " +
-				"review proposes to close it. Its questions wait until you answer.\n\nDecision: " + made.text +
-				"\n\nWhy: " + strings.TrimSpace(against.Why),
+			Subject: "Your decision of " + made.day.Format("Jan 2") + " goes against this task.\n\nDecision: " +
+				made.text + "\n\nWhy: " + strings.TrimSpace(against.Why) + "\n\nIts questions wait until you answer.",
 		})
 		told += "\n\nProposed to close, in " + task.Where() + ": " + cut(task.Subject) +
 			"\nIt goes against the decision of " + made.day.Format("Jan 2") + ": " + cut(made.text)
@@ -3793,10 +3801,7 @@ func (s *server) round(ctx context.Context, dir string) {
 		// A branch with no goals.md has no goals. One that cannot be read keeps those read last, as does a repository
 		// whose goals may be in a folder that cannot be read now.
 		if errors.Join(err, unread) == nil {
-			s.mu.Lock()
-			delete(s.goals, dir)
-			s.touch()
-			s.mu.Unlock()
+			s.remember(dir, nil, false)
 		}
 		return
 	}
@@ -3852,13 +3857,27 @@ func (s *server) round(ctx context.Context, dir string) {
 		}
 		read = append(read, goal{Words: heading, Last: last.ID})
 	}
-	s.mu.Lock()
-	s.goals[dir] = read
-	s.touch()
-	s.mu.Unlock()
+	s.remember(dir, read, true)
 	// As for a task from the form, one added beside another open task waits for the orchestrator to order them.
 	if added > 0 && open+added > 1 {
 		s.reorder(ctx)
+	}
+}
+
+// remember keeps dir's goals as a reading found them, or none when found is false, and writes every repository's to
+// the store, which hq shows at its next start until it reads them again. A reading not written still stands.
+func (s *server) remember(dir string, read []goal, found bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if found {
+		s.goals[dir] = read
+	} else {
+		delete(s.goals, dir)
+	}
+	s.touch()
+	written, err := json.Marshal(s.goals)
+	if err == nil {
+		_ = replace(filepath.Join(filepath.Dir(s.chat), goalsRead), written)
 	}
 }
 
@@ -4243,6 +4262,15 @@ func stranger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render(w, http.StatusUnauthorized, "pair", map[string]string{"Code": r.URL.Query().Get("code")})
+}
+
+// missing tells a paired device, in words and under the pages' tabs, that hq has no page at the address it opened.
+func (s *server) missing(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.paired(r); !ok {
+		stranger(w, r)
+		return
+	}
+	render(w, http.StatusNotFound, "missing", nil)
 }
 
 // policy is the content security policy of every page.
