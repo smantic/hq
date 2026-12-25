@@ -336,7 +336,7 @@ func TestRepositoryWithItsShareUsedUpWaitsForItsWeekToEnd(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 
 	// The share is used up, so the task waits for the week to end, with no card.
-	waits := "starts " + week.Local().Format("Jan 2 15:04")
+	waits := "starts " + week.Local().Format("Jan 2 at 3:04 PM")
 	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, waits) }, patience, tick)
 	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 	assert.Empty(t, turns)
@@ -422,7 +422,7 @@ func TestWorkerStoppedAtItsShareWaitsForItsWeekToEnd(t *testing.T) {
 	run.print <- "stopped:" + limits(0.12, week) + "\n" + limits(0.2, week) + "\n" + `{"is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":5}`
 
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "starts "+week.Local().Format("Jan 2 15:04"))
+		return strings.Contains(page(started, cookie, "/tasks").body, "starts "+week.Local().Format("Jan 2 at 3:04 PM"))
 	}, patience, tick)
 	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
@@ -693,6 +693,21 @@ func TestWorkerIsGivenTheUsersPrinciples(t *testing.T) {
 	worker := begin(t, turns, assign(t, started, cookie, greetingTask, repository(t)))
 
 	assert.Equal(t, greetingTask+"\n\nThe user's principles, which hold for this work as for all of theirs:\n"+document+"\n", worker.stdin)
+}
+
+func TestChecklistShowsOnTheTasksPageWithoutMarkdownMarks(t *testing.T) {
+	turns, lists := clerks(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+
+	// A model marks code and bold words though asked for plain words. The worker is given the list as it was written.
+	written := "`Greeting` ends with a **punctuation mark**"
+	next(t, lists).print <- typed(`{"criteria":["` + written + `"]}`)
+	worker := begin(t, turns, id)
+	assert.Equal(t, greetingTask+"\n\nhq checks your finished work against this list:\n- "+written, worker.stdin)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<ul class="about"><li>Greeting ends with a punctuation mark</li></ul>`)
 }
 
 func TestChecklistHoldsNothingOnTheStateOfTheBranch(t *testing.T) {

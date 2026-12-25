@@ -247,13 +247,17 @@ A repository on GitHub that cannot be cloned, such as one whose name is mistyped
 
 On the Tasks page a task's checklist shows under its text, after the line "hq checks the work against this list:".
 
+The checklist shows there without the Markdown marks around bold words and code, as a card shows a model's text. The worker and the judge are given it as it was written.
+
 The count of open tasks sits just above their list, under the form, nearer to the list than to the form.
 
-An open task's time reads "added", such as "added Dec 24 12:00", so it is not taken for how long it has had its state. A closed task's time follows how it ended, and is when it ended.
+An open task's time reads "added", such as "added Dec 24 at 12:00 PM", so it is not taken for how long it has had its state. A closed task's time follows how it ended, and is when it ended.
 
 The form names each box above it, "What you want" and "Repository", and "Machine" with `-temporal`, as `hq-tui` names them, so a box says what it is for once you have typed in it.
 
 A task you moved to another repository from its card says "moved to #3", naming the task made from it there, on the Tasks page and in the digest. That task says "moved from #2".
+
+Times read on the 12-hour clock, in the time zone of the machine `hq` runs on, such as "Dec 26 at 8:00 AM": on the Tasks page, the Log, the Queue's line about the Claude sign-in and its phone alert. The digest gives a time of day alone, such as "at 6:00 PM".
 
 ### A task as a workflow
 
@@ -412,6 +416,8 @@ The Principles page shows `COMMANDMENTS.md`, the document of your principles, an
 
 Above the list, the orchestrator says in its own words how it understands your principles, as an essay. Read it to check it understood them, then edit a principle it misread, or tell it on the Chat page. It writes the essay only when you tap the button, which takes a few minutes, and `hq` keeps it in `<store>/essay` after a line with a digest of the principles it read. Loading the page never runs it. Once you add, edit or delete a principle, the page marks the essay as written before that change and offers the button again.
 
+The essay is asked for plain prose, and shows without the marks around bold words and code that a model writes anyway.
+
 A principle can also be a file put in `<store>/chat/` with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
 
 A worker is given your principles too, after the task, when its session starts.
@@ -546,6 +552,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A `failure` card leads with what stopped. What went wrong, in the words of what failed, follows under Details.
 - A worker, the orchestrator that sums up a card or asks about a task, and the Chat page's replies never cite a pull request or its number to you: each says what the work does or will do.
 - The summary that leads a card, and a question asked before a worker starts, are asked for plain text to read at a glance: no Markdown, no file path, flag, commit or error code, and the question first. A summary is asked to keep to 40 words. A worker is asked not to write "Recommended" in an option, since the card marks it.
+- The Log shows the orchestrator's and the judge's answers, and a verdict kept from you, without those marks too. An answer of yours shows as you wrote it.
 
 #### `question`
 
@@ -636,6 +643,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A review may withdraw a proposal that has waited more than three days, when the problem it was to fix is fixed. It then leaves the Queue and shows on the Log page, answered by the orchestrator.
 - A loop's proposal shows the budget the loop recommends, and a task added from it starts with that budget.
 - Add task is marked Recommended, as `hq` puts the card up to propose it. It is still your tap alone.
+- The review and the loops are asked to begin each proposal with one short sentence, on a line of its own, that says in plain words what the task changes and why. That sentence leads the card in large type and is what its phone alert says. The rest, with the files to change, is for the worker.
 
 #### `close`
 
@@ -687,6 +695,7 @@ Three loops read each repository that has a `goals.md`: one for design and UX, o
 - Each read is a `loop` entry on the Log page, with what the loop found.
 - The entry of a loop that did not run says that its next run reads the same commit, or the branch again when the branch could not be read. What went wrong is inside the entry.
 - A fetch of a repository's branch that another git in the same clone raced, as a task's fetch can, is tried again. A loop whose branch still cannot be read is logged as one that did not run, not left out.
+- An entry's line reads "Read the latest commit of the branch.", or "Tried to read" it. The commit itself is inside the entry.
 
 ### A question from another agent
 
@@ -871,7 +880,7 @@ The orchestrator also holds back a task whose work would change the same code as
 
 A task `hq` added to unblock other work, or to fix its process for that work, holds back only that work. A held task does not wait for it, so the other tasks in the repository go on while that work waits.
 
-Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 02:00". At that time its worker starts. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
+Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 at 2:00 AM". At that time its worker starts. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
 
 Close this task on the Tasks page, then Close task #3 under it, stops the worker and closes the task.
 
@@ -897,7 +906,7 @@ When the orchestrator's turn fails, its reply says that it did not answer and th
 
 The Tasks page marks an open task that has its worker "working", as the Workers page counts it.
 
-The page shows a reply as it is, so the orchestrator is asked to reply in plain sentences with no Markdown.
+The orchestrator is asked to reply in plain sentences with no Markdown, and the page shows a reply without the marks around bold words and code that a model writes anyway.
 
 A task it could not add in a repository no task has used shows under its reply as "Not added", with the repository's name and the Tasks page to add the first one on.
 

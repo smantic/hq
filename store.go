@@ -119,6 +119,12 @@ func elapsed(span time.Duration) string {
 	return strconv.Itoa(int(count)) + " " + unit + "s"
 }
 
+// when writes a moment as the pages and alerts give it, in hq's time zone and on the user's 12-hour clock:
+// "Dec 26 at 8:00 AM".
+func when(moment time.Time) string {
+	return moment.Local().Format("Jan 2 at 3:04 PM")
+}
+
 // unapproved is whether an agent added the task and the user has not approved it. The orchestrator reads none of it.
 func (e entry) unapproved() bool { return e.Pending && e.Moved == "" }
 

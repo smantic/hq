@@ -1473,7 +1473,8 @@ func (m *merge) mergeable(ctx context.Context) string {
 		return found + " hq could not merge that branch into the worktree: " + err.Error()
 	}
 	m.back, m.red = true, true
-	return found + " hq has merged that branch into your work. Resolve each conflict and commit the merge."
+	return found + " hq has merged that branch into the worker's worktree. " +
+		"The worker resolves each conflict and commits the merge."
 }
 
 // stalled is why checks that hq ran again still could not run. It is never the user's to hear of: work whose own

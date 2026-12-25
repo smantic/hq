@@ -541,7 +541,7 @@ func TestWorkerRefusedAtAUsageLimitRunsTheSameTurnOnceItResets(t *testing.T) {
 
 	// The task waits for the limit to reset, with no card and no new session started in place of the refused one.
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
+		return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 at 3:04 PM"))
 	}, patience, tick)
 	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 	again := next(t, turns)
@@ -575,7 +575,7 @@ func TestSignInPushIsNotSentAgainAfterARestart(t *testing.T) {
 		}
 		return bodies
 	}
-	signIn := "The Claude sign-in on hq's machine ends " + ends.Local().Format("Jan 2 at 15:04") +
+	signIn := "The Claude sign-in on hq's machine ends " + ends.Local().Format("Jan 2 at 3:04 PM") +
 		": can you sign in again before then?"
 	signIns := func() []string { return slices.DeleteFunc(alerts(), func(body string) bool { return body != signIn }) }
 	id := assign(t, started, cookie, greeting, repo)
@@ -596,7 +596,7 @@ func TestSignInPushIsNotSentAgainAfterARestart(t *testing.T) {
 	}, patience, tick)
 	assert.Len(t, alerts(), 3)
 	assert.Equal(t, []string{signIn}, signIns())
-	assert.Contains(t, page(again, cookie, "/").body, `<p class="warning">The Claude sign-in ends `+ends.Local().Format("Jan 2 15:04"))
+	assert.Contains(t, page(again, cookie, "/").body, `<p class="warning">The Claude sign-in ends `+ends.Local().Format("Jan 2 at 3:04 PM"))
 }
 
 func TestRunnerCarriesAWorkersUsageAndResultHowEverMuchItPrinted(t *testing.T) {

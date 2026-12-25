@@ -227,8 +227,7 @@ func (s *server) claude(
 		ends, unread := time.Parse(time.RFC3339, turn.Ends)
 		if unread == nil && machine == "" {
 			told := entry{ID: "sign-in-" + digest(turn.Ends), Repo: "hq", Kind: "sign-in", Created: time.Now().UTC(),
-				Subject: "The Claude sign-in on hq's machine ends " + ends.Local().Format("Jan 2 at 15:04") +
-					": can you sign in again before then?"}
+				Subject: "The Claude sign-in on hq's machine ends " + when(ends) + ": can you sign in again before then?"}
 			s.mu.Lock()
 			s.signIn = ends
 			_, untold := load(s.asks, told.ID)
