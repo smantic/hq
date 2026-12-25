@@ -273,6 +273,7 @@ What to know:
 - What Temporal holds decides what `hq` does next, a merge on your word included. Whoever Temporal takes calls from can forge it: see [Temporal that checks who calls it](#temporal-that-checks-who-calls-it).
 - The orchestrator's questions before a worker starts are asked inside the step of the worker's turn, so the Temporal UI shows that step while their cards wait on you.
 - A card that comes back sends no push: your devices were told of it once. A question the orchestrator asked before a worker starts comes back as it was, with no new read, so a push to its branch while `hq` was down is seen at the branch's next push.
+- Your devices are told of a card again only when what it asks changes, not when its summary is worded anew.
 
 ### Tasks on another machine
 

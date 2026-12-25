@@ -243,13 +243,14 @@ func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
 	j.site.open = append(j.site.open, card)
 	j.site.mu.Unlock()
 	j.site.amend(j.task.ID, func(stored *entry) { stored.Asking = &asked })
-	j.tell(ctx, card, digest(fmt.Sprint(asked)), text)
 	shown := "A card on the queue asks the user this now:\n" + asked.Question + "\nIts options:\n"
 	for _, offered := range asked.Options {
 		shown += "- " + offered.Label + "\n"
 	}
 	shown += "If it is still the user's to decide, list it first in these words, " +
 		"without each option that no longer holds.\n\n"
+	// The card is known by its question, its options and why the orchestrator would pick the first.
+	j.tell(ctx, card, digest(asked.Why+"\n"+shown), text)
 	for {
 		select {
 		case answer, answered := <-card.done:

@@ -380,6 +380,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq`'s own pages, cards, phone alerts and terminal UI are held to his design standard of 2026-12-24: names not paths, each card leading with its question in large type, a phone alert as one short question, Close and Cancel set apart and asking once, what failed in its own words under Details, an empty page saying what to do, and every page checked at 320px by the layout test.
 - Work that waits on a task to fix CI or `hq` keeps the commit of the branch its checks failed on, and is checked again once the branch on GitHub is elsewhere, also after a restart. Compared with the branch as last fetched, work parked before a restart missed a fix that another task's fetch had brought in first.
 - A question asked before a worker starts, a proposal and a card to close a task send no push when a restart shows them again. On 2026-12-25 one question was asked again in new words, and pushed, at two restarts 28 minutes apart.
+- A card's push is known by what the card asks, so a summary worded anew, or a field `hq` adds to what it keeps of a task, sends no second push. On 2026-12-25 a deploy that added such a field sent the pushes of six waiting cards again.
 
 ### Tests
 

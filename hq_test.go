@@ -1143,7 +1143,7 @@ func TestCardOfATaskSurvivesARestartWithTemporal(t *testing.T) {
 }
 
 func TestReviewCardForAFaultOfHqsOwnToolsIsCheckedAgainAfterARestart(t *testing.T) {
-	turns := agents(t)
+	turns, summaries := scribes(t)
 	repo, bare := hub(t)
 	address, store, home := temporal(t), t.TempDir(), t.TempDir()
 	started := start(t, store, home, "-temporal", address)
@@ -1157,16 +1157,18 @@ func TestReviewCardForAFaultOfHqsOwnToolsIsCheckedAgainAfterARestart(t *testing.
 	// The judge does not answer, and the orchestrator finds no task that would put that right.
 	next(t, turns).print <- ""
 	next(t, turns).print <- typed(`{"text":"","dir":""}`)
-	waitForCard(t, started, cookie, "the judge did not answer")
+	next(t, summaries).print <- typed(`{"summary":"The judge could not read the work. Should hq merge it?"}`)
+	waitForCard(t, started, cookie, "The judge could not read the work. Should hq merge it?", "the judge did not answer")
 	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
 	require.Equal(t, 0, started.stop())
 
 	// The card came from a fault of hq's own tool, so the next hq checks the work again. The judge fails again, and
-	// the same card comes back, with no second push.
+	// the same card comes back, summed up in new words, with no second push.
 	again := start(t, store, home, "-temporal", address)
 	next(t, turns).print <- ""
 	next(t, turns).print <- typed(`{"text":"","dir":""}`)
-	waitForCard(t, again, cookie, "the judge did not answer")
+	next(t, summaries).print <- typed(`{"summary":"The work was not judged. Should it merge?"}`)
+	waitForCard(t, again, cookie, "The work was not judged. Should it merge?", "the judge did not answer")
 	require.Equal(t, 0, again.stop())
 	assert.Len(t, device.received(), 1)
 
