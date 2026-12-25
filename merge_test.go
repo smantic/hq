@@ -2268,7 +2268,7 @@ func TestPullRequestGitHubWouldNotMergeGoesBackToTheWorker(t *testing.T) {
 			// GitHub would refuse the merge, so the work goes back to the worker after its checks, with no card and no judge.
 			again := next(t, turns)
 			assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+test.back+
-				"hq has merged that branch into your work. Resolve each conflict and commit the merge."))
+				"hq has merged that branch into the worker's worktree. The worker resolves each conflict and commits the merge."))
 			assert.Contains(t, calls(t, bare), "run watch 7")
 			assert.Contains(t, calls(t, bare), "pr view hq/"+id+" --json mergeable,mergeStateStatus ")
 			assert.NotContains(t, calls(t, bare), "pr merge")
@@ -2297,7 +2297,7 @@ func TestPullRequestThatConflictsAndSoStartsNoCheckGoesBackToTheWorker(t *testin
 	again := next(t, turns)
 	assert.True(t, strings.HasPrefix(again.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
 		"Not merged: GitHub says the pull request conflicts with the repository's branch. "+
-		"hq has merged that branch into your work. Resolve each conflict and commit the merge."))
+		"hq has merged that branch into the worker's worktree. The worker resolves each conflict and commits the merge."))
 	assert.NotContains(t, calls(t, bare), "pr reopen")
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }

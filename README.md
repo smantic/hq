@@ -247,11 +247,13 @@ On the Tasks page a task's checklist shows under its text, after the line "hq ch
 
 The count of open tasks sits just above their list, under the form, nearer to the list than to the form.
 
-An open task's time reads "added", such as "added Dec 24 12:00", so it is not taken for how long it has had its state. A closed task's time follows how it ended, and is when it ended.
+An open task's time reads "added", such as "added Dec 24 at 12:00 PM", so it is not taken for how long it has had its state. A closed task's time follows how it ended, and is when it ended.
 
 The form names each box above it, "What you want" and "Repository", and "Machine" with `-temporal`, as `hq-tui` names them, so a box says what it is for once you have typed in it.
 
 A task you moved to another repository from its card says "moved to #3", naming the task made from it there, on the Tasks page and in the digest. That task says "moved from #2".
+
+Times read on the 12-hour clock, in the time zone of the machine `hq` runs on, such as "Dec 26 at 8:00 AM": on the Tasks page, the Log, the Queue's line about the Claude sign-in and its phone alert. The digest gives a time of day alone, such as "at 6:00 PM".
 
 ### A task as a workflow
 
@@ -634,6 +636,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A review may withdraw a proposal that has waited more than three days, when the problem it was to fix is fixed. It then leaves the Queue and shows on the Log page, answered by the orchestrator.
 - A loop's proposal shows the budget the loop recommends, and a task added from it starts with that budget.
 - Add task is marked Recommended, as `hq` puts the card up to propose it. It is still your tap alone.
+- The review and the loops are asked to begin each proposal with one short sentence, on a line of its own, that says in plain words what the task changes and why. That sentence leads the card in large type and is what its phone alert says. The rest, with the files to change, is for the worker.
 
 #### `close`
 
@@ -684,6 +687,7 @@ Three loops read each repository that has a `goals.md`: one for design and UX, o
 - A repository whose share of the weekly limit is used up is not read.
 - Each read is a `loop` entry on the Log page, with what the loop found.
 - The entry of a loop that did not run says that its next run reads the same commit. What went wrong is inside the entry.
+- An entry's line reads "Read the latest commit of the branch.", or "Tried to read" it. The commit itself is inside the entry.
 
 ### A question from another agent
 
@@ -866,7 +870,7 @@ The orchestrator also holds back a task whose work would change the same code as
 
 A task `hq` added to unblock other work, or to fix its process for that work, holds back only that work. A held task does not wait for it, so the other tasks in the repository go on while that work waits.
 
-Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 02:00". At that time its worker starts. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
+Tell the orchestrator when a task is to begin, such as "run the upgrade tonight at 2am", and it gives the task a start time. Until then the task gets no worker, and the Tasks page marks it "starts Nov 17 at 2:00 AM". At that time its worker starts. The start time is kept in the task's file, so it holds across a restart. A start time in the past starts at once. The orchestrator works the time out from the time on the machine `hq` runs on, so name your time zone if it is not that machine's. A start it gives that is not a time with its offset adds no task, and its reply says so.
 
 Close this task on the Tasks page, then Close task #3 under it, stops the worker and closes the task.
 

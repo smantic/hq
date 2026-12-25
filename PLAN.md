@@ -386,6 +386,8 @@ One line for each piece. A new piece is a new line at the end.
 - Cards, their phone alerts and the Log show a model's text without Markdown's bold and code marks. On 2026-12-25 four of the four review cards on his Queue held them in the worker's report, though workers are asked for none, and summaries held backticks.
 - A review card lists the files that would land, and how its checks ended, in words, and shows its pull request only as its button. On 2026-12-25 git's own list on the cards wrapped into lines of plus signs on a phone, and each card gave its pull request's address twice.
 - A goal's task leads with the goal's own words, and ends with the file the goal is in. On 2026-12-25 every task from the wallet's goals began with the same line naming that file.
+- A proposal is asked to begin with one short plain sentence, which leads its card and its phone alert, and a loop's line in the Log says what it read in words. On 2026-12-25 a proposal on his Queue led with a paragraph of about 180 words with file paths and permission names, and each loop's line was a commit's code.
+- Times on the pages, the sign-in alert and the digest read on the 12-hour clock, as "Dec 26 at 8:00 AM", the way times are written in the US, where he is. Until 2026-12-25 they read as 24-hour times.
 
 ### Tests
 

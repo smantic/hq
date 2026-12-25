@@ -1034,7 +1034,7 @@ func TestQueueWarnsOnceBeforeTheClaudeSignInEnds(t *testing.T) {
 				count := 0
 				for _, sent := range device.received() {
 					alert := device.open(t, sent.body)
-					asked := "The Claude sign-in on hq's machine ends " + test.ends.Local().Format("Jan 2 at 15:04") +
+					asked := "The Claude sign-in on hq's machine ends " + test.ends.Local().Format("Jan 2 at 3:04 PM") +
 						": can you sign in again before then?"
 					if alert["title"] == "hq" && alert["body"] == asked {
 						count++
@@ -1054,7 +1054,7 @@ func TestQueueWarnsOnceBeforeTheClaudeSignInEnds(t *testing.T) {
 
 			queue := page(started, cookie, "/").body
 			// The line asks for something on hq's machine, so it shows as a warning.
-			line := `<p class="warning">The Claude sign-in ends ` + test.ends.Local().Format("Jan 2 15:04") + ". Sign in again on the machine hq runs on"
+			line := `<p class="warning">The Claude sign-in ends ` + test.ends.Local().Format("Jan 2 at 3:04 PM") + ". Sign in again on the machine hq runs on"
 			if test.warn {
 				assert.Contains(t, queue, line)
 				assert.Equal(t, 1, signIns())
@@ -4727,7 +4727,9 @@ func TestTaskTheOrchestratorSchedulesWaitsForItsStartAcrossARestart(t *testing.T
 	asked.print <- typed(`{"reply":"Added.","tasks":[{"text":"Greet in French","dir":"` + repo + `","start":"` + at.Format(time.RFC3339) + `","quote":"Greet in French in an hour"}]}`)
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>starts "+at.Local().Format("Jan 2 15:04")+"</span>")
+	// A time reads as the user says it, on the 12-hour clock: "starts Dec 26 at 8:00 AM".
+	assert.Regexp(t, `<span>starts [A-Z][a-z]{2} [0-9]{1,2} at [0-9]{1,2}:[0-9]{2} [AP]M</span>`, page(started, cookie, "/tasks").body)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>starts "+at.Local().Format("Jan 2 at 3:04 PM")+"</span>")
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
 	// The scheduled task is first in the order, so a worker for the next task proves it was passed over.
 	wave := assign(t, started, cookie, "Wave", other)
@@ -4738,7 +4740,7 @@ func TestTaskTheOrchestratorSchedulesWaitsForItsStartAcrossARestart(t *testing.T
 
 	restarted := start(t, store, home)
 
-	assert.Contains(t, page(restarted, cookie, "/tasks").body, "<span>starts "+at.Local().Format("Jan 2 15:04")+"</span>")
+	assert.Contains(t, page(restarted, cookie, "/tasks").body, "<span>starts "+at.Local().Format("Jan 2 at 3:04 PM")+"</span>")
 	later := say(restarted, cookie, uuid.New().String(), "What is open?")
 	asked = next(t, turns)
 	assert.Contains(t, asked.stdin, "#2 open, starts at "+at.UTC().Format(time.RFC3339)+", in "+repo+": Greet in French\n")
@@ -4929,6 +4931,8 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	for _, flag := range []string{"--model\nclaude-fable-5-2\n", "--tools\n\n", "--no-session-persistence\n"} {
 		assert.Contains(t, review.flags, flag)
 	}
+	// A proposal's first line leads its card and its phone alert, so it is asked for as one short plain sentence.
+	assert.Contains(t, review.flags, "Begin text with one short sentence, on a line of its own, that tells the user in plain words")
 	assert.True(t, strings.HasPrefix(review.stdin, "The rules hq gives its agents, as they are in hq's source, version "))
 	assert.Contains(t, review.stdin, "- To each worker: You are a worker for hq")
 	assert.Contains(t, review.stdin, "Directories you may propose a task in:\n- "+repo+"\n")
@@ -5071,7 +5075,7 @@ func TestDigestTellsOfEachReviewOfHqsWork(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">1 task closed, 1 review ran</p>`)
 	}, patience, tick)
-	assert.Regexp(t, "Review of hq&#39;s work at [0-9]{2}:[0-9]{2}: 0 of 1 tasks merged with no help from you. Tasks are canceled before their first turn ends.\n"+
+	assert.Regexp(t, "Review of hq&#39;s work at [0-9]{1,2}:[0-9]{2} [AP]M: 0 of 1 tasks merged with no help from you. Tasks are canceled before their first turn ends.\n"+
 		"Tasks proposed: 1.</pre>", page(started, cookie, "/log").body)
 }
 
@@ -5096,7 +5100,7 @@ func TestDigestTellsOfEachLoopThatRan(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">3 loops ran</p>`)
 	}, patience, tick)
-	assert.Regexp(t, filepath.Base(repo)+" at [0-9]{2}:[0-9]{2}: The security loop found nothing worth a task.", page(started, cookie, "/log").body)
+	assert.Regexp(t, filepath.Base(repo)+" at [0-9]{1,2}:[0-9]{2} [AP]M: The security loop found nothing worth a task.", page(started, cookie, "/log").body)
 }
 
 func TestNextReviewIsShownWhatEachProposalWasToStop(t *testing.T) {
@@ -5285,6 +5289,7 @@ func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testin
 		for _, flag := range []string{"--model\nclaude-fable-5-2\n", "--safe-mode\n", "--tools\nRead,Grep,Glob\n", "--no-session-persistence\n", "--max-budget-usd\n2.00\n", "Look only for "} {
 			assert.Contains(t, loop.flags, flag)
 		}
+		assert.Contains(t, loop.flags, "Begin text with one short sentence, on a line of its own, that tells the user in plain words")
 		assert.NotEqual(t, repo, loop.dir)
 		cloned, err := os.ReadFile(filepath.Join(loop.dir, "goals.md"))
 		require.NoError(t, err)
@@ -5312,7 +5317,9 @@ func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testin
 	assert.Contains(t, log, `<p class="answer">The design and UX loop proposed a task.</p>`)
 	assert.Contains(t, log, `<p class="answer">The readable code loop found nothing worth a task.</p>`)
 	assert.Contains(t, log, `<p class="answer">The security loop did not run. Its next run reads the same commit.</p>`)
-	assert.Contains(t, log, `<p class="about">Tried to read `)
+	// A loop's line in the Log says what it read in words. The commit is under it.
+	assert.Contains(t, log, `<p class="about">Read the latest commit of the branch.</p>`)
+	assert.Contains(t, log, `<p class="about">Tried to read the latest commit of the branch.</p>`)
 	assert.Contains(t, log, ".\n\nWhat went wrong: ")
 
 	// Only the loop that did not run reads the same commit again.
