@@ -942,6 +942,8 @@ Turn on notifications says why when it cannot: the browser has no notifications 
 
 A page with nothing to show says what you can do, such as "No open tasks. Add one above, in your own words."
 
+What failed, in its own words, follows "What went wrong:" under Details, wherever a page shows it: on a refused form, a failure card, a failed reply on the Chat page, the Queue's line about your commandments and the Workers page.
+
 Each worktree is a clone made with `git clone --no-local`, so it shares no git folder and no object file with the repository. `hq` runs its own git in the repository only, and reads a worker's commit by fetching it from the worktree, which runs none of the hooks or settings a worker can put in the worktree's git folder. git runs inside a worktree only where its worker runs: to make it, to see whether the worker left files uncommitted, and to leave a conflict open. With `-workers`, that is the workers' container, so nothing a worker writes in its worktree runs in `hq`'s.
 
 In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as your checkout last fetched them, also after a `git fetch` in the worktree. So `origin/<branch>` is the branch the work merges into. Your checkout's own branches, which can hold commits you never pushed, are not shown there.

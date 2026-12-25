@@ -1476,6 +1476,46 @@ func TestEnterInACardsBoxSendsOnlyWhatWasTyped(t *testing.T) {
 	assert.Equal(t, "End it with a period", strings.TrimSpace(next(t, turns).stdin))
 }
 
+func TestRefusedFormSaysWhatToDoAndFoldsWhatFailedUnderDetails(t *testing.T) {
+	turns := agents(t)
+	bin := t.TempDir()
+	// The fake gh finds no such repository, as GitHub answers for a name it does not know.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+		`case "$1 $2" in`+"\n"+
+		`"repo clone") echo "GraphQL: Could not resolve to a Repository with the name 'acme/nothing'." >&2; exit 1 ;;`+"\n"+
+		"esac\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	tab := browser(t, started, cookie)
+	limited, stop := context.WithTimeout(tab, patience)
+	defer stop()
+
+	reason := chromedp.CSS(`form + [role=alert]`)
+	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/tasks"),
+		chromedp.SendKeys(chromedp.CSS(`textarea[name=text]`), "First task"),
+		chromedp.SendKeys(chromedp.CSS(`input[name=dir]`), "acme/nothing"),
+		chromedp.Click(chromedp.CSS(`form[action="/tasks"] button`)), chromedp.WaitVisible(reason)))
+
+	// The reason says what to do next as a sentence. What failed, in its own words, is under a closed Details.
+	shown, err := chromedp.Run(limited, chromedp.Evaluate[[]string](`(() => {
+		const alert = document.querySelector('form + [role=alert]'), details = alert.querySelector('details.more');
+		return [alert.firstChild.textContent, String(details.open), details.querySelector('summary').textContent,
+			details.querySelector('.text').textContent];
+	})()`))
+	require.NoError(t, err)
+	require.Len(t, shown, 4)
+	assert.Equal(t, []string{
+		"hq could not clone acme/nothing from GitHub. Check its name, and that hq's GitHub login can read it.", "false", "Details",
+	}, shown[:3])
+	assert.True(t, strings.HasPrefix(shown[3], "What went wrong: "))
+	// What was typed stays in the form, to send again.
+	typed, err := chromedp.Run(limited, chromedp.Evaluate[string](`document.querySelector('textarea[name=text]').value`))
+	require.NoError(t, err)
+	assert.Equal(t, "First task", typed)
+	assert.Empty(t, turns)
+}
+
 func TestPageSaysWhenHqCannotBeReached(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
