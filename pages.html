@@ -192,7 +192,7 @@
 </html>
 {{end}}
 
-{{define "took"}}{{with .Turns}} <span>{{.}} {{if eq . 1}}turn{{else}}turns{{end}}</span>{{end}}{{template "spent" .}}{{with .Sent}} <span>sent back {{.}}</span>{{end}}{{with .Waited}} <span>waited on you {{elapsed .}}</span>{{end}}{{end}}
+{{define "took"}}{{with .Turns}} <span>{{.}} {{if eq . 1}}turn{{else}}turns{{end}}</span>{{end}}{{template "spent" .}}{{with .Sent}} <span>sent back {{if eq . 1}}once{{else}}{{.}} times{{end}}</span>{{end}}{{with .Waited}} <span>waited on you {{elapsed .}}</span>{{end}}{{end}}
 
 {{define "spent"}}{{if .Budget}} <span>used {{points .Total}} of {{points .Budget}} points</span>{{else if .Total}} <span>used {{points .Total}} points</span>{{end}}{{end}}
 

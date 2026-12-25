@@ -4821,6 +4821,30 @@ func TestCardSaysHowLongItHasWaitedInWords(t *testing.T) {
 	}
 }
 
+func TestTaskSaysInWordsHowOftenItsWorkWasSentBack(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		sent string
+		want string
+	}{
+		{name: "work sent back once says once", sent: "1", want: "<span>sent back once</span>"},
+		{name: "work sent back more often says how many times", sent: "2", want: "<span>sent back 2 times</span>"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := t.TempDir()
+			// A task that closed earlier, whose work hq sent back to its worker that often.
+			id := uuid.New().String()
+			require.NoError(t, os.MkdirAll(filepath.Join(store, "tasks"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(store, "tasks", id+".md"), []byte("---\nid: "+id+
+				"\nkind: task\ndir: "+repository(t)+"\ncreated: 2026-12-24T09:00:00Z\nanswered: 2026-12-24T11:00:00Z"+
+				"\nby: device\nanswer: Accept\nturns: 3\nsent: "+test.sent+"\n---\n\nFix the typo\n"), 0o600))
+			started := start(t, store, t.TempDir())
+
+			assert.Contains(t, page(started, pair(t, started), "/tasks").body, "<span>3 turns</span> "+test.want)
+		})
+	}
+}
+
 // reviewNow taps the Log page's button that runs the review of hq's work.
 func reviewNow(started site, cookie string) <-chan reply {
 	sent := make(chan reply, 1)
