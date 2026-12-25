@@ -425,7 +425,7 @@ A worker's question links its task's pull request too, while that pull request i
 - A repository with no `origin` is not pushed. One whose `origin` is not on GitHub is pushed and gets no pull request, and accepted work is pushed to its branch (see Merging).
 - On GitHub, work lands only through its pull request, so work that could not be pushed is not merged. The card says why. Put the cause right and tap Accept: `hq` tries the push again.
 - `hq` does not push a task whose starting commit is not on `origin` as far as this clone knows: the branch would carry your own unpushed commits to GitHub. A GitHub task starts from `origin`, so this applies only to the other repositories.
-- After a worker has resolved a conflict, the merge is pushed only if every commit of yours it brought in is on `origin`. Otherwise the work is not pushed.
+- After a worker has merged other work in, as when it resolves a conflict, the merge is pushed only if every commit it brought in is on `origin`, or on the fork the work goes to, as another task's open work is. Otherwise the work is not pushed.
 - `hq` does not push work that changes a hidden file or anything in a hidden directory, such as `.github/workflows/`, to the repository itself until you tap Accept. A workflow pushed there runs on GitHub at once with the repository's secrets, so that work comes to you first, because it is not a kind of file that merges without you.
 - On GitHub, accepted work reaches your checkout only when you pull. `hq` leaves the checkout as it is.
 - Once a task has a pull request on GitHub, the Tasks page links it by its number.

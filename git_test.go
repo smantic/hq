@@ -330,6 +330,47 @@ func TestMergeOfWhatOriginGainedSinceHqLastFetchedIsPushedForReview(t *testing.T
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
 
+func TestWorkBuiltOnAnotherTasksBranchOnTheForkIsPushedForReview(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	// hq's login is factory, whose fork of the person's repository git reaches in a bare repository on disk.
+	fork := t.TempDir()
+	require.NoError(t, exec.Command("git", "init", "-q", "--bare", fork).Run())
+	require.NoError(t, exec.Command("git", "-C", repo, "config", "url."+fork+".insteadOf", "git@github.com:factory/greet.git").Run())
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.repo"), []byte("User false\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.fork"), []byte("factory/greet\n"), 0o600))
+	// Another task's work is that task's branch in the repository, and hq pushed it to the fork, not to origin.
+	other := t.TempDir()
+	require.NoError(t, exec.Command("git", "clone", "-q", "-b", "main", bare, other).Run())
+	commit(t, other, "notes.txt", "Another task's work.\n")
+	require.NoError(t, exec.Command("git", "-C", other, "push", "-q", fork, "HEAD:refs/heads/hq/other").Run())
+	require.NoError(t, exec.Command("git", "-C", repo, "fetch", "-q", other, "HEAD:refs/heads/hq/other").Run())
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	// The worker merges that task's branch, as the orchestrator may tell it to build on it, then commits its own change.
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "fetch", "-q", repo, "hq/other").Run())
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+		"-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "--no-edit", "FETCH_HEAD").Run())
+	commit(t, worker.dir, "greet.go", greetingCode)
+	made, err := exec.Command("git", "-C", worker.dir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+
+	worker.print <- typed(greetingDone)
+
+	// What the merge brought in is on GitHub already, so the work is pushed to the fork for review, then checked,
+	// judged and merged from there.
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(calls(t, bare), "pr merge factory:hq/"+id+" --merge --match-head-commit "+strings.TrimSpace(string(made))+" --repo acme/greet\n")
+	}, patience, tick)
+	pushed, err := exec.Command("git", "-C", fork, "rev-parse", "--verify", "-q", "refs/heads/hq/"+id).Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(made), string(pushed))
+	assert.NotContains(t, page(started, cookie, "/log").body, "Not pushed for review")
+}
+
 func TestReviewBranchFollowsACommitTheWorkerAmended(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
