@@ -4530,6 +4530,7 @@ func TestWorkersPageSaysWhenTemporalCannotBeAsked(t *testing.T) {
 	cookie := pair(t, started)
 	require.Contains(t, page(started, cookie, "/workers").body, "<b>pool</b>")
 
+	server.Client().Close()
 	require.NoError(t, server.Stop())
 
 	workers := page(started, cookie, "/workers")

@@ -399,6 +399,7 @@ The count below is the one taken on 2026-11-17. A task does not change it; `go t
 - On 2026-11-30, after the lint rules and the split of `step`, the same two failed in such a container and all others passed. Both passed there once run as a user other than root.
 - `TestEveryPageWorksOnAPhoneAndForEveryone` lays every page out in Chromium on a 320-pixel phone and a desktop, and fails on axe-core's WCAG 2.2 A and AA findings, sideways scroll or a focus with no outline. It found the Principles document's box, which the keyboard could not scroll, and the Workers page's budgets, which kept no order. On 2026-12-22 every page was also rendered as three phones (320, 360 and 412 pixels wide) and each fit the screen.
 - Since 2026-12-25 `TestEveryPageWorksOnAPhoneAndForEveryone` also measures each box's hint words against the box, which axe-core does not, and fails under 4.5 to 1. It fails too on a box with no label whose spoken name does not hold the words it shows.
+- The Temporal server a test starts keeps a client of its own, which the SDK's `Stop` leaves open and which dials the server's port long after it stops. On 2026-12-25 that client reached a later test's fake `claude` on the reused port and failed it with a stray `PRI *`. The tests close it before they stop the server.
 
 ### Proven and not proven
 
