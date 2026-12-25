@@ -1076,7 +1076,7 @@ const (
 	// Each kind of card heads its answers with what they do, and what typed words do.
 	reviewHeading   = "<legend>Accept this work? Or type what to change, and the worker gets your words.</legend>"
 	decisionHeading = "<legend>What should the worker do? Pick an answer, or type your own, and the worker goes on with it.</legend>"
-	questionHeading = "<legend>What is your answer? Your task leaves this open. Pick one, or type your own: it is added to the task.</legend>"
+	questionHeading = "<legend>What is your answer? Your task does not say. Pick one, or type your own: it is added to the task.</legend>"
 	failureHeading  = "<legend>What should hq do next? Pick an answer, or type what the worker should do instead.</legend>"
 )
 

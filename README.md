@@ -131,6 +131,7 @@ A task that names no machine then has its worker's turns run in that container, 
 - While `hq` is away, a worker's permission prompt fails, and the worker carries on without that call. One raised in the moment before `hq` has taken the task up again is ignored, and the worker carries on without that call too.
 - Restarting the workers' container ends its workers. Their turns fail and each gets a card with Retry.
 - If that container is down, a worker's turn waits for it to come back. The chat, the judge and the orchestrator's answers still work.
+- Meanwhile the Tasks page says such a task is waiting for that machine to come on, as for a task on another machine.
 - Do not roll that container out with every new image, or it restarts as often as `hq` does.
 - If that container is down, finished work waits for it too before it merges, since `hq` asks it whether the worker left files uncommitted.
 
@@ -295,7 +296,7 @@ What is different for such a task:
 - Its worker cannot ask for a command. A prompt it raises is denied, since the worker key is not on that machine.
 - On the Workers page its agent always shows as "Thinking": its worker holds no worker key, so its calls do not reach `hq`. The orchestrator's chat cannot add such a task.
 - A share is per path, so the same path on two machines shares one.
-- If the machine is off, its task waits. `hq` offers each command to the machine again every 15 seconds, and the task goes on once a runner is up. The task shows no sign that it is waiting. A task you add for a machine with no runner is refused after 15 seconds.
+- If the machine is off, its task waits. `hq` offers each command to the machine again every 15 seconds, and the task goes on once a runner is up. Once a command has gone 15 seconds untaken, the Tasks page says the task is "waiting for lime to come on", until a runner there asks for work again. A task you add for a machine with no runner is refused after 15 seconds.
 - A worker's turn there is a Temporal workflow of its own, named by the task's id. If `hq` dies without stopping it, the next `hq` joins that turn while it is still running and reads its result. A turn that had already finished is run again.
 - A runner cut off for more than ten minutes fails the turn, yet its worker runs on until the runner is back. A Retry in that time puts two workers in one worktree.
 - Anyone the Temporal server takes calls from can run commands as you on every machine with a runner, and read every prompt and diff. Keep it on the tailnet, for those machines only, and have it take calls only with a certificate.
@@ -487,6 +488,7 @@ Then it lists the machines that run workers. The machine `hq` runs on comes firs
 - An agent that has not called a tool yet in this run shows as "Thinking".
 - When Temporal does not answer, what went wrong, in its own words, is under Details.
 - How many agents are working shows under the page's title, in the same grey line as the count on the Queue and Tasks pages.
+- With no agent, the page says "No agent is working" once, with no count. With agents that all wait on you, the count reads "1 agent waiting on you", not "0 agents working".
 
 ### Budgets
 
@@ -1000,6 +1002,8 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 
 A Log entry shows its answer and the first line of what was asked, with a mark at its side, as Closed tasks on the Tasks page have. Tap it to read all of what was asked.
 
+On a device with notifications on, a page opened while `hq` cannot be reached, as from an alert while it restarts, says "hq cannot be reached" in place of the browser's error. It tries again every few seconds and shows what you opened, at the card an alert named, once `hq` answers.
+
 ## Limits
 
 - Without `-temporal`, cards do not survive an `hq` restart. Each open task's worker is run once more to give its result again, and the orchestrator settles that result again: one worker turn per open task, plus a test run and a judge turn, or an answer turn, and a push for what it leaves to you. The count of send-backs starts again too, so a task that fails its tests can take three more turns before you see it.
@@ -1172,3 +1176,5 @@ The sample sets a share on the Workers page, so the Log page is drawn and checke
 The sample also has a failure card and the card of a task an agent added, so both are drawn and checked.
 
 axe-core does not measure the hint words in a box, which are the only words some boxes show, such as "Something else". The test measures each against its box and fails under 4.5 to 1. They are drawn in the same grey as other quiet text.
+
+A box with no label of its own, such as "Something else" on a card, is spoken by a name that holds the words it shows, so a voice command that says them reaches it. The test fails on one that is not.

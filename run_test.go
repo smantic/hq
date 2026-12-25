@@ -223,52 +223,72 @@ func guarded(t *testing.T, address string) string {
 }
 
 func TestTaskWaitsForItsMachineToComeBack(t *testing.T) {
-	turns := agents(t)
-	repo, address := repository(t), temporal(t)
-	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address)
-	stop := runner(t, address, "lime")
-	cookie := pair(t, started)
-	id := delegate(t, started, cookie, greetingTask, repo, "lime")
-	begin(t, turns, id).print <- typed(greetingAsk)
-	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
-	require.Equal(t, 0, stop())
+	for _, test := range []struct {
+		name string
+		// machine is the one the task names, and runs the runner the test stops. flags are hq's own.
+		named, machine string
+		flags          []string
+		card           string
+	}{
+		{"AMachineItNames", "lime", "lime", nil, "Not merged: this work is on lime"},
+		{"TheWorkersMachine", "", "pool", []string{"-workers", "pool"}, "Not merged: no GitHub Actions workflow checks this work"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo, address := repository(t), temporal(t)
+			started := start(t, t.TempDir(), t.TempDir(), append([]string{"-temporal", address}, test.flags...)...)
+			stop := runner(t, address, test.machine)
+			cookie := pair(t, started)
+			id := delegate(t, started, cookie, greetingTask, repo, test.named)
+			begin(t, turns, id).print <- typed(greetingAsk)
+			asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+			require.Equal(t, 0, stop())
 
-	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 
-	// A command that no runner took within its time ends as a failed workflow. hq starts the same command again, and again.
-	reached, err := carrier.Dial(carrier.Options{HostPort: address})
-	require.NoError(t, err)
-	defer reached.Close()
-	require.Eventually(t, func() bool {
-		listed, err := reached.ListWorkflow(context.Background(), &workflowservice.ListWorkflowExecutionsRequest{Query: "WorkflowType = 'run' AND ExecutionStatus = 'Failed'"})
-		if err != nil {
-			return false
-		}
-		untaken := map[string]int{}
-		for _, execution := range listed.GetExecutions() {
-			events := reached.GetWorkflowHistory(context.Background(), execution.GetExecution().GetWorkflowId(), execution.GetExecution().GetRunId(), false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
-			first, err := events.Next()
-			if err != nil {
+			// A command that no runner took within its time ends as a failed workflow. hq starts the same command again,
+			// and again.
+			reached, err := carrier.Dial(carrier.Options{HostPort: address})
+			require.NoError(t, err)
+			defer reached.Close()
+			require.Eventually(t, func() bool {
+				listed, err := reached.ListWorkflow(context.Background(), &workflowservice.ListWorkflowExecutionsRequest{Query: "WorkflowType = 'run' AND ExecutionStatus = 'Failed'"})
+				if err != nil {
+					return false
+				}
+				untaken := map[string]int{}
+				for _, execution := range listed.GetExecutions() {
+					events := reached.GetWorkflowHistory(context.Background(), execution.GetExecution().GetWorkflowId(), execution.GetExecution().GetRunId(), false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+					first, err := events.Next()
+					if err != nil {
+						return false
+					}
+					given := first.GetWorkflowExecutionStartedEventAttributes().GetInput().String()
+					if untaken[given]++; untaken[given] == 3 {
+						return true
+					}
+				}
 				return false
-			}
-			given := first.GetWorkflowExecutionStartedEventAttributes().GetInput().String()
-			if untaken[given]++; untaken[given] == 3 {
-				return true
-			}
-		}
-		return false
-	}, time.Minute, 100*time.Millisecond)
-	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			}, time.Minute, 100*time.Millisecond)
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			// The Tasks page says what the task waits for.
+			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>waiting for "+test.machine+" to come on</span>")
 
-	// Once the machine is back, the worker's turn runs there and the task goes on as if it had never been away.
-	runner(t, address, "lime")
-	worker := next(t, turns)
-	require.Contains(t, worker.flags, "--resume\n"+id+"\n")
-	assert.Equal(t, "Period", worker.stdin)
-	commit(t, worker.dir, "greeting.txt", "Hello.\n")
-	worker.print <- typed(greetingDone)
-	waitForCard(t, started, cookie, "Not merged: this work is on lime")
-	assert.Empty(t, turns)
+			// Once the machine is back, the worker's turn runs there and the task goes on as if it had never been away.
+			runner(t, address, test.machine)
+			worker := next(t, turns)
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>working</span>")
+			}, patience, tick)
+			assert.NotContains(t, page(started, cookie, "/tasks").body, "to come on")
+			require.Contains(t, worker.flags, "--resume\n"+id+"\n")
+			assert.Equal(t, "Period", worker.stdin)
+			commit(t, worker.dir, "greeting.txt", "Hello.\n")
+			worker.print <- typed(greetingDone)
+			waitForCard(t, started, cookie, test.card)
+			assert.Empty(t, turns)
+		})
+	}
 }
 
 func TestWorkerOnTheWorkersRunnerOutlivesHqAndIsJoinedByTheNext(t *testing.T) {

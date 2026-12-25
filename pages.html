@@ -51,7 +51,7 @@
       {{range $choice.Options}}{{if not (apart $card.Kind .Label)}}
       <button name="q{{$i}}" value="{{.Label}}"{{if eq .Label $choice.Recommended}} class="recommended"{{end}}>{{.Label}}{{if eq .Label $choice.Recommended}} <em>Recommended</em>{{end}}{{with .Does}}<small>{{.}}</small>{{end}}</button>
       {{end}}{{end}}
-      <input name="q{{$i}}other" aria-label="Your own answer" placeholder="Something else">
+      <input name="q{{$i}}other" aria-label="Something else: your own answer" placeholder="Something else">
     </fieldset>
     {{end}}
     <button class="quiet">Send</button>
@@ -219,7 +219,7 @@
     {{if or .Dirs .GitHub}}
     <label for="dir">Repository</label>
     <select id="dir" name="dir">{{range .Dirs}}<option value="{{.Dir}}">{{.Name}}</option>{{end}}{{with .GitHub}}<optgroup label="On GitHub">{{range .}}<option value="{{.}}">{{.}}</option>{{end}}</optgroup>{{end}}<option value="(another)">Another repository…</option></select>
-    <input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name" autocapitalize="off" autocomplete="off">
+    <input name="otherdir" aria-label="Another repository: folder, or GitHub owner/name" placeholder="Folder, or GitHub owner/name" autocapitalize="off" autocomplete="off">
     {{else}}
     <label for="dir">Repository</label>
     <input id="dir" name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name" autocapitalize="off" autocomplete="off">
@@ -228,7 +228,7 @@
     {{if .Machines}}
     <label for="machine">Machine</label>
     <select id="machine" name="machine"><option value="">This machine</option>{{range .Machines}}<option value="{{.}}">{{.}}</option>{{end}}<option value="(another)">Another machine…</option></select>
-    <input name="othermachine" aria-label="Another machine" placeholder="Name of the machine" autocapitalize="off" autocomplete="off">
+    <input name="othermachine" aria-label="Another machine: name of the machine" placeholder="Name of the machine" autocapitalize="off" autocomplete="off">
     {{else}}
     <label for="machine">Machine</label>
     <input id="machine" name="machine" placeholder="If not this one" autocapitalize="off" autocomplete="off">
@@ -274,7 +274,7 @@
 {{define "workers"}}{{template "head" "Workers"}}
 <main>
 <div id="working" data-live>
-  <p class="status">{{.Busy}} {{if eq .Busy 1}}agent{{else}}agents{{end}} working{{with .Waiting}}, {{.}} waiting on you{{end}}</p>
+  {{with .Working}}<p class="status">{{with $.Busy}}{{.}} {{if eq . 1}}agent{{else}}agents{{end}} working{{with $.Waiting}}, {{.}} waiting on you{{end}}{{else}}{{$.Waiting}} {{if eq $.Waiting 1}}agent{{else}}agents{{end}} waiting on you{{end}}</p>{{end}}
   {{range .Working}}
   <article>
     <header{{if .Waits}} data-state="{{.State}}"{{end}}><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if .Waits}} <span>{{.Label}}</span>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
@@ -332,7 +332,7 @@
 </div>
 <form method="post" action="/chat">
   <input type="hidden" name="id" value="{{.Fresh}}">
-  <textarea name="message" required aria-label="Message to the orchestrator" placeholder="Tell the orchestrator what you need"></textarea>
+  <textarea name="message" required aria-label="Tell the orchestrator what you need" placeholder="Tell the orchestrator what you need"></textarea>
   <button>Send</button>
 </form>
 {{with .Last}}<details class="end">

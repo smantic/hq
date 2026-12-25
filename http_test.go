@@ -616,6 +616,12 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 						`return Math.max(hint, under) / Math.min(hint, under) < 4.5 }).map(box => box.placeholder)`))
 					require.NoError(t, err)
 					assert.Empty(t, faint)
+					// A box with no label of its own is spoken by a name that holds the words it shows, so saying them reaches it.
+					unnamed, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`[...document.querySelectorAll("[placeholder]")]`+
+						`.filter(box => box.offsetParent && !box.labels.length && !(box.getAttribute("aria-label") ?? box.placeholder)`+
+						`.toLowerCase().includes(box.placeholder.toLowerCase())).map(box => box.placeholder)`))
+					require.NoError(t, err)
+					assert.Empty(t, unnamed)
 					refused, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`refused`))
 					require.NoError(t, err)
 					assert.Empty(t, refused)
@@ -1606,6 +1612,38 @@ func TestPageSaysWhenHqCannotBeReached(t *testing.T) {
 	require.NoError(t, chromedp.Do(limited, chromedp.WaitVisible(chromedp.CSS(`main > .offline[role=status]`))))
 }
 
+func TestPageOpenedWhileHqCannotBeReachedSaysSoAndTriesAgain(t *testing.T) {
+	store, home := t.TempDir(), t.TempDir()
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	tab := browser(t, started, cookie)
+	limited, stop := context.WithTimeout(tab, patience)
+	defer stop()
+	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/"), chromedp.WaitReady(chromedp.CSS(`#cards`))))
+	// A device that turned notifications on runs hq's service worker.
+	_, err := chromedp.Run(limited, chromedp.Evaluate[bool](
+		`navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).then(() => true)`, chromedp.EvalAwaitPromise))
+	require.NoError(t, err)
+
+	started.stop()
+	// A tapped alert opens its card's address while hq restarts.
+	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/?card#card")))
+	heading, err := chromedp.Run(limited, chromedp.Evaluate[string](`document.querySelector("h1").textContent`))
+	require.NoError(t, err)
+	assert.Equal(t, "hq cannot be reached", heading)
+
+	// Once hq answers at its address again, the page opens what was asked for, with no tap.
+	address, err := url.Parse(started.url)
+	require.NoError(t, err)
+	start(t, store, home, "-port", address.Port())
+	again, stop := context.WithTimeout(tab, patience)
+	defer stop()
+	require.NoError(t, chromedp.Do(again, chromedp.WaitReady(chromedp.CSS(`#cards`))))
+	opened, err := chromedp.Run(again, chromedp.Evaluate[string](`location.href`))
+	require.NoError(t, err)
+	assert.Equal(t, started.url+"/?card#card", opened)
+}
+
 func TestTapOnANotificationOpensOnlyHqsOwnPages(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
@@ -2143,7 +2181,7 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, `<header data-kind="approval"><span>#1</span> <b>`)
 	assert.NotContains(t, queue, `<details class="task">`)
-	assert.Contains(t, queue, "<legend>Start this task? Words you type start it too, added to it as changes.</legend>")
+	assert.Contains(t, queue, "<legend>Start this task? Or type changes to it, and it starts with them.</legend>")
 	assert.Contains(t, queue, `<button name="q0" value="Approve">Approve<small>A worker starts it.</small></button>`)
 	assert.Contains(t, queue, `<summary>Close this task</summary>`+"\n    "+`<form method="post" action="/answer"><input type="hidden" name="id" value="`+asked+
 		`"><p>Closes it without starting it.</p><button name="q0" value="Cancel" class="stop">Close task #1</button></form>`)
@@ -3540,7 +3578,7 @@ func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, `<label for="dir">Repository</label>
     <select id="dir" name="dir"><option value="`+picked+`">`+filepath.Base(picked)+`</option><option value="(another)">Another repository…</option></select>`)
-	assert.Contains(t, tasks, `<input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name"`)
+	assert.Contains(t, tasks, `<input name="otherdir" aria-label="Another repository: folder, or GitHub owner/name" placeholder="Folder, or GitHub owner/name"`)
 	// The box beside the list is read only when the list's last choice is picked.
 	ignored := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Second task"}, "dir": {picked}, "otherdir": {"/not/a/repository"}}.Encode())
 	require.Equal(t, http.StatusSeeOther, ignored.status)
@@ -4408,7 +4446,9 @@ func TestWorkersPageSaysNoOtherMachineIsReachableWithoutTemporal(t *testing.T) {
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, "<header><b>"+host+"</b> <span>this machine</span></header>")
 	assert.Contains(t, workers, "Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.")
-	assert.Contains(t, workers, `<p class="status">0 agents working</p>`)
+	// With no agent, the page says so once, in words, and shows no count.
+	assert.Contains(t, workers, "No agent is working.")
+	assert.NotContains(t, workers, `<p class="status">`)
 
 	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
 
@@ -4570,11 +4610,12 @@ func TestWorkersPageSaysAnAgentWaitsOnTheUserAsTheTasksPageDoes(t *testing.T) {
 	cookie := pair(t, started)
 	first := assign(t, started, cookie, "First task", repo)
 	worker := begin(t, turns, first)
-	begin(t, turns, assign(t, started, cookie, "Second task", repo))
 	asked := prompting(t, worker.flags, wants(first, worker.dir, "Bash", push))
 	prompt := waitForCard(t, started, cookie, "git push origin main")
-
 	// The first task's agent holds its slot, but it waits on the user's answer, not on its own work.
+	assert.Contains(t, page(started, cookie, "/workers").body, `<p class="status">1 agent waiting on you</p>`)
+
+	begin(t, turns, assign(t, started, cookie, "Second task", repo))
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, `<p class="status">1 agent working, 1 waiting on you</p>`)
 	assert.Contains(t, workers, `<header data-state="waiting"><span>#1</span> <b>`+filepath.Base(repo)+"</b> <span>waiting on you</span></header>\n"+
@@ -4897,7 +4938,7 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	// Only a directory a task has used gets a proposal, and only the first three are kept.
 	proposed := waitForCard(t, started, cookie, "Say in the worker rules that a task can be canceled")
 	queue := page(started, cookie, "/").body
-	assert.Contains(t, queue, "<legend>Add this task? Words you type add it too, with your words as changes.</legend>")
+	assert.Contains(t, queue, "<legend>Add this task? Or type changes to it, and it is added with them.</legend>")
 	assert.Contains(t, queue, `<button name="q0" value="Add task">Add task<small>Adds it to your tasks.</small></button>`)
 	assert.Contains(t, queue, `<button name="q0" value="Dismiss">Dismiss<small>Adds nothing. The next review is told you dismissed it.</small></button>`)
 	assert.Contains(t, queue, "Third")
@@ -5259,7 +5300,7 @@ func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testin
 	// The idea is a card for the user to add, with the budget its loop recommends.
 	proposed := waitForCard(t, started, cookie, "Say on the Tasks page what each button does")
 	queue := page(started, cookie, "/").body
-	assert.Contains(t, queue, "<legend>Add this task? Words you type add it too, with your words as changes.</legend>")
+	assert.Contains(t, queue, "<legend>Add this task? Or type changes to it, and it is added with them.</legend>")
 	assert.Contains(t, queue, `<p class="about">If you add it, it may use 3 points.</p>`)
 	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/log").body, "<span>loop</span>") == 3 }, patience, tick)
 	log := page(started, cookie, "/log").body

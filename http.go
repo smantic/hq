@@ -484,6 +484,7 @@ type server struct {
 	waiting map[string]chan struct{}      // closed to hand a slot to that task's worker
 	held    map[string]bool               // open tasks that wait for those ahead of them in their repository to close
 	parked  map[string]string             // the task that finished work waits on with no card, by the work's task id
+	untaken map[string]time.Time          // when a command for each machine last waited out its time with no runner
 	pushed  map[string]chan struct{}      // closed, and dropped, when GitHub says "owner/name branch" moved
 	goals   map[string][]goal             // each repository's goals at its last reading, by directory
 	reread  chan struct{}                 // closed once every repository's goals have been read since hq started
@@ -2010,7 +2011,12 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortFunc(tasks[closed:], func(a, b entry) int { return slices.Index(order, a.ID) - slices.Index(order, b.ID) })
 	number := numbers(tasks)
-	states := worded(tasks, number, waiting, queued)
+	// A machine Temporal cannot be asked about leaves its tasks as they were.
+	var others []machine
+	if s.temporal != nil {
+		others, _ = s.runners(r.Context(), tasks)
+	}
+	states := worded(tasks, number, waiting, queued, others)
 	// The repositories hq was started with come first, then those of earlier tasks, then those whose goals alone it works.
 	offered := projects(tasks, slices.Concat(s.repos, dirs(tasks), slices.Sorted(maps.Keys(read))))
 	shelves := shelved(offered, read, folders, tasks, states)
@@ -2095,11 +2101,17 @@ func projects(tasks []entry, folders []string) []project {
 type status struct{ State, Label string }
 
 // worded is where each task stands, for its own entry and for the goal it works toward: closed with its answer, waiting
-// on the user, in line for a worker with what it waits for, or open.
-func worded(tasks []entry, number map[string]int, waiting map[string]bool, queued map[string]string) map[string]status {
+// on the user, in line for a worker with what it waits for, waiting for its machine among others to come on, or open.
+func worded(
+	tasks []entry, number map[string]int, waiting map[string]bool, queued map[string]string, others []machine,
+) map[string]status {
 	states := map[string]status{}
 	for _, task := range tasks {
 		ahead, waits := queued[task.ID]
+		// A task that names no machine runs on the workers' machine, when hq has one.
+		off := slices.IndexFunc(others, func(other machine) bool {
+			return other.Off && (other.Name == task.Machine || other.Pool && task.Machine == "")
+		})
 		switch {
 		case !task.Answered.IsZero():
 			states[task.ID] = status{"closed", cmp.Or(endings[ending{task.Answer, task.By}], task.Answer)}
@@ -2109,6 +2121,8 @@ func worded(tasks []entry, number map[string]int, waiting map[string]bool, queue
 			states[task.ID] = status{inLine, "starts " + task.Start.Local().Format("Jan 2 15:04")}
 		case ahead != "":
 			states[task.ID] = status{inLine, "waiting for #" + strconv.Itoa(number[ahead]) + " to close"}
+		case off >= 0:
+			states[task.ID] = status{inLine, "waiting for " + others[off].Name + " to come on"}
 		default:
 			// With no cap on workers, a task that waits on neither has its worker already, or within the instant.
 			states[task.ID] = status{stillOpen, "working"}
@@ -2182,7 +2196,12 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	number := numbers(tasks)
-	states := worded(tasks, number, waiting, nil)
+	var others []machine
+	var unreached error
+	if s.temporal != nil {
+		others, unreached = s.runners(r.Context(), tasks)
+	}
+	states := worded(tasks, number, waiting, nil, others)
 	byID := map[string]entry{}
 	for _, task := range tasks {
 		byID[task.ID] = task
@@ -2207,11 +2226,6 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
-	var others []machine
-	var unreached error
-	if s.temporal != nil {
-		others, unreached = s.runners(r.Context(), tasks)
-	}
 	// shared is one repository with its share of the weekly limit as the user typed it.
 	type shared struct {
 		project
@@ -2252,6 +2266,8 @@ type machine struct {
 	Name    string
 	Pool    bool
 	Runners []string
+	// Off is set when a command waits for the machine: no runner there has asked for work since one went untaken.
+	Off bool
 }
 
 // runners lists the other machines, the one -workers names first and then those tasks have named, each with its runners
@@ -2271,12 +2287,17 @@ func (s *server) runners(ctx context.Context, tasks []entry) ([]machine, error) 
 			return nil, err
 		}
 		found := machine{Name: name, Pool: name == s.pool}
+		s.mu.Lock()
+		untaken := s.untaken[name]
+		s.mu.Unlock()
+		found.Off = !untaken.IsZero()
 		// A runner's identity is its process id and host, as pid@host@, which the page shows as the host alone.
 		for _, poller := range queue.GetPollers() {
 			_, host, _ := strings.Cut(strings.TrimSuffix(poller.GetIdentity(), "@"), "@")
 			said := "On " + cmp.Or(host, poller.GetIdentity())
 			if asked := poller.GetLastAccessTime(); asked != nil {
 				said += ", last asked for work " + elapsed(time.Since(asked.AsTime())) + " ago"
+				found.Off = found.Off && !asked.AsTime().After(untaken)
 			}
 			found.Runners = append(found.Runners, said+".")
 		}

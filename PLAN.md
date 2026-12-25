@@ -382,6 +382,7 @@ One line for each piece. A new piece is a new line at the end.
 - A question asked before a worker starts, a proposal and a card to close a task send no push when a restart shows them again. On 2026-12-25 one question was asked again in new words, and pushed, at two restarts 28 minutes apart.
 - A card's push is known by what the card asks, so a summary worded anew, or a field `hq` adds to what it keeps of a task, sends no second push. On 2026-12-25 a deploy that added such a field sent the pushes of six waiting cards again.
 - With Temporal, work that was not pushed is pushed again after a restart. Once that goes through, a card for that push is checked again, and any other card drops its line that says the work is not pushed. On 2026-12-25 two cards made again after a deploy still said their work was not pushed, for a refusal the deployed `hq` no longer makes.
+- On a device with notifications on, a page opened while `hq` cannot be reached, as from an alert while it restarts, says so in place of the browser's error, and opens what was asked for once `hq` answers.
 
 ### Tests
 
@@ -397,6 +398,7 @@ The count below is the one taken on 2026-11-17. A task does not change it; `go t
 - On 2026-11-30, in a container that ran as root and had git 2.43, all passed under the race detector except the two that make a file unwritable, which failed the same way before the change. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` now passes under git 2.43: the task's branch is made with `git branch`, which fails in a repository with no commit.
 - On 2026-11-30, after the lint rules and the split of `step`, the same two failed in such a container and all others passed. Both passed there once run as a user other than root.
 - `TestEveryPageWorksOnAPhoneAndForEveryone` lays every page out in Chromium on a 320-pixel phone and a desktop, and fails on axe-core's WCAG 2.2 A and AA findings, sideways scroll or a focus with no outline. It found the Principles document's box, which the keyboard could not scroll, and the Workers page's budgets, which kept no order. On 2026-12-22 every page was also rendered as three phones (320, 360 and 412 pixels wide) and each fit the screen.
+- Since 2026-12-25 `TestEveryPageWorksOnAPhoneAndForEveryone` also measures each box's hint words against the box, which axe-core does not, and fails under 4.5 to 1. It fails too on a box with no label whose spoken name does not hold the words it shows.
 
 ### Proven and not proven
 
@@ -523,6 +525,7 @@ Open before the runner is built:
 - **A workflow's history grows with each step.** Nothing starts it afresh yet; hundreds of turns fit.
 - **Temporal is down.** Then no worker runs anywhere. Today `hq` needs nothing but its own files.
 - **The dependency.** The Temporal SDK is far larger than everything `hq` imports today.
+- Built: once a command for a machine has gone untaken, the Tasks page says its task is waiting for that machine to come on, until a runner there asks for work again. The workers' machine counts for a task that names none. It said "working" before, also while the workers' pod was deployed, against his design standard's rule that every page says what is true.
 
 ### 8. The factory's goals
 
