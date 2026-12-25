@@ -366,6 +366,7 @@ One line for each piece. A new piece is a new line at the end.
 - A required check whose run GitHub listed a moment after the others is waited for, and a pull request that conflicts, on which GitHub starts no workflow, goes back to its worker. On 2026-12-24 the first had hq run a task's other checks three times and send it back, which used up its budget, and the second had hq close and reopen its pull request for checks that could not start.
 - The image has Rust, stable with clippy and rustfmt and a pinned nightly with rust-src that `cargo +nightly` finds, and Node 24 with Playwright and its Chromium, so workers and goal checks build and test repositories written in them, such as smantic/bank's crates, its WebAssembly core and its test bank with its page tests.
 - An app that should only ask him gets a key of its own in `~/.hq/asker`. `/ask` takes it, to ask and to take a question back, and nothing else does, so the app cannot add or read tasks or send a worker's hook.
+- The image build on `main` finishes even when more work merges meanwhile, so a busy `main` still deploys: GitHub builds the newest push waiting behind it next.
 
 ### Tests
 

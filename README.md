@@ -113,6 +113,8 @@ Each push to `main`, each pull request and a daily run also check the code and i
 
 In the home cluster, Flux watches that registry and rolls out each new image by itself. A deploy restarts `hq` and ends any worker that runs beside it.
 
+A build on `main` is never stopped for a newer push, so work that merges faster than a build takes still deploys. The newest push waiting behind it builds next, and those between are skipped.
+
 Pages show times, and the evening digest goes, in the container's time zone. Set it with `TZ`, such as `TZ=America/Chicago`; the image holds the time zone names. Without it, both are in UTC.
 
 ### Workers in a container of their own
