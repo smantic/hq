@@ -470,6 +470,41 @@ func TestPushThatCannotReachGitHubIsTriedAgain(t *testing.T) {
 	assert.Contains(t, queue, `<a class="review" href="`+pullRequest+`">Review on GitHub</a>`)
 }
 
+func TestFetchThatAnotherFetchRacedIsTriedAgain(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	bare := origin(t, repo, "git@github.com:acme/greet.git")
+	// Once the worker is done, the next fetch of origin finds a ref another fetch in the repository moved meanwhile, as
+	// fetches that overlap do. The real git runs otherwise.
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin, armed, raced := t.TempDir(), filepath.Join(t.TempDir(), "armed"), filepath.Join(t.TempDir(), "raced")
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+
+		`case " $* " in *" fetch -q origin "*) if [ -f "`+armed+`" ] && [ ! -f "`+raced+`" ]; then touch "`+raced+`"; echo "error: cannot lock ref 'refs/remotes/origin/main': is at 3c5faa5 but expected c9b34e6" >&2; exit 1; fi ;; esac`+"\n"+
+		`exec "`+real+`" "$@"`+"\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	made, err := exec.Command("git", "-C", worker.dir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(armed, nil, 0o600))
+
+	worker.print <- typed(greetingDone)
+
+	waitForCard(t, started, cookie, "go test passes")
+	_, err = os.Stat(raced)
+	require.NoError(t, err)
+	pushed, err := exec.Command("git", "-C", bare, "rev-parse", "refs/heads/hq/"+id).Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(made), string(pushed))
+	queue := page(started, cookie, "/").body
+	assert.NotContains(t, queue, "Not pushed for review")
+	assert.Contains(t, queue, `<a class="review" href="`+pullRequest+`">Review on GitHub</a>`)
+}
+
 func TestWorkerRefusedAtAUsageLimitRunsTheSameTurnOnceItResets(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)

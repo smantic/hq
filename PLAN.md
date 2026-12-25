@@ -371,6 +371,7 @@ One line for each piece. A new piece is a new line at the end.
 - A pull request on which no check starts is first checked for a branch that moved since `hq`'s merge, which is then merged again with the branch as it is now. On 2026-12-25 a task's worker was sent a stale merge with nothing to resolve, while its pull request conflicted with a change merged after it.
 - `hq` fetches `origin` before it checks that a worker's merge brings in nothing `origin` lacks. On 2026-12-25 a worker that merged GitHub's newer `main` was refused its push as if it carried the user's own commits.
 - A worker's merge of another task's open work, which `hq` pushed to its fork, is pushed for review. On 2026-12-25 a bank task the orchestrator told to build on another task's branch was refused its push as if that work were the user's.
+- A git command that another git in the repository raced, with "cannot lock ref", is run again. On 2026-12-25 the tasks of one repository fetched at once after a restart, and one worker's turn failed, which made a task to repair a clone that was not broken.
 - A held task waits only for the tasks the orchestrator put ahead of it, not for one `hq` added to unblock other work. On 2026-12-25 the five other goals of smantic/bank's wallet waited behind the task to fix its CI, which waited on his tap.
 
 ### Tests

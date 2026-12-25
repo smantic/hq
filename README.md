@@ -436,6 +436,7 @@ A worker's question links its task's pull request too, while that pull request i
 - A repository's pull request checks must pass without its secrets, since a fork's checks get none.
 - The Tasks page does not offer the login's forks: they hold the work `hq` pushes.
 - `hq` fetches `origin` before it checks what a merge brought in, so a merge of what reached GitHub while the worker ran is pushed.
+- A git command that fails because another git in the same repository moved a ref meanwhile, as two tasks' fetches that overlap can, is run again the same way as one that cannot reach `origin`.
 
 ### Conflicts GitHub tells hq of
 
