@@ -15,16 +15,17 @@ permissions:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    # A pod on ripper, in the image's own base, which has go.mod's Go (homelab's docs/runners.md).
+    runs-on: ripper
+    container: golang:1.27.5-bookworm
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+      # check-comments is Python, which the base lacks.
+      - run: apt-get update -qq && apt-get install -qq -y --no-install-recommends python3 > /dev/null
       # The version hq's image installs, so CI and a worker read .golangci.yml the same way.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
           install-only: true
-      # The steps of CI's script that need the runner's tools. image.yml runs the rest in the image's own base.
+      # The steps of CI's script that image.yml does not run, beside it.
       - run: .github/scripts/ci lint comments deadcode
