@@ -59,7 +59,9 @@ func (j *job) limited(
 		case err == nil || ctx.Err() != nil:
 			return strings.TrimSpace(printed), err
 		case errors.Is(err, errNoRunner):
-		case wait <= outage && offline(err):
+		// Git moves a ref only from the value it read, which another git in the repository may have moved meanwhile, as
+		// fetches that overlap do. A second try reads it anew.
+		case wait <= outage && (offline(err) || strings.Contains(err.Error(), "cannot lock ref")):
 			select {
 			case <-ctx.Done():
 				return strings.TrimSpace(printed), err

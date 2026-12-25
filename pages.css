@@ -19,6 +19,8 @@ nav a[aria-current] svg { stroke-width: 2.2; }
 body > h1 { max-width: 42rem; margin: 0 auto; padding: 28px 20px 0; font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
 main { max-width: 42rem; margin: 0 auto; padding: 14px 12px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .status { margin: -8px 8px 2px; color: var(--soft); font-size: 14px; }
+/* The count of open tasks heads their list, below the form. */
+[data-page=Tasks] #summary .status { margin: 4px 8px -4px; }
 /* A list's column takes the page's width, not its widest line's, which would push every card past a phone's edge. */
 div[data-live] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 div[data-live]:empty { display: none; }
@@ -30,11 +32,13 @@ article { background: var(--card); border: 1px solid var(--line); border-radius:
 article header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 article header span { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 9px; border-radius: 999px; background: var(--grey-back); color: var(--grey); font-size: 12px; font-weight: 600; }
 article header time { margin-left: auto; font-size: 13px; color: var(--soft); }
+article header b { min-width: 0; overflow-wrap: anywhere; }
 /* A card's or a Log entry's first chip takes the colour of its kind, and a task's last chip that of its state. */
 [data-kind] > span:first-of-type { order: -1; }
 [data-kind] > span:first-of-type::before, [data-state] > span:last-of-type::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 [data-kind] > span + span { padding: 0; background: none; color: var(--soft); font-weight: 500; }
 [data-state] > span:first-child { padding: 0; background: none; color: var(--soft); font: 500 13px var(--mono); }
+[data-state] > span:empty { display: none; }
 [data-kind=permission] > span:first-of-type, [data-state=waiting] > span:last-of-type { background: var(--amber-back); color: var(--amber); }
 [data-kind=question] > span:first-of-type, [data-kind=decision] > span:first-of-type, [data-kind=proposal] > span:first-of-type { background: var(--blue-back); color: var(--blue); }
 [data-kind=review] > span:first-of-type, [data-state=open] > span:last-of-type, [data-state=met] > span:last-of-type { background: var(--green-back); color: var(--green); }
@@ -107,7 +111,6 @@ article header a { font-size: 13px; font-weight: 600; text-decoration: none; }
 .reply { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .doing { margin: 0; overflow-wrap: anywhere; }
 article .doing { margin-top: 8px; padding: 10px 12px; background: var(--paper); border-radius: 10px; color: var(--grey); font: 12.5px/1.5 var(--mono); }
-main > .doing { margin: 8px 8px 0; color: var(--soft); }
 main > .more { margin: -4px 8px 2px; }
 .review { display: inline-flex; align-items: center; min-height: 44px; margin: 0 0 8px; color: var(--go); font-weight: 600; text-decoration: none; }
 main > .review { justify-self: center; margin: 0; }
@@ -151,6 +154,8 @@ article > .about + form { margin-top: 14px; }
 .error { margin: 0; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
 form + .error, button + .error { margin-top: 8px; }
 .error .more { margin: 8px 0 0; font-weight: 400; }
+/* A form waiting on hq dims its buttons, unless the answer comes at once. */
+form[aria-busy=true] button { opacity: .6; cursor: progress; transition: opacity .2s .3s; }
 .offline { margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--amber-back); color: var(--amber); font-weight: 600; }
 .notice { margin: 0; padding: 12px 16px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-back); color: var(--green); font-weight: 600; }
 /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */

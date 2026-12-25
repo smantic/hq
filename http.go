@@ -1630,8 +1630,10 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", info.ModTime(), file)
 }
 
-// causeWords says each cause in a few plain words, on the Log page's entries and its filter.
-var causeWords = map[string]string{
+// logWords says each cause, and each kind of entry whose name is not the user's word, in a few plain words, on the Log
+// page's entries, its filter and its search.
+var logWords = map[string]string{
+	evaluation: "review of hq's work", closing: "closing a task", "share": "budget",
 	leftUncommitted: "work left uncommitted", conflicted: "conflict", movedOn: "branch moved",
 	heldByRule: "held by a rule", judgedNo: "judge said no", toolFailed: "a tool failed", pushFailed: "push failed",
 	checksFailed: "checks failed", mergeRefused: "GitHub refused the merge", budgetSpent: "share used",
@@ -1699,7 +1701,7 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		Words        map[string]string
 		Newer, Older string
 		Reviewed     string
-	}{entries[from:min(from+logged, len(entries))], number, query, cause, causes, causeWords, newer, older, reviewed})
+	}{entries[from:min(from+logged, len(entries))], number, query, cause, causes, logWords, newer, older, reviewed})
 }
 
 // searched keeps the entries that, or whose task's number and first line, hold every word of query, in any letter case.
@@ -1715,7 +1717,7 @@ func searched(entries, tasks []entry, query string) []entry {
 				task = "#" + strconv.Itoa(number[e.Session]) + "\n" + title[e.Session]
 			}
 			return !strings.Contains(strings.ToLower(strings.Join(
-				[]string{e.Where(), e.Kind, e.By, e.Cause, causeWords[e.Cause], e.Answer, e.Subject, task},
+				[]string{e.Where(), e.Kind, logWords[e.Kind], e.By, e.Cause, logWords[e.Cause], e.Answer, e.Subject, task},
 				"\n",
 			)), word)
 		})
@@ -1846,7 +1848,7 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		case document == "" && len(stated) == 0:
-			http.Error(w, "there are no principles to write about", http.StatusBadRequest)
+			http.Error(w, "there are no principles to write about. State one on the Chat page first", http.StatusBadRequest)
 			return
 		// An essay on these same words is kept, so a form sent twice writes it once.
 		case !current:
@@ -2193,35 +2195,10 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	slices.SortFunc(working, func(a, b agent) int { return a.Number - b.Number })
-	// The other machines are the one -workers names and those tasks have named.
-	// Temporal says which runners poll each one's queue.
-	type machine struct {
-		Name    string
-		Pool    bool
-		Runners []string
-	}
 	var others []machine
 	var unreached error
 	if s.temporal != nil {
-		names := machines(tasks)
-		if s.pool != "" {
-			names = append([]string{s.pool}, slices.DeleteFunc(names, func(name string) bool { return name == s.pool })...)
-		}
-		asking, stop := context.WithTimeout(r.Context(), describeTimeout)
-		defer stop()
-		for _, name := range names {
-			// A runner takes commands only, so it polls for activities alone.
-			queue, err := s.temporal.DescribeTaskQueue(asking, name, enums.TASK_QUEUE_TYPE_ACTIVITY)
-			if err != nil {
-				others, unreached = nil, err
-				break
-			}
-			found := machine{Name: name, Pool: name == s.pool}
-			for _, poller := range queue.GetPollers() {
-				found.Runners = append(found.Runners, poller.GetIdentity())
-			}
-			others = append(others, found)
-		}
+		others, unreached = s.runners(r.Context(), tasks)
 	}
 	// shared is one repository with its share of the weekly limit as the user typed it.
 	type shared struct {
@@ -2256,6 +2233,44 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy, budgets,
 		s.history,
 	})
+}
+
+// machine is another machine that runs workers, with the runners Temporal says poll its queue.
+type machine struct {
+	Name    string
+	Pool    bool
+	Runners []string
+}
+
+// runners lists the other machines, the one -workers names first and then those tasks have named, each with its runners
+// named by host and when each last asked for work.
+func (s *server) runners(ctx context.Context, tasks []entry) ([]machine, error) {
+	names := machines(tasks)
+	if s.pool != "" {
+		names = append([]string{s.pool}, slices.DeleteFunc(names, func(name string) bool { return name == s.pool })...)
+	}
+	asking, stop := context.WithTimeout(ctx, describeTimeout)
+	defer stop()
+	var others []machine
+	for _, name := range names {
+		// A runner takes commands only, so it polls for activities alone.
+		queue, err := s.temporal.DescribeTaskQueue(asking, name, enums.TASK_QUEUE_TYPE_ACTIVITY)
+		if err != nil {
+			return nil, err
+		}
+		found := machine{Name: name, Pool: name == s.pool}
+		// A runner's identity is its process id and host, as pid@host@, which the page shows as the host alone.
+		for _, poller := range queue.GetPollers() {
+			_, host, _ := strings.Cut(strings.TrimSuffix(poller.GetIdentity(), "@"), "@")
+			said := "On " + cmp.Or(host, poller.GetIdentity())
+			if asked := poller.GetLastAccessTime(); asked != nil {
+				said += ", last asked for work " + elapsed(time.Since(asked.AsTime())) + " ago"
+			}
+			found.Runners = append(found.Runners, said+".")
+		}
+		others = append(others, found)
+	}
+	return others, nil
 }
 
 // assign takes the Tasks page's forms: a new task, or the cancel of an open one.
@@ -2479,7 +2494,8 @@ func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
 		total += math.Round(percent * 100)
 	}
 	if err == nil && total > 10000 {
-		err = fmt.Errorf("the shares add up to %g%%, more than the whole weekly limit", total/100)
+		err = fmt.Errorf("the shares add up to %g%%, more than the whole weekly limit. Lower them to 100%% or less in all",
+			total/100)
 	}
 	for dir, share := range changed {
 		if err != nil {
@@ -2687,8 +2703,12 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := uuid.Parse(r.PostForm.Get("id"))
 	message := strings.TrimSpace(r.PostForm.Get("message"))
-	if err != nil || message == "" {
+	switch {
+	case err != nil:
 		http.Error(w, "bad message", http.StatusBadRequest)
+		return
+	case message == "":
+		http.Error(w, "the message is empty. Type what you need from the orchestrator", http.StatusBadRequest)
 		return
 	}
 	exchange := entry{ID: id.String(), Kind: "chat", Created: time.Now().UTC(), Subject: message}
@@ -3216,9 +3236,16 @@ func (s *server) loops(
 	var running sync.WaitGroup
 	var ran atomic.Bool
 	for _, dir := range dirs {
+		// A repository's branch is read once for all its loops: fetches at once in one checkout fail on each other.
+		reading, stop := context.WithTimeout(ctx, gitTimeout)
+		commit, err := s.branch(reading, dir)
+		stop()
+		if err != nil {
+			continue
+		}
 		for _, loop := range lenses {
 			running.Go(func() {
-				if s.improve(ctx, dir, loop, tasks, logged, said, started) {
+				if s.improve(ctx, dir, commit, loop, tasks, logged, said, started) {
 					ran.Store(true)
 				}
 			})
@@ -3230,14 +3257,11 @@ func (s *server) loops(
 	}
 }
 
-// improve has a loop read dir at the commit its tasks start from, unless it read it already or dir's share is used,
+// improve has a loop read dir at commit, where its tasks start from, unless it read it already or dir's share is used,
 // and logs at most one idea, as a proposal. It reports whether the loop ran.
 func (s *server) improve(
-	ctx context.Context, dir string, loop lens, tasks, logged []entry, said string, started func(),
+	ctx context.Context, dir, commit string, loop lens, tasks, logged []entry, said string, started func(),
 ) bool {
-	reading, stop := context.WithTimeout(ctx, gitTimeout)
-	commit, err := s.branch(reading, dir)
-	stop()
 	id := derived(loopKind, dir, loop.Name, commit)
 	s.mu.Lock()
 	_, absent := load(s.asks, id)
@@ -3245,7 +3269,7 @@ func (s *server) improve(
 	folder, unread := s.goalsFolder(dir)
 	s.mu.Unlock()
 	spent := unknown == nil && allowed.Share > 0 && allowed.Used >= allowed.Share
-	if errors.Join(err, unread) != nil || absent == nil || spent {
+	if unread != nil || absent == nil || spent {
 		return false
 	}
 	where := entry{Dir: dir, Repo: named(tasks, dir)}.Where()
@@ -3268,7 +3292,7 @@ func (s *server) improve(
 	// A loop reads the repository with tools before it answers, so it is given longer than the review, and a spend.
 	limited, stop := context.WithTimeout(ctx, 10*time.Minute)
 	defer stop()
-	err = s.inClone(limited, dir, commit, func(clone string) error {
+	err := s.inClone(limited, dir, commit, func(clone string) error {
 		_, err := s.claude(
 			limited, s.pool, "", clone,
 			"Repository: "+where+"\n\nThe user's principles:\n"+cmp.Or(said, "none written\n")+"\n"+spending(tasks, dir)+
@@ -4117,13 +4141,12 @@ func (s *server) cloned(ctx context.Context, machine, dir string) error {
 	defer stop()
 	_, err := s.run(limited, machine, "", dir, "", "git", "rev-parse", "--git-dir")
 	switch {
-	case machine != "" && (!filepath.IsAbs(dir) || err != nil):
-		return fmt.Errorf(
-			"%q is not the full path of a git repository on %s: %w",
-			dir,
-			machine,
-			cmp.Or(err, errors.New("give the full path")),
-		)
+	case machine != "" && !filepath.IsAbs(dir):
+		return fmt.Errorf("%q is not the full path of a git repository on %s. "+
+			"Clone it there first, then give that folder, such as /home/you/project", dir, machine)
+	case machine != "" && err != nil:
+		return fmt.Errorf("%q is not the full path of a git repository on %s. "+
+			"Clone it there first, then give that folder, such as /home/you/project. "+wentWrong+"%w", dir, machine, err)
 	case !filepath.IsAbs(dir) || err != nil:
 		return fmt.Errorf("%q is not the full path of a git repository on this machine. "+
 			"Clone it here first, then give that folder, such as /home/you/project", dir)

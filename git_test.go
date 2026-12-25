@@ -152,6 +152,37 @@ func TestMergeNeverReplacesAFileTheUserKeepsOutOfGit(t *testing.T) {
 	assert.Equal(t, "mine\n", string(kept))
 }
 
+func TestMergeHqMakesAgainAfterARestartIsTheSameCommit(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	address, store, home := temporal(t), t.TempDir(), t.TempDir()
+	started := start(t, store, home, "-temporal", address)
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	commit(t, repo, "notes.txt", "Written while the worker ran.\n")
+	require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+	worker.print <- typed(greetingDone)
+	// hq pushed its merge of the moved branch, and its checks passed. hq stops while the judge reads the work.
+	tip := pushedMerge(t, bare, id)
+	stopping := next(t, turns)
+	require.Equal(t, 0, started.stop())
+	stopped(t, stopping)
+
+	// The next hq checks the work again from its start. Its merge of the same two commits is the same commit, so the
+	// pull request keeps the commit its checks ran on.
+	again := start(t, store, home, "-temporal", address)
+	judge := next(t, turns)
+	assert.Equal(t, tip, pushedMerge(t, bare, id))
+	judge.print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(calls(t, bare), "pr merge hq/"+id+" --merge --match-head-commit "+tip+" ")
+	}, patience, tick)
+	assert.NotContains(t, page(again, cookie, "/").body, "<article ")
+}
+
 func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -270,6 +301,74 @@ func TestWorkThatCannotBePushedForReviewIsNotMergedOnGitHub(t *testing.T) {
 			assert.Empty(t, turns)
 		})
 	}
+}
+
+func TestMergeOfWhatOriginGainedSinceHqLastFetchedIsPushedForReview(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	// GitHub's branch gains a commit after hq last fetched, and the worker merges it from there.
+	gained := ahead(t, bare)("notes.txt", "Merged on GitHub while the worker ran.\n")
+	require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", gained).Run())
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "fetch", "-q", bare, "main").Run())
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+		"-c", "commit.gpgsign=false", "merge", "-q", "--no-edit", "FETCH_HEAD").Run())
+
+	worker.print <- typed(greetingDone)
+
+	// The merge brings in nothing origin lacks, so the work is pushed for review, then checked, judged and merged, and
+	// what is logged of it says nothing of a push that did not happen.
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
+	}, patience, tick)
+	assert.NotContains(t, page(started, cookie, "/log").body, "Not pushed for review")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+}
+
+func TestWorkBuiltOnAnotherTasksBranchOnTheForkIsPushedForReview(t *testing.T) {
+	turns := agents(t)
+	repo, bare := hub(t)
+	// hq's login is factory, whose fork of the person's repository git reaches in a bare repository on disk.
+	fork := t.TempDir()
+	require.NoError(t, exec.Command("git", "init", "-q", "--bare", fork).Run())
+	require.NoError(t, exec.Command("git", "-C", repo, "config", "url."+fork+".insteadOf", "git@github.com:factory/greet.git").Run())
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.repo"), []byte("User false\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.fork"), []byte("factory/greet\n"), 0o600))
+	// Another task's work is that task's branch in the repository, and hq pushed it to the fork, not to origin.
+	other := t.TempDir()
+	require.NoError(t, exec.Command("git", "clone", "-q", "-b", "main", bare, other).Run())
+	commit(t, other, "notes.txt", "Another task's work.\n")
+	require.NoError(t, exec.Command("git", "-C", other, "push", "-q", fork, "HEAD:refs/heads/hq/other").Run())
+	require.NoError(t, exec.Command("git", "-C", repo, "fetch", "-q", other, "HEAD:refs/heads/hq/other").Run())
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	// The worker merges that task's branch, as the orchestrator may tell it to build on it, then commits its own change.
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "fetch", "-q", repo, "hq/other").Run())
+	require.NoError(t, exec.Command("git", "-C", worker.dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+		"-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "--no-edit", "FETCH_HEAD").Run())
+	commit(t, worker.dir, "greet.go", greetingCode)
+	made, err := exec.Command("git", "-C", worker.dir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+
+	worker.print <- typed(greetingDone)
+
+	// What the merge brought in is on GitHub already, so the work is pushed to the fork for review, then checked,
+	// judged and merged from there.
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(calls(t, bare), "pr merge factory:hq/"+id+" --merge --match-head-commit "+strings.TrimSpace(string(made))+" --repo acme/greet\n")
+	}, patience, tick)
+	pushed, err := exec.Command("git", "-C", fork, "rev-parse", "--verify", "-q", "refs/heads/hq/"+id).Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(made), string(pushed))
+	assert.NotContains(t, page(started, cookie, "/log").body, "Not pushed for review")
 }
 
 func TestReviewBranchFollowsACommitTheWorkerAmended(t *testing.T) {

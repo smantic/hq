@@ -62,8 +62,14 @@ func (j *job) merged(ctx context.Context, before, head string) (string, string, 
 	case err != nil:
 		return "", "", err
 	}
-	tip, err := j.git(
-		ctx, j.task.Dir, "commit-tree", written, "-p", before, "-p", head, "-m", "Merge commit '"+head+"'",
+	// Dated as the later of the two commits, a merge made again, as after a restart, is the commit GitHub has checked.
+	dated, err := j.git(ctx, j.task.Dir, "log", "-1", "--format=%cd", "--date=raw", before, head)
+	if err != nil {
+		return "", "", err
+	}
+	tip, err := j.limited(
+		ctx, gitTimeout, j.task.Machine, j.task.Dir, "", "env", "GIT_AUTHOR_DATE="+dated, "GIT_COMMITTER_DATE="+dated,
+		"git", "commit-tree", written, "-p", before, "-p", head, "-m", "Merge commit '"+head+"'",
 	)
 	return tip, "", err
 }
@@ -111,18 +117,32 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 	if err == nil && fork == "" {
 		err = errors.New("the branch has no record of where it started")
 	}
+	// The worker's own commits are the first parents. A worker that committed nothing has nothing to push, and GitHub
+	// opens no pull request for it.
+	own := ""
+	if err == nil {
+		own, err = j.git(ctx, j.task.Dir, "rev-list", "--first-parent", fork+".."+commit)
+	}
+	if err == nil && own == "" {
+		return "", "", nil
+	}
+	// The pull request's state and address, and the remote its branch is pushed to.
+	var state, link, target string
+	if err == nil {
+		state, link, target, err = j.destination(ctx)
+	}
 	shown := ""
 	if err == nil {
 		// Commits the user has not pushed themselves are theirs to publish: the branch must start from one origin has,
-		// and a merge the worker resolved must bring in none that origin lacks. The worker's own are the first parents.
+		// and a merge the worker resolved must bring in none that GitHub lacks.
+		published, unlisted := j.published(ctx, target)
 		var theirs string
-		theirs, err = j.git(ctx, j.task.Dir, "rev-list", "-n", "1", fork, "--not", "--remotes=origin")
-		own, lost := j.git(ctx, j.task.Dir, "rev-list", "--first-parent", fork+".."+commit)
-		unpublished, gone := j.git(ctx, j.task.Dir, "rev-list", fork+".."+commit, "--not", "--remotes=origin")
+		theirs, err = j.git(ctx, j.task.Dir, append([]string{"rev-list", "-n", "1", fork}, published...)...)
+		unpublished, gone := j.git(ctx, j.task.Dir, append([]string{"rev-list", fork + ".." + commit}, published...)...)
 		merge, failed := j.git(
 			ctx, j.task.Dir, "rev-list", "-n", "1", "--first-parent", "--merges", "--parents", fork+".."+commit,
 		)
-		switch err = errors.Join(err, lost, gone, failed); {
+		switch err = errors.Join(unlisted, err, gone, failed); {
 		case err != nil:
 		case theirs != "":
 			err = errors.New(
@@ -136,20 +156,11 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 					"Push or fetch in " + j.task.Dir + " first",
 			)
 		}
-		// A worker that committed nothing has nothing to push, and GitHub opens no pull request for it.
-		if err == nil && own == "" {
-			return "", "", nil
-		}
 		// What a merge brought in is the user's, so the worker's change is read from the commit that was merged in last.
 		if parents := strings.Fields(merge); len(parents) == 3 {
 			fork = parents[2]
 		}
 		shown, _ = j.git(ctx, j.task.Dir, "diff", "--stat", fork, commit)
-	}
-	// The pull request's state and address, and the remote its branch is pushed to.
-	var state, link, target string
-	if err == nil {
-		state, link, target, err = j.destination(ctx)
 	}
 	if err == nil && !hidden && target == origin {
 		// A workflow pushed to the repository itself can run with its secrets before anyone has read it.
@@ -194,6 +205,23 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 		j.site.amend(j.task.ID, func(stored *entry) { stored.Pull = number })
 	}
 	return shown, link, err
+}
+
+// published is what GitHub has, as rev-list arguments that leave it out: origin's branches as they are now, since a
+// worker may merge what reached origin after hq last fetched, and the branches of the fork the work goes to.
+func (j *job) published(ctx context.Context, target string) ([]string, error) {
+	_, err := j.git(ctx, j.task.Dir, "fetch", "-q", origin)
+	listed := ""
+	if err == nil && target != origin {
+		// hq pushes to a fork by its address, so what it pushed there for another task is under no ref of origin.
+		listed, err = j.git(ctx, j.task.Dir, "ls-remote", "--refs", target)
+	}
+	published := []string{"--ignore-missing", "--not", "--remotes=" + origin}
+	for line := range strings.Lines(listed) {
+		tip, _, _ := strings.Cut(line, "\t")
+		published = append(published, tip)
+	}
+	return published, err
 }
 
 // destination is the remote the task's branch goes to, with its pull request's state and address. A new one comes from
