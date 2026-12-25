@@ -266,7 +266,7 @@ What to know:
 - A workflow that cannot be started when you add a task is started at the next restart of `hq`.
 - What Temporal holds decides what `hq` does next, a merge on your word included. Whoever Temporal takes calls from can forge it: see [Temporal that checks who calls it](#temporal-that-checks-who-calls-it).
 - The orchestrator's questions before a worker starts are asked inside the step of the worker's turn, so the Temporal UI shows that step while their cards wait on you.
-- A card that comes back sends no push: your devices were told of it once. A question the orchestrator asks before a worker starts is read again at the restart, and its card is pushed again.
+- A card that comes back sends no push: your devices were told of it once. A question the orchestrator asked before a worker starts comes back as it was, with no new read, so a push to its branch while `hq` was down is seen at the branch's next push.
 
 ### Tasks on another machine
 
@@ -641,6 +641,7 @@ It writes what it found on the Log page, as a "review of hq's work" entry, and p
 - Its rules have it propose what raises that count most, and name in its report each closed task whose work a later task had to repair.
 - It is shown the loops' proposals beside its own, with what you did with each.
 - The entry of a review that failed says the review did not run and that the next one reads these tasks too. What went wrong is inside the entry.
+- A proposal on the Queue again after a restart sends no push, as your devices were told of it once.
 
 ### Loops
 

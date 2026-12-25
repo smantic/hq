@@ -126,7 +126,7 @@ func (j *job) show(ctx context.Context, card *held, told string, shown *bool) (e
 	}
 	j.site.mu.Unlock()
 	if showing {
-		j.tell(ctx, card, told)
+		j.tell(ctx, card, told, cmp.Or(j.at.Summary, j.at.Report))
 	}
 	return fix, changed, nil
 }
@@ -185,14 +185,18 @@ func (j *job) card(asked entry) *held {
 	return card
 }
 
-// tell pushes the card at once, as nobody sits at a worker's terminal. A card whose position, digested as told, was
-// pushed before a restart is not pushed again. A push that fails still leaves the card on the queue.
-func (j *job) tell(ctx context.Context, card *held, told string) {
+// tell pushes the card at once, as text, since nobody sits at a worker's terminal. A card whose position, digested as
+// told, was pushed before a restart is not pushed again. A push that fails still leaves the card on the queue.
+func (j *job) tell(ctx context.Context, card *held, told, text string) {
 	if j.task.Pushed == told {
 		return
 	}
-	j.site.push(ctx, card.entry, cmp.Or(j.at.Summary, j.at.Report))
-	j.site.amend(j.task.ID, func(stored *entry) { stored.Pushed = told })
+	j.site.push(ctx, card.entry, text)
+	// A push hq stopped during is sent again at the next start.
+	if ctx.Err() == nil {
+		j.task.Pushed = told
+		j.site.amend(j.task.ID, func(stored *entry) { stored.Pushed = told })
+	}
 }
 
 // listen is the channel GitHub's webhook closes when base moves on the task's repository. With no base there is none.

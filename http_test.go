@@ -5059,13 +5059,17 @@ func TestProposalIsOnTheQueueAgainAfterARestart(t *testing.T) {
 	repo := repository(t)
 	store, home := t.TempDir(), t.TempDir()
 	started, cookie, review := evaluating(t, turns, store, home, repo)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 	review.print <- typed(`{"report":"Two fixes.","proposals":[{"text":"Add a lint step","dir":"` + repo + `"},{"text":"Drop the old script","dir":"` + repo + `"}]}`)
 	waitForCard(t, started, cookie, "Drop the old script")
+	require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
 	require.Zero(t, started.stop())
 
-	// The device stays paired across the restart.
+	// The device stays paired across the restart, and its devices were told of both cards once.
 	again := start(t, store, home, "-evaluate", "0")
 	lint, old := waitForCard(t, again, cookie, "Add a lint step"), waitForCard(t, again, cookie, "Drop the old script")
+	assert.Len(t, device.received(), 2)
 
 	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {old}, "q0": {"Dismiss"}}).status)
 	// A task taken beside another open one in its repository runs once the orchestrator has put them in order.

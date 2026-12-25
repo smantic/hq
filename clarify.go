@@ -36,6 +36,11 @@ func (j *job) clarify(ctx context.Context) (position, bool, error) {
 		!j.task.Start.IsZero() {
 		return j.at, false, nil //nolint:nilerr // a work tree not made yet is an answer, not a failure
 	}
+	// A choice whose card was up when hq stopped is asked again as it was, with no new read.
+	if j.task.Asking != nil {
+		asking, err := j.inquire(ctx, *j.task.Asking)
+		return j.at, asking, err
+	}
 	open, read, err := j.read(ctx, "")
 	switch {
 	case ctx.Err() != nil:
@@ -237,7 +242,8 @@ func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
 	}
 	j.site.open = append(j.site.open, card)
 	j.site.mu.Unlock()
-	j.site.push(ctx, card.entry, text)
+	j.site.amend(j.task.ID, func(stored *entry) { stored.Asking = &asked })
+	j.tell(ctx, card, digest(fmt.Sprint(asked)), text)
 	shown := "A card on the queue asks the user this now:\n" + asked.Question + "\nIts options:\n"
 	for _, offered := range asked.Options {
 		shown += "- " + offered.Label + "\n"
@@ -256,6 +262,7 @@ func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
 				j.site.amend(j.task.ID, func(stored *entry) {
 					stored.Subject += "\n\nhq asked: " + asked.Question + "\nYou answered: " + answer
 					stored.Waited += time.Since(card.Created)
+					stored.Asking, stored.Pushed = nil, ""
 				})
 			}
 			return true, ctx.Err()
@@ -278,6 +285,7 @@ func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
 			case !still:
 				continue
 			case len(left) == 0:
+				j.site.amend(j.task.ID, func(stored *entry) { stored.Asking = nil })
 				return false, nil
 			}
 			return j.inquire(ctx, left[0])
