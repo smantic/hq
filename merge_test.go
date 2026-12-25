@@ -325,7 +325,7 @@ func TestWorkIsMergedAfterTheRepositoryMovedOn(t *testing.T) {
 	assert.NotContains(t, judge.stdin, "notes.txt")
 	judge.print <- typed(passed)
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	// GitHub merges without the merge drivers in .gitattributes, so from the first pass the pull request holds hq's merge
 	// of the moved branch, and its checks and the merge are on that commit.
@@ -458,7 +458,7 @@ func TestAcceptWaitsForTheChecksOnTheMergeHqPushedAfterTheBranchMoved(t *testing
 	}, patience, tick)
 	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), []byte("7\n"), 0o600))
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	asked := calls(t, bare)
 	// The merge waited for a run on the new commit and watched it, after the run the card was put up on.
@@ -509,7 +509,7 @@ func TestMergeOffGitHubIsRunAgainWhenTheBranchMoved(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
 			require.Eventually(t, func() bool {
-				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 			}, patience, tick)
 			_, err := os.Stat(filepath.Join(repo, ".git", "hooks", name))
 			require.ErrorIs(t, err, os.ErrNotExist)
@@ -591,7 +591,7 @@ func TestAcceptShowsTheNewListWhenWhatWouldLandHasChanged(t *testing.T) {
 	// A second accept is for the list as it now stands.
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {again}, "q0": {"Accept"}}).status)
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	for _, name := range []string{"greeting.txt", "notes.txt"} {
 		_, err := os.Stat(filepath.Join(repo, name))
@@ -622,7 +622,7 @@ func TestAcceptShowsTheWorkAgainWhenItHasChangedSinceTheCard(t *testing.T) {
 	// A second accept is for the work as it now stands.
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {again}, "q0": {"Accept"}}).status)
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged on your Accept</span>")
 	}, patience, tick)
 	landed, err := os.ReadFile(filepath.Join(repo, "greeting.txt"))
 	require.NoError(t, err)
@@ -804,7 +804,7 @@ func TestConflictFoundOnTheUsersAcceptGoesBackToTheWorker(t *testing.T) {
 	again := waitForCard(t, started, cookie, "Not merged: no GitHub Actions workflow checks this work")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {again}, "q0": {"Accept"}}).status)
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	kept, err = os.ReadFile(filepath.Join(repo, "greeting.txt"))
 	require.NoError(t, err)
@@ -1018,7 +1018,7 @@ func TestAcceptGitHubRefusesForAConflictIsMergedAgainWithoutACard(t *testing.T) 
 				assert.Equal(t, landed, strings.TrimSpace(string(parent)))
 			}
 			require.Eventually(t, func() bool {
-				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 			}, patience, tick)
 			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 			assert.Empty(t, turns)
@@ -1496,7 +1496,7 @@ func TestAcceptedWorkLandsOnOriginOnlyAsAStepOnFromWhatOriginHolds(t *testing.T)
 				waitForCard(t, started, cookie, test.wantCard)
 			} else {
 				require.Eventually(t, func() bool {
-					return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+					return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 				}, patience, tick)
 			}
 			for where, want := range map[string]string{bare: test.wantOrigin, repo: test.wantLocal} {
@@ -1620,7 +1620,7 @@ func TestChecksHqCannotReadAreReadAgainWithTheErrorOnTheTask(t *testing.T) {
 	assert.NotContains(t, calls(t, bare), "pr merge")
 	require.NoError(t, os.Remove(filepath.Join(bare, "gh.unreadable")))
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, time.Minute, tick)
 	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
 	assert.NotContains(t, page(started, cookie, "/tasks").body, `class="unread"`)
@@ -2272,7 +2272,7 @@ func TestChecksAreWaitedForThroughAGitHubOutOfReach(t *testing.T) {
 
 	// A network that dropped is no fault of the work's: once GitHub answers, the checks are read and the work merges.
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, 2*time.Minute, tick)
 	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
 	assert.Empty(t, turns)
@@ -2293,7 +2293,7 @@ func TestAcceptOfWorkThatChangesNothingClosesTheTask(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	// A branch with no commit of its own gets no pull request, so none is merged.
 	asked := calls(t, bare)
@@ -2320,7 +2320,7 @@ func TestAcceptOfWorkAlreadyMergedOnGitHubClosesTheTask(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	accepted := strings.TrimPrefix(calls(t, bare), carded)
 	assert.NotContains(t, accepted, "run watch")
@@ -2362,7 +2362,7 @@ func TestPullRequestWithoutChecksIsMerged(t *testing.T) {
 				return
 			}
 			require.Eventually(t, func() bool {
-				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 			}, patience, tick)
 			assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
 		})
@@ -2414,7 +2414,7 @@ func TestPullRequestIsMergedByAMethodTheRepositoryAllows(t *testing.T) {
 				return
 			}
 			require.Eventually(t, func() bool {
-				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 			}, patience, tick)
 			assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" "+test.flag+" --match-head-commit ")
 		})
@@ -2451,7 +2451,7 @@ func TestSquashedWorkIsTitledByTheWorkersFirstCommit(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
 			require.Eventually(t, func() bool {
-				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 			}, patience, tick)
 			merged := regexp.MustCompile("(?m)^pr merge hq/" + id + " --[a-z]+ --match-head-commit [0-9a-f]+(.*) --repo acme/greet$").
 				FindStringSubmatch(calls(t, bare))
@@ -2501,7 +2501,7 @@ func TestAcceptThatPushesTheWorkWaitsForItsChecksToStart(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.runs"), []byte("7\n"), 0o600))
 			}
 			require.Eventually(t, func() bool {
-				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 			}, patience, tick)
 			assert.Equal(t, test.workflows, strings.Contains(calls(t, bare), "run watch 7"))
 			assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")

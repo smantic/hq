@@ -490,7 +490,7 @@ func TestTaskThatUsedItsBudgetAsksForMore(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.answer).status)
 
 			if test.limit == "" {
-				require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, "<span>cancel</span>") }, patience, tick)
+				require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, "<span>canceled ") }, patience, tick)
 				assert.Empty(t, turns)
 				return
 			}

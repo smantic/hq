@@ -120,7 +120,7 @@ func TestBranchCheckedOutWhenTheWorkerFinishedIsNotCarriedIntoAnother(t *testing
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	_, err := os.Stat(filepath.Join(repo, "greeting.txt"))
 	require.NoError(t, err)
@@ -202,7 +202,7 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 			// Accepting waits for the pull request's checks, then merges it on GitHub, naming the commit they passed on.
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 			require.Eventually(t, func() bool {
-				return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+				return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 			}, patience, tick)
 			asked := calls(t, bare)
 			checks := strings.Index(asked, "run watch 7 --repo acme/greet\n")

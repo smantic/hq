@@ -338,7 +338,7 @@ func TestTaskTheOrchestratorCouldNotReadWaitsForRetry(t *testing.T) {
 	id := assign(t, started, cookie, greetingTask, repository(t))
 	next(t, checks).print <- ""
 
-	failed := waitForCard(t, started, cookie, "The orchestrator could not read the task before its worker started: claude: exit status 22")
+	failed := waitForCard(t, started, cookie, `<p class="lead">The orchestrator could not read the task before its worker started.</p>`, "What went wrong: claude: exit status 22")
 	assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Retry">`)
 	assert.Empty(t, turns)
 
@@ -356,7 +356,8 @@ func TestTaskWhoseReaderWasKilledIsReadAgain(t *testing.T) {
 	for range 3 {
 		next(t, checks).print <- "exit:143"
 	}
-	failed := waitForCard(t, started, cookie, "The orchestrator could not read the task before its worker started: claude was killed each of the 3 times it was tried: claude: exit status 143")
+	// The reason ends with the run's own words, and a run that printed none adds no colon.
+	failed := waitForCard(t, started, cookie, `<p class="lead">The orchestrator could not read the task before its worker started.</p>`, "What went wrong: claude was killed each of the 3 times it was tried: claude: exit status 143</p>")
 	assert.Empty(t, checks)
 	assert.Empty(t, turns)
 

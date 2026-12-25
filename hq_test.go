@@ -774,7 +774,7 @@ func TestOpenTaskIsAskedAgainAfterARestart(t *testing.T) {
 	review := waitForCard(t, started, cookie, "go test passes")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(started, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	open := assign(t, started, cookie, "End the greeting with punctuation", repo)
 	begin(t, turns, open).print <- typed(askResult)
@@ -1043,7 +1043,7 @@ func TestSubscriptionAndPushKeySurviveRestart(t *testing.T) {
 	id := waitForCard(t, second, cookie, "git push origin main")
 	require.Len(t, device.received(), 1)
 	assert.Contains(t, device.received()[0].header.Get("Authorization"), ", k="+key)
-	assert.Equal(t, filepath.Base(repo)+" · permission", device.open(t, device.received()[0].body)["title"])
+	assert.Equal(t, filepath.Base(repo), device.open(t, device.received()[0].body)["title"])
 	require.Equal(t, http.StatusSeeOther, tap(second, cookie, url.Values{"id": {id}, "answer": {"allow"}}).status)
 	await(t, held)
 }
@@ -1058,10 +1058,10 @@ const (
 	periodRule     = "End every sentence a program prints with a period, never an exclamation mark."
 	passed         = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go now ends the greeting with an exclamation mark."}`
 	// Each kind of card heads its answers with what they do, and what typed words do.
-	reviewHeading   = "<legend>Accept, or type what to change. The worker gets your words.</legend>"
-	decisionHeading = "<legend>Pick an answer, or type your own. The worker goes on with it.</legend>"
-	questionHeading = "<legend>Your task leaves this open. Pick an answer, or type your own: it is added to the task.</legend>"
-	failureHeading  = "<legend>Pick what hq does next, or type what the worker should do instead.</legend>"
+	reviewHeading   = "<legend>Accept this work? Or type what to change, and the worker gets your words.</legend>"
+	decisionHeading = "<legend>What should the worker do? Pick an answer, or type your own, and the worker goes on with it.</legend>"
+	questionHeading = "<legend>What is your answer? Your task leaves this open. Pick one, or type your own: it is added to the task.</legend>"
+	failureHeading  = "<legend>What should hq do next? Pick an answer, or type what the worker should do instead.</legend>"
 )
 
 func TestTaskMarkedDoneHasItsWorktreeRemoved(t *testing.T) {
@@ -1263,7 +1263,7 @@ func TestPullRequestMergedWhileHQWasDownClosesItsTaskAtStart(t *testing.T) {
 
 	// No delivery came, so the check hq makes at each start found the merge and closed the task.
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(second, cookie, "/tasks").body, "<span>Accept</span>")
+		return strings.Contains(page(second, cookie, "/tasks").body, "<span>merged ")
 	}, patience, tick)
 	assert.NotContains(t, page(second, cookie, "/").body, "<article ")
 }

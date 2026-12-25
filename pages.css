@@ -1,0 +1,161 @@
+:root {
+  color-scheme: light;
+  --ink: #14161b; --soft: #5a6172; --line: #e3e5ea; --paper: #f4f5f7; --card: #fff; --field: #f9fafb; --go: #2b54d9; --stop: #b42318;
+  --amber: #9a3d00; --amber-back: #fff1e0; --blue: #2343b5; --blue-back: #e8eefd; --green: #146c43; --green-back: #e6f4ec;
+  --red: #a11d12; --red-back: #fdecea; --grey: #4a5060; --grey-back: #eef0f3;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --bar: calc(61px + env(safe-area-inset-bottom));
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding-bottom: calc(var(--bar) + 24px); background: var(--paper); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+nav { position: fixed; z-index: 1; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(6, minmax(min-content, 1fr)); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+nav a { display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 48px; padding-top: 6px; color: var(--soft); text-decoration: none; font-size: 11px; font-weight: 500; }
+nav a[aria-current] { color: var(--go); font-weight: 600; }
+nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+nav a[aria-current] svg { stroke-width: 2.2; }
+body > h1 { max-width: 42rem; margin: 0 auto; padding: 28px 20px 0; font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
+main { max-width: 42rem; margin: 0 auto; padding: 14px 12px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.status { margin: -8px 8px 2px; color: var(--soft); font-size: 14px; }
+/* A list's column takes the page's width, not its widest line's, which would push every card past a phone's edge. */
+div[data-live] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+div[data-live]:empty { display: none; }
+form[method=get][action="/log"] { grid-template-columns: minmax(0, 1fr) auto; }
+form[method=get][action="/log"] button { width: auto; }
+form[method=get][action="/log"] select { grid-column: 1 / -1; }
+.closed:not(:has(article)) { display: none; }
+article { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; box-shadow: 0 1px 2px rgb(20 22 27 / 4%); }
+article header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+article header span { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 9px; border-radius: 999px; background: var(--grey-back); color: var(--grey); font-size: 12px; font-weight: 600; }
+article header time { margin-left: auto; font-size: 13px; color: var(--soft); }
+/* A card's or a Log entry's first chip takes the colour of its kind, and a task's last chip that of its state. */
+[data-kind] > span:first-of-type { order: -1; }
+[data-kind] > span:first-of-type::before, [data-state] > span:last-of-type::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+[data-kind] > span + span { padding: 0; background: none; color: var(--soft); font-weight: 500; }
+[data-state] > span:first-child { padding: 0; background: none; color: var(--soft); font: 500 13px var(--mono); }
+[data-kind=permission] > span:first-of-type, [data-state=waiting] > span:last-of-type { background: var(--amber-back); color: var(--amber); }
+[data-kind=question] > span:first-of-type, [data-kind=decision] > span:first-of-type, [data-kind=proposal] > span:first-of-type { background: var(--blue-back); color: var(--blue); }
+[data-kind=review] > span:first-of-type, [data-state=open] > span:last-of-type, [data-state=met] > span:last-of-type { background: var(--green-back); color: var(--green); }
+[data-kind=failure] > span:first-of-type { background: var(--red-back); color: var(--red); }
+/* A repository's goals sit one under another in its card, each its words over where it stands. */
+.goal + .goal { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.goal header { margin-bottom: 0; }
+/* A card's text is shown whole, so no line of it hides below others. */
+pre { margin: 0 0 14px; padding: 12px; background: var(--paper); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
+[data-page=Tasks] article pre, [data-page=Principles] article pre { padding: 0; background: none; font: 15px/1.5 system-ui, sans-serif; }
+/* The commandments read as a formatted document. */
+.document { overflow-wrap: anywhere; }
+.document > :first-child { margin-top: 0; }
+.document h1 { margin: 0 0 12px; font-size: 22px; line-height: 1.2; }
+.document h2 { margin: 28px 0 6px; font-size: 18px; line-height: 1.3; }
+.document h3, .document h4 { margin: 20px 0 6px; font-size: 16px; }
+.document p, .document ul, .document ol, .document blockquote { margin: 0 0 12px; }
+.document ul, .document ol { padding-left: 24px; }
+.document li + li { margin-top: 10px; }
+.document li > p { margin: 0 0 6px; }
+.document blockquote { padding-left: 12px; border-left: 3px solid var(--line); color: var(--soft); }
+.document code { padding: 1px 4px; border-radius: 4px; background: var(--paper); font: 13px var(--mono); }
+[data-page=Principles] .document pre { padding: 12px; background: var(--paper); font: 13px/1.5 var(--mono); }
+.document pre code { padding: 0; background: none; }
+.document a { color: var(--go); }
+/* A card leads with what it asks, in large type, and its details follow as text. */
+.lead { margin: 0 0 10px; font-size: 18px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; white-space: pre-wrap; }
+.text { margin: 0 0 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.more { margin: 0 0 12px; font-size: 14px; }
+.more summary { padding: 4px 0; cursor: pointer; }
+.more .text { margin: 6px 0 0; color: var(--ink); }
+.artifact { display: block; width: 100%; max-height: 60vh; margin: 0 0 14px; object-fit: contain; background: var(--paper); border-radius: 10px; }
+figure { margin: 0; }
+figure .artifact { margin-bottom: 4px; }
+figcaption { margin: 0 0 14px; color: var(--soft); font-size: 14px; }
+form { display: grid; gap: 8px; }
+fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+legend { padding: 0 0 6px; font-size: 16px; font-weight: 600; line-height: 1.35; }
+[data-page=Queue] legend { font-size: 14px; font-weight: 500; color: var(--soft); }
+/* The answer hq recommends is marked on its own button. */
+button.recommended { border: 2px solid var(--go); }
+button.recommended em { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--blue-back); color: var(--blue); font-size: 12px; font-style: normal; font-weight: 600; vertical-align: 1px; }
+/* Enter in a card's box sends what was typed there, as Send does, and never the first answer. */
+button.enter { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
+small { display: block; color: var(--soft); font-size: 13px; font-weight: 400; }
+button, input, select, textarea { width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--ink); font: inherit; }
+textarea { min-height: 5.5rem; resize: vertical; }
+select { background: var(--card); }
+/* The box beside a list is for a value the list lacks, so it shows only once its last choice is picked. */
+select:not(:has(option[value="(another)"]:checked)) + input { display: none; }
+button { background: var(--go); border-color: var(--go); color: #fff; font-weight: 600; text-align: center; cursor: pointer; }
+button.quiet, fieldset button, button:has(small) { background: var(--card); color: var(--ink); border-color: var(--line); }
+fieldset button, button:has(small) { text-align: left; }
+button:active { filter: brightness(0.94); }
+/* A pair of choices sits side by side, the main one on the right where the thumb lands. */
+form:has(> button[value=allow]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+button[value=deny] { order: -1; }
+/* Ending something sits apart from the answers, in the stop colour, and asks once more before it acts. */
+details.end { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); text-align: center; }
+main > details.end { margin-top: 24px; }
+details.end summary { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; color: var(--stop); font-weight: 600; text-decoration: underline; list-style: none; cursor: pointer; }
+details.end summary::-webkit-details-marker { display: none; }
+details.end form { text-align: left; }
+details.end p { margin: 0; color: var(--soft); font-size: 14px; }
+button.stop { background: var(--stop); border-color: var(--stop); color: #fff; }
+article header a { font-size: 13px; font-weight: 600; text-decoration: none; }
+.answer { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+.reply { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.doing { margin: 0; overflow-wrap: anywhere; }
+article .doing { margin-top: 8px; padding: 10px 12px; background: var(--paper); border-radius: 10px; color: var(--grey); font: 12.5px/1.5 var(--mono); }
+main > .doing { margin: 8px 8px 0; color: var(--soft); }
+.review { display: inline-flex; align-items: center; min-height: 44px; margin: 0 0 8px; color: var(--go); font-weight: 600; text-decoration: none; }
+main > .review { justify-self: center; margin: 0; }
+.empty { color: var(--soft); text-align: center; padding: 40px 0; }
+details summary { color: var(--soft); min-height: 32px; }
+main > details:not(.end) > summary { display: flex; align-items: center; min-height: 52px; padding: 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); font-weight: 600; list-style: none; cursor: pointer; }
+main > details:not(.end) > summary::-webkit-details-marker { display: none; }
+main > details:not(.end) > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+main > details:not(.end)[open] > summary { margin-bottom: 12px; }
+main > details:not(.end)[open] > summary::after { transform: rotate(45deg); }
+main > details > article + article { margin-top: 12px; }
+.entry summary { color: var(--ink); list-style: none; cursor: pointer; }
+.entry summary::-webkit-details-marker { display: none; }
+.entry header { margin-bottom: 6px; }
+.entry p { margin: 0; }
+.entry:not([open]) p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.entry[open] .about { display: none; }
+.entry pre { margin: 10px 0 0; }
+/* A card's task is one line until tapped, then its whole text. */
+.task { margin: 0 0 10px; font-size: 14px; }
+.task summary { cursor: pointer; white-space: pre-wrap; overflow-wrap: anywhere; }
+.task:not([open]) summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.about { color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
+article > .about { margin: 0; }
+/* A share sits beside its repository's name, the number lined up on the right. */
+.shares label { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto; gap: 8px; align-items: center; font-weight: 600; overflow-wrap: anywhere; }
+.shares input { text-align: right; }
+.tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.tools details[open] { flex: 1 0 100%; }
+.tools summary { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 10px; color: var(--soft); list-style: none; cursor: pointer; }
+.tools summary::-webkit-details-marker { display: none; }
+.tools details[open] summary { margin-bottom: 8px; background: var(--paper); color: var(--ink); }
+/* Deleting looks apart from editing, in the stop colour. */
+.tools .delete summary { margin-left: 12px; color: var(--stop); }
+#qr { display: block; margin: 12px auto; }
+/* A server's refusal shows above the tabs, in the failure colour, and leaves the page as it was. */
+.error { margin: 0; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+form + .error, button + .error { margin-top: 8px; }
+.offline { margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--amber-back); color: var(--amber); font-weight: 600; }
+.notice { margin: 0; padding: 12px 16px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-back); color: var(--green); font-weight: 600; }
+/* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
+[data-page=Chat] #exchanges > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
+[data-page=Chat] article .answer { justify-self: end; max-width: 82%; margin: 0; padding: 10px 14px; border-radius: 18px 18px 6px 18px; background: var(--go); color: #fff; font-weight: 500; }
+[data-page=Chat] article .reply, [data-page=Chat] article .empty { justify-self: start; max-width: 88%; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 18px 18px 18px 6px; background: var(--card); text-align: left; }
+[data-page=Chat] main > form:has(textarea) { position: sticky; bottom: var(--bar); grid-template-columns: minmax(0, 1fr) auto; align-items: end; padding: 10px 0; background: var(--paper); }
+[data-page=Chat] main > form:has(textarea) textarea { min-height: 48px; max-height: 40vh; field-sizing: content; border-radius: 24px; background: var(--card); resize: none; }
+[data-page=Chat] main > form button { width: auto; padding: 0 20px; border-radius: 24px; }
+/* A wide screen has room for the tabs along the top. */
+@media (min-width: 48rem) {
+  :root { --bar: 0px; }
+  body { padding-bottom: 32px; }
+  nav { position: sticky; top: 0; bottom: auto; display: flex; justify-content: center; gap: 4px; padding: 8px 16px; border-top: 0; border-bottom: 1px solid var(--line); }
+  nav a { flex-direction: row; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 10px; font-size: 15px; }
+  nav a[aria-current] { background: var(--paper); }
+  nav svg { width: 20px; height: 20px; }
+}
