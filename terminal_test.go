@@ -460,6 +460,20 @@ func TestTerminalAddsATask(t *testing.T) {
 	}
 }
 
+func TestTerminalShowsAWholeRefusalBelowTheForm(t *testing.T) {
+	agents(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", named(t, "greet"))
+	console := terminal(t, started)
+
+	console.press(t, "n")
+	console.screen.shows(t, "> greet ")
+	console.press(t, "Say hello from the terminal", enter, "\x15", "notes", enter)
+
+	// The refusal is longer than the screen is wide, so it wraps, and its last words, what to give instead, show.
+	console.screen.shows(t, "/home/you/project.")
+	assert.NotContains(t, page(started, console.cookie, "/tasks").body, "Say hello from the terminal")
+}
+
 func TestTerminalNeedsNoCodeOnAMachineOfHqsOwnTailscaleUser(t *testing.T) {
 	control := tailnet(t)
 	home := t.TempDir()

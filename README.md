@@ -739,6 +739,8 @@ Started while `hq` cannot be reached, `hq-tui` with a device cookie asks for its
 
 Close task, and Cancel on an `approval` card, sit apart below the box for your own answer, in red, as on the Queue page. Enter on it asks once more: Enter again closes the task, and any other key keeps it.
 
+The line under the panes, where `hq-tui` says what happened, wraps when it is longer than the screen is wide, so a refusal keeps what to do next. The panes give up the rows it takes.
+
 ### Merging
 
 A merge, yours or the orchestrator's, has the same steps:
