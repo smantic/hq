@@ -441,7 +441,8 @@ func TestTaskMovedToAnotherDirectoryStartsItsNextWorkerThereWithTheEarlierAnswer
 
 	// The task closes, and its copy in the other directory waits for the user's approval before a worker starts.
 	approval := waitForCard(t, started, cookie, "You moved this task here from "+filepath.Base(repo)+", with the answers you gave there.")
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>canceled by you</span>")
+	// Each task names the other, so the Tasks page says where the work went.
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>moved to #3</span>")
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>moved from #2</span>")
 	assert.Empty(t, turns)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {approval}, "q0": {"Approve"}}).status)

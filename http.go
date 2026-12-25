@@ -2114,7 +2114,7 @@ func worded(
 		})
 		switch {
 		case !task.Answered.IsZero():
-			states[task.ID] = status{"closed", cmp.Or(endings[ending{task.Answer, task.By}], task.Answer)}
+			states[task.ID] = status{"closed", closure(task, tasks, number)}
 		case waiting[task.ID]:
 			states[task.ID] = status{"waiting", "waiting on you"}
 		case waits && task.Start.After(time.Now()):
@@ -3391,6 +3391,15 @@ var endings = map[ending]string{
 	{goalMet, orchestrator}:  "closed by hq, as other work met its goal",
 }
 
+// closure says how a closed task closed, on the Tasks page and in the digest: moved to the task made from it in another
+// repository, or by its answer and who gave it.
+func closure(task entry, tasks []entry, number map[string]int) string {
+	if at := slices.IndexFunc(tasks, func(other entry) bool { return other.Moved == task.ID }); at >= 0 {
+		return "moved to #" + strconv.Itoa(number[tasks[at].ID])
+	}
+	return cmp.Or(endings[ending{task.Answer, task.By}], task.Answer)
+}
+
 // digest logs on the Log, with no push, each task closed since the last digest and the goal it met, each loop that ran
 // and each review of hq's work. A day with nothing to tell logs nothing.
 func (s *server) digest(ctx context.Context) {
@@ -3426,8 +3435,8 @@ func (s *server) digest(ctx context.Context) {
 			continue
 		}
 		closed++
-		line := "#" + strconv.Itoa(number[task.ID]) + " " + task.Where() + " " +
-			cmp.Or(endings[ending{task.Answer, task.By}], task.Answer+" by "+task.By) + ": " + cut(task.Subject)
+		line := "#" + strconv.Itoa(number[task.ID]) + " " + task.Where() + " " + closure(task, tasks, number) + ": " +
+			cut(task.Subject)
 		if words, has := met[task.ID]; has {
 			reached++
 			line += "\nGoal met: " + words

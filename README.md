@@ -251,6 +251,8 @@ An open task's time reads "added", such as "added Dec 24 12:00", so it is not ta
 
 The form names each box above it, "What you want" and "Repository", and "Machine" with `-temporal`, as `hq-tui` names them, so a box says what it is for once you have typed in it.
 
+A task you moved to another repository from its card says "moved to #3", naming the task made from it there, on the Tasks page and in the digest. That task says "moved from #2".
+
 ### A task as a workflow
 
 With `-temporal`, every task is a Temporal workflow named `task/<task id>`, whether it runs beside `hq` or on another machine. The workflow holds where the task stands: at a worker's turn, at the settling of its result, or waiting on your card. Each of those is one step, which `hq` carries out.
