@@ -585,7 +585,7 @@ func TestPushThatMergesCleanlyLeavesTheWorkOnItsCard(t *testing.T) {
 }
 
 func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
-	const held = "Not merged: .gitignore is a link, a program, a hidden file, your principles or your goals, and those merge only with you."
+	const held = "Not merged: this work changes a hidden file, .gitignore, and hidden files merge only with you."
 	identity(t)
 	turns := agents(t)
 	repo, bare := hub(t)
