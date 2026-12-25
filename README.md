@@ -517,6 +517,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A character in a card's text that would change how the rest is drawn shows as a mark: a control character as its picture, such as ␛ for an escape, and one that turns text around by its code, such as <U+202E>. So text from a worker or an agent cannot hide what the card asks, or act on your terminal. In `hq-tui` an answer shows so too, and goes back as the card gave it.
 - A card shows a worker's text as it is, so each worker is asked to write its report and its questions in plain sentences with no Markdown.
 - A `failure` card leads with what stopped. What went wrong, in the words of what failed, follows under Details.
+- A worker, the orchestrator that sums up a card or asks about a task, and the Chat page's replies never cite a pull request or its number to you: each says what the work does or will do.
 
 #### `question`
 

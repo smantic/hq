@@ -77,6 +77,9 @@ const (
 		"Otherwise finish the task and give your result."
 	// asksSecret is the status of a worker that needs a new secret, such as a password, which hq makes for it.
 	asksSecret = "needs_secret"
+	// outcomesOnly tells each agent whose words reach the user to name outcomes, never a pull request.
+	outcomesOnly = "Never cite a pull request or its number to the user, who may not have read it: " +
+		"say what the work does or will do. "
 
 	workerRules = "You are a worker for hq, the user's task list. Do only what the task asks, inside this directory. " +
 		"Run what the task needs to build, run, lint and test. Never deploy, publish, release, push or delete data. " +
@@ -85,6 +88,7 @@ const (
 		"When the task is finished, commit your work on the current branch, then return status " + finished +
 		" with a short report of what you changed and how you checked it. " +
 		"Write the report, and any question, in plain sentences with no Markdown: the user reads it as it is, on a card. " +
+		outcomesOnly +
 		"Never push, merge or switch branches. " +
 		"If you need a decision only the user can make, return status " + asking +
 		" with the question in report and two to four options. " +
@@ -326,6 +330,7 @@ const (
 		"A worker agent made the card: it asks the user for a decision, or for a review of its finished work. " +
 		"First ask what the user is asked to decide, in one short sentence of plain words that ends with a question mark. " +
 		"Then say what each answer leads to, in one more short sentence. " +
+		outcomesOnly +
 		"For a review, ask whether to accept the change and name what it does, " +
 		"then say why it was not merged without them. " +
 		"Name only what the card and the diff show. " +
@@ -371,6 +376,7 @@ const (
 		"a part of what they asked that it would leave out included. " +
 		"For each, set question to one short question for the user in plain words that says what its answer changes, " +
 		"options to two to four answers, the one you recommend first, and why to one sentence on why that one. " +
+		outcomesOnly +
 		"Offer only answers that can be done now and lose or break nothing. " +
 		"An answer that waits on a task that does not exist cannot be done now, since you cannot add one. " +
 		"A choice with one such answer is not a choice: give it with important false. " +

@@ -1405,6 +1405,8 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	}
 	// What it reports is shown on a card as it is, so it is asked for plain sentences.
 	assert.Contains(t, worker.flags, "in plain sentences with no Markdown: the user reads it as it is, on a card.")
+	// The user asks about outcomes, so no agent whose words reach them cites a pull request.
+	assert.Contains(t, worker.flags, "Never cite a pull request or its number to the user, who may not have read it: say what the work does or will do.")
 	// No list of commands is given: what a worker may run is auto mode's call.
 	assert.NotContains(t, worker.flags, "--allowedTools")
 	// Beside its three hooks, a merge asks and auto mode blocks a push to the default branch and a release, each of which the user can still allow.
@@ -2748,6 +2750,7 @@ func TestChatShowsTheReplyWhenItLands(t *testing.T) {
 	orchestrator := next(t, turns)
 	// The reply is shown as it is, so it is asked for plain sentences.
 	assert.Contains(t, orchestrator.flags, "plain sentences with no Markdown: the user reads your reply as it is.")
+	assert.Contains(t, orchestrator.flags, "Never cite a pull request or its number to the user, who may not have read it: say what the work does or will do.")
 	waiting := page(started, cookie, "/chat").body
 	assert.Contains(t, waiting, `<div id="exchanges" data-live>`)
 	assert.Contains(t, waiting, "No reply yet.")
