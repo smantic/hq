@@ -1295,6 +1295,13 @@ func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {
 		assert.NotContains(t, queue, "hq could not push it for review")
 		assert.Len(t, device.received(), 1)
 		assert.Empty(t, turns)
+
+		// A later hq shows that card as it is, with no new summary.
+		require.Equal(t, 0, again.stop())
+		third := start(t, store, home, "-temporal", address)
+		waitForCard(t, third, cookie, "Accept the greeting, which ends with an exclamation mark?", "go test passes")
+		assert.Empty(t, summaries)
+		assert.Len(t, device.received(), 1)
 	})
 
 	t.Run("a push hq's own rules refuse is refused again, and its card comes back", func(t *testing.T) {

@@ -1088,7 +1088,12 @@ func (s *server) passer(ctx context.Context) (worker.Worker, error) {
 		}()
 		go beat(ctx)
 		if activity.GetInfo(ctx).Attempt > 1 && at.Phase == waiting && at.Kind == review {
-			at = s.again(ctx, task, at)
+			next := s.again(ctx, task, at)
+			// Work pushed again is where the task stands now, so a later restart neither pushes nor sums it up again.
+			if next.Phase == waiting && next.Unpushed != at.Unpushed && ctx.Err() == nil {
+				return next, nil
+			}
+			at = next
 		}
 		next, err := s.step(ctx, task, at)
 		// A step that was cut off is not where the task stands: Temporal gives it out again. Closing the task ends

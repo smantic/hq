@@ -404,6 +404,7 @@ One line for each piece. A new piece is a new line at the end.
 - A card that a restart shows again keeps the time it was first put up. On 2026-12-25 task #99's card said "waiting 15 minutes" after more than four hours on his Queue, since ripper restarts `hq` at each deploy.
 - A task that fixes `hq`'s process changes only what the repository's branch holds, and leaves a test or file only the work adds to the work's worker. On 2026-12-25 the fix for the wallet's deposit address work was asked to change that work's own new test, so its worker built on the whole work, and the judge held it for him.
 - A `review` or `decision` card left to him marks the answer the orchestrator would give, from the turn that sums the card up, except a change he grades before he sees the judge's verdict. On 2026-12-25 none of the six review cards on his Queue marked an answer. A card already up when this was deployed marks none until it is put up again.
+- Work a restart pushed again is where its task stands from then on, so a later restart neither pushes it nor sums its card up again. On 2026-12-25 task #99's card was summed up anew at every deploy, at a cost to its budget each time, since Temporal kept the step's first position.
 
 ### Tests
 
