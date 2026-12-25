@@ -245,6 +245,8 @@ A repository on GitHub that cannot be cloned, such as one whose name is mistyped
 
 On the Tasks page a task's checklist shows under its text, after the line "hq checks the work against this list:".
 
+The checklist shows there without the Markdown marks around bold words and code, as a card shows a model's text. The worker and the judge are given it as it was written.
+
 The count of open tasks sits just above their list, under the form, nearer to the list than to the form.
 
 An open task's time reads "added", such as "added Dec 24 at 12:00 PM", so it is not taken for how long it has had its state. A closed task's time follows how it ended, and is when it ended.
@@ -412,6 +414,8 @@ The Principles page shows `COMMANDMENTS.md`, the document of your principles, an
 
 Above the list, the orchestrator says in its own words how it understands your principles, as an essay. Read it to check it understood them, then edit a principle it misread, or tell it on the Chat page. It writes the essay only when you tap the button, which takes a few minutes, and `hq` keeps it in `<store>/essay` after a line with a digest of the principles it read. Loading the page never runs it. Once you add, edit or delete a principle, the page marks the essay as written before that change and offers the button again.
 
+The essay is asked for plain prose, and shows without the marks around bold words and code that a model writes anyway.
+
 A principle can also be a file put in `<store>/chat/` with no reply: frontmatter with `kind: principle`, `created` and `answered`, then the rule. The file's name is its id. It is listed and used like any other, and is left out of the conversation with the orchestrator because it was never said there.
 
 A worker is given your principles too, after the task, when its session starts.
@@ -546,6 +550,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A `failure` card leads with what stopped. What went wrong, in the words of what failed, follows under Details.
 - A worker, the orchestrator that sums up a card or asks about a task, and the Chat page's replies never cite a pull request or its number to you: each says what the work does or will do.
 - The summary that leads a card, and a question asked before a worker starts, are asked for plain text to read at a glance: no Markdown, no file path, flag, commit or error code, and the question first. A summary is asked to keep to 40 words. A worker is asked not to write "Recommended" in an option, since the card marks it.
+- The Log shows the orchestrator's and the judge's answers, and a verdict kept from you, without those marks too. An answer of yours shows as you wrote it.
 
 #### `question`
 
@@ -896,7 +901,7 @@ When the orchestrator's turn fails, its reply says that it did not answer and th
 
 The Tasks page marks an open task that has its worker "working", as the Workers page counts it.
 
-The page shows a reply as it is, so the orchestrator is asked to reply in plain sentences with no Markdown.
+The orchestrator is asked to reply in plain sentences with no Markdown, and the page shows a reply without the marks around bold words and code that a model writes anyway.
 
 A task it could not add in a repository no task has used shows under its reply as "Not added", with the repository's name and the Tasks page to add the first one on.
 

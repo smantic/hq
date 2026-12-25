@@ -695,6 +695,21 @@ func TestWorkerIsGivenTheUsersPrinciples(t *testing.T) {
 	assert.Equal(t, greetingTask+"\n\nThe user's principles, which hold for this work as for all of theirs:\n"+document+"\n", worker.stdin)
 }
 
+func TestChecklistShowsOnTheTasksPageWithoutMarkdownMarks(t *testing.T) {
+	turns, lists := clerks(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+
+	// A model marks code and bold words though asked for plain words. The worker is given the list as it was written.
+	written := "`Greeting` ends with a **punctuation mark**"
+	next(t, lists).print <- typed(`{"criteria":["` + written + `"]}`)
+	worker := begin(t, turns, id)
+	assert.Equal(t, greetingTask+"\n\nhq checks your finished work against this list:\n- "+written, worker.stdin)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<ul class="about"><li>Greeting ends with a punctuation mark</li></ul>`)
+}
+
 func TestChecklistHoldsNothingOnTheStateOfTheBranch(t *testing.T) {
 	turns, lists := clerks(t)
 	repo, _ := hub(t)

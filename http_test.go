@@ -2846,13 +2846,13 @@ func TestChatShowsTheReplyWhenItLands(t *testing.T) {
 	require.NoError(t, posted.err)
 	require.Equal(t, http.StatusSeeOther, posted.status)
 	orchestrator := next(t, turns)
-	// The reply is shown as it is, so it is asked for plain sentences.
+	// The reply is asked for plain sentences, and shows without the Markdown marks a model writes anyway.
 	assert.Contains(t, orchestrator.flags, "plain sentences with no Markdown: the user reads your reply as it is.")
 	assert.Contains(t, orchestrator.flags, "Never cite a pull request or its number to the user, who may not have read it: say what the work does or will do.")
 	waiting := page(started, cookie, "/chat").body
 	assert.Contains(t, waiting, `<div id="exchanges" data-live>`)
 	assert.Contains(t, waiting, "No reply yet.")
-	orchestrator.print <- typed(`{"reply":"Nothing is open.","tasks":[]}`)
+	orchestrator.print <- typed(`{"reply":"**Nothing** is open.","tasks":[]}`)
 
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/chat").body, `<p class="reply">Nothing is open.</p>`)
@@ -4108,7 +4108,8 @@ func TestOrchestratorWritesThePrinciplesInItsOwnWordsOnce(t *testing.T) {
 	rewritten := essay(started, cookie)
 	asked = next(t, turns)
 	assert.Equal(t, "Principles the user has stated, oldest first:\n"+calmer+"\n", asked.stdin)
-	asked.print <- typed(`{"essay":"You want tests to wait on events."}`)
+	// A model marks bold words though asked for plain prose, and the page shows the essay without the marks.
+	asked.print <- typed(`{"essay":"You want tests to wait on **events**."}`)
 	require.Equal(t, http.StatusSeeOther, await(t, rewritten).status)
 	listed = page(started, cookie, "/principles").body
 	assert.Contains(t, listed, `<p class="reply">You want tests to wait on events.</p>`)
@@ -5676,6 +5677,25 @@ func TestCardShowsWhatAWorkerWroteWithoutMarkdownMarks(t *testing.T) {
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, "Should the greeting end with world?\n\nHow I checked it\n- go test ./... passes on **/*.go")
 	assert.NotContains(t, log, "**How I checked it**")
+}
+
+func TestLogShowsWhyWorkWasSentBackWithoutMarkdownMarks(t *testing.T) {
+	turns := agents(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+
+	// The judge marks code and bold words though asked for plain words. The worker is told its reason as it was written.
+	next(t, turns).print <- typed(`{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"` +
+		"`Greeting` has no **period**." + `"}`)
+	again := next(t, turns)
+	assert.Contains(t, again.stdin, "Not merged. The judge: `Greeting` has no **period**.")
+	assert.Contains(t, page(started, cookie, "/log").body,
+		`<p class="answer">Sent back to the worker. Not merged. The judge: Greeting has no period.`)
 }
 
 func TestPermissionCardShowsTheCallAsTheWorkerWouldMakeIt(t *testing.T) {

@@ -47,7 +47,7 @@ var pagesHTML string
 
 var pages = template.Must(
 	template.New("pages").Funcs(template.FuncMap{
-		"points": points, "elapsed": elapsed, "when": when, "apart": apart,
+		"points": points, "elapsed": elapsed, "when": when, "apart": apart, "readable": readable,
 		"model": func(name string) string { return models[name] },
 		// failing cuts a page's text where what went wrong starts, in the words of what failed, which shows under Details.
 		"failing": func(text string) [2]string {
@@ -1758,9 +1758,13 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 	}[r.URL.Query().Get("reviewed")]
 	shown := entries[from:min(from+logged, len(entries))]
 	// An entry shows a model's words without their Markdown marks, as its card did, and a call as the worker made it.
+	// The user's own answer shows as they wrote it.
 	for at, e := range shown {
 		if e.Kind != permission {
-			shown[at].Subject = readable(e.Subject)
+			shown[at].Subject, shown[at].Verdict = readable(e.Subject), readable(e.Verdict)
+		}
+		if e.Kind != permission && e.By != device {
+			shown[at].Answer = readable(e.Answer)
 		}
 	}
 	render(w, http.StatusOK, "log", struct {
