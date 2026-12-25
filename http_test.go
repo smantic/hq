@@ -1128,7 +1128,7 @@ func TestPrinciplesCheckoutFollowsItsOriginOrSaysWhyNot(t *testing.T) {
 			}, patience, tick)
 			// What git said is under Details.
 			if test.stale {
-				assert.Contains(t, page(started, cookie, "/").body, `<p class="status">`+behind+`. It tries again each hour.</p>`+"\n"+
+				assert.Contains(t, page(started, cookie, "/").body, `<div class="warning">`+behind+`. It tries again each hour.`+
 					`<details class="more"><summary>Details</summary><p class="text">What went wrong: `)
 			}
 		})
