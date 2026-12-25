@@ -540,7 +540,10 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	t.Helper()
 	turns := agents(t)
 	store := t.TempDir()
-	started := start(t, store, t.TempDir())
+	// A repository's goals show on the Tasks page, here one met from the start.
+	planned, counted := named(t, "garden"), filepath.Join(t.TempDir(), "read")
+	goals(t, planned, counted)
+	started := start(t, store, t.TempDir(), "-repo", planned)
 	cookie := pair(t, started)
 	commandments := "# Commandments\n"
 	for rule := range 30 {
@@ -562,6 +565,9 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 	sent := say(started, cookie, uuid.New().String(), "Keep every page usable on a phone.")
 	next(t, turns).print <- typed(noted)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "<b>garden</b> <span>1 goal, 1 met</span>")
+	}, patience, tick)
 	tab := browser(t, started, cookie)
 	// Each page records what its content security policy refused, from before its first line runs.
 	_, err = chromedp.Call(tab, chromepage.AddScriptToEvaluateOnNewDocument, chromepage.AddScriptToEvaluateOnNewDocumentParams{
@@ -606,6 +612,22 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 						`.map(row => row.map(([name]) => name).join(" and "))`))
 					require.NoError(t, err)
 					assert.Empty(t, uneven)
+					// A heading's first chip or name starts at its edge, with no blank space before it.
+					indented, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`[...document.querySelectorAll("article header")]`+
+						`.filter(header => header.offsetParent).filter(header => { const starts = [...header.children]`+
+						`.map(part => part.getBoundingClientRect()).filter(box => box.width).map(box => box.left); `+
+						`return starts.length && Math.min(...starts) - header.getBoundingClientRect().left > 1; })`+
+						`.map(header => header.textContent.trim())`))
+					require.NoError(t, err)
+					assert.Empty(t, indented)
+					// A page's count sits right above the list it counts, nearer to it than to what is above.
+					apart, err := chromedp.Run(tab, chromedp.Evaluate[string](`(() => { const summary = document.getElementById("summary"), `+
+						`count = summary?.querySelector(".status"); if (!count) return ""; `+
+						`const list = summary.nextElementSibling.querySelector("article"), above = summary.previousElementSibling, `+
+						`drawn = count.getBoundingClientRect(); return list && (!above || list.getBoundingClientRect().top - drawn.bottom < `+
+						`drawn.top - above.getBoundingClientRect().bottom) ? "" : count.textContent })()`))
+					require.NoError(t, err)
+					assert.Empty(t, apart)
 					// Each place the Tab key lands shows that it has the focus, and is not under the tabs.
 					var unseen []string
 					for range 40 {

@@ -238,6 +238,8 @@ A repository on GitHub that cannot be cloned, such as one whose name is mistyped
 
 On the Tasks page a task's checklist shows under its text, after the line "hq checks the work against this list:".
 
+The count of open tasks sits just above their list, under the form, nearer to the list than to the form.
+
 ### A task as a workflow
 
 With `-temporal`, every task is a Temporal workflow named `task/<task id>`, whether it runs beside `hq` or on another machine. The workflow holds where the task stands: at a worker's turn, at the settling of its result, or waiting on your card. Each of those is one step, which `hq` carries out.
@@ -1119,3 +1121,5 @@ The same workflow runs `.github/scripts/check-comments`, which fails on a commen
 `TestEveryPageWorksOnAPhoneAndForEveryone` draws every page in Chromium, on a 320-pixel phone and a 1280-pixel desktop, with sample tasks and cards. It fails on what axe-core finds under WCAG 2.2 A and AA, such as contrast, target size and labels, on a page that scrolls sideways, and on a focus that shows no outline. It needs Chromium or Chrome on `PATH`. `.github/scripts/screens <folder>` runs it and saves the pictures there. Under the race detector the tests take longer than `go test`'s default ten minutes, so CI's script gives them twenty.
 
 One sample repository has a long name with no place to break, so a page that only fits short names fails it too.
+
+The sample has a repository with a goal, so the Tasks page is drawn and checked with its goals. Each heading's first chip or name starts at its edge, and a count sits nearer the list it counts than what is above it.

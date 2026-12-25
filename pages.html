@@ -212,7 +212,6 @@
 </article>
 {{end}}
 </div>
-<div id="summary" data-live>{{with .Open}}<p class="status">{{len .}} open</p>{{end}}</div>
 <article>
   <form method="post" action="/tasks">
     <input type="hidden" name="id" value="{{.Fresh}}">
@@ -234,6 +233,7 @@
     <button>Add task</button>
   </form>
 </article>
+<div id="summary" data-live>{{with .Open}}<p class="status">{{len .}} open</p>{{end}}</div>
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">

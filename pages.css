@@ -19,6 +19,8 @@ nav a[aria-current] svg { stroke-width: 2.2; }
 body > h1 { max-width: 42rem; margin: 0 auto; padding: 28px 20px 0; font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
 main { max-width: 42rem; margin: 0 auto; padding: 14px 12px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .status { margin: -8px 8px 2px; color: var(--soft); font-size: 14px; }
+/* The count of open tasks heads their list, below the form. */
+[data-page=Tasks] #summary .status { margin: 4px 8px -4px; }
 /* A list's column takes the page's width, not its widest line's, which would push every card past a phone's edge. */
 div[data-live] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 div[data-live]:empty { display: none; }
@@ -36,6 +38,7 @@ article header b { min-width: 0; overflow-wrap: anywhere; }
 [data-kind] > span:first-of-type::before, [data-state] > span:last-of-type::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 [data-kind] > span + span { padding: 0; background: none; color: var(--soft); font-weight: 500; }
 [data-state] > span:first-child { padding: 0; background: none; color: var(--soft); font: 500 13px var(--mono); }
+[data-state] > span:empty { display: none; }
 [data-kind=permission] > span:first-of-type, [data-state=waiting] > span:last-of-type { background: var(--amber-back); color: var(--amber); }
 [data-kind=question] > span:first-of-type, [data-kind=decision] > span:first-of-type, [data-kind=proposal] > span:first-of-type { background: var(--blue-back); color: var(--blue); }
 [data-kind=review] > span:first-of-type, [data-state=open] > span:last-of-type, [data-state=met] > span:last-of-type { background: var(--green-back); color: var(--green); }
