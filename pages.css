@@ -122,7 +122,9 @@ main > details > article + article { margin-top: 12px; }
 .entry p { margin: 0; }
 .entry:not([open]) p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .entry[open] .about { display: none; }
-.entry pre { margin: 10px 0 0; }
+/* What was asked reads as the card did, in prose. A command a worker asked to run keeps the type of code. */
+.entry pre { margin: 10px 0 0; font: 15px/1.5 system-ui, sans-serif; }
+.entry:has([data-kind=permission]) pre { font: 13px/1.5 var(--mono); }
 /* A card's task is one line until tapped, then its whole text. */
 .task { margin: 0 0 10px; font-size: 14px; }
 .task summary { cursor: pointer; white-space: pre-wrap; overflow-wrap: anywhere; }
