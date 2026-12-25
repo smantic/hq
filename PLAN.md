@@ -389,6 +389,9 @@ One line for each piece. A new piece is a new line at the end.
 - A review card lists the files that would land, and how its checks ended, in words, and shows its pull request only as its button. On 2026-12-25 git's own list on the cards wrapped into lines of plus signs on a phone, and each card gave its pull request's address twice.
 - A goal's task leads with the goal's own words, and ends with the file the goal is in. On 2026-12-25 every task from the wallet's goals began with the same line naming that file.
 - The judge reads a diff of up to 256 KB, and work held as too large to judge is checked again once what would land of it fits. On 2026-12-25 three of the wallet's reviews, 125 to 148 KB, waited on his Queue as too large for the old limit of 100 KB, and two of them stayed too large even once the work they carried from the first review landed. Seven turns of the judge on those diffs, with its rules, schema, model and flags as `hq` gives them, each took 16 to 33 seconds of its 2 minutes, including one of 296 KB in 17 seconds, at about half a token a byte, and each named the exact files behind its verdict.
+- A proposal is asked to begin with one short plain sentence, which leads its card and its phone alert, and a loop's line in the Log says what it read in words. On 2026-12-25 a proposal on his Queue led with a paragraph of about 180 words with file paths and permission names, and each loop's line was a commit's code.
+- Times on the pages, the sign-in alert and the digest read on the 12-hour clock, as "Dec 26 at 8:00 AM", the way times are written in the US, where he is. Until 2026-12-25 they read as 24-hour times.
+- A task's checklist on the Tasks page, the orchestrator's replies on the Chat page, its essay on the Principles page, and its and the judge's answers in the Log show without Markdown's bold and code marks, as cards do.
 
 ### Tests
 

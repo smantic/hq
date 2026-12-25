@@ -540,7 +540,7 @@ func TestWorkerRefusedAtAUsageLimitRunsTheSameTurnOnceItResets(t *testing.T) {
 
 	// The task waits for the limit to reset, with no card and no new session started in place of the refused one.
 	require.Eventually(t, func() bool {
-		return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
+		return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 at 3:04 PM"))
 	}, patience, tick)
 	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 	again := next(t, turns)

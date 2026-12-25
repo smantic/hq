@@ -102,7 +102,7 @@
 <article>
   <details class="entry">
     <summary>
-      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{or (index $.Words .Kind) .Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}}{{if eq .By "device"}} <span>by you</span>{{else if eq .By "orchestrator"}} <span>by the orchestrator</span>{{else if .By}} <span>by {{.By}}</span>{{end}}{{with .Cause}} <span>{{or (index $.Words .) .}}</span>{{end}} <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{or (index $.Words .Kind) .Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}}{{if eq .By "device"}} <span>by you</span>{{else if eq .By "orchestrator"}} <span>by the orchestrator</span>{{else if .By}} <span>by {{.By}}</span>{{end}}{{with .Cause}} <span>{{or (index $.Words .) .}}</span>{{end}} <time>{{when .Answered}}</time></header>
       <p class="answer">{{if and (eq .Kind "permission") (eq .Answer "allow")}}Allow{{else if and (eq .Kind "permission") (eq .Answer "deny")}}Deny{{else if eq .Kind "share"}}{{with .Answer}}{{.}}%{{else}}No cap{{end}}{{else}}{{.Answer}}{{end}}</p>
       <p class="about">{{.Lead}}</p>
     </summary>
@@ -124,7 +124,7 @@
 {{if or .Document .Principles}}
 <article>
   <header><span>In the orchestrator's words</span></header>
-  {{if .Essay}}<p class="reply">{{.Essay}}</p>{{end}}
+  {{if .Essay}}<p class="reply">{{readable .Essay}}</p>{{end}}
   {{if not .Current}}
   <p class="about">{{if .Essay}}Written before your latest change to the principles.{{else}}The orchestrator has not written about your principles yet.{{end}}</p>
   <form method="post" action="/principles">
@@ -194,7 +194,7 @@
 
 {{define "spent"}}{{if .Budget}} <span>used {{points .Total .Budget}}</span>{{else if .Total}} <span>used {{points .Total}}</span>{{end}}{{end}}
 
-{{define "criteria"}}{{with .Criteria}}<p class="about">hq checks the work against this list:</p><ul class="about">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
+{{define "criteria"}}{{with .Criteria}}<p class="about">hq checks the work against this list:</p><ul class="about">{{range .}}<li>{{readable .}}</li>{{end}}</ul>{{end}}{{end}}
 
 {{define "tasks"}}{{template "head" "Tasks"}}
 <main>
@@ -241,7 +241,7 @@
 <div id="open" data-live>
 {{range .Open}}
 <article id="{{.ID}}">
-  <header data-state="{{(index $.States .ID).State}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>{{if .Cause}}to fix hq's process for{{else}}to unblock{{end}} #{{index $.Number .Unblocks}}</span>{{end}}{{if .Moved}} <span>moved from #{{index $.Number .Moved}}</span>{{else if .Pending}} <span>added by an agent</span>{{end}} <span>{{(index $.States .ID).Label}}</span> <time>added {{.Created.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">On GitHub</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+  <header data-state="{{(index $.States .ID).State}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>{{if .Cause}}to fix hq's process for{{else}}to unblock{{end}} #{{index $.Number .Unblocks}}</span>{{end}}{{if .Moved}} <span>moved from #{{index $.Number .Moved}}</span>{{else if .Pending}} <span>added by an agent</span>{{end}} <span>{{(index $.States .ID).Label}}</span> <time>added {{when .Created}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">On GitHub</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
   {{with .Unread}}{{with failing .}}<div class="warning">{{index . 0}}{{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}</div>{{end}}{{end}}
   <pre>{{.Subject}}</pre>
   {{template "criteria" .}}
@@ -259,7 +259,7 @@
   <div id="closed" data-live>
   {{range .Closed}}
   <article id="{{.ID}}">
-    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}} <span>{{(index $.States .ID).Label}}</span> <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">On GitHub</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+    <header data-state="closed"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}} <span>{{(index $.States .ID).Label}}</span> <time>{{when .Answered}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">On GitHub</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
     <pre>{{.Subject}}</pre>
     {{template "criteria" .}}
   </article>
@@ -323,7 +323,7 @@
 {{range .Exchanges}}
 <article>
   <p class="answer">{{.Subject}}</p>
-  {{with .Answer}}{{with failing .}}<p class="reply">{{index . 0}}</p>
+  {{with .Answer}}{{with failing .}}<p class="reply">{{readable (index . 0)}}</p>
   {{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}{{end}}{{else}}<p class="empty">No reply yet.</p>{{end}}
 </article>
 {{else}}

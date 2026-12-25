@@ -48,7 +48,7 @@ func TestOrchestratorsTurnRefusedAtAUsageLimitRunsAgainOnceItResets(t *testing.T
 
 		// The task waits for the limit to reset, with no card and no task added to unblock it, and is judged again then.
 		require.Eventually(t, func() bool {
-			return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
+			return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 at 3:04 PM"))
 		}, patience, tick)
 		assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 		judge := next(t, turns)
@@ -75,7 +75,7 @@ func TestOrchestratorsTurnRefusedAtAUsageLimitRunsAgainOnceItResets(t *testing.T
 
 		// The question waits for the limit to reset, with no card, and the orchestrator answers it then.
 		require.Eventually(t, func() bool {
-			return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
+			return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 at 3:04 PM"))
 		}, patience, tick)
 		assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
 		next(t, answers).print <- typed(`{"answer":"Period","quote":"","why":"A period suits a plain greeting."}`)
@@ -92,7 +92,7 @@ func TestOrchestratorsTurnRefusedAtAUsageLimitRunsAgainOnceItResets(t *testing.T
 		begin(t, turns, id).print <- typed(greetingAsk)
 		resets := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
 		next(t, answers).print <- refusal(resets) + "\n" + refused
-		waiting := "starts " + resets.Local().Format("Jan 2 15:04")
+		waiting := "starts " + resets.Local().Format("Jan 2 at 3:04 PM")
 		require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, waiting) }, patience, tick)
 		require.Equal(t, 0, started.stop())
 
@@ -119,7 +119,7 @@ func TestOrchestratorsTurnRefusedAtAUsageLimitRunsAgainOnceItResets(t *testing.T
 
 		// The work is not sent back for it: it waits for the limit to reset, and the task to fix CI is added then.
 		require.Eventually(t, func() bool {
-			return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
+			return strings.Contains(page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 at 3:04 PM"))
 		}, patience, tick)
 		fixing := next(t, turns)
 		assert.Contains(t, fixing.flags, "the fault is in the repository's CI or in hq")
@@ -146,7 +146,7 @@ func TestCardWhoseSummaryAUsageLimitRefusesComesAtOnce(t *testing.T) {
 
 	// The question is the user's either way, so its card comes now, without a summary.
 	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
-	assert.NotContains(t, page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 15:04"))
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "starts "+resets.Local().Format("Jan 2 at 3:04 PM"))
 }
 
 func TestChecklistStoredForATaskHqMadeIsDropped(t *testing.T) {
