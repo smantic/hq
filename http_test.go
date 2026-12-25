@@ -1414,8 +1414,13 @@ func TestEnterInACardsBoxSendsOnlyWhatWasTyped(t *testing.T) {
 	// reason shows on the card, just under its answers.
 	limited, stop := context.WithTimeout(tab, patience)
 	defer stop()
+	reason := chromedp.CSS(`[id="` + review + `"] form + [role=alert]`)
 	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/"), chromedp.Focus(box),
-		chromedp.KeyEvent("\r"), chromedp.WaitVisible(chromedp.CSS(`[id="`+review+`"] form + [role=alert]`))))
+		chromedp.KeyEvent("\r"), chromedp.WaitVisible(reason)))
+	// The reason reads as a sentence.
+	shown, err := chromedp.Run(limited, chromedp.Text(reason))
+	require.NoError(t, err)
+	assert.Equal(t, "Choose one answer, or type your own.", shown)
 	assert.Equal(t, review, card(page(started, cookie, "/").body, "go test passes"))
 	// With words in it, Enter sends them, as Send does.
 	require.NoError(t, chromedp.Do(tab, chromedp.SendKeys(box, "End it with a period\r")))

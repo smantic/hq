@@ -287,13 +287,13 @@ const (
 )
 
 // errNothingNew answers a tap to review when no task has closed and no loop has a new commit to read.
-var errNothingNew = errors.New("Nothing to review yet: no task has closed and no repository with goals has changed " +
-	"since the last review. Tap again once a task closes.")
+var errNothingNew = errors.New("nothing to review yet: no task has closed and no repository with goals has changed " +
+	"since the last review, so try again once a task closes")
 
 // errSettled is an answer to a card that is no longer open, other than the one it was settled with,
 // and errUnstored an answer that could not be stored, which leaves the card open.
 var (
-	errSettled  = errors.New("This card was already answered. Reload the page to see what still waits on you.")
+	errSettled  = errors.New("this card was already answered: reload the page to see what still waits on you")
 	errUnstored = errors.New("the answer could not be stored")
 )
 
@@ -302,7 +302,7 @@ var (
 var reserved = map[[2]string]bool{{review, accept}: true, {approval, approve}: true, {proposal, addProposal}: true}
 
 // errUsed answers a form whose id has already stored something else.
-var errUsed = errors.New("This form was already sent with other text. Reload the page and send it again.")
+var errUsed = errors.New("this form was already sent with other text: reload the page and send it again")
 
 // choice is the question on a worker's card and the options it offers, each its own submit button. Recommended is the
 // label of the one the card marks, and Why, on a question read from a task, the orchestrator's reason for its first.
