@@ -3641,7 +3641,9 @@ func TestMessageThatStatesAPrincipleIsKeptWordForWord(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "kind: principle\n")
 	assert.True(t, strings.HasSuffix(string(stored), "---\n\n"+rule+"\n"))
-	assert.Contains(t, page(started, cookie, "/principles").body, "<pre>"+rule+"</pre>")
+	// The Principles page shows it under a heading that says what it is.
+	assert.Regexp(t, `<header><span>Kept as a principle</span> <time>[^<]+</time></header>\n  <pre>`+regexp.QuoteMeta(rule)+`</pre>`,
+		page(started, cookie, "/principles").body)
 	assert.Contains(t, page(started, cookie, "/chat").body, `<p class="reply">Kept as a principle.</p>`)
 	// Every later turn of the orchestrator reads it, on one line.
 	later := say(started, cookie, uuid.New().String(), "What do you go by?")
