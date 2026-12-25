@@ -588,6 +588,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - When: the task has used its budget, before a worker's turn or because Claude Code stopped the run at what was left of it. The card says how many points it used of how many.
 - On that card, Add raises the budget by as many points as it had, over what the task used, and runs the same turn again. A number you type adds that many instead. Close task ends the task. Other words become the worker's next turn, and the card comes back until you add points.
 - The card leads with what stopped in plain words, such as "The worker's run stopped before it gave a result.", with what went wrong under it.
+- A worker that made no call reads, on its card, "The worker has not read, edited or run anything for 30 minutes", then what it did last. Its phone alert says it has been idle that long and asks whether to run its turn again.
 
 #### `proposal`
 

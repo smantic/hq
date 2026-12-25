@@ -1901,7 +1901,7 @@ func called(t *testing.T, started site, id, tool, input string) {
 	require.Equal(t, http.StatusNoContent, got.status)
 }
 
-const quietNote = "The worker has made no call for "
+const quietNote = "The worker has not read, edited or run anything for "
 
 func TestWorkerThatGoesQuietGetsACardWhoseAnswerRunsItsTurnAgain(t *testing.T) {
 	for _, test := range []struct {
@@ -1923,11 +1923,11 @@ func TestWorkerThatGoesQuietGetsACardWhoseAnswerRunsItsTurnAgain(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {waitForCard(t, started, cookie, "Which mark should the greeting end with?")}, "q0": {"Period"}}).status)
 			run := next(t, turns)
 			called(t, started, id, "Read", `{"file_path":"/work/greet.go"}`)
-			waitForCard(t, started, cookie, `<p class="lead">`+quietNote+"under a second.</p>", "Its last call: Reading greet.go")
+			waitForCard(t, started, cookie, `<p class="lead">`+quietNote+"under a second.</p>", "What it did last: Reading greet.go")
 			// A call means it is at work: the card goes, and comes back once it is quiet again.
 			called(t, started, id, "Bash", `{"command":"go test ./...","description":"Run the tests"}`)
-			require.Eventually(t, func() bool { return card(page(started, cookie, "/").body, "Its last call: Reading greet.go") == "" }, patience, tick)
-			quiet := waitForCard(t, started, cookie, `<p class="lead">`+quietNote+"under a second.</p>", "Its last call: Run the tests")
+			require.Eventually(t, func() bool { return card(page(started, cookie, "/").body, "What it did last: Reading greet.go") == "" }, patience, tick)
+			quiet := waitForCard(t, started, cookie, `<p class="lead">`+quietNote+"under a second.</p>", "What it did last: Run the tests")
 			assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Retry">Retry<small>Stops the worker and runs the same turn again.</small></button>`)
 
 			test.form.Set("id", quiet)
@@ -1948,9 +1948,13 @@ func TestQuietCardGoesWhenTheTurnEnds(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir(), "-quiet", "100ms")
 	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 	id := assign(t, started, cookie, greeting, repository(t))
 	run := begin(t, turns, id)
-	waitForCard(t, started, cookie, `<p class="lead">`+quietNote+"under a second.</p>", "Its last call: none in this turn")
+	waitForCard(t, started, cookie, `<p class="lead">`+quietNote+"under a second.</p>", "What it did last: nothing yet in this turn")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	assert.Equal(t, "The worker has been idle for under a second: should hq run its turn again?", device.open(t, device.received()[0].body)["body"])
 
 	run.print <- typed(doneResult)
 
