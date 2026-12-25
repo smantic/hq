@@ -62,6 +62,7 @@ type pending struct {
 	Subject   string     `json:"subject"`
 	Created   time.Time  `json:"created"`
 	Link      string     `json:"link"`
+	Notes     []string   `json:"notes"`
 	Questions []string   `json:"questions"`
 	Options   [][]string `json:"options"`
 	Does      [][]string `json:"does"`
@@ -393,7 +394,7 @@ func (r remote) fetch(ctx context.Context) tea.Cmd {
 			for _, text := range []*string{&card.Where, &card.Task, &card.Subject, &card.Link} {
 				*text = visible(*text)
 			}
-			for _, texts := range append([][]string{card.Questions}, card.Does...) {
+			for _, texts := range append([][]string{card.Questions, card.Notes}, card.Does...) {
 				for each := range texts {
 					texts[each] = visible(texts[each])
 				}
@@ -757,6 +758,9 @@ func (c *console) detail(width int) string {
 		text.WriteString(faint.Render("Task: "+card.Task) + "\n\n")
 	}
 	text.WriteString(card.Subject + "\n")
+	for _, note := range card.Notes {
+		text.WriteString("\n" + faint.Render(note) + "\n")
+	}
 	if card.Link != "" {
 		text.WriteString("\nReview on GitHub: " + card.Link + "\n")
 	}

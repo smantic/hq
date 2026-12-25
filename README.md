@@ -699,7 +699,7 @@ A worker on that machine is let in the same way, cookie or not, so the passphras
 
 A card's pictures and videos are not shown in the terminal: it says how many there are, and the Queue page shows them. A task added here cannot name a machine. A link to review on GitHub is shown as text.
 
-What a proposal of the review says should stop is not shown in the terminal either. The Queue page shows it.
+A proposal of the review shows under its text what should stop once its task is done, the points it may use and what the last review could not verify, as on the Queue page.
 
 A card shows its task's number in the list and above its text. The task's text, the heading over the answers and, once you press Enter, what each answer does show as on the Queue page.
 
