@@ -111,7 +111,7 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 		j.unblock(ctx, j.at.Note, true)
 		asked.Answer = "Waiting, with no card, on a task to fix CI or hq. " + j.at.Note
 		if j.at.Waits != "" && write(j.site.asks, asked) == nil {
-			j.at.Phase = waiting
+			j.at.Phase, j.at.Broken = waiting, merging.head
 			return j.at, nil
 		}
 		asked.Answer = "Sent back to the worker. " + j.at.Note

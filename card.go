@@ -44,13 +44,12 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		base, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
 	}
 	pushed := j.listen(base)
-	// Work that waits with no card on a task to fix CI or hq is checked again once its branch moves, which someone else
-	// may have fixed. GitHub's webhook may never reach hq, so hq reads the branch on GitHub every poll.
+	// Work that waits with no card on a task to fix CI or hq is checked again once its branch has moved from where the
+	// checks failed, which someone else may have fixed. GitHub's webhook may never reach hq, so hq reads it every poll.
 	var polled <-chan time.Time
-	branch, seen := "", ""
+	branch := ""
 	if j.hosted != "" && j.at.Waits != "" && j.at.Cause == stalled && j.site.poll > 0 {
 		branch, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
-		seen, _ = j.git(ctx, j.task.Dir, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+branch)
 	}
 	if branch != "" {
 		ticker := time.NewTicker(j.site.poll)
@@ -75,7 +74,7 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		case <-polled:
 			listed, err := j.git(ctx, j.task.Dir, "ls-remote", origin, "refs/heads/"+branch)
 			head, _, _ := strings.Cut(listed, "\t")
-			if err == nil && head != "" && head != seen {
+			if err == nil && head != "" && head != j.at.Broken {
 				j.at.Phase, j.at.Waits = settling, ""
 				return j.at, nil
 			}
