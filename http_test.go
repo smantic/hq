@@ -1081,7 +1081,7 @@ func TestQueueSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
 			assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/").body, `<div class="warning">`+missing))
 			// A folder that is gone fails the Principles page instead, as the test of that says.
 			if !test.gone {
-				assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/principles").body, missing))
+				assert.Equal(t, test.want, strings.Contains(page(started, cookie, "/principles").body, `<p class="warning">`+missing))
 			}
 		})
 	}
