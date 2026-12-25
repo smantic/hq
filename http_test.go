@@ -5645,6 +5645,55 @@ func TestQueueShowsTheMarksInACardsTextThatWouldHideWhatItSays(t *testing.T) {
 	assert.NotContains(t, queue, "\x1b")
 }
 
+func TestCardShowsWhatAWorkerWroteWithoutMarkdownMarks(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	// Workers are asked for no Markdown and still write it: bold words, code, and code in bold. A glob's stars are no mark.
+	begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- needs(t,
+		"Should **the greeting** end with `world`?\n\n**How I checked it**\n- **`go test ./...`** passes on **/*.go", "Yes", "No")
+
+	id := waitForCard(t, started, cookie, "What should the worker do?")
+	queue := page(started, cookie, "/").body
+	assert.Contains(t, queue, `<p class="lead">Should the greeting end with world?</p>`)
+	assert.Contains(t, queue, "How I checked it\n- go test ./... passes on **/*.go")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	assert.Equal(t, "Should the greeting end with world?", device.open(t, device.received()[0].body)["body"])
+
+	// The Log shows the answered card as the Queue did.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0": {"Yes"}}).status)
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/log").body, "How I checked it") }, patience, tick)
+	log := page(started, cookie, "/log").body
+	assert.Contains(t, log, "Should the greeting end with world?\n\nHow I checked it\n- go test ./... passes on **/*.go")
+	assert.NotContains(t, log, "**How I checked it**")
+}
+
+func TestPermissionCardShowsTheCallAsTheWorkerWouldMakeIt(t *testing.T) {
+	turns := agents(t)
+	repo := repository(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	id := assign(t, started, cookie, greeting, repo)
+	worker := begin(t, turns, id)
+
+	// A shell's backticks and stars are part of the call, so none of them is dropped as a Markdown mark.
+	asked := prompting(t, worker.flags, wants(id, worker.dir, "Bash", "{\"command\":\"rm **x** `cat list`\"}"))
+	prompt := waitForCard(t, started, cookie, "rm **x** `cat list`")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	assert.Equal(t, "Can the worker run rm **x** `cat list`?", device.open(t, device.received()[0].body)["body"])
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {prompt}, "answer": {"deny"}}).status)
+	finished(t, asked)
+	assert.Contains(t, page(started, cookie, "/log").body, "<pre>Bash: rm **x** `cat list`</pre>")
+	worker.print <- typed(doneResult)
+	waitForCard(t, started, cookie, "go test passes")
+}
+
 func TestAskSentAgainIsTheSameCard(t *testing.T) {
 	store, home := t.TempDir(), t.TempDir()
 	started := start(t, store, home)

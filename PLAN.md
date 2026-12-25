@@ -383,6 +383,7 @@ One line for each piece. A new piece is a new line at the end.
 - A card's push is known by what the card asks, so a summary worded anew, or a field `hq` adds to what it keeps of a task, sends no second push. On 2026-12-25 a deploy that added such a field sent the pushes of six waiting cards again.
 - With Temporal, work that was not pushed is pushed again after a restart. Once that goes through, a card for that push is checked again, and any other card drops its line that says the work is not pushed. On 2026-12-25 two cards made again after a deploy still said their work was not pushed, for a refusal the deployed `hq` no longer makes.
 - On a device with notifications on, a page opened while `hq` cannot be reached, as from an alert while it restarts, says so in place of the browser's error, and opens what was asked for once `hq` answers.
+- Cards, their phone alerts and the Log show a model's text without Markdown's bold and code marks. On 2026-12-25 four of the four review cards on his Queue held them in the worker's report, though workers are asked for none, and summaries held backticks.
 
 ### Tests
 

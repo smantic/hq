@@ -801,6 +801,9 @@ func (s *server) push(ctx context.Context, card entry, asked string) {
 	if quiet {
 		return
 	}
+	if card.Kind != permission {
+		asked = unmarked(asked)
+	}
 	// The lock screen shows one short question: the first one in the first line of what was asked, or that line and,
 	// after a colon, the question its kind of card asks, which opens the card's legend.
 	line, _, _ := strings.Cut(strings.TrimSpace(asked), "\n")
@@ -1516,10 +1519,15 @@ func (s *server) queued(orchestrator bool) ([]*held, map[string]int, map[string]
 		hidden := withheld(tasks)
 		cards = slices.DeleteFunc(cards, func(h *held) bool { return hidden[h.Session] })
 	}
-	// A copy is shown: the card's own text is what its worker sent.
+	// A copy is shown: the card's own text is what its worker sent. A call is shown as the worker would make it, and
+	// other text without the Markdown marks a model wrote in it.
 	for at, card := range cards {
 		shown := *card
 		shown.Subject = visible(card.Subject)
+		if card.Kind != permission {
+			shown.Subject = visible(unmarked(card.Subject))
+			shown.Stops, shown.Unverified = visible(unmarked(card.Stops)), visible(unmarked(card.Unverified))
+		}
 		cards[at] = &shown
 	}
 	// Cards follow the order of their tasks, the first-ranked task's card leading whatever its kind.
@@ -1531,6 +1539,17 @@ func (s *server) queued(orchestrator bool) ([]*held, map[string]int, map[string]
 		text[task.ID] = visible(task.Subject)
 	}
 	return cards, number, text
+}
+
+// marks are the pairs of Markdown marks around bold words and around code, which models write though asked not to.
+var marks = []*regexp.Regexp{regexp.MustCompile(`\*\*([^*\n]+)\*\*`), regexp.MustCompile("`([^`\n]+)`")}
+
+// unmarked is text without those marks, as hq shows a model's words: each pair goes in turn, so marks around marks go.
+func unmarked(text string) string {
+	for _, mark := range marks {
+		text = mark.ReplaceAllString(text, "$1")
+	}
+	return text
 }
 
 // visible is text with each character that would change how the text around it is drawn shown as a mark instead: a
@@ -1706,6 +1725,13 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		"started": "The review started. Its report shows here in a few minutes.",
 		"running": "A review is already running. Its report shows here when it is done.",
 	}[r.URL.Query().Get("reviewed")]
+	shown := entries[from:min(from+logged, len(entries))]
+	// An entry shows a model's words without their Markdown marks, as its card did, and a call as the worker made it.
+	for at, e := range shown {
+		if e.Kind != permission {
+			shown[at].Subject = unmarked(e.Subject)
+		}
+	}
 	render(w, http.StatusOK, "log", struct {
 		Entries      []entry
 		Number       map[string]int
@@ -1714,7 +1740,7 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		Words        map[string]string
 		Newer, Older string
 		Reviewed     string
-	}{entries[from:min(from+logged, len(entries))], number, query, cause, causes, logWords, newer, older, reviewed})
+	}{shown, number, query, cause, causes, logWords, newer, older, reviewed})
 }
 
 // searched keeps the entries that, or whose task's number and first line, hold every word of query, in any letter case.
