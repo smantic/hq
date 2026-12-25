@@ -82,7 +82,7 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 	j.at.Waits = ""
 	// Note is why the orchestrator or the merge stopped short.
 	for number := 1; ; number++ {
-		merging.moved, j.at.Cause, j.at.Verdict = false, "", ""
+		merging.moved, j.at.Cause, j.at.Verdict, j.at.Recommend = false, "", "", ""
 		j.at.Note = merging.pass(ctx)
 		// Another merge that landed while this work was checked is no fault of the work's: it is checked again on top of it.
 		if !merging.moved || number == unattended {
@@ -167,8 +167,10 @@ type merge struct {
 	// own is set when one of hq's own tools stopped the merge: what hq wrote of it and what the tool said, never the
 	// worker's text.
 	own string
-	// judged is the digest of the diff the judge passed, and reason what it said of it.
+	// judged is the digest of the diff the judge passed, and reason what it said of it. held is set when the work
+	// merges only with the user, so the judge's verdict never acts alone.
 	judged, reason string
+	held           bool
 	// resolved is how the worker resolved the conflicts after the user's Accept, the diff the judge then reads, and
 	// touched the files that resolution changed.
 	resolved string
@@ -322,20 +324,32 @@ func (m *merge) stale(shown string) string {
 // vet is the orchestrator's check of work before it merges without the user. It returns why the work may not merge.
 func (m *merge) vet(ctx context.Context) string {
 	note := m.resolution(ctx)
-	// The rules hold back work that may merge only with the user, and their word to merge is on the card.
+	// The rules hold back work hq cannot vouch for, and the user's word to merge is on the card.
 	if note == "" && m.at.Merge == "" {
 		note = m.rules(ctx)
 	}
-	if note == "" {
-		note = m.files(ctx)
+	if note != "" {
+		return note
 	}
-	if note == "" {
-		note = m.look(ctx)
+	// Work that merges only with the user is drawn and judged all the same, so it reaches them only once the judge
+	// passed it, with Accept marked as the judge's pick.
+	held := m.reserved(ctx)
+	if m.at.Cause == toolFailed {
+		return held
 	}
+	m.held = held != ""
+	note = m.look(ctx)
 	if note == "" {
 		note = m.judge(ctx)
 	}
-	return note
+	if note != "" || !m.held {
+		return note
+	}
+	m.at.Cause, m.at.Recommend = heldByRule, accept
+	if m.reason != "" {
+		held += "\n\nThe judge found nothing that should keep it out. " + m.reason
+	}
+	return held
 }
 
 // method is gh's flag for the merge method the user named, if the repository on GitHub allows it, or else the first
@@ -494,8 +508,8 @@ func (m *merge) resolution(ctx context.Context) string {
 	return ""
 }
 
-// rules is why the orchestrator may not merge this work without the user whatever a judge says of it: where the work
-// is, how its task came to be, or that no test checks it.
+// rules is why hq cannot vouch for this work, so it does not judge it: where the work is, that what the user asked is
+// gone, or that no test checks it.
 func (m *merge) rules(ctx context.Context) string {
 	// The rule below reads the principles folder on hq's own disk, which says nothing of a repository elsewhere.
 	if m.task.Machine != "" {
@@ -508,19 +522,6 @@ func (m *merge) rules(ctx context.Context) string {
 		m.at.Cause = heldByRule
 		return "Not merged: the message this task was made from is gone, so nothing shows what you asked for."
 	}
-	// A task hq proposed, in a review of its work or a loop's read of a repository, is the user's only by a tap, so its
-	// work is theirs to read too.
-	proposed, err := load(m.site.asks, m.task.ID)
-	if err == nil && proposed.Kind == proposal && m.at.Accepted == "" {
-		m.at.Cause = heldByRule
-		return "Not merged: hq proposed this task itself, so its work merges only with you."
-	}
-	// A secret hq made for the task's worker is placed only on the user's word.
-	if len(m.task.Secrets) > 0 && m.at.Accepted == "" {
-		m.at.Cause = heldByRule
-		return "Not merged: hq made a secret in your Bitwarden for this work, so it merges only with you: " +
-			strings.Join(m.task.Secrets, ", ")
-	}
 	// Only tests are evidence, the worker's report is a claim. Each project's tests are its own checks on GitHub.
 	workflows, _ := m.git(ctx, m.task.Dir, "ls-tree", "--name-only", m.before, ".github/workflows/")
 	if m.hosted == "" || workflows == "" {
@@ -530,9 +531,22 @@ func (m *merge) rules(ctx context.Context) string {
 	return ""
 }
 
-// files is why a file the work changes may not merge without the user. A model's word alone never merges a link, a
-// program, a hidden file such as a CI workflow, the user's principles, or the goals at the repository's root.
-func (m *merge) files(ctx context.Context) string {
+// reserved is why the work merges only with the user whatever a judge says. Their word to merge settles a task hq
+// proposed and a secret it made, not a link, a program, a hidden file such as a workflow, their principles or goals.
+func (m *merge) reserved(ctx context.Context) string {
+	// A task hq proposed, in a review of its work or a loop's read of a repository, is the user's only by a tap, so its
+	// work is theirs to read too.
+	proposed, err := load(m.site.asks, m.task.ID)
+	if err == nil && proposed.Kind == proposal && m.at.Accepted == "" && m.at.Merge == "" {
+		m.at.Cause = heldByRule
+		return "Not merged: hq proposed this task itself, so its work merges only with you."
+	}
+	// A secret hq made for the task's worker is placed only on the user's word.
+	if len(m.task.Secrets) > 0 && m.at.Accepted == "" && m.at.Merge == "" {
+		m.at.Cause = heldByRule
+		return "Not merged: hq made a secret in your Bitwarden for this work, so it merges only with you: " +
+			strings.Join(m.task.Secrets, ", ")
+	}
 	raw, err := m.git(ctx, m.task.Dir, "diff", "--raw", "--no-renames", "-z", m.head, m.tip)
 	if err != nil {
 		m.at.Cause = toolFailed
@@ -818,7 +832,7 @@ func (m *merge) hear(ctx context.Context, diff, fence string) (hearing, error) {
 	// act alone: until the judge agrees with their grades, and now and then after.
 	if len(m.changed) > 0 {
 		heard.prompt += m.taste(grades)
-		heard.due = gradesDue(grades, merged)
+		heard.due = gradesDue(grades, merged) && !m.held
 	}
 	heard.prompt += m.recall(ctx, diff, fence)
 	// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.

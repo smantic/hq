@@ -248,6 +248,8 @@ The count of open tasks sits just above their list, under the form, nearer to th
 
 An open task's time reads "added", such as "added Dec 24 12:00", so it is not taken for how long it has had its state. A closed task's time follows how it ended, and is when it ended.
 
+The form names each box above it, "What you want" and "Repository", and "Machine" with `-temporal`, as `hq-tui` names them, so a box says what it is for once you have typed in it.
+
 ### A task as a workflow
 
 With `-temporal`, every task is a Temporal workflow named `task/<task id>`, whether it runs beside `hq` or on another machine. The workflow holds where the task stands: at a worker's turn, at the settling of its result, or waiting on your card. Each of those is one step, which `hq` carries out.
@@ -270,7 +272,7 @@ What to know:
 - A workflow that cannot be started when you add a task is started at the next restart of `hq`.
 - What Temporal holds decides what `hq` does next, a merge on your word included. Whoever Temporal takes calls from can forge it: see [Temporal that checks who calls it](#temporal-that-checks-who-calls-it).
 - The orchestrator's questions before a worker starts are asked inside the step of the worker's turn, so the Temporal UI shows that step while their cards wait on you.
-- A card that comes back sends no push: your devices were told of it once. A question the orchestrator asks before a worker starts is read again at the restart, and its card is pushed again.
+- A card that comes back sends no push: your devices were told of it once. A question the orchestrator asked before a worker starts comes back as it was, with no new read, so a push to its branch while `hq` was down is seen at the branch's next push.
 
 ### Tasks on another machine
 
@@ -337,6 +339,8 @@ When the judge turns work down a second time and the diff has not changed since 
 The judge also says whether it is certain: whether what the diff shows, with the checks that run after it, settles every answer and every checklist item. When an answer turns on code or behaviour that neither the diff shows nor the checks test, it says what is missing. Then `hq` does not merge the work and does not send it back, even if the judge also found it wrong. It puts the work to you on a `review` card, with cause `judge`, which says the judge could not tell from the diff and why.
 
 The judge is a model, and a diff can be written to mislead one. So two rules are in code and no verdict overrides them. A change merges without you only if tests ran on it: the GitHub Actions checks on its pull request, with at least one run passed. And every file it touches must be an ordinary file, not a link or a program, not named `COMMANDMENTS.md` or `goals.md`, and outside hidden directories such as `.github/` and the folder your principles are linked to. What language a file is in does not matter. Whether a build, deploy or `CLAUDE.md` change is risky is the judge's to say, and its rules call those risky.
+
+Work that merges only with you is still judged first: work that changes a file the second rule names, work for a task `hq` proposed, and work whose task has a secret `hq` made. Work the judge turns down goes back to its worker as any other. Work it passes comes to you on a `review` card that says why it waits and what the judge found, with Accept marked Recommended. Such a change that shows on the pages is not put to you to grade, as the judge's verdict cannot act alone. Work `hq` cannot vouch for comes to you unjudged, with nothing marked: work on another machine, a task whose message is gone, and work no workflow tests.
 
 `hq` checks in code the words the orchestrator gives as yours: they must appear in a principle or in what you wrote for the task, and be at least 12 characters long. Words that fail the check are not logged as yours, and a question that is yours to decide is left to you unless such words settle it. For a task the orchestrator added from a message, what you wrote is that message, not the orchestrator's wording of the task, and the judge is shown both. The check proves the words are yours, not that they fit the question.
 
@@ -646,6 +650,7 @@ It writes what it found on the Log page, as a "review of hq's work" entry, and p
 - Its rules have it propose what raises that count most, and name in its report each closed task whose work a later task had to repair.
 - It is shown the loops' proposals beside its own, with what you did with each.
 - The entry of a review that failed says the review did not run and that the next one reads these tasks too. What went wrong is inside the entry.
+- A proposal on the Queue again after a restart sends no push, as your devices were told of it once.
 
 ### Loops
 
@@ -1163,3 +1168,5 @@ The sample has a repository with a goal, so the Tasks page is drawn and checked 
 The sample sets a share on the Workers page, so the Log page is drawn and checked with an entry.
 
 The sample also has a failure card and the card of a task an agent added, so both are drawn and checked.
+
+axe-core does not measure the hint words in a box, which are the only words some boxes show, such as "Something else". The test measures each against its box and fails under 4.5 to 1. They are drawn in the same grey as other quiet text.

@@ -379,6 +379,7 @@ One line for each piece. A new piece is a new line at the end.
 - Work that waits on a task to fix CI or `hq` is checked again once its branch on GitHub moves, read every `-poll` as GitHub's webhook cannot reach `hq` on ripper, and it passes when what would land passes. On 2026-12-25 smantic/bank's wallet key waited on such a task after another agent had fixed the branch, and its worker's own commit still held the broken branch.
 - `hq`'s own pages, cards, phone alerts and terminal UI are held to his design standard of 2026-12-24: names not paths, each card leading with its question in large type, a phone alert as one short question, Close and Cancel set apart and asking once, what failed in its own words under Details, an empty page saying what to do, and every page checked at 320px by the layout test.
 - Work that waits on a task to fix CI or `hq` keeps the commit of the branch its checks failed on, and is checked again once the branch on GitHub is elsewhere, also after a restart. Compared with the branch as last fetched, work parked before a restart missed a fix that another task's fetch had brought in first.
+- A question asked before a worker starts, a proposal and a card to close a task send no push when a restart shows them again. On 2026-12-25 one question was asked again in new words, and pushed, at two restarts 28 minutes apart.
 
 ### Tests
 
@@ -548,6 +549,7 @@ His decisions of 2026-12-20, in this order. Each step is proven on ripper with a
 - A goal's open task closes once the goal's check passes: its pull request first, so none merges after, then the task with its cards and its worker, so no card asks about a goal that is already met and no worker spends on it.
 - A repository's goals start with no task: an empty task on the Tasks page, from a paired device, with a repository whose branch has a `goals.md`, has `hq` keep where its goals are and read them, at once and at each start. Named as `owner/name/folder`, only that folder's `goals.md` is read and its checks run in that folder, so the factory can build bank's wallet without working bank's own goals. Every file named `goals.md` merges only with him. Starting the goals of every repository `hq`'s login can reach was dropped: giving the login bank for the wallet would have started bank's own goals.
 - **The loops** proposed on ripper at the review of 2026-12-24, 9:23 PM: the design and UX loop an idea for bank's wallet and the security loop one for `hq`, each a card with its budget. Only one loop of three read each repository that night, as the three fetched its branch at once and git let only one of them through. A repository's branch is now read once for all its loops.
+- **Only important decisions** reaches the cards that ask his Accept: work that merges only with him is judged first, so work the judge turns down goes back to its worker, and what reaches him is marked Accept on the judge's pass, with its reason. On 2026-12-25 five reviews of smantic/bank's wallet reached him at once with none marked, and none had been judged.
 
 ### Smaller pieces
 

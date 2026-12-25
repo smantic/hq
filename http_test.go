@@ -604,6 +604,18 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 					))
 					require.NoError(t, err)
 					assert.Empty(t, violations)
+					// axe does not measure a box's hint, which is the only words some boxes show, so it is measured here.
+					faint, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`const shade = color => { `+
+						`const [red, green, blue] = color.match(/[\d.]+/g).slice(0, 3).map(part => part / 255)`+
+						`.map(part => part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4); `+
+						`return 0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05 }; `+
+						`[...document.querySelectorAll("[placeholder]")].filter(box => box.offsetParent).filter(box => { `+
+						`let back = box; while (getComputedStyle(back).backgroundColor.endsWith(", 0)")) back = back.parentElement; `+
+						`const [hint, under] = [getComputedStyle(box, "::placeholder").color, `+
+						`getComputedStyle(back).backgroundColor].map(shade); `+
+						`return Math.max(hint, under) / Math.min(hint, under) < 4.5 }).map(box => box.placeholder)`))
+					require.NoError(t, err)
+					assert.Empty(t, faint)
 					refused, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`refused`))
 					require.NoError(t, err)
 					assert.Empty(t, refused)
@@ -3500,7 +3512,8 @@ func TestTasksPageOffersTheRepositoriesHqWasStartedWith(t *testing.T) {
 	given := repository(t)
 	started := start(t, t.TempDir(), t.TempDir(), "-repo", given+"/")
 	cookie := pair(t, started)
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+given+`">`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<label for="dir">Repository</label>
+    <select id="dir" name="dir"><option value="`+given+`">`)
 
 	id := assign(t, started, cookie, greeting, given)
 	worker := next(t, turns)
@@ -3519,19 +3532,22 @@ func TestTasksPagePicksARepositoryFromAListOrTakesAnother(t *testing.T) {
 	// With no task yet there is nothing to pick, so the repository is typed, and the box says in words what it takes.
 	// Without -temporal there is no other machine to name.
 	first := page(started, cookie, "/tasks").body
-	assert.Contains(t, first, `<input name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name"`)
+	assert.Contains(t, first, `<label for="dir">Repository</label>
+    <input id="dir" name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name"`)
 	assert.NotContains(t, first, `name="machine"`)
 	begin(t, turns, assign(t, started, cookie, "First task", picked))
 
 	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+filepath.Base(picked)+`</option><option value="(another)">Another repository…</option></select>`)
+	assert.Contains(t, tasks, `<label for="dir">Repository</label>
+    <select id="dir" name="dir"><option value="`+picked+`">`+filepath.Base(picked)+`</option><option value="(another)">Another repository…</option></select>`)
 	assert.Contains(t, tasks, `<input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name"`)
 	// The box beside the list is read only when the list's last choice is picked.
 	ignored := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Second task"}, "dir": {picked}, "otherdir": {"/not/a/repository"}}.Encode())
 	require.Equal(t, http.StatusSeeOther, ignored.status)
 	added := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, url.Values{"id": {uuid.New().String()}, "text": {"Third task"}, "dir": {"(another)"}, "otherdir": {typed}}.Encode())
 	require.Equal(t, http.StatusSeeOther, added.status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+picked+`">`+filepath.Base(picked)+`</option><option value="`+typed+`">`+filepath.Base(typed)+`</option><option value="(another)">Another repository…</option></select>`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<label for="dir">Repository</label>
+    <select id="dir" name="dir"><option value="`+picked+`">`+filepath.Base(picked)+`</option><option value="`+typed+`">`+filepath.Base(typed)+`</option><option value="(another)">Another repository…</option></select>`)
 }
 
 func TestTasksPageOffersTheGitHubRepositoriesItsLoginWorksInAndClonesOneWhenPicked(t *testing.T) {
@@ -3550,14 +3566,16 @@ func TestTasksPageOffersTheGitHubRepositoriesItsLoginWorksInAndClonesOneWhenPick
 	started := start(t, store, t.TempDir())
 	cookie := pair(t, started)
 	// With no task yet, the list holds the repositories on GitHub alone, less the fork, which holds work hq pushes.
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><optgroup label="On GitHub"><option value="acme/greet">acme/greet</option><option value="acme/shop">acme/shop</option></optgroup><option value="(another)">Another repository…</option></select>`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<label for="dir">Repository</label>
+    <select id="dir" name="dir"><optgroup label="On GitHub"><option value="acme/greet">acme/greet</option><option value="acme/shop">acme/shop</option></optgroup><option value="(another)">Another repository…</option></select>`)
 
 	clone := filepath.Join(store, "repos", "acme", "greet")
 	first := assign(t, started, cookie, "First task", "acme/greet")
 	begin(t, turns, first)
 	require.NoError(t, exec.Command("git", "-C", clone, "rev-parse", "--git-dir").Run())
 	// Once cloned, the repository is listed by its folder's name, and picking it again uses that folder.
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<select name="dir" aria-label="Repository"><option value="`+clone+`">greet</option><optgroup label="On GitHub"><option value="acme/shop">acme/shop</option></optgroup>`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<label for="dir">Repository</label>
+    <select id="dir" name="dir"><option value="`+clone+`">greet</option><optgroup label="On GitHub"><option value="acme/shop">acme/shop</option></optgroup>`)
 	second := assign(t, started, cookie, "Second task", "acme/greet")
 	begin(t, turns, second)
 	made, err := os.ReadFile(filepath.Join(bin, "gh.calls"))
@@ -3667,12 +3685,14 @@ func TestTasksPagePicksAMachineFromAListOrTakesAnother(t *testing.T) {
 	runner(t, address, "lime")
 	cookie := pair(t, started)
 	// No task has named a machine yet, so its name is typed.
-	assert.Contains(t, page(started, cookie, "/tasks").body, `<input name="machine" aria-label="Machine"`)
+	assert.Contains(t, page(started, cookie, "/tasks").body, `<label for="machine">Machine</label>
+    <input id="machine" name="machine" placeholder="If not this one"`)
 	first := delegate(t, started, cookie, "First task", repo, "lime")
 	begin(t, turns, first)
 
 	tasks := page(started, cookie, "/tasks").body
-	assert.Contains(t, tasks, `<select name="machine" aria-label="Machine"><option value="">This machine</option><option value="lime">lime</option><option value="(another)">Another machine…</option></select>`)
+	assert.Contains(t, tasks, `<label for="machine">Machine</label>
+    <select id="machine" name="machine"><option value="">This machine</option><option value="lime">lime</option><option value="(another)">Another machine…</option></select>`)
 	assert.Contains(t, tasks, `<input name="othermachine"`)
 	// A name typed in the box beside the list is used once the list's last choice is picked.
 	second := uuid.New().String()
@@ -3697,7 +3717,7 @@ func TestOrchestratorSetsTheOrderOfTheOpenTasks(t *testing.T) {
 	tasks := page(started, cookie, "/tasks").body
 	assert.Less(t, strings.Index(tasks, "<pre>Third task</pre>"), strings.Index(tasks, "<pre>Fourth task</pre>"))
 	// The form for a new task leads the page, and the open tasks follow it.
-	assert.Less(t, strings.Index(tasks, `aria-label="New task"`), strings.Index(tasks, "<pre>"))
+	assert.Less(t, strings.Index(tasks, `<label for="task">What you want</label>`), strings.Index(tasks, "<pre>"))
 
 	sent := say(started, cookie, uuid.New().String(), "The fourth task is urgent")
 	orchestrator := next(t, turns)
@@ -4898,6 +4918,7 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.Equal(t, "Say in the worker rules that a task can be canceled", worker.stdin)
 	commit(t, worker.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello!\"\n")
 	worker.print <- typed(doneResult)
+	next(t, turns).print <- typed(passed)
 	waitForCard(t, started, cookie, "Not merged: hq proposed this task itself, so its work merges only with you.")
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>proposal</span> <span>by you</span>")
 	assert.Empty(t, turns)
@@ -5067,13 +5088,17 @@ func TestProposalIsOnTheQueueAgainAfterARestart(t *testing.T) {
 	repo := repository(t)
 	store, home := t.TempDir(), t.TempDir()
 	started, cookie, review := evaluating(t, turns, store, home, repo)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
 	review.print <- typed(`{"report":"Two fixes.","proposals":[{"text":"Add a lint step","dir":"` + repo + `"},{"text":"Drop the old script","dir":"` + repo + `"}]}`)
 	waitForCard(t, started, cookie, "Drop the old script")
+	require.Eventually(t, func() bool { return len(device.received()) == 2 }, patience, tick)
 	require.Zero(t, started.stop())
 
-	// The device stays paired across the restart.
+	// The device stays paired across the restart, and its devices were told of both cards once.
 	again := start(t, store, home, "-evaluate", "0")
 	lint, old := waitForCard(t, again, cookie, "Add a lint step"), waitForCard(t, again, cookie, "Drop the old script")
+	assert.Len(t, device.received(), 2)
 
 	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {old}, "q0": {"Dismiss"}}).status)
 	// A task taken beside another open one in its repository runs once the orchestrator has put them in order.

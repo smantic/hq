@@ -3592,7 +3592,7 @@ func (s *server) propose(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	for _, card := range raised {
-		s.push(ctx, card.entry, card.Subject)
+		s.announce(ctx, card)
 		s.workers.Go(func() {
 			select {
 			case answer, answered := <-card.done:
@@ -3607,6 +3607,23 @@ func (s *server) propose(ctx context.Context) {
 				s.release(func(h *held) bool { return h.ID == card.ID })
 			}
 		})
+	}
+}
+
+// announce pushes a card kept in the store, unless the user's devices were told of it before a restart, and marks it
+// told. A push hq stopped during is sent again at the next start.
+func (s *server) announce(ctx context.Context, card *held) {
+	told := digest(card.Subject)
+	if card.Pushed == told {
+		return
+	}
+	s.push(ctx, card.entry, card.Subject)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored, err := load(s.asks, card.ID)
+	if err == nil && ctx.Err() == nil && stored.Answered.IsZero() {
+		stored.Pushed = told
+		_ = write(s.asks, stored)
 	}
 }
 
