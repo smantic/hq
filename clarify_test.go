@@ -237,6 +237,36 @@ func TestQuestionIsReadAgainWhenItsBranchMoves(t *testing.T) {
 	}
 }
 
+func TestQuestionOnItsCardWhenHqStopsIsAskedAgainAsItWas(t *testing.T) {
+	turns, checks := readers(t)
+	store, home, repo := t.TempDir(), t.TempDir(), repository(t)
+	started := start(t, store, home)
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	id := assign(t, started, cookie, greetingTask, repo)
+	next(t, checks).print <- typed(`{"questions":[{"question":"Which mark should the greeting end with?",` +
+		`"options":["Exclamation mark","Period"],"quote":"","why":"It is how greetings end.","important":true}]}`)
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	require.Zero(t, started.stop())
+
+	// The next hq shows the same card with no new read of the task, and sends no push for it.
+	again := start(t, store, home)
+	asked := waitForCard(t, again, cookie, `<p class="lead">Which mark should the greeting end with?</p>`+"\n  "+`<p class="text">It is how greetings end.</p>`)
+	assert.Contains(t, page(again, cookie, "/").body, `<button name="q0" value="Exclamation mark" class="recommended">Exclamation mark <em>Recommended</em></button>`)
+	assert.Empty(t, checks)
+	assert.Len(t, device.received(), 1)
+
+	// The answer joins the task, which is read again before the worker starts from it.
+	require.Equal(t, http.StatusSeeOther, tap(again, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	answered := greetingTask + "\n\nhq asked: Which mark should the greeting end with?\nYou answered: Period"
+	read := next(t, checks)
+	assert.Contains(t, read.stdin, "\n\nThe task:\n"+answered+"\n\n")
+	read.print <- typed(`{"questions":[]}`)
+	assert.Equal(t, answered, begin(t, turns, id).stdin)
+}
+
 func TestChoiceTheUsersOwnWordsSettleIsAnsweredForThemAndToldToTheWorker(t *testing.T) {
 	turns, checks := readers(t)
 	started := start(t, t.TempDir(), t.TempDir())
