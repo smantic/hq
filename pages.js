@@ -67,7 +67,10 @@ document.onsubmit = async event => {
   const get = form.getAttribute('method') !== 'post';
   const action = form.getAttribute('action');
   const url = get ? action + '?' + fields : action;
+  // Until hq answers, which can take minutes, the form shows that it is working.
+  form.setAttribute('aria-busy', 'true');
   const response = await send(url, get ? {} : {method: 'POST', body: fields}, form);
+  form.removeAttribute('aria-busy');
   if (!response) return;
   // The reply is the page the server sent the form on to, so it is shown as it is rather than loaded again.
   const page = await response.text();

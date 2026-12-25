@@ -1517,6 +1517,26 @@ func TestRefusedFormSaysWhatToDoAndFoldsWhatFailedUnderDetails(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestSentFormShowsItIsWorkingUntilHqAnswers(t *testing.T) {
+	turns := agents(t)
+	store := t.TempDir()
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(sleepFile), 0o600))
+	tab := browser(t, started, cookie)
+	limited, stop := context.WithTimeout(tab, patience)
+	defer stop()
+
+	// The essay is written while the form waits, so the form shows that it is working until the orchestrator is done.
+	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/principles"),
+		chromedp.Click(chromedp.CSS(`button[name=essay]`)), chromedp.WaitVisible(chromedp.CSS(`form[aria-busy=true] button[name=essay]`))))
+	next(t, turns).print <- typed(`{"essay":"You want tests that never wait on the clock."}`)
+	require.NoError(t, chromedp.Do(limited, chromedp.WaitVisible(chromedp.CSS(`p.reply`))))
+	busy, err := chromedp.Run(limited, chromedp.Evaluate[bool](`document.querySelector('[aria-busy]') !== null`))
+	require.NoError(t, err)
+	assert.False(t, busy)
+}
+
 func TestPageSaysWhenHqCannotBeReached(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
