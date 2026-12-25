@@ -274,6 +274,9 @@ const (
 		"the rules hq gives its agents, which are in hq's own source, or a project's CLAUDE.md, tests or tooling. " +
 		"Set text to that task, in plain words, and dir to its directory, one of those you are given. " +
 		"The task does not do the work itself. " +
+		"Its worker starts from the repository's branch, which does not hold the work, so the task changes only what " +
+		"that branch holds: a test or file that only the work adds is the work's own, which its worker fixes once this " +
+		"task merges. " +
 		"It never touches credentials, principles, or a review that a change must pass, and never checks less. " +
 		"If no change in those directories would help, leave text empty. " + budgetRule +
 		"Why hq sends the work back sits between two marker lines. " +

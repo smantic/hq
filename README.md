@@ -888,6 +888,8 @@ The judge reads the new task against what you wrote for the work it is for, and 
 
 A task made this way, or to unblock work, has no checklist. Your words for the work it is for would give that work's checklist, which the new task must not do. The judge holds it to its purpose instead.
 
+The new task's worker starts from your branch, which does not hold the work. So the task changes only what your branch holds, and a test or file that only the work adds is left to the work's own worker, which gets the work back once the task merges.
+
 ### Order
 
 `hq` puts no cap on how many workers run at once: every open task that waits on nothing has its worker, so the only limits are the machine's and the Claude account's. The orchestrator's order is the order of the Tasks page and of workers' cards on the Queue, and of the tasks it holds back in one repository. The orchestrator sets the order again whenever you send it a message and whenever a task is added from the form while another is open; say what is urgent, or state it as a principle.

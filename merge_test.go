@@ -1265,6 +1265,7 @@ func mending(t *testing.T) (<-chan turn, site, string, string, string, string) {
 	asked := next(t, turns)
 	assert.Contains(t, asked.flags, "--tools\n\n")
 	assert.Contains(t, asked.flags, "hq adds one task that fixes its own process")
+	assert.Contains(t, asked.flags, "a test or file that only the work adds is the work's own, which its worker fixes once this task merges")
 	assert.True(t, strings.HasPrefix(asked.stdin, "What the user wrote:\n"+greetingTask+"\n\nDirectories you may add the task in:\n- "))
 	assert.Contains(t, asked.stdin, "Not merged: the checks on the pull request did not pass")
 	asked.print <- typed(`{"text":"Tell workers how to read a failed check","dir":"` + repo + `"}`)

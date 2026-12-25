@@ -402,6 +402,7 @@ One line for each piece. A new piece is a new line at the end.
 - The task box says plainly that leaving it empty works on the repository's goals, `hq-tui` starts them that way too instead of saying a task needs words, and the Log's goals entry reads "Started" in place of a folder.
 - Work on a `review` card is watched for moves of its branch however often it was sent back. On 2026-12-25 the wallet's pay review, sent back three times in a row before it was held as too large to judge, was never checked again once it fit. A conflict still leaves such work on its card, as a fourth send-back in a row is not made.
 - A card that a restart shows again keeps the time it was first put up. On 2026-12-25 task #99's card said "waiting 15 minutes" after more than four hours on his Queue, since ripper restarts `hq` at each deploy.
+- A task that fixes `hq`'s process changes only what the repository's branch holds, and leaves a test or file only the work adds to the work's worker. On 2026-12-25 the fix for the wallet's deposit address work was asked to change that work's own new test, so its worker built on the whole work, and the judge held it for him.
 
 ### Tests
 
