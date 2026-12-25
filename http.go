@@ -60,10 +60,10 @@ var pages = template.Must(
 	}).Parse(pagesHTML),
 )
 
-// static holds what a browser fetches without the device cookie: the pages' style and script, the push worker and
-// the home-screen manifest.
+// static holds what a browser fetches without the device cookie: the pages' style and script, the push worker, and
+// the home-screen manifest with its icons.
 //
-//go:embed pages.css pages.js sw.js manifest.json
+//go:embed pages.css pages.js sw.js manifest.json icon-192.png icon-512.png
 var static embed.FS
 
 const (
@@ -522,7 +522,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /chat", s.talk)
 	mux.HandleFunc("POST /principles", s.revise)
 	mux.HandleFunc("POST /log", s.review)
-	for _, name := range []string{"/pages.css", "/pages.js", "/sw.js", "/manifest.json"} {
+	for _, name := range []string{
+		"/pages.css", "/pages.js", "/sw.js", "/manifest.json", "/icon-192.png", "/icon-512.png",
+	} {
 		mux.Handle("GET "+name, http.FileServerFS(static))
 	}
 	mux.HandleFunc("GET /pair", s.pair)

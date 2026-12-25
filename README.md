@@ -177,6 +177,8 @@ An address `hq` has no page at says so on a paired device, under the pages' tabs
 
 A form sent, or a terminal app still open, on a device that is no longer paired says so, and how to pair it again.
 
+`hq` has an icon, a white tray on blue, in the manifest at 192 and 512 pixels. With it Chrome on Android offers to install `hq` as an app, which opens from the home screen with no address bar. The same icon shows in the browser's tab and on each notification.
+
 ## Sign in with Tailscale
 
 With `-tailscale <name>`, `hq` joins your tailnet as a machine of that name. On its HTTPS address, Tailscale tells it which user each device belongs to. A device of the user who signed `hq`'s machine in is let in at once, with no code and no cookie. That is every phone, laptop or Chromebox signed in to Tailscale as you. Any other user's device, a tagged machine or a shared one gets the pairing form, and only a code lets it in. The port `hq` listens on still lets in a paired device only.

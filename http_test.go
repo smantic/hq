@@ -20,6 +20,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"html"
+	"image/png"
 	"io"
 	"math/big"
 	"net/http"
@@ -1314,13 +1315,32 @@ func TestWorkerAndManifestAreServedWithoutTheCookie(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, worker.status)
 	assert.Contains(t, worker.body, "showNotification(card.title")
+	assert.Contains(t, worker.body, "icon: '/icon-192.png'")
 	assert.Contains(t, worker.body, "self.addEventListener('notificationclick'")
 	assert.Equal(t, http.StatusOK, manifest.status)
-	var app map[string]string
+	var app struct {
+		Name, Display string
+		Start         string `json:"start_url"`
+		Icons         []struct{ Src, Sizes, Type string }
+	}
 	require.NoError(t, json.Unmarshal([]byte(manifest.body), &app))
-	assert.Equal(t, "standalone", app["display"])
-	assert.Equal(t, "/", app["start_url"])
-	assert.Equal(t, "hq", app["name"])
+	assert.Equal(t, "standalone", app.Display)
+	assert.Equal(t, "/", app.Start)
+	assert.Equal(t, "hq", app.Name)
+	// A phone installs hq as an app only with an icon of 192 and one of 512 pixels, each the size it is said to be.
+	sizes := make([]string, 0, len(app.Icons))
+	for _, icon := range app.Icons {
+		served := page(started, "", icon.Src)
+		require.Equal(t, http.StatusOK, served.status)
+		assert.Equal(t, "image/png", served.kind)
+		assert.Equal(t, "image/png", icon.Type)
+		picture, err := png.Decode(strings.NewReader(served.body))
+		require.NoError(t, err)
+		bounds := picture.Bounds()
+		assert.Equal(t, icon.Sizes, fmt.Sprintf("%dx%d", bounds.Dx(), bounds.Dy()))
+		sizes = append(sizes, icon.Sizes)
+	}
+	assert.ElementsMatch(t, []string{"192x192", "512x512"}, sizes)
 }
 
 func TestUnpairedDeviceIsShownThePairingForm(t *testing.T) {
