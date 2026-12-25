@@ -6097,7 +6097,13 @@ func TestGoalsOfAFolderOfAGitHubRepositoryAreWorkedWithNoTask(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 
-	require.Equal(t, http.StatusSeeOther, pursue(started, "Cookie", cookie, "acme/bank/apps/wallet").status)
+	// The Tasks page sends the form with its task left empty, as a phone does.
+	tab := browser(t, started, cookie)
+	limited, stop := context.WithTimeout(tab, patience)
+	defer stop()
+	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/tasks"),
+		chromedp.SendKeys(chromedp.CSS(`input[name=dir]`), "acme/bank/apps/wallet"),
+		chromedp.Click(chromedp.CSS(`form:has(textarea[name=text]) button`))))
 
 	// Only the wallet's goals are read, and each check runs in its folder: the README is found there, so that goal is
 	// met. The other goal is a task whose text says where it is written. The bank's own goal at the root is no task.
