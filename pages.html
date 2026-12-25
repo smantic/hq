@@ -270,7 +270,7 @@
 {{define "workers"}}{{template "head" "Workers"}}
 <main>
 <div id="working" data-live>
-  <p class="doing"><b>{{.Busy}}</b> {{if eq .Busy 1}}agent{{else}}agents{{end}} working{{with .Waiting}}, <b>{{.}}</b> waiting on you{{end}}</p>
+  <p class="status">{{.Busy}} {{if eq .Busy 1}}agent{{else}}agents{{end}} working{{with .Waiting}}, {{.}} waiting on you{{end}}</p>
   {{range .Working}}
   <article>
     <header{{if .Waits}} data-state="{{.State}}"{{end}}><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if .Waits}} <span>{{.Label}}</span>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>

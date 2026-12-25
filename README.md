@@ -470,6 +470,7 @@ Then it lists the machines that run workers. The machine `hq` runs on comes firs
 - `hq` takes this from the hook each worker already sends it before every call. Nothing extra is asked of a model.
 - An agent that has not called a tool yet in this run shows as "Thinking".
 - When Temporal does not answer, what went wrong, in its own words, is under Details.
+- How many agents are working shows under the page's title, in the same grey line as the count on the Queue and Tasks pages.
 
 ### Budgets
 

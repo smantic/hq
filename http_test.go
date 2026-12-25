@@ -4336,11 +4336,11 @@ func TestWorkersPageSaysNoOtherMachineIsReachableWithoutTemporal(t *testing.T) {
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, "<header><b>"+host+"</b> <span>this machine</span></header>")
 	assert.Contains(t, workers, "Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.")
-	assert.Contains(t, workers, "<b>0</b> agents working</p>")
+	assert.Contains(t, workers, `<p class="status">0 agents working</p>`)
 
 	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
 
-	assert.Contains(t, page(started, cookie, "/workers").body, "<b>1</b> agent working</p>")
+	assert.Contains(t, page(started, cookie, "/workers").body, `<p class="status">1 agent working</p>`)
 }
 
 func TestWorkersPageShowsWhoIsWorkingBeforeTheMachines(t *testing.T) {
@@ -4352,7 +4352,7 @@ func TestWorkersPageShowsWhoIsWorkingBeforeTheMachines(t *testing.T) {
 	workers := page(started, cookie, "/workers").body
 
 	// How many agents work, and on what, come first. The machines they run on come after.
-	count, task, machine := strings.Index(workers, "<b>1</b> agent working"), strings.Index(workers, "First task"), strings.Index(workers, "<span>this machine</span>")
+	count, task, machine := strings.Index(workers, `<p class="status">1 agent working`), strings.Index(workers, "First task"), strings.Index(workers, "<span>this machine</span>")
 	require.NotEqual(t, -1, count)
 	assert.Less(t, count, task)
 	assert.Less(t, task, machine)
@@ -4378,7 +4378,7 @@ func TestWorkersPageListsTheRunnersOnEachMachinesQueue(t *testing.T) {
 	workers = page(started, cookie, "/workers").body
 	assert.Regexp(t, `<header><b>lime</b> <span>1 runner</span></header>\n    <p class="doing">\d+@`+regexp.QuoteMeta(host)+`@</p>`, workers)
 	// Its transcript is on that machine, so what the agent is doing is not known here.
-	assert.Contains(t, workers, "<b>1</b> agent working</p>")
+	assert.Contains(t, workers, `<p class="status">1 agent working</p>`)
 	assert.Contains(t, workers, "First task</p>\n    <p class=\"doing\">Thinking</p>")
 }
 
@@ -4442,7 +4442,7 @@ func TestWorkersPageShowsWhatEachWorkingAgentIsDoing(t *testing.T) {
 	begin(t, turns, third)
 	// The Workers page lists every task that holds a worker, with its text.
 	workers := page(started, cookie, "/workers").body
-	assert.Contains(t, workers, "<b>3</b> agents working")
+	assert.Contains(t, workers, `<p class="status">3 agents working`)
 	assert.Contains(t, workers, "<span>#1</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">First task</p>\n    <p class=\"doing\">Thinking</p>")
 	assert.Contains(t, workers, "<span>#2</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">Second task</p>\n    <p class=\"doing\">Thinking</p>")
 	assert.Contains(t, workers, "<span>#3</span> <b>"+filepath.Base(repo)+"</b></header>\n    <p class=\"answer\">Third task</p>\n    <p class=\"doing\">Thinking</p>")
@@ -4504,7 +4504,7 @@ func TestWorkersPageSaysAnAgentWaitsOnTheUserAsTheTasksPageDoes(t *testing.T) {
 
 	// The first task's agent holds its slot, but it waits on the user's answer, not on its own work.
 	workers := page(started, cookie, "/workers").body
-	assert.Contains(t, workers, "<b>1</b> agent working, <b>1</b> waiting on you</p>")
+	assert.Contains(t, workers, `<p class="status">1 agent working, 1 waiting on you</p>`)
 	assert.Contains(t, workers, `<header data-state="waiting"><span>#1</span> <b>`+filepath.Base(repo)+"</b> <span>waiting on you</span></header>\n"+
 		"    <p class=\"answer\">First task</p>\n    \n  </article>")
 	assert.Contains(t, workers, "Second task</p>\n    <p class=\"doing\">Thinking</p>")
@@ -4515,7 +4515,7 @@ func TestWorkersPageSaysAnAgentWaitsOnTheUserAsTheTasksPageDoes(t *testing.T) {
 
 	// Once answered, the agent is at work again.
 	workers = page(started, cookie, "/workers").body
-	assert.Contains(t, workers, "<b>2</b> agents working</p>")
+	assert.Contains(t, workers, `<p class="status">2 agents working</p>`)
 	assert.NotContains(t, workers, "waiting on you")
 }
 
