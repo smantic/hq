@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -132,20 +133,21 @@ func Terminal(ctx context.Context, args []string, opts Options) int {
 		client:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 	// Over the tailnet hq lets in every machine of its own Tailscale user with no cookie, so there no passphrase is asked.
-	_, err := link.call(ctx, http.MethodGet, "/", nil)
-	if *code != "" || err != nil {
-		link.cookie, err = paired(ctx, link, *code, opts)
+	_, reached := link.call(ctx, http.MethodGet, "/", nil)
+	if *code != "" || reached != nil {
+		cookie, err := paired(ctx, link, *code, reached, opts)
 		if err != nil {
 			_, _ = fmt.Fprintln(opts.Stderr, err)
 			return 1
 		}
+		link.cookie = cookie
 	}
 	program := tea.NewProgram(&console{remote: link, ctx: ctx, width: defaultWidth, height: defaultHeight},
 		tea.WithContext(ctx), tea.WithInput(opts.Stdin), tea.WithOutput(opts.Stdout), tea.WithAltScreen())
 	watching, stop := context.WithCancel(ctx)
 	defer stop()
 	go link.watch(watching, program)
-	_, err = program.Run()
+	_, err := program.Run()
 	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		_, _ = fmt.Fprintln(opts.Stderr, err)
 		return 1
@@ -153,9 +155,9 @@ func Terminal(ctx context.Context, args []string, opts Options) int {
 	return 0
 }
 
-// paired returns the cookie this terminal holds for the hq at the link's address, pairing first when given a code.
-// The cookie answers prompts and a worker may read the file, so the file holds it only locked by the user's passphrase.
-func paired(ctx context.Context, link remote, code string, opts Options) (string, error) {
+// paired returns the cookie this terminal holds for hq, pairing first with a code; reached is how a call without ended.
+// A worker may read the user's files, so the file holds the cookie only locked by the user's passphrase.
+func paired(ctx context.Context, link remote, code string, reached error, opts Options) (string, error) {
 	config, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("find the config folder: %w", err)
@@ -169,6 +171,13 @@ func paired(ctx context.Context, link remote, code string, opts Options) (string
 		"On a paired device tap Pair another device at the bottom of the Queue page, then run: hq-tui -pair <code> %s",
 		link.address,
 	)
+	// An hq that did not answer at all has spent no code, and may let this terminal in with none, as over its tailnet.
+	var unanswered *url.Error
+	lost := errors.As(reached, &unanswered)
+	if lost && code != "" {
+		return "", fmt.Errorf("hq could not be reached at %s, so this terminal is not paired yet. The pairing code is "+
+			"still good: run the same command again once hq answers.\nWhat went wrong: %w", link.address, unanswered)
+	}
 	var kept []string
 	for line := range strings.Lines(string(stored)) {
 		fields := strings.Fields(line)
@@ -180,6 +189,10 @@ func paired(ctx context.Context, link remote, code string, opts Options) (string
 			continue
 		}
 		return reopen(opts, link.address, fields, again)
+	}
+	if code == "" && lost {
+		return "", fmt.Errorf("hq could not be reached at %s. Run the same command again once it answers. Unless this "+
+			"terminal is on hq's tailnet, pair it too. %s\nWhat went wrong: %w", link.address, again, unanswered)
 	}
 	if code == "" {
 		return "", fmt.Errorf("this terminal is not paired with %s. %s", link.address, again)
@@ -453,9 +466,10 @@ type console struct {
 	chosen        int
 	scroll        int
 	status        string
-	// stale marks a status that says the cards may be out of date, which the next cards from hq put right.
-	stale bool
-	mode  mode
+	// stale marks a status that says the cards may be out of date, which the next cards from hq put right. Heard is
+	// whether hq has sent its cards yet.
+	stale, heard bool
+	mode         mode
 	// For an answer: the question being answered, the row the cursor is on,
 	// and the answers given so far as the page's form fields.
 	question int
@@ -522,6 +536,7 @@ func (c *console) refresh(message fetched) {
 	if c.stale {
 		c.status, c.stale = "hq answers again. These cards are up to date.", false
 	}
+	c.heard = true
 	// The cursor stays on the card it was on, wherever the card has moved to.
 	chosen := ""
 	if c.chosen < len(c.cards) {
@@ -591,23 +606,43 @@ func (c *console) browse(key tea.KeyMsg) tea.Cmd {
 }
 
 // choices is what the cursor can pick for the question being answered: Allow and Deny for a permission,
-// else the options and a typed answer.
+// else the options and a typed answer, then an answer that closes the task apart from them.
 func (c *console) choices() []string {
 	card := c.cards[c.chosen]
 	if card.Kind == permission {
 		return []string{allow, deny}
 	}
-	var options []string
-	if c.question < len(card.Options) {
-		options = card.Options[c.question]
+	listed, ending := []string{}, []string{}
+	for _, label := range c.options() {
+		if apart(card.Kind, label) {
+			ending = append(ending, label)
+		} else {
+			listed = append(listed, label)
+		}
 	}
-	return append(append([]string{}, options...), typedAnswer)
+	return slices.Concat(listed, []string{typedAnswer}, ending)
 }
+
+// options are the answers hq offers to the question being answered, in its order.
+func (c *console) options() []string {
+	card := c.cards[c.chosen]
+	if c.question < len(card.Options) {
+		return card.Options[c.question]
+	}
+	return nil
+}
+
+// closingAsked is the status an answer that closes the task asks with. Only a second enter while it shows sends it.
+const closingAsked = "Press enter again to close this task. Any other key keeps it."
 
 // answer moves through a card's answers, and sends them once the last question has one.
 func (c *console) answer(key tea.KeyMsg) tea.Cmd {
 	choices := c.choices()
 	typing := choices[c.row] == typedAnswer
+	sure := c.status == closingAsked
+	if sure {
+		c.status = ""
+	}
 	// Every other key types into the answer box, when it is open.
 	//exhaustive:ignore
 	switch key.Type {
@@ -623,6 +658,9 @@ func (c *console) answer(key tea.KeyMsg) tea.Cmd {
 		switch {
 		case card.Kind == permission:
 			c.answers.Set("answer", strings.ToLower(choices[c.row]))
+		case apart(card.Kind, choices[c.row]) && !sure:
+			c.status = closingAsked
+			return nil
 		case typing && strings.TrimSpace(c.typed.Value()) == "":
 			c.status = "Type an answer first, or pick one above it."
 			return nil
@@ -707,6 +745,7 @@ var (
 	selected = lipgloss.NewStyle().Reverse(true)
 	faint    = lipgloss.NewStyle().Faint(true)
 	bold     = lipgloss.NewStyle().Bold(true)
+	red      = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 )
 
 func (c *console) View() string {
@@ -723,11 +762,15 @@ func (c *console) View() string {
 		}
 		list = append(list, line)
 	}
-	if len(c.cards) == 0 {
-		list = append(list, faint.Render("Nothing is waiting on you."))
+	heading, empty := fmt.Sprintf("%d waiting on you", len(c.cards)), "Nothing is waiting on you."
+	// Until hq first sends its cards, the screen does not know what waits.
+	if !c.heard {
+		heading, empty = "Waiting for hq", "hq has not sent its cards yet."
 	}
-	heading := bold.Render(fmt.Sprintf("%d waiting on you", len(c.cards)))
-	list = append([]string{heading, ""}, list...)
+	if len(c.cards) == 0 {
+		list = append(list, faint.Render(empty))
+	}
+	list = append([]string{bold.Render(heading), ""}, list...)
 	if c.signIn != "" {
 		list = append(list, "", "The Claude sign-in ends "+c.signIn+".", "Sign in again on hq's machine.")
 	}
@@ -800,9 +843,14 @@ func (c *console) detail(width int) string {
 		if at == c.row {
 			row = selected.Render("> " + shown)
 		}
+		// An answer that closes the task sits apart, in red, as on the Queue page.
+		if apart(card.Kind, choice) {
+			row = "\n" + red.Render(row)
+		}
 		// What an answer does follows it, as under its button on the Queue page.
-		if c.question < len(card.Does) && at < len(card.Does[c.question]) && card.Does[c.question][at] != "" {
-			row += faint.Render(" · " + card.Does[c.question][at])
+		if offered := slices.Index(c.options(), choice); offered >= 0 && c.question < len(card.Does) &&
+			offered < len(card.Does[c.question]) && card.Does[c.question][offered] != "" {
+			row += faint.Render(" · " + card.Does[c.question][offered])
 		}
 		text.WriteString(row + "\n")
 		if choice == typedAnswer {

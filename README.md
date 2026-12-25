@@ -382,6 +382,7 @@ The Principles page shows `COMMANDMENTS.md`, the document of your principles, an
 - An edit replaces the words. If the rule was stated in chat, the orchestrator's reply to the old words goes with them.
 - A delete removes the file.
 - The document shows formatted from its Markdown, under "Your commandments": headings, lists, bold and links. HTML in it is left out, a link that would run a script goes nowhere, and no page of `hq` loads a picture from another site.
+- Each kept message shows under "Kept as a principle", with the day it was kept.
 
 Above the list, the orchestrator says in its own words how it understands your principles, as an essay. Read it to check it understood them, then edit a principle it misread, or tell it on the Chat page. It writes the essay only when you tap the button, which takes a few minutes, and `hq` keeps it in `<store>/essay` after a line with a digest of the principles it read. Loading the page never runs it. Once you add, edit or delete a principle, the page marks the essay as written before that change and offers the button again.
 
@@ -400,7 +401,7 @@ ln -sfT ~/dotfiles ~/hq-store/principles
 ```
 
 - A store that is linked somewhere else takes the same command: `-f` replaces the old link. Restart `hq` after it.
-- `hq` pulls that checkout when it starts and every hour, so a document changed on GitHub reaches it with no rebuild and no restart. A folder that is not a checkout of its own is not pulled. When a pull fails, for example over an edit made on this machine that GitHub's copy also changed, the Queue page and the terminal UI say so with git's words, and the agents follow the copy on this machine until a pull succeeds.
+- `hq` pulls that checkout when it starts and every hour, so a document changed on GitHub reaches it with no rebuild and no restart. A folder that is not a checkout of its own is not pulled. When a pull fails, for example over an edit made on this machine that GitHub's copy also changed, the Queue page and the terminal UI say so and that `hq` tries again each hour, with git's words after, under Details on the Queue page. The agents follow the copy on this machine until a pull succeeds.
 - An edit on the page changes the file in your checkout. `hq` commits nothing: commit and push it yourself.
 - A rule that belongs to one machine, such as an employer's, stays out of the document. State it in chat, or put its file in `<store>/chat/`.
 - `hq` reads only `COMMANDMENTS.md` in that folder, whatever else the checkout holds. A folder without one, or with a blank one, has no document: the Queue page, the Principles page and the terminal UI then say that no agent is given your commandments, and the Principles page shows only the messages kept in chat.
@@ -462,6 +463,7 @@ Then it lists the machines that run workers. The machine `hq` runs on comes firs
 - A task's number is its place among all tasks by when it was added. It is the number on the task's own entry, and the one the orchestrator uses, so "do #3 first" means that task.
 - `hq` takes this from the hook each worker already sends it before every call. Nothing extra is asked of a model.
 - An agent that has not called a tool yet in this run shows as "Thinking".
+- When Temporal does not answer, what went wrong, in its own words, is under Details.
 
 ### Budgets
 
@@ -503,6 +505,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A `permission` card asks "Can the worker do this?" in large type over the call's box, which holds the call and auto mode's reason alone. Under Allow it says "Runs it once.", and under Deny that the worker goes on without it.
 - A character in a card's text that would change how the rest is drawn shows as a mark: a control character as its picture, such as ␛ for an escape, and one that turns text around by its code, such as <U+202E>. So text from a worker or an agent cannot hide what the card asks, or act on your terminal. In `hq-tui` an answer shows so too, and goes back as the card gave it.
 - A card shows a worker's text as it is, so each worker is asked to write its report and its questions in plain sentences with no Markdown.
+- A `failure` card leads with what stopped. What went wrong, in the words of what failed, follows under Details.
 
 #### `question`
 
@@ -541,6 +544,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - When the orchestrator leaves the question to you, it marks the answer it would pick, if one fits, and the card says under Details why the question is yours to decide. When its turn fails, the card says so in plain words, with what went wrong after them.
 - A move is not offered to a directory that holds the same GitHub repository as the task's own, since the task would stay where it is.
 - An option that waits on another task, such as "Make the slow tests faster as their own task, then merge this one", cannot be done now, since neither the worker nor the orchestrator can add that task. The worker's rules say not to offer one, and the orchestrator leaves it off the card. The start-up `question` cards follow the same rule.
+- A screen reader names each of the worker's pictures and videos on the card as "A picture from the worker" or "A video from the worker".
 
 #### `review`
 
@@ -719,6 +723,10 @@ A card shows its task's number in the list and above its text. The task's text, 
 
 When `hq` cannot be reached, the status line says so and that the cards may be out of date. It says when `hq` answers again. An answer or a task that could not be sent stays open with what you typed: press Enter to send it again.
 
+Started while `hq` cannot be reached, `hq-tui` with a device cookie asks for its passphrase and says that `hq` has not sent its cards yet, then shows them once it answers. With no cookie it says `hq` could not be reached and to run it again once `hq` answers, and asks for no passphrase, even with a pairing code, which stays good.
+
+Close task, and Cancel on an `approval` card, sit apart below the box for your own answer, in red, as on the Queue page. Enter on it asks once more: Enter again closes the task, and any other key keeps it.
+
 ### Merging
 
 A merge, yours or the orchestrator's, has the same steps:
@@ -824,9 +832,13 @@ A message still waiting for its reply when `hq` stops is answered at the next st
 
 A task it moves to another repository, with the move a worker's card offers, also closes with `by: orchestrator` in its file. Its copy there waits for your Approve.
 
-When the orchestrator's turn fails, its reply says that it did not answer and that you can send your message again, with what went wrong under that.
+When the orchestrator's turn fails, its reply says that it did not answer and that you can send your message again, with what went wrong under Details.
 
 The Tasks page marks an open task that has its worker "working", as the Workers page counts it.
+
+The page shows a reply as it is, so the orchestrator is asked to reply in plain sentences with no Markdown.
+
+A task it could not add in a repository no task has used shows under its reply as "Not added", with the repository's name and the Tasks page to add the first one on.
 
 ### Goals
 
@@ -933,6 +945,8 @@ A page with a list that updates says at its top when it cannot reach `hq`, since
 Turn on notifications says why when it cannot: the browser has no notifications for web pages, as on an iPhone until `hq` is on the Home Screen, or they are blocked for `hq` in its settings.
 
 A page with nothing to show says what you can do, such as "No open tasks. Add one above, in your own words."
+
+What failed, in its own words, follows "What went wrong:" under Details, wherever a page shows it: on a refused form, a failure card, a failed reply on the Chat page, the Queue's line about your commandments and the Workers page.
 
 Each worktree is a clone made with `git clone --no-local`, so it shares no git folder and no object file with the repository. `hq` runs its own git in the repository only, and reads a worker's commit by fetching it from the worktree, which runs none of the hooks or settings a worker can put in the worktree's git folder. git runs inside a worktree only where its worker runs: to make it, to see whether the worker left files uncommitted, and to leave a conflict open. With `-workers`, that is the workers' container, so nothing a worker writes in its worktree runs in `hq`'s.
 

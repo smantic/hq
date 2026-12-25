@@ -327,8 +327,9 @@ func ends(kind, answer string) bool {
 	return does == closeTask || kind == approval && answer == cancel
 }
 
-// Apart reports whether an answer closes the task on a card that asks something else, so the card sets it apart.
-func (h *held) Apart(label string) bool { return h.Kind != closing && ends(h.Kind, label) }
+// apart reports whether an answer closes the task on a card of a kind that asks something else, so the card sets it
+// apart: on the Queue page and in the terminal UI alike.
+func apart(kind, label string) bool { return kind != closing && ends(kind, label) }
 
 // Notes are what a proposal's card says under its text, on the Queue page and in the terminal UI alike.
 func (h *held) Notes() []string {

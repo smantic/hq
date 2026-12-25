@@ -23,7 +23,8 @@
 {{define "queue"}}{{template "head" "Queue"}}
 <main>
 {{with .SignIn}}<p class="status">The Claude sign-in ends {{.}}. Sign in again on the machine hq runs on before then: after it, no agent can run.</p>{{end}}
-{{with .Commandments}}<p class="status">{{.}}</p>{{end}}
+{{with .Commandments}}{{with failing .}}<p class="status">{{index . 0}}</p>
+{{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}{{end}}{{end}}
 <div id="summary" data-live>{{with .Cards}}<p class="status">{{len .}} waiting on you</p>{{end}}</div>
 <div id="cards" data-live>
 {{range .Cards}}{{$card := .}}
@@ -32,10 +33,10 @@
   {{if ne .Kind "approval"}}{{with index $.Tasks .Session}}<details class="task"><summary>Task: {{.}}</summary></details>{{end}}{{end}}
   {{if eq .Kind "permission"}}{{range .Choices}}<p class="lead">{{.Question}}</p>{{end}}<pre>{{.Subject}}</pre>
   {{else}}<p class="lead">{{.Lead}}</p>
-  {{with .Rest}}{{if or (eq $card.Kind "decision") (eq $card.Kind "review")}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{else}}<p class="text">{{.}}</p>{{end}}{{end}}
+  {{with .Rest}}{{if $card.Folded}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{else}}<p class="text">{{.}}</p>{{end}}{{end}}
   {{end}}
   {{range .Notes}}<p class="about">{{.}}</p>{{end}}
-  {{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" src="/artifact/{{$card.ID}}/{{$i}}"></video>{{else}}{{with $shown.Caption}}<figure><img class="artifact" alt="{{.}}" src="/artifact/{{$card.ID}}/{{$i}}"><figcaption>{{.}}</figcaption></figure>{{else}}<img class="artifact" alt="Picture {{$i}} from the worker" src="/artifact/{{$card.ID}}/{{$i}}">{{end}}{{end}}
+  {{range $i, $shown := .Artifacts}}{{if $shown.Video}}<video class="artifact" controls playsinline preload="metadata" aria-label="A video from the worker" src="/artifact/{{$card.ID}}/{{$i}}"></video>{{else}}{{with $shown.Caption}}<figure><img class="artifact" alt="{{.}}" src="/artifact/{{$card.ID}}/{{$i}}"><figcaption>{{.}}</figcaption></figure>{{else}}<img class="artifact" alt="A picture from the worker" src="/artifact/{{$card.ID}}/{{$i}}">{{end}}{{end}}
   {{end}}
   {{if .Link}}<a class="review" href="{{.Link}}">Review on GitHub</a>{{end}}
   <form method="post" action="/answer">
@@ -48,7 +49,7 @@
     {{range $i, $choice := .Choices}}
     <fieldset>
       <legend>{{$choice.Question}}</legend>
-      {{range $choice.Options}}{{if not ($card.Apart .Label)}}
+      {{range $choice.Options}}{{if not (apart $card.Kind .Label)}}
       <button name="q{{$i}}" value="{{.Label}}"{{if eq .Label $choice.Recommended}} class="recommended"{{end}}>{{.Label}}{{if eq .Label $choice.Recommended}} <em>Recommended</em>{{end}}{{with .Does}}<small>{{.}}</small>{{end}}</button>
       {{end}}{{end}}
       <input name="q{{$i}}other" aria-label="Your own answer" placeholder="Something else">
@@ -57,7 +58,7 @@
     <button class="quiet">Send</button>
     {{end}}
   </form>
-  {{range $i, $choice := .Choices}}{{range $choice.Options}}{{if $card.Apart .Label}}
+  {{range $i, $choice := .Choices}}{{range $choice.Options}}{{if apart $card.Kind .Label}}
   <details class="end">
     <summary>Close this task</summary>
     <form method="post" action="/answer"><input type="hidden" name="id" value="{{$card.ID}}"><p>{{.Does}}</p><button name="q{{$i}}" value="{{.Label}}" class="stop">Close task{{with index $.Number $card.Session}} #{{.}}{{end}}</button></form>
@@ -154,7 +155,7 @@
 {{end}}
 {{range .Principles}}
 <article>
-  <header><time>{{.Created.Local.Format "Jan 2 2006"}}</time></header>
+  <header><span>Kept as a principle</span> <time>{{.Created.Local.Format "Jan 2 2006"}}</time></header>
   <pre>{{.Subject}}</pre>
   <div class="tools">
     <details>
@@ -282,7 +283,8 @@
   <article>
     <header><b>{{.Host}}</b> <span>this machine</span></header>
     {{if not .Remote}}<p class="about">Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.</p>
-    {{else if .Unreached}}<p class="about">hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again. What went wrong: {{.Unreached}}</p>
+    {{else if .Unreached}}<p class="about">hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again.</p>
+    <details class="more"><summary>Details</summary><p class="text">What went wrong: {{.Unreached}}</p></details>
     {{else if not .Machines}}<p class="about">No task has named another machine yet. Pick one when you add a task.</p>
     {{end}}
   </article>
@@ -318,7 +320,8 @@
 {{range .Exchanges}}
 <article>
   <p class="answer">{{.Subject}}</p>
-  {{if .Answer}}<p class="reply">{{.Answer}}</p>{{else}}<p class="empty">No reply yet.</p>{{end}}
+  {{with .Answer}}{{with failing .}}<p class="reply">{{index . 0}}</p>
+  {{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}{{end}}{{else}}<p class="empty">No reply yet.</p>{{end}}
 </article>
 {{else}}
 <p class="empty">No messages yet. Ask the orchestrator about your tasks, or state a principle for it to keep.</p>

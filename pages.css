@@ -108,15 +108,16 @@ article header a { font-size: 13px; font-weight: 600; text-decoration: none; }
 .doing { margin: 0; overflow-wrap: anywhere; }
 article .doing { margin-top: 8px; padding: 10px 12px; background: var(--paper); border-radius: 10px; color: var(--grey); font: 12.5px/1.5 var(--mono); }
 main > .doing { margin: 8px 8px 0; color: var(--soft); }
+main > .more { margin: -4px 8px 2px; }
 .review { display: inline-flex; align-items: center; min-height: 44px; margin: 0 0 8px; color: var(--go); font-weight: 600; text-decoration: none; }
 main > .review { justify-self: center; margin: 0; }
 .empty { color: var(--soft); text-align: center; padding: 40px 0; }
 details summary { color: var(--soft); min-height: 32px; }
-main > details:not(.end) > summary { display: flex; align-items: center; min-height: 52px; padding: 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); font-weight: 600; list-style: none; cursor: pointer; }
-main > details:not(.end) > summary::-webkit-details-marker { display: none; }
-main > details:not(.end) > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
-main > details:not(.end)[open] > summary { margin-bottom: 12px; }
-main > details:not(.end)[open] > summary::after { transform: rotate(45deg); }
+main > details:not(.end, .more) > summary { display: flex; align-items: center; min-height: 52px; padding: 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); font-weight: 600; list-style: none; cursor: pointer; }
+main > details:not(.end, .more) > summary::-webkit-details-marker { display: none; }
+main > details:not(.end, .more) > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+main > details:not(.end, .more)[open] > summary { margin-bottom: 12px; }
+main > details:not(.end, .more)[open] > summary::after { transform: rotate(45deg); }
 main > details > article + article { margin-top: 12px; }
 .entry summary { color: var(--ink); list-style: none; cursor: pointer; }
 .entry summary::-webkit-details-marker { display: none; }
@@ -149,12 +150,14 @@ article > .about + form { margin-top: 14px; }
 /* A server's refusal shows above the tabs, in the failure colour, and leaves the page as it was. */
 .error { margin: 0; padding: 12px 16px; border: 1px solid var(--red); border-radius: 12px; background: var(--red-back); color: var(--red); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
 form + .error, button + .error { margin-top: 8px; }
+.error .more { margin: 8px 0 0; font-weight: 400; }
 .offline { margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--amber-back); color: var(--amber); font-weight: 600; }
 .notice { margin: 0; padding: 12px 16px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-back); color: var(--green); font-weight: 600; }
 /* Chat reads as a conversation: his words on the right, the orchestrator's on the left, the box pinned above the tabs. */
 [data-page=Chat] #exchanges > article { display: grid; gap: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
 [data-page=Chat] article .answer { justify-self: end; max-width: 82%; margin: 0; padding: 10px 14px; border-radius: 18px 18px 6px 18px; background: var(--go); color: #fff; font-weight: 500; }
 [data-page=Chat] article .reply, [data-page=Chat] article .empty { justify-self: start; max-width: 88%; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 18px 18px 18px 6px; background: var(--card); text-align: left; }
+[data-page=Chat] article .more { margin: -4px 14px 0; }
 [data-page=Chat] main > form:has(textarea) { position: sticky; bottom: var(--bar); grid-template-columns: minmax(0, 1fr) auto; align-items: end; padding: 10px 0; background: var(--paper); }
 [data-page=Chat] main > form:has(textarea) textarea { min-height: 48px; max-height: 40vh; field-sizing: content; border-radius: 24px; background: var(--card); resize: none; }
 [data-page=Chat] main > form button { width: auto; padding: 0 20px; border-radius: 24px; }

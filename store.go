@@ -148,6 +148,11 @@ func (e entry) Rest() string {
 	return strings.TrimLeft(rest, "\n")
 }
 
+// Folded is whether a card shows its rest under Details: a worker's own text on a decision or review, or what failed.
+func (e entry) Folded() bool {
+	return e.Kind == decision || e.Kind == review || strings.HasPrefix(e.Rest(), wentWrong)
+}
+
 // replace swaps a whole new file into place: a reader never sees half of it, and a failed write leaves the old one.
 func replace(path string, data []byte) error {
 	err := os.WriteFile(path+".tmp", data, 0o600)

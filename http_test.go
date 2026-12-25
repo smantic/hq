@@ -1093,6 +1093,11 @@ func TestPrinciplesCheckoutFollowsItsOriginOrSaysWhyNot(t *testing.T) {
 				return strings.Contains(page(started, cookie, "/principles").body, test.want) &&
 					strings.Contains(page(started, cookie, "/").body, behind) == test.stale
 			}, patience, tick)
+			// What git said is under Details.
+			if test.stale {
+				assert.Contains(t, page(started, cookie, "/").body, `<p class="status">`+behind+`. It tries again each hour.</p>`+"\n"+
+					`<details class="more"><summary>Details</summary><p class="text">What went wrong: `)
+			}
 		})
 	}
 }
@@ -1471,6 +1476,46 @@ func TestEnterInACardsBoxSendsOnlyWhatWasTyped(t *testing.T) {
 	assert.Equal(t, "End it with a period", strings.TrimSpace(next(t, turns).stdin))
 }
 
+func TestRefusedFormSaysWhatToDoAndFoldsWhatFailedUnderDetails(t *testing.T) {
+	turns := agents(t)
+	bin := t.TempDir()
+	// The fake gh finds no such repository, as GitHub answers for a name it does not know.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
+		`case "$1 $2" in`+"\n"+
+		`"repo clone") echo "GraphQL: Could not resolve to a Repository with the name 'acme/nothing'." >&2; exit 1 ;;`+"\n"+
+		"esac\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	tab := browser(t, started, cookie)
+	limited, stop := context.WithTimeout(tab, patience)
+	defer stop()
+
+	reason := chromedp.CSS(`form + [role=alert]`)
+	require.NoError(t, chromedp.Do(limited, chromedp.Navigate(started.url+"/tasks"),
+		chromedp.SendKeys(chromedp.CSS(`textarea[name=text]`), "First task"),
+		chromedp.SendKeys(chromedp.CSS(`input[name=dir]`), "acme/nothing"),
+		chromedp.Click(chromedp.CSS(`form[action="/tasks"] button`)), chromedp.WaitVisible(reason)))
+
+	// The reason says what to do next as a sentence. What failed, in its own words, is under a closed Details.
+	shown, err := chromedp.Run(limited, chromedp.Evaluate[[]string](`(() => {
+		const alert = document.querySelector('form + [role=alert]'), details = alert.querySelector('details.more');
+		return [alert.firstChild.textContent, String(details.open), details.querySelector('summary').textContent,
+			details.querySelector('.text').textContent];
+	})()`))
+	require.NoError(t, err)
+	require.Len(t, shown, 4)
+	assert.Equal(t, []string{
+		"hq could not clone acme/nothing from GitHub. Check its name, and that hq's GitHub login can read it.", "false", "Details",
+	}, shown[:3])
+	assert.True(t, strings.HasPrefix(shown[3], "What went wrong: "))
+	// What was typed stays in the form, to send again.
+	typed, err := chromedp.Run(limited, chromedp.Evaluate[string](`document.querySelector('textarea[name=text]').value`))
+	require.NoError(t, err)
+	assert.Equal(t, "First task", typed)
+	assert.Empty(t, turns)
+}
+
 func TestPageSaysWhenHqCannotBeReached(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
@@ -1654,9 +1699,10 @@ func TestWorkersQuestionShowsItsPicturesAndVideos(t *testing.T) {
 
 	queue := page(started, cookie, "/").body
 
-	// The picture and the video are on the card itself. A file of another kind or outside the worktree is not offered.
-	assert.Contains(t, queue, `<img class="artifact" alt="Picture 0 from the worker" src="/artifact/`+id+`/0">`)
-	assert.Contains(t, queue, `<video class="artifact" controls playsinline preload="metadata" src="/artifact/`+id+`/1"></video>`)
+	// The picture and the video are on the card itself, each named for what it is. A file of another kind or outside the
+	// worktree is not offered.
+	assert.Contains(t, queue, `<img class="artifact" alt="A picture from the worker" src="/artifact/`+id+`/0">`)
+	assert.Contains(t, queue, `<video class="artifact" controls playsinline preload="metadata" aria-label="A video from the worker" src="/artifact/`+id+`/1"></video>`)
 	assert.Contains(t, queue, `src="/artifact/`+id+`/2"`)
 	assert.Contains(t, queue, `src="/artifact/`+id+`/3"`)
 	assert.NotContains(t, queue, `src="/artifact/`+id+`/4"`)
@@ -2588,7 +2634,10 @@ func TestOrchestratorCannotSendAWorkerToADirectoryNoTaskHasUsed(t *testing.T) {
 	next(t, turns).print <- typed(`{"reply":"On it.","tasks":[{"text":"Fix the build","dir":"` + repo + `","quote":"Fix the build"}]}`)
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	assert.Contains(t, page(started, cookie, "/chat").body, "On it.\nNot added: no task has used")
+	// The reply names the repository as the pages do, and says where to add its first task.
+	chat := page(started, cookie, "/chat").body
+	assert.Contains(t, chat, "On it.\nNot added: no task has used "+filepath.Base(repo)+" yet; add the first one there on the Tasks page")
+	assert.NotContains(t, chat, repo)
 	assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
 	assert.Empty(t, turns)
 }
@@ -2607,7 +2656,9 @@ func TestOrchestratorResultThatCannotBeReadAddsNothing(t *testing.T) {
 	next(t, turns).print <- typed(`{"tasks":[{"text":"Greet in French","dir":"` + repo + `","quote":"greet in French"}],"principle":true,"reply":7}`)
 
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	assert.Contains(t, page(started, cookie, "/chat").body, "The orchestrator did not answer. Send your message again to ask once more.\n\nWhat went wrong: read claude result")
+	chat := page(started, cookie, "/chat").body
+	assert.Contains(t, chat, "The orchestrator did not answer. Send your message again to ask once more.</p>")
+	assert.Contains(t, chat, `<p class="text">What went wrong: read claude result`)
 	tasks := page(started, cookie, "/tasks").body
 	assert.Contains(t, tasks, "No open tasks.")
 	assert.NotContains(t, tasks, "<pre>Greet in French</pre>")
@@ -2631,8 +2682,9 @@ func TestMessageIsKeptWhenTheOrchestratorDoesNotAnswer(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 	chat := page(started, cookie, "/chat").body
 	assert.Contains(t, chat, `<p class="answer">What is running?</p>`)
-	// The reply says what to do next, then what went wrong.
-	assert.Contains(t, chat, `<p class="reply">The orchestrator did not answer. Send your message again to ask once more.`+"\n\nWhat went wrong: claude: exit status 22")
+	// The reply says what to do next, and what went wrong, in the words of what failed, is under Details.
+	assert.Contains(t, chat, `<p class="reply">The orchestrator did not answer. Send your message again to ask once more.</p>`+"\n  "+
+		`<details class="more"><summary>Details</summary><p class="text">What went wrong: claude: exit status 22`)
 }
 
 func TestChatShowsTheReplyWhenItLands(t *testing.T) {
@@ -2647,6 +2699,8 @@ func TestChatShowsTheReplyWhenItLands(t *testing.T) {
 	require.NoError(t, posted.err)
 	require.Equal(t, http.StatusSeeOther, posted.status)
 	orchestrator := next(t, turns)
+	// The reply is shown as it is, so it is asked for plain sentences.
+	assert.Contains(t, orchestrator.flags, "plain sentences with no Markdown: the user reads your reply as it is.")
 	waiting := page(started, cookie, "/chat").body
 	assert.Contains(t, waiting, `<div id="exchanges" data-live>`)
 	assert.Contains(t, waiting, "No reply yet.")
@@ -3641,7 +3695,9 @@ func TestMessageThatStatesAPrincipleIsKeptWordForWord(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "kind: principle\n")
 	assert.True(t, strings.HasSuffix(string(stored), "---\n\n"+rule+"\n"))
-	assert.Contains(t, page(started, cookie, "/principles").body, "<pre>"+rule+"</pre>")
+	// The Principles page shows it under a heading that says what it is.
+	assert.Regexp(t, `<header><span>Kept as a principle</span> <time>[^<]+</time></header>\n  <pre>`+regexp.QuoteMeta(rule)+`</pre>`,
+		page(started, cookie, "/principles").body)
 	assert.Contains(t, page(started, cookie, "/chat").body, `<p class="reply">Kept as a principle.</p>`)
 	// Every later turn of the orchestrator reads it, on one line.
 	later := say(started, cookie, uuid.New().String(), "What do you go by?")
@@ -4321,7 +4377,9 @@ func TestWorkersPageSaysWhenTemporalCannotBeAsked(t *testing.T) {
 	workers := page(started, cookie, "/workers")
 	assert.Equal(t, http.StatusOK, workers.status)
 	assert.Contains(t, workers.body, "<span>this machine</span>")
-	assert.Contains(t, workers.body, "hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again. What went wrong: ")
+	// What failed, in its own words, is under Details, as on a failure card.
+	assert.Contains(t, workers.body, "hq could not reach Temporal, so it cannot say which other machines are ready. Reload the page to ask again.</p>\n"+
+		`    <details class="more"><summary>Details</summary><p class="text">What went wrong: `)
 	assert.NotContains(t, workers.body, "<b>pool</b>")
 }
 

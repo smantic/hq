@@ -338,7 +338,9 @@ func TestTaskTheOrchestratorCouldNotReadWaitsForRetry(t *testing.T) {
 	id := assign(t, started, cookie, greetingTask, repository(t))
 	next(t, checks).print <- ""
 
-	failed := waitForCard(t, started, cookie, `<p class="lead">The orchestrator could not read the task before its worker started.</p>`, "What went wrong: claude: exit status 22")
+	// What failed, in the words of what failed, is under Details.
+	failed := waitForCard(t, started, cookie, `<p class="lead">The orchestrator could not read the task before its worker started.</p>`,
+		`<summary>Details</summary><p class="text">What went wrong: claude: exit status 22`)
 	assert.Contains(t, page(started, cookie, "/").body, `<button name="q0" value="Retry">`)
 	assert.Empty(t, turns)
 
