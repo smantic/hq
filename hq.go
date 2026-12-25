@@ -1298,7 +1298,7 @@ func (s *server) hand() {
 }
 
 // ahead is the open task that a task the orchestrator held waits for: the first before it in the order in the same
-// repository. The caller holds the lock.
+// repository, of those the orchestrator ordered. The caller holds the lock.
 func (s *server) ahead(id string) string {
 	task, err := load(s.tasks, id)
 	// A task made to unblock another is never held: the one it unblocks may be ahead of it, waiting on it.
@@ -1307,7 +1307,8 @@ func (s *server) ahead(id string) string {
 	}
 	for _, other := range s.order[:max(0, slices.Index(s.order, id))] {
 		earlier, err := load(s.tasks, other)
-		if err == nil && earlier.Dir == task.Dir && earlier.Machine == task.Machine {
+		// A task made to unblock another holds back only that one, which waits on it itself.
+		if err == nil && earlier.Dir == task.Dir && earlier.Machine == task.Machine && earlier.Unblocks == "" {
 			return other
 		}
 	}
