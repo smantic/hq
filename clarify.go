@@ -220,10 +220,18 @@ func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
 	if len(asked.Options) > 0 {
 		recommended = asked.Options[0].Label
 	}
+	shown := "A card on the queue asks the user this now:\n" + asked.Question + "\nIts options:\n"
+	for _, offered := range asked.Options {
+		shown += "- " + offered.Label + "\n"
+	}
+	shown += "If it is still the user's to decide, list it first in these words, " +
+		"without each option that no longer holds.\n\n"
+	// The card is known by its question, its options and why the orchestrator would pick the first.
+	told := digest(asked.Why + "\n" + shown)
 	card := &held{
 		entry: entry{
 			ID: uuid.New().String(), Kind: question, Session: j.task.ID, Dir: j.task.Dir, Repo: j.task.Repo,
-			Machine: j.task.Machine, Created: time.Now().UTC(), Subject: text,
+			Machine: j.task.Machine, Created: j.raised(told), Subject: text,
 		},
 		Choices: []choice{{
 			Question: legends[question],
@@ -243,14 +251,7 @@ func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
 	j.site.open = append(j.site.open, card)
 	j.site.mu.Unlock()
 	j.site.amend(j.task.ID, func(stored *entry) { stored.Asking = &asked })
-	shown := "A card on the queue asks the user this now:\n" + asked.Question + "\nIts options:\n"
-	for _, offered := range asked.Options {
-		shown += "- " + offered.Label + "\n"
-	}
-	shown += "If it is still the user's to decide, list it first in these words, " +
-		"without each option that no longer holds.\n\n"
-	// The card is known by its question, its options and why the orchestrator would pick the first.
-	j.tell(ctx, card, digest(asked.Why+"\n"+shown), text)
+	j.tell(ctx, card, told, text)
 	for {
 		select {
 		case answer, answered := <-card.done:
@@ -263,7 +264,7 @@ func (j *job) inquire(ctx context.Context, asked choice) (bool, error) {
 				j.site.amend(j.task.ID, func(stored *entry) {
 					stored.Subject += "\n\nhq asked: " + asked.Question + "\nYou answered: " + answer
 					stored.Waited += time.Since(card.Created)
-					stored.Asking, stored.Pushed = nil, ""
+					stored.Asking, stored.Pushed, stored.Raised = nil, "", time.Time{}
 				})
 			}
 			return true, ctx.Err()

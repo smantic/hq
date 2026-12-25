@@ -401,6 +401,7 @@ One line for each piece. A new piece is a new line at the end.
 - The Principles page gives a day as "Dec 24, 2026", and a grade's verdict from the judge without Markdown marks.
 - The task box says plainly that leaving it empty works on the repository's goals, `hq-tui` starts them that way too instead of saying a task needs words, and the Log's goals entry reads "Started" in place of a folder.
 - Work on a `review` card is watched for moves of its branch however often it was sent back. On 2026-12-25 the wallet's pay review, sent back three times in a row before it was held as too large to judge, was never checked again once it fit. A conflict still leaves such work on its card, as a fourth send-back in a row is not made.
+- A card that a restart shows again keeps the time it was first put up. On 2026-12-25 task #99's card said "waiting 15 minutes" after more than four hours on his Queue, since ripper restarts `hq` at each deploy.
 
 ### Tests
 
@@ -627,7 +628,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - A checklist item the judge gives no verdict on counts as not met, and sends the work back.
 - A checklist item on merge conflicts, CI or check results, or readiness to merge is dropped by a pattern in Go, and the orchestrator's rules forbid writing one: the judge cannot settle it from the diff.
 - The rules version is a digest of the rules' text, not `hq`'s commit, so it can be recorded in tests and in a build with no git history.
-- The time a card waited is counted only while it is shown. A restart drops the time before.
+- The time a card waited counts from when it was first put up, across a restart too. Without Temporal a restart has the worker give its result again, so that result's card starts anew.
 - A killed `claude` is told from one that failed by `exit status 143` in what it left. A run hq itself stopped is never tried again. A lost session is told by Claude Code's "No conversation found with session ID". Other failures still make a card at once.
 - The judge turns work down "for the same reason" when the same checklist items are not met or, with none unmet, when its words are the same exactly. A reworded reason with an unchanged diff still counts, since the diff is compared too.
 - A repository's use of its share is how far the weekly limit moved while its worker ran. What else ran then, his own sessions included, counts too.

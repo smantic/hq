@@ -28,8 +28,13 @@ var figure = regexp.MustCompile(`\d+(\.\d+)?`)
 // wait puts the result on the queue as a card and waits for what ends the wait: the user's answer, the merge of the
 // task made to unblock the work, a push to the repository's branch that conflicts with it, or the end of the task.
 func (j *job) wait(ctx context.Context, asked entry) (position, error) {
+	// A card is known by what it asks, not by its summary, which the orchestrator words anew each time it is put up.
+	told := digest(fmt.Sprintf("%q", append(
+		[]string{j.at.Asked, j.at.Kind, j.at.Report, j.at.Shown, j.at.Note, j.at.Link, j.at.Checks},
+		j.at.Options...,
+	)))
 	// Each showing of the card is a card of its own, so a tap on one from before hq restarted is refused.
-	asked.ID = uuid.New().String()
+	asked.ID, asked.Created = uuid.New().String(), j.raised(told)
 	card := j.card(asked)
 	// However the wait ends, the work waits on no task with no card any more.
 	defer func() {
@@ -58,11 +63,6 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 	}
 	// Work stalled on the commit its checks failed on waits until the branch leaves it.
 	seen := j.at.Broken
-	// A card is known by what it asks, not by its summary, which the orchestrator words anew each time it is put up.
-	told := digest(fmt.Sprintf("%q", append(
-		[]string{j.at.Asked, j.at.Kind, j.at.Report, j.at.Shown, j.at.Note, j.at.Link, j.at.Checks},
-		j.at.Options...,
-	)))
 	for shown := false; ; {
 		fix, changed, err := j.show(ctx, card, told, &shown)
 		if err != nil {
@@ -212,15 +212,23 @@ func (j *job) card(asked entry) *held {
 // tell pushes the card at once, as text, since nobody sits at a worker's terminal. A card whose question, digested as
 // told, was pushed before a restart is not pushed again. A push that fails still leaves the card on the queue.
 func (j *job) tell(ctx context.Context, card *held, told, text string) {
-	if j.task.Pushed == told {
-		return
+	if j.task.Pushed != told {
+		j.site.push(ctx, card.entry, text)
 	}
-	j.site.push(ctx, card.entry, text)
 	// A push hq stopped during is sent again at the next start.
 	if ctx.Err() == nil {
-		j.task.Pushed = told
-		j.site.amend(j.task.ID, func(stored *entry) { stored.Pushed = told })
+		j.task.Pushed, j.task.Raised = told, card.Created
+		j.site.amend(j.task.ID, func(stored *entry) { stored.Pushed, stored.Raised = told, card.Created })
 	}
+}
+
+// raised is when the card digested as told was first put up: now, or for a card a restart shows again, the time it
+// was put up before.
+func (j *job) raised(told string) time.Time {
+	if j.task.Pushed == told && !j.task.Raised.IsZero() {
+		return j.task.Raised
+	}
+	return time.Now().UTC()
 }
 
 // listen is the channel GitHub's webhook closes when base moves on the task's repository. With no base there is none.
@@ -318,8 +326,11 @@ func (j *job) moved(ctx context.Context, base string, asked entry, card *held) (
 // follow is where the task goes on the user's answer to its card: the settling of that answer, the worker's next turn
 // for a task they approved, or the end of one they canceled.
 func (j *job) follow(ctx context.Context, asked entry, answer string) position {
-	// Only the time the card was up counts: a restart shows it anew, and the time before is lost.
-	j.site.amend(j.task.ID, func(stored *entry) { stored.Waited += time.Since(asked.Created) })
+	// The card's time counts from when it was first put up, and a card put up after this answer is a new one.
+	j.site.amend(j.task.ID, func(stored *entry) {
+		stored.Waited += time.Since(asked.Created)
+		stored.Raised = time.Time{}
+	})
 	// Closed from the card, the task is canceled as from the Tasks page, with no worker turn and no checklist.
 	does, method, change := asks(answer)
 	if ends(j.at.Kind, answer) {

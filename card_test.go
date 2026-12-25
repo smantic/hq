@@ -418,6 +418,50 @@ func TestCardShownAgainAfterARestartIsNotPushedAgain(t *testing.T) {
 	assert.Equal(t, "Should the greeting be bold?", device.open(t, pushes[1].body)["body"])
 }
 
+func TestCardShownAgainAfterARestartKeepsTheTimeItWasFirstPutUp(t *testing.T) {
+	turns := agents(t)
+	repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
+	started := start(t, store, home, "-temporal", address)
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	begin(t, turns, id).print <- typed(greetingAsk)
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	recorded(t, filepath.Join(store, "tasks", id+".md"))
+	first := putUp(t, started, cookie)
+	require.Len(t, first, 1)
+	require.Equal(t, 0, started.stop())
+
+	// The card the next hq shows says it has waited since it was first put up.
+	again := start(t, store, home, "-temporal", address)
+	waitForCard(t, again, cookie, "Which mark should the greeting end with?")
+	assert.Equal(t, first, putUp(t, again, cookie))
+}
+
+func TestCardPutUpAgainAfterAnAnswerWaitsFromThen(t *testing.T) {
+	turns := agents(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
+	review := waitForCard(t, started, cookie, "Not merged: the judge did not answer")
+	first := putUp(t, started, cookie)
+	require.Len(t, first, 1)
+
+	// Retry has the judge check the same work, and it does not answer again: the same card is put up anew.
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Retry"}}).status)
+	next(t, turns).print <- ""
+	next(t, turns).print <- typed(`{"text":"","dir":""}`)
+	waitForCard(t, started, cookie, "Not merged: the judge did not answer")
+	again := putUp(t, started, cookie)
+	require.Len(t, again, 1)
+	assert.True(t, again[0].After(first[0]))
+}
+
 func TestTaskMovedToAnotherDirectoryStartsItsNextWorkerThereWithTheEarlierAnswers(t *testing.T) {
 	turns, summaries := scribes(t)
 	repo, other := repository(t), repository(t)

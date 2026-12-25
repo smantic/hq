@@ -283,6 +283,29 @@ func card(html string, wants ...string) string {
 	return ""
 }
 
+// putUp is when each card on the Queue was put up, in the Queue's order, as the terminal UI reads it.
+func putUp(t *testing.T, started site, cookie string) []time.Time {
+	t.Helper()
+	call, err := http.NewRequestWithContext(context.Background(), http.MethodGet, started.url+"/", nil)
+	require.NoError(t, err)
+	call.Header.Set("Cookie", cookie)
+	call.Header.Set("Accept", "application/json")
+	response, err := client.Do(call)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+	var queue struct {
+		Cards []struct {
+			Created time.Time `json:"created"`
+		} `json:"cards"`
+	}
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&queue))
+	times := make([]time.Time, 0, len(queue.Cards))
+	for _, card := range queue.Cards {
+		times = append(times, card.Created)
+	}
+	return times
+}
+
 // waitForCard returns the id of a card once hq is holding the request behind it.
 func waitForCard(t *testing.T, started site, cookie string, wants ...string) string {
 	t.Helper()

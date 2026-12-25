@@ -61,6 +61,8 @@ type entry struct {
 	// Pushed is the digest of the last card of a task's, or of a proposal or a card to close a task, that the user's
 	// devices were sent a push for.
 	Pushed string `yaml:"pushed,omitempty"`
+	// Raised is when the task's card that Pushed names was first put up, which the card keeps when a restart shows it.
+	Raised time.Time `yaml:"raised,omitempty"`
 	// Asking is the choice the read of a task left to the user before its worker starts, while its card waits.
 	Asking *choice `yaml:"asking,omitempty"`
 	// Rules is the version of the rules hq gave its agents when the task was added, so a change to them can be measured.

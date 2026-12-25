@@ -253,12 +253,16 @@ func TestQuestionOnItsCardWhenHqStopsIsAskedAgainAsItWas(t *testing.T) {
 	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 	recorded(t, filepath.Join(store, "tasks", id+".md"))
 	require.Len(t, device.received(), 1)
+	first := putUp(t, started, cookie)
+	require.Len(t, first, 1)
 	require.Zero(t, started.stop())
 
-	// The next hq shows the same card with no new read of the task, and sends no push for it.
+	// The next hq shows the same card with no new read of the task, waiting since it was first put up, and sends no
+	// push for it.
 	again := start(t, store, home)
 	asked := waitForCard(t, again, cookie, `<p class="lead">Which mark should the greeting end with?</p>`+"\n  "+`<p class="text">It is how greetings end.</p>`)
 	assert.Contains(t, page(again, cookie, "/").body, `<button name="q0" value="Exclamation mark" class="recommended">Exclamation mark <em>Recommended</em></button>`)
+	assert.Equal(t, first, putUp(t, again, cookie))
 	assert.Empty(t, checks)
 	assert.Len(t, device.received(), 1)
 
