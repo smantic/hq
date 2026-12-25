@@ -2684,8 +2684,12 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := uuid.Parse(r.PostForm.Get("id"))
 	message := strings.TrimSpace(r.PostForm.Get("message"))
-	if err != nil || message == "" {
+	switch {
+	case err != nil:
 		http.Error(w, "bad message", http.StatusBadRequest)
+		return
+	case message == "":
+		http.Error(w, "the message is empty. Type what you need from the orchestrator", http.StatusBadRequest)
 		return
 	}
 	exchange := entry{ID: id.String(), Kind: "chat", Created: time.Now().UTC(), Subject: message}

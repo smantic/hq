@@ -3383,7 +3383,7 @@ func TestTaskAndMessageFormsAreValidated(t *testing.T) {
 		{name: "a task whose id is not a UUID", path: "/tasks", form: url.Values{"id": {"../asks/x"}, "text": {greeting}, "dir": {repo}}, wantErr: "bad task id"},
 		{name: "a cancel for a task that does not exist", path: "/tasks", form: url.Values{"cancel": {fresh}}, wantErr: fresh},
 		{name: "a cancel whose id is a path", path: "/tasks", form: url.Values{"cancel": {"../asks/x"}}, wantErr: "bad id"},
-		{name: "a message with no text", path: "/chat", form: url.Values{"id": {fresh}, "message": {" "}}, wantErr: "bad message"},
+		{name: "a message with no text", path: "/chat", form: url.Values{"id": {fresh}, "message": {" "}}, wantErr: "the message is empty. Type what you need from the orchestrator"},
 		{name: "a message whose id is not a UUID", path: "/chat", form: url.Values{"id": {"../asks/x"}, "message": {"What is open?"}}, wantErr: "bad message"},
 		{name: "a clear for a message that does not exist", path: "/chat", form: url.Values{"clear": {fresh}}, wantErr: fresh},
 		{name: "a clear whose id is a path", path: "/chat", form: url.Values{"clear": {"../asks/x"}}, wantErr: "bad id"},

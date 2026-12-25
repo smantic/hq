@@ -838,6 +838,8 @@ The page shows a reply as it is, so the orchestrator is asked to reply in plain 
 
 A task it could not add in a repository no task has used shows under its reply as "Not added", with the repository's name and the Tasks page to add the first one on.
 
+A message of only spaces is refused beside the box, which says to type what you need.
+
 ### Goals
 
 A repository can keep your goals for it in `goals.md`, at its root. Each goal starts at a heading of level two and runs to the next one. A line of its own that reads `Check:` and then a command between backquotes says how to tell the goal is met: the command passes. Text before the first such heading is not a goal.
