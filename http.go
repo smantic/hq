@@ -1848,7 +1848,7 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		case document == "" && len(stated) == 0:
-			http.Error(w, "there are no principles to write about", http.StatusBadRequest)
+			http.Error(w, "there are no principles to write about. State one on the Chat page first", http.StatusBadRequest)
 			return
 		// An essay on these same words is kept, so a form sent twice writes it once.
 		case !current:

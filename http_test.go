@@ -4010,7 +4010,7 @@ func TestEssayThatCannotBeWrittenKeepsNothing(t *testing.T) {
 		wantStatus int
 		wantErr    string
 	}{
-		{name: "no principles", wantStatus: http.StatusBadRequest, wantErr: "there are no principles to write about"},
+		{name: "no principles", wantStatus: http.StatusBadRequest, wantErr: "there are no principles to write about. State one on the Chat page first"},
 		{name: "a run that fails", principle: true, wantStatus: http.StatusInternalServerError, wantErr: "The orchestrator did not write the essay. Tap the button to try again. What went wrong: "},
 		{name: "an empty essay", principle: true, print: typed(`{"essay":" \n"}`), wantStatus: http.StatusInternalServerError, wantErr: "the essay is empty"},
 	} {

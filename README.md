@@ -397,6 +397,8 @@ A worker is given your principles too, after the task, when its session starts.
 
 Below the principles, the page lists your grades of changes that showed on a repository's pages, newest first: the task, what you did, what the judge would have done, and the pictures you graded. `hq` keeps those pictures in `<store>/graded/`.
 
+Asked to write about principles when none are left, as when another device deleted the last one, the page says to state one on the Chat page first.
+
 ### Shared principles
 
 `hq` reads principles from two places: the document `<store>/principles/COMMANDMENTS.md`, and the messages kept in `<store>/chat/`. The document is plain Markdown, and the orchestrator is given it as it is written. It lives in your dotfiles repository, whose `install.sh` also links it as your `CLAUDE.md`. To use it, and to carry it between machines through git, link the store's folder to that checkout before `hq` first starts with that store:
