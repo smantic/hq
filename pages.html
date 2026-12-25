@@ -218,16 +218,16 @@
     <textarea name="text" aria-label="New task" placeholder="New task, in your words, or nothing to work the repository’s goals"></textarea>
     {{if or .Dirs .GitHub}}
     <select name="dir" aria-label="Repository">{{range .Dirs}}<option value="{{.Dir}}">{{.Name}}</option>{{end}}{{with .GitHub}}<optgroup label="On GitHub">{{range .}}<option value="{{.}}">{{.}}</option>{{end}}</optgroup>{{end}}<option value="(another)">Another repository…</option></select>
-    <input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub" autocapitalize="off" autocomplete="off">
+    <input name="otherdir" aria-label="Another repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name" autocapitalize="off" autocomplete="off">
     {{else}}
-    <input name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or owner/name on GitHub" autocapitalize="off" autocomplete="off">
+    <input name="dir" required aria-label="Repository: its folder, or owner/name on GitHub" placeholder="Folder, or GitHub owner/name" autocapitalize="off" autocomplete="off">
     {{end}}
     {{if .Remote}}
     {{if .Machines}}
     <select name="machine" aria-label="Machine"><option value="">This machine</option>{{range .Machines}}<option value="{{.}}">{{.}}</option>{{end}}<option value="(another)">Another machine…</option></select>
     <input name="othermachine" aria-label="Another machine" placeholder="Name of the machine" autocapitalize="off" autocomplete="off">
     {{else}}
-    <input name="machine" aria-label="Machine" placeholder="Machine, if the repository is not on this one" autocapitalize="off" autocomplete="off">
+    <input name="machine" aria-label="Machine" placeholder="Machine, if not this one" autocapitalize="off" autocomplete="off">
     {{end}}
     {{end}}
     <button>Add task</button>
