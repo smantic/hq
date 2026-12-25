@@ -495,6 +495,8 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 
 A `decision` or `review` card leads with a question, what you are asked to decide, and a sentence on what each answer leads to, and the worker's own text follows under Details. A Claude turn with no tools writes them. It reads what you wrote, the card's text and its options. For a review it also reads the worker's diff, unless the diff is over 100 KB. If that turn fails, the card leads with the worker's own first lines. The Log keeps them after "In short:".
 
+On a `review` card the same turn names the answer it recommends, and the card marks it Recommended. An answer the card does not offer is not marked, and nothing is when the turn fails.
+
 Each card below has one line for each fact, so a new fact is a new line at the end of its card.
 
 On the Queue page and in `hq-tui`, each card says on its own what it is about and what each answer does:

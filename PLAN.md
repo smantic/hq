@@ -542,6 +542,7 @@ His decisions of 2026-12-20, in this order. Each step is proven on ripper with a
 - A program `hq` starts, a worker's tests and the CI script included, is given none of Temporal's settings, so a test that starts `hq` passes on ripper as it does on GitHub.
 - A goal's open task closes once the goal's check passes: its pull request first, so none merges after, then the task with its cards and its worker, so no card asks about a goal that is already met and no worker spends on it.
 - A repository's goals start with no task: an empty task on the Tasks page, from a paired device, with a repository whose branch has a `goals.md`, has `hq` keep where its goals are and read them, at once and at each start. Named as `owner/name/folder`, only that folder's `goals.md` is read and its checks run in that folder, so the factory can build bank's wallet without working bank's own goals. Every file named `goals.md` merges only with him. Starting the goals of every repository `hq`'s login can reach was dropped: giving the login bank for the wallet would have started bank's own goals.
+- **Only important decisions** reaches review cards: the turn that writes a review card's summary names the answer it recommends, from the card and the diff, and the card marks it. On 2026-12-25 five reviews of smantic/bank's wallet reached him at once with none marked.
 
 ### Smaller pieces
 
