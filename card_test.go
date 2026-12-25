@@ -343,6 +343,9 @@ func TestReviewCardLeadsWithASummaryOfTheChange(t *testing.T) {
 	}
 	// It leads the card, so it names what the work does, never a pull request.
 	assert.Contains(t, summary.flags, "Never cite a pull request or its number to the user, who may not have read it: say what the work does or will do.")
+	// It is read at a glance, on the card and as the phone alert, so it is short and plain.
+	assert.Contains(t, summary.flags, "Write what the user reads as plain text: no backticks, asterisks or other Markdown, and no file path, flag, commit or error code.")
+	assert.Contains(t, summary.flags, "Use at most 40 words in all.")
 	assert.True(t, strings.HasPrefix(summary.stdin, "What the user wrote:\n"+greetingTask+"\n"))
 	assert.Contains(t, summary.stdin, "The card asks for a review.")
 	assert.Contains(t, summary.stdin, "The greeting ends with an exclamation mark. go test passes.")
@@ -375,6 +378,8 @@ func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
 	assert.Contains(t, summary.stdin, "The card asks for a decision.")
 	assert.Contains(t, summary.stdin, "Which mark should the greeting end with?")
 	assert.Contains(t, summary.stdin, "Its options:\n- Exclamation mark\n- Period\n")
+	// The lead names an answer as the card does, so the user finds the one it means.
+	assert.Contains(t, summary.flags, "Call each answer by its own words, never Yes or No unless an option reads so.")
 	summary.print <- typed(`{"summary":"Should the greeting end with an exclamation mark or a period? It ends with the one you pick."}`)
 
 	decision := waitForCard(t, started, cookie,
@@ -442,7 +447,8 @@ func TestTaskMovedToAnotherDirectoryStartsItsNextWorkerThereWithTheEarlierAnswer
 
 	// The task closes, and its copy in the other directory waits for the user's approval before a worker starts.
 	approval := waitForCard(t, started, cookie, "You moved this task here from "+filepath.Base(repo)+", with the answers you gave there.")
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>canceled by you</span>")
+	// Each task names the other, so the Tasks page says where the work went.
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>moved to #3</span>")
 	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>moved from #2</span>")
 	assert.Empty(t, turns)
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {approval}, "q0": {"Approve"}}).status)

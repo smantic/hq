@@ -192,7 +192,7 @@
 
 {{define "took"}}{{with .Turns}} <span>{{.}} {{if eq . 1}}turn{{else}}turns{{end}}</span>{{end}}{{template "spent" .}}{{with .Sent}} <span>sent back {{if eq . 1}}once{{else}}{{.}} times{{end}}</span>{{end}}{{with .Waited}} <span>waited on you {{elapsed .}}</span>{{end}}{{end}}
 
-{{define "spent"}}{{if .Budget}} <span>used {{points .Total}} of {{points .Budget}} points</span>{{else if .Total}} <span>used {{points .Total}} points</span>{{end}}{{end}}
+{{define "spent"}}{{if .Budget}} <span>used {{points .Total .Budget}}</span>{{else if .Total}} <span>used {{points .Total}}</span>{{end}}{{end}}
 
 {{define "criteria"}}{{with .Criteria}}<p class="about">hq checks the work against this list:</p><ul class="about">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
 
@@ -282,7 +282,7 @@
     {{if not .Waits}}<p class="doing">{{.Doing}}</p>{{end}}
   </article>
   {{else}}
-  <p class="empty">No agent is working. Add a task on the Tasks page, and an agent starts on it.</p>
+  <p class="empty">No agent is working. {{if .Open}}The Tasks page says what each open task waits for.{{else}}Add a task on the Tasks page, and an agent starts on it.{{end}}</p>
   {{end}}
   <article>
     <header><b>{{.Host}}</b> <span>this machine</span></header>

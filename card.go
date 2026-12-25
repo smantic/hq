@@ -192,6 +192,10 @@ func (j *job) card(asked entry) *held {
 	}
 	offered := choices(j.at.Kind, labels)
 	offered.Recommended = j.at.Recommend
+	// Typed words wait for points on a task that used its budget, so only a number is asked for there.
+	if j.at.Cause == exhausted {
+		offered.Question = "How many points? Its worker goes on with them. Pick an answer, or type another number."
+	}
 	card := &held{entry: asked, Link: j.at.Link, Choices: []choice{offered}, done: make(chan string, 1)}
 	// A worktree on another machine is not on hq's disk to be read, and a file of any other kind is not shown.
 	for _, path := range j.at.Artifacts {
@@ -412,7 +416,7 @@ func (h *held) Notes() []string {
 		notes = append(notes, "When it is done, this should stop: "+h.Stops)
 	}
 	if h.Budget > 0 {
-		notes = append(notes, "If you add it, it may use "+points(h.Budget)+" points.")
+		notes = append(notes, "If you add it, it may use "+points(h.Budget)+".")
 	}
 	if h.Unverified != "" {
 		notes = append(notes, "Not verified: the last review could not tell whether this still happens. "+h.Unverified)

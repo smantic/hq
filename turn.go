@@ -257,19 +257,27 @@ func (j *job) spent() position {
 	j.site.mu.Lock()
 	stored, _ := load(j.site.tasks, j.task.ID)
 	j.site.mu.Unlock()
-	more := "Add " + points(stored.Budget) + " points"
+	more := "Add " + points(stored.Budget)
 	return position{
 		Phase: waiting, By: device, Turn: j.at.Turn, Streak: j.at.Streak, Kind: failure, Cause: exhausted,
-		Report: "This task has used its budget: " + points(stored.Total) + " of " + points(stored.Budget) + " points.\n\n" +
-			"Add points, and its worker goes on. You can type another number of points instead.",
+		Report:  "Add points to this task? It has used its budget: " + points(stored.Total, stored.Budget) + ".",
 		Options: []string{more, closeTask}, Recommend: more,
 		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
 		Merge: j.at.Merge,
 	}
 }
 
-// points writes a number of points to a tenth, as the pages and cards show it.
-func points(value float64) string { return strconv.FormatFloat(math.Round(value*10)/10, 'f', -1, 64) }
+// points writes numbers of points to a tenth, as the pages and cards show them: "1 point", or "1.5 of 2 points".
+func points(values ...float64) string {
+	shown := make([]string, len(values))
+	for at, value := range values {
+		shown[at] = strconv.FormatFloat(math.Round(value*10)/10, 'f', -1, 64)
+	}
+	if shown[len(shown)-1] == "1" {
+		return strings.Join(shown, " of ") + " point"
+	}
+	return strings.Join(shown, " of ") + " points"
+}
 
 // plant makes the task's branch in the repository and the worker's clone of it, and has the task's checklist written
 // before the first turn.

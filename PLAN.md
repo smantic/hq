@@ -561,6 +561,7 @@ His decisions of 2026-12-20, in this order. Each step is proven on ripper with a
 - **Only important decisions** reaches the cards that ask his Accept: work that merges only with him is judged first, so work the judge turns down goes back to its worker, and what reaches him is marked Accept on the judge's pass, with its reason. On 2026-12-25 five reviews of smantic/bank's wallet reached him at once with none marked, and none had been judged.
 - A proposal card marks Add task, and a card to close a task marks Close task, as what `hq` proposes, so every card he gets carries a recommendation (his goal: only important decisions, one at a time with a recommendation). Both stay his taps.
 - Work on his review card that waits only for a file that merges with him alone is checked again once the branch holds that file as the work has it, and merges if the judge and checks pass. hq reads the branch under each review card every poll, as GitHub's webhook never reaches ripper, so a conflict there goes back to its worker too. On 2026-12-25 four reviews of the wallet waited on him only for the same `apps/wallet/.gitignore`, and three of them carried the first one's work.
+- A decision card's lead calls each answer by its own words. On 2026-12-25 a card whose one answer ended its task led with what Yes does, and no answer was called Yes.
 
 ### Smaller pieces
 

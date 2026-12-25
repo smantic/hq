@@ -251,6 +251,8 @@ An open task's time reads "added", such as "added Dec 24 12:00", so it is not ta
 
 The form names each box above it, "What you want" and "Repository", and "Machine" with `-temporal`, as `hq-tui` names them, so a box says what it is for once you have typed in it.
 
+A task you moved to another repository from its card says "moved to #3", naming the task made from it there, on the Tasks page and in the digest. That task says "moved from #2".
+
 ### A task as a workflow
 
 With `-temporal`, every task is a Temporal workflow named `task/<task id>`, whether it runs beside `hq` or on another machine. The workflow holds where the task stands: at a worker's turn, at the settling of its result, or waiting on your card. Each of those is one step, which `hq` carries out.
@@ -493,6 +495,7 @@ Then it lists the machines that run workers. The machine `hq` runs on comes firs
 - When Temporal does not answer, what went wrong, in its own words, is under Details.
 - How many agents are working shows under the page's title, in the same grey line as the count on the Queue and Tasks pages.
 - With no agent, the page says "No agent is working" once, with no count. With agents that all wait on you, the count reads "1 agent waiting on you", not "0 agents working".
+- With no agent while tasks are open, such as tasks that wait for the weekly limit to reset, it says "The Tasks page says what each open task waits for." With no open task, it says to add one.
 
 ### Budgets
 
@@ -515,6 +518,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 - Shares that add up to more than 100% are refused beside the form, which says to lower them.
 - The Log shows each share set as a "budget" entry, with its percent, or "No cap" for one left empty.
 - An empty box reads "No cap", in the Log's words, so it is not taken for a share of nothing.
+- One point reads "1 point", as in "used 0.5 of 1 point" or "it may use 1 point", on every page and card.
 
 ### Cards
 
@@ -539,6 +543,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A card shows a worker's text as it is, so each worker is asked to write its report and its questions in plain sentences with no Markdown.
 - A `failure` card leads with what stopped. What went wrong, in the words of what failed, follows under Details.
 - A worker, the orchestrator that sums up a card or asks about a task, and the Chat page's replies never cite a pull request or its number to you: each says what the work does or will do.
+- The summary that leads a card, and a question asked before a worker starts, are asked for plain text to read at a glance: no Markdown, no file path, flag, commit or error code, and the question first. A summary is asked to keep to 40 words. A worker is asked not to write "Recommended" in an option, since the card marks it.
 
 #### `question`
 
@@ -578,6 +583,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A move is not offered to a directory that holds the same GitHub repository as the task's own, since the task would stay where it is.
 - An option that waits on another task, such as "Make the slow tests faster as their own task, then merge this one", cannot be done now, since neither the worker nor the orchestrator can add that task. The worker's rules say not to offer one, and the orchestrator leaves it off the card. The start-up `question` cards follow the same rule.
 - A screen reader names each of the worker's pictures and videos on the card as "A picture from the worker" or "A video from the worker".
+- The card's summary calls each answer by its own words, so it never says what Yes does when no answer is called Yes.
 
 #### `review`
 
@@ -614,6 +620,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The card leads with what stopped in plain words, such as "The worker's run stopped before it gave a result.", with what went wrong under it.
 - A worker that made no call reads, on its card, "The worker has not read, edited or run anything for 30 minutes", then what it did last. Its phone alert says it has been idle that long and asks whether to run its turn again.
 - Close this task sits apart under the answers, in red, as on a `decision` or `review` card, and ends the task.
+- A card for a task that has used its budget leads with "Add points to this task?", which its phone alert asks too. Over its answers it asks how many points: tap the recommended number, or type another.
 
 #### `proposal`
 

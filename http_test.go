@@ -1451,6 +1451,8 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	assert.Contains(t, worker.flags, "in plain sentences with no Markdown: the user reads it as it is, on a card.")
 	// The user asks about outcomes, so no agent whose words reach them cites a pull request.
 	assert.Contains(t, worker.flags, "Never cite a pull request or its number to the user, who may not have read it: say what the work does or will do.")
+	// The card marks the recommended answer itself, so an option does not say so in its words.
+	assert.Contains(t, worker.flags, "Write each option as the answer alone, with no word such as Recommended: hq marks the one it recommends.")
 	// No list of commands is given: what a worker may run is auto mode's call.
 	assert.NotContains(t, worker.flags, "--allowedTools")
 	// Beside its three hooks, a merge asks and auto mode blocks a push to the default branch and a release, each of which the user can still allow.
@@ -2198,7 +2200,9 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(stored), "pending: true\n")
-	assert.Contains(t, page(started, cookie, "/workers").body, "No agent is working.")
+	// The task waits for the user, so adding another is no advice: the Tasks page says what it waits for.
+	assert.Contains(t, page(started, cookie, "/workers").body,
+		`<p class="empty">No agent is working. The Tasks page says what each open task waits for.</p>`)
 	// A task added after it gets the first worker, and the waiting task has none by the time hq stops.
 	other := assign(t, started, cookie, "other", repository(t))
 	first := next(t, turns)
@@ -3220,7 +3224,7 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 				begin(t, turns, id).print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(greetingAsk, "1")
 				asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 				require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
-				const shows = "This task has used its budget"
+				const shows = "Add points to this task?"
 				return started, cookie, waitForCard(t, started, cookie, shows), shows
 			},
 			result: func(card string) string {
@@ -4456,8 +4460,8 @@ func TestWorkersPageSaysNoOtherMachineIsReachableWithoutTemporal(t *testing.T) {
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, "<header><b>"+host+"</b> <span>this machine</span></header>")
 	assert.Contains(t, workers, "Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.")
-	// With no agent, the page says so once, in words, and shows no count.
-	assert.Contains(t, workers, "No agent is working.")
+	// With no agent and no task, the page says so once, in words, shows no count, and says how to start one.
+	assert.Contains(t, workers, `<p class="empty">No agent is working. Add a task on the Tasks page, and an agent starts on it.</p>`)
 	assert.NotContains(t, workers, `<p class="status">`)
 
 	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
