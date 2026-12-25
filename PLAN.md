@@ -369,6 +369,7 @@ One line for each piece. A new piece is a new line at the end.
 - The image build on `main` finishes even when more work merges meanwhile, so a busy `main` still deploys: GitHub builds the newest push waiting behind it next.
 - A held task waits only for the tasks the orchestrator put ahead of it, not for one `hq` added to unblock other work. On 2026-12-25 the five other goals of smantic/bank's wallet waited behind the task to fix its CI, which waited on his tap.
 - Work that waits on a task to fix CI or `hq` is checked again once its branch on GitHub moves, read every `-poll` as GitHub's webhook cannot reach `hq` on ripper, and it passes when what would land passes. On 2026-12-25 smantic/bank's wallet key waited on such a task after another agent had fixed the branch, and its worker's own commit still held the broken branch.
+- The image build writes the registry's tailnet address into the runner's `/etc/hosts` before BuildKit starts, as BuildKit's own lookups can reach the runner's first DNS server, which knows no tailnet names. On 2026-12-25 `main`'s build failed that way even with BuildKit started after the runner joined the tailnet.
 
 ### Tests
 
