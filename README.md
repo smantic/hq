@@ -491,6 +491,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The heading over the answers opens with the question the card asks, such as "Accept this work?".
 - A `permission` card asks "Can the worker do this?" in large type over the call's box, which holds the call and auto mode's reason alone. Under Allow it says "Runs it once.", and under Deny that the worker goes on without it.
 - A character in a card's text that would change how the rest is drawn shows as a mark: a control character as its picture, such as ␛ for an escape, and one that turns text around by its code, such as <U+202E>. So text from a worker or an agent cannot hide what the card asks, or act on your terminal. In `hq-tui` an answer shows so too, and goes back as the card gave it.
+- A card shows a worker's text as it is, so each worker is asked to write its report and its questions in plain sentences with no Markdown.
 
 #### `question`
 

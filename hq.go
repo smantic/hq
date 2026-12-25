@@ -82,6 +82,7 @@ const (
 		"If you are then told you may retry, make the same call again, unchanged. " +
 		"When the task is finished, commit your work on the current branch, then return status " + finished +
 		" with a short report of what you changed and how you checked it. " +
+		"Write the report, and any question, in plain sentences with no Markdown: the user reads it as it is, on a card. " +
 		"Never push, merge or switch branches. " +
 		"If you need a decision only the user can make, return status " + asking +
 		" with the question in report and two to four options. " +
