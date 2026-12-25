@@ -44,18 +44,20 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		base, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
 	}
 	pushed := j.listen(base)
-	// Work that waits with no card on a task to fix CI or hq is checked again once its branch has moved from where the
-	// checks failed, which someone else may have fixed. GitHub's webhook may never reach hq, so hq reads it every poll.
-	var polled <-chan time.Time
+	// GitHub's webhook may never reach hq, so hq reads the branch every poll for work on a review card, and for work that
+	// waits with no card on a task to fix CI or hq, which someone else may have fixed by moving the branch.
+	var ticks <-chan time.Time
 	branch := ""
-	if j.hosted != "" && j.at.Waits != "" && j.at.Cause == stalled && j.site.poll > 0 {
+	if j.hosted != "" && (j.at.Waits != "" && j.at.Cause == stalled || base != "" && j.at.Kind == review) {
 		branch, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
 	}
-	if branch != "" {
+	if branch != "" && j.site.poll > 0 {
 		ticker := time.NewTicker(j.site.poll)
 		defer ticker.Stop()
-		polled = ticker.C
+		ticks = ticker.C
 	}
+	// Work stalled on the commit its checks failed on waits until the branch leaves it.
+	seen := j.at.Broken
 	// A card is known by what it asks, not by its summary, which the orchestrator words anew each time it is put up.
 	told := digest(fmt.Sprintf("%q", append(
 		[]string{j.at.Asked, j.at.Kind, j.at.Report, j.at.Shown, j.at.Note, j.at.Link, j.at.Checks},
@@ -75,12 +77,10 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		}
 		select {
 		case <-changed:
-		case <-polled:
-			listed, err := j.git(ctx, j.task.Dir, "ls-remote", origin, "refs/heads/"+branch)
-			head, _, _ := strings.Cut(listed, "\t")
-			if err == nil && head != "" && head != j.at.Broken {
-				j.at.Phase, j.at.Waits = settling, ""
-				return j.at, nil
+		case <-ticks:
+			next, ended := j.polled(ctx, branch, base, &seen, asked, card)
+			if ended {
+				return next, nil
 			}
 		case <-pushed:
 			// listen is taken before origin is fetched, so a push that lands during the fetch still wakes this.
@@ -101,6 +101,22 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 			return j.at, ctx.Err()
 		}
 	}
+}
+
+// polled reads the branch on GitHub and is what a move from seen does to the waiting work: stalled work is checked
+// again, and other work is merged with it as on a push. It returns true once the wait ends.
+func (j *job) polled(ctx context.Context, branch, base string, seen *string, asked entry, card *held) (position, bool) {
+	listed, err := j.git(ctx, j.task.Dir, "ls-remote", origin, "refs/heads/"+branch)
+	head, _, _ := strings.Cut(listed, "\t")
+	if err != nil || head == "" || head == *seen {
+		return position{}, false
+	}
+	*seen = head
+	if j.at.Waits != "" && j.at.Cause == stalled {
+		j.at.Phase, j.at.Waits = settling, ""
+		return j.at, true
+	}
+	return j.moved(ctx, base, asked, card)
 }
 
 // show reads the task the work waits on, with the channel closed when a task changes, and puts the card on the queue
@@ -217,7 +233,7 @@ func (j *job) listen(base string) chan struct{} {
 }
 
 // clash merges the branch that moved into the work waiting on its card. If they conflict it leaves the merge open, logs
-// the send-back, withdraws the card and returns the worker's next turn, with true. Otherwise the card stays.
+// the send-back, withdraws the card and returns the worker's next turn, with true. Work held no more is checked again.
 func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (position, bool) {
 	_, unfetched := j.git(ctx, j.task.Dir, "fetch", "-q", origin)
 	head, lost := j.git(ctx, j.task.Dir, "rev-parse", "refs/remotes/origin/"+base)
@@ -226,8 +242,18 @@ func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (
 		return position{}, false
 	}
 	// A merge that fails with no conflict is the card's to settle, and a send-back that cannot be logged is not made.
-	_, clashing, err := j.merged(ctx, before, head)
-	if err != nil || clashing == "" {
+	tip, clashing, err := j.merged(ctx, before, head)
+	if err != nil {
+		return position{}, false
+	}
+	// Work held only for what merges with the user alone is checked again once the branch holds that as the work does.
+	probe := *j
+	if clashing == "" && j.at.Recommend == accept && (&merge{job: &probe, head: head, tip: tip}).reserved(ctx) == "" {
+		j.site.release(func(h *held) bool { return h == card })
+		j.at.Phase, j.at.By, j.at.Reply = settling, orchestrator, ""
+		return j.at, true
+	}
+	if clashing == "" {
 		return position{}, false
 	}
 	// Files the worker left uncommitted would block leaving the merge open, and its card already says so.

@@ -505,35 +505,49 @@ func TestChangesAskedForOnAReviewAreAddedToTheTask(t *testing.T) {
 }
 
 func TestPushThatConflictsWithWorkOnACardSendsItBackToItsWorker(t *testing.T) {
-	identity(t)
-	turns := agents(t)
-	repo := repository(t)
-	commit(t, repo, "greeting.txt", "Hello\n")
-	origin(t, repo, "git@github.com:acme/greet.git")
-	home := t.TempDir()
-	started := start(t, t.TempDir(), home)
-	cookie := pair(t, started)
-	other := repository(t)
-	commit(t, other, "greeting.txt", "Hello\n")
-	waiting(t, turns, started, cookie, other, filepath.Base(other))
-	tree, _ := waiting(t, turns, started, cookie, repo, "acme/greet")
-	commit(t, repo, "greeting.txt", "Good day\n")
-	require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+	for _, test := range []struct {
+		name string
+		// webhook is whether GitHub's webhook tells hq of the push. Without it, hq finds the push itself every poll.
+		webhook bool
+		flags   []string
+	}{
+		{"GitHubsWebhookSaysSo", true, nil},
+		{"NoWebhookComes", false, []string{"-poll", "10ms"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns := agents(t)
+			repo := repository(t)
+			commit(t, repo, "greeting.txt", "Hello\n")
+			origin(t, repo, "git@github.com:acme/greet.git")
+			home := t.TempDir()
+			started := start(t, t.TempDir(), home, test.flags...)
+			cookie := pair(t, started)
+			other := repository(t)
+			commit(t, other, "greeting.txt", "Hello\n")
+			waiting(t, turns, started, cookie, other, filepath.Base(other))
+			tree, _ := waiting(t, turns, started, cookie, repo, "acme/greet")
+			commit(t, repo, "greeting.txt", "Good day\n")
+			require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
 
-	assert.Equal(t, http.StatusNoContent, deliver(started, "push", pushedTo, signing(t, home)).status)
+			if test.webhook {
+				assert.Equal(t, http.StatusNoContent, deliver(started, "push", pushedTo, signing(t, home)).status)
+			}
 
-	// Only the worker whose work clashes is told, with the merge left open in its worktree. Its card goes, and the send-back is logged.
-	told := next(t, turns)
-	assert.Equal(t, tree, told.dir)
-	assert.True(t, strings.HasPrefix(told.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
-		"Not merged: GitHub says the repository's branch moved, and it now changes the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\ngreeting.txt\n"))
-	clash, err := os.ReadFile(filepath.Join(tree, "greeting.txt"))
-	require.NoError(t, err)
-	assert.Contains(t, string(clash), "<<<<<<< HEAD\nHello!\n=======\nGood day\n>>>>>>> ")
-	queue := page(started, cookie, "/").body
-	assert.Equal(t, 1, strings.Count(queue, "<article "))
-	assert.NotContains(t, queue, "acme/greet")
-	assert.Contains(t, page(started, cookie, "/log").body, `<p class="answer">Sent back to the worker. Not merged: GitHub says the repository&#39;s branch moved`)
+			// Only the worker whose work clashes is told, with the merge left open in its worktree. Its card goes, and the send-back is logged.
+			told := next(t, turns)
+			assert.Equal(t, tree, told.dir)
+			assert.True(t, strings.HasPrefix(told.stdin, "hq checked your work and did not accept it. Put this right, then report again.\n\n"+
+				"Not merged: GitHub says the repository's branch moved, and it now changes the same lines as the work. hq has left the merge open in the worktree, with conflicts in:\ngreeting.txt\n"))
+			clash, err := os.ReadFile(filepath.Join(tree, "greeting.txt"))
+			require.NoError(t, err)
+			assert.Contains(t, string(clash), "<<<<<<< HEAD\nHello!\n=======\nGood day\n>>>>>>> ")
+			queue := page(started, cookie, "/").body
+			assert.Equal(t, 1, strings.Count(queue, "<article "))
+			assert.NotContains(t, queue, "acme/greet")
+			assert.Contains(t, page(started, cookie, "/log").body, `<p class="answer">Sent back to the worker. Not merged: GitHub says the repository&#39;s branch moved`)
+		})
+	}
 }
 
 func TestPushThatMergesCleanlyLeavesTheWorkOnItsCard(t *testing.T) {
@@ -567,6 +581,52 @@ func TestPushThatMergesCleanlyLeavesTheWorkOnItsCard(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, string(worked), string(now))
 	assert.Equal(t, review, card(page(started, cookie, "/").body, "<b>acme/greet</b>"))
+	assert.Empty(t, turns)
+}
+
+func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
+	const held = "Not merged: this work changes a hidden file, .gitignore, and hidden files merge only with you."
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	// The work is pushed to hq's login's fork, as a hidden file is pushed for review only there.
+	fork := t.TempDir()
+	require.NoError(t, exec.Command("git", "init", "-q", "--bare", fork).Run())
+	require.NoError(t, exec.Command("git", "-C", repo, "config", "url."+fork+".insteadOf", "git@github.com:factory/greet.git").Run())
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.repo"), []byte("User false\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.fork"), []byte("factory/greet\n"), 0o600))
+	started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, ".gitignore", "/target\n")
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(passed)
+	waitForCard(t, started, cookie, held)
+
+	// The branch moves on GitHub with another file, and no webhook tells hq. hq finds the move and fetches it, and the
+	// work still adds the hidden file, so it stays on its card.
+	later := ahead(t, bare)
+	moved := func(commit string) {
+		require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", commit).Run())
+	}
+	notes := later("notes.txt", "Written while the work waited.\n")
+	moved(notes)
+	require.Eventually(t, func() bool {
+		fetched, err := exec.Command("git", "-C", repo, "rev-parse", "refs/remotes/origin/main").Output()
+		return err == nil && strings.TrimSpace(string(fetched)) == notes
+	}, patience, tick)
+	assert.Contains(t, page(started, cookie, "/").body, held)
+
+	// Another task lands the same file as the work has it. What would land holds no hidden file now, so hq checks the
+	// work again, and it merges once the judge passes it, with no tap.
+	moved(later(".gitignore", "/target\n"))
+	judging := next(t, turns)
+	assert.NotContains(t, judging.stdin, ".gitignore")
+	judging.print <- typed(passed)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge factory:hq/"+id+" ") }, patience, tick)
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 	assert.Empty(t, turns)
 }
 
