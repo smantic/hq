@@ -4440,7 +4440,9 @@ func TestWorkersPageSaysNoOtherMachineIsReachableWithoutTemporal(t *testing.T) {
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, "<header><b>"+host+"</b> <span>this machine</span></header>")
 	assert.Contains(t, workers, "Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.")
-	assert.Contains(t, workers, `<p class="status">0 agents working</p>`)
+	// With no agent, the page says so once, in words, and shows no count.
+	assert.Contains(t, workers, "No agent is working.")
+	assert.NotContains(t, workers, `<p class="status">`)
 
 	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
 
@@ -4602,11 +4604,12 @@ func TestWorkersPageSaysAnAgentWaitsOnTheUserAsTheTasksPageDoes(t *testing.T) {
 	cookie := pair(t, started)
 	first := assign(t, started, cookie, "First task", repo)
 	worker := begin(t, turns, first)
-	begin(t, turns, assign(t, started, cookie, "Second task", repo))
 	asked := prompting(t, worker.flags, wants(first, worker.dir, "Bash", push))
 	prompt := waitForCard(t, started, cookie, "git push origin main")
-
 	// The first task's agent holds its slot, but it waits on the user's answer, not on its own work.
+	assert.Contains(t, page(started, cookie, "/workers").body, `<p class="status">1 agent waiting on you</p>`)
+
+	begin(t, turns, assign(t, started, cookie, "Second task", repo))
 	workers := page(started, cookie, "/workers").body
 	assert.Contains(t, workers, `<p class="status">1 agent working, 1 waiting on you</p>`)
 	assert.Contains(t, workers, `<header data-state="waiting"><span>#1</span> <b>`+filepath.Base(repo)+"</b> <span>waiting on you</span></header>\n"+

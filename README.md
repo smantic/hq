@@ -483,6 +483,7 @@ Then it lists the machines that run workers. The machine `hq` runs on comes firs
 - An agent that has not called a tool yet in this run shows as "Thinking".
 - When Temporal does not answer, what went wrong, in its own words, is under Details.
 - How many agents are working shows under the page's title, in the same grey line as the count on the Queue and Tasks pages.
+- With no agent, the page says "No agent is working" once, with no count. With agents that all wait on you, the count reads "1 agent waiting on you", not "0 agents working".
 
 ### Budgets
 
