@@ -410,7 +410,7 @@ One line for each piece. A new piece is a new line at the end.
 - An answer on a review card that a conflict holds undoes the merge hq left open in the worker's clone, so the next check finds the conflict again and sends it to the worker as a conflict, not as files left uncommitted. Retry's text on a review card now says it checks the work again as when its worker reported it, which holds on such a card too.
 - On a review card held for a conflict, the line under Accept says the worker resolves any conflict first, and the turn that sums up the card reads that line, not "Merges the work".
 - `hq` has an app icon, so a phone can install it as an app: Chrome installs a page only when its manifest has icons of 192 and 512 pixels, and hq's had none.
-- The Log shows an answer's first line as the answer and the lines after it in a box of their own, so a send-back for a failed CI script is no longer a page of bold output. Checks still going when `hq` stops waiting say "30 minutes", not Go's "30m0s".
+- The Log shows the first line of an answer `hq` or the orchestrator gave as the answer and the lines after it in a box of their own, so a send-back for a failed CI script is no longer a page of bold output. Checks still going when `hq` stops waiting say "30 minutes", not Go's "30m0s".
 - `hq-tui` leads a card with its first line in bold and shows what the Queue page folds under Details faint, so a summed-up card no longer opens with "In short:" there.
 
 ### Tests
