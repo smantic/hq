@@ -3347,8 +3347,8 @@ func TestTaskOnAnotherMachineIsRefusedWhenItsRepositoryCannotBeFound(t *testing.
 		wantErr string
 	}{
 		{name: "a machine with no runner", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {repo}, "machine": {"ripper"}}, wantErr: "no runner on ripper took the command. Start one there with: hq -temporal <address> -runner ripper"},
-		{name: "a directory that is not a repository there", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {plain}, "machine": {"lime"}}, wantErr: " is not the full path of a git repository on lime: git: exit status 128"},
-		{name: "a directory given by a relative path", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"."}, "machine": {"lime"}}, wantErr: " is not the full path of a git repository on lime"},
+		{name: "a directory that is not a repository there", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {plain}, "machine": {"lime"}}, wantErr: " is not the full path of a git repository on lime. Clone it there first, then give that folder, such as /home/you/project. What went wrong: git: exit status 128"},
+		{name: "a directory given by a relative path", form: url.Values{"id": {fresh}, "text": {greeting}, "dir": {"."}, "machine": {"lime"}}, wantErr: " is not the full path of a git repository on lime. Clone it there first, then give that folder, such as /home/you/project"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := request(context.Background(), http.MethodPost, started.url+"/tasks", "Cookie", cookie, test.form.Encode())

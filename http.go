@@ -4119,13 +4119,12 @@ func (s *server) cloned(ctx context.Context, machine, dir string) error {
 	defer stop()
 	_, err := s.run(limited, machine, "", dir, "", "git", "rev-parse", "--git-dir")
 	switch {
-	case machine != "" && (!filepath.IsAbs(dir) || err != nil):
-		return fmt.Errorf(
-			"%q is not the full path of a git repository on %s: %w",
-			dir,
-			machine,
-			cmp.Or(err, errors.New("give the full path")),
-		)
+	case machine != "" && !filepath.IsAbs(dir):
+		return fmt.Errorf("%q is not the full path of a git repository on %s. "+
+			"Clone it there first, then give that folder, such as /home/you/project", dir, machine)
+	case machine != "" && err != nil:
+		return fmt.Errorf("%q is not the full path of a git repository on %s. "+
+			"Clone it there first, then give that folder, such as /home/you/project. "+wentWrong+"%w", dir, machine, err)
 	case !filepath.IsAbs(dir) || err != nil:
 		return fmt.Errorf("%q is not the full path of a git repository on this machine. "+
 			"Clone it here first, then give that folder, such as /home/you/project", dir)
