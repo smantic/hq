@@ -567,11 +567,11 @@ func (m *merge) files(ctx context.Context) string {
 		// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
 		ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") &&
 			(modes[1] == "100644" || modes[1] == "000000")
-		if !ordinary || !accepted && (strings.EqualFold(path, goalsFile) || slices.ContainsFunc(
+		if !ordinary || !accepted && slices.ContainsFunc(
 			strings.Split(strings.ToLower(path), "/"), func(part string) bool {
-				return strings.HasPrefix(part, ".") || part == strings.ToLower(commandmentsFile)
+				return strings.HasPrefix(part, ".") || part == strings.ToLower(commandmentsFile) || part == goalsFile
 			},
-		)) {
+		) {
 			m.at.Cause = heldByRule
 			return "Not merged: " + path +
 				" is a link, a program, a hidden file, your principles or your goals, and those merge only with you."
