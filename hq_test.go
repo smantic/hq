@@ -1264,7 +1264,7 @@ func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {
 	})
 
 	t.Run("a push hq's own rules refuse is refused again, and its card comes back", func(t *testing.T) {
-		const held = "Not merged: .github/workflows/lint.yml is a hidden file or in a hidden directory, where CI workflows live, and those are not pushed unread"
+		const held = "Not merged: .github/workflows/lint.yml is a hidden file, as CI workflows are, and hidden files are not pushed before you read them"
 		turns := agents(t)
 		repo, bare := hub(t)
 		address, store, home := temporal(t), t.TempDir(), t.TempDir()

@@ -3606,7 +3606,10 @@ func (s *server) propose(ctx context.Context) {
 			if offer.Kind == closing {
 				labels = []string{closeTask, keepTask}
 			}
-			card := &held{entry: offer, Choices: []choice{choices(offer.Kind, labels)}, done: make(chan string, 1)}
+			// hq puts the card up to propose its first answer, so that is the answer it recommends.
+			asked := choices(offer.Kind, labels)
+			asked.Recommended = labels[0]
+			card := &held{entry: offer, Choices: []choice{asked}, done: make(chan string, 1)}
 			s.open = append(s.open, card)
 			raised = append(raised, card)
 		}

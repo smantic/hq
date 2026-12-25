@@ -4940,7 +4940,7 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	proposed := waitForCard(t, started, cookie, "Say in the worker rules that a task can be canceled")
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, "<legend>Add this task? Or type changes to it, and it is added with them.</legend>")
-	assert.Contains(t, queue, `<button name="q0" value="Add task">Add task<small>Adds it to your tasks.</small></button>`)
+	assert.Contains(t, queue, `<button name="q0" value="Add task" class="recommended">Add task <em>Recommended</em><small>Adds it to your tasks.</small></button>`)
 	assert.Contains(t, queue, `<button name="q0" value="Dismiss">Dismiss<small>Adds nothing. The next review is told you dismissed it.</small></button>`)
 	assert.Contains(t, queue, "Third")
 	assert.NotContains(t, queue, "Somewhere new")
@@ -5554,7 +5554,7 @@ func TestReviewProposesToCloseAnOpenTaskALaterDecisionGoesAgainst(t *testing.T) 
 			assert.Equal(t, 1, strings.Count(queue, `<header data-kind="close">`))
 			assert.Equal(t, 1, strings.Count(queue, "Encrypt the secrets into git with SOPS"))
 			assert.Contains(t, queue, "<legend>Close this task, or keep it? Words you type keep it.</legend>")
-			assert.Contains(t, queue, `<button name="q0" value="Close task">Close task<small>Ends the task. Its other cards go with it.</small></button>`)
+			assert.Contains(t, queue, `<button name="q0" value="Close task" class="recommended">Close task <em>Recommended</em><small>Ends the task. Its other cards go with it.</small></button>`)
 			assert.Contains(t, queue, `<button name="q0" value="Keep it">Keep it<small>Keeps the task. Its other cards come back.</small></button>`)
 			// The task's own question is hidden until the user answers the card that proposes to close it.
 			assert.Empty(t, card(queue, "Which key should SOPS use?"))
