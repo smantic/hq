@@ -432,6 +432,7 @@ type server struct {
 	ctx        context.Context
 	workers    sync.WaitGroup
 	token      string
+	asker      string        // the key of an app that may only ask the user through /ask, and take its question back
 	signing    string        // the secret GitHub signs each webhook delivery with
 	temporal   client.Client // carries commands to the runners on other machines; nil when hq was started without one
 	pool       string        // the machine whose runner runs the workers of tasks that name none; it shares hq's disk
@@ -1223,7 +1224,9 @@ func (s *server) searchLog(words string) (string, error) {
 // ask raises a decision card for an agent that is not a worker of hq's, and replies with the user's answer once given.
 // The card outlives the request: a caller cut off asks again with the same body and joins it, or reads the answer.
 func (s *server) ask(w http.ResponseWriter, r *http.Request) {
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) != 1 {
+	authorization := []byte(r.Header.Get("Authorization"))
+	if subtle.ConstantTimeCompare(authorization, []byte("Bearer "+s.token)) != 1 &&
+		subtle.ConstantTimeCompare(authorization, []byte("Bearer "+s.asker)) != 1 {
 		http.Error(w, "bad token", http.StatusUnauthorized)
 		return
 	}

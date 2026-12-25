@@ -894,6 +894,10 @@ func newServer(ctx context.Context, store string, repos []string) (*server, stri
 	if err != nil {
 		return nil, "", fmt.Errorf("load the orchestrator's key: %w", err)
 	}
+	asker, err := secret(filepath.Join(config, "asker"))
+	if err != nil {
+		return nil, "", fmt.Errorf("load the asker's key: %w", err)
+	}
 	device := filepath.Join(config, "device")
 	paired, err := os.ReadFile(device)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -931,6 +935,7 @@ func newServer(ctx context.Context, store string, repos []string) (*server, stri
 		changed:      make(chan struct{}),
 		cancels:      map[string]context.CancelFunc{},
 		token:        token,
+		asker:        asker,
 		signing:      signing,
 		reading:      reading,
 		pushed:       map[string]chan struct{}{},

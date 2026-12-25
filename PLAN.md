@@ -358,6 +358,7 @@ One line for each piece. A new piece is a new line at the end.
 - A card's picture or video is opened without waiting, so a pipe the worker left in its place is refused at once instead of holding the request open.
 - The orchestrator's chat cannot answer another agent's question, such as a download request: the answer goes to an asker `hq` cannot check, so only his tap gives it.
 - An agent outside `hq` takes back a question it asked through `/ask` by sending the same body with `DELETE`: the card leaves the Queue unanswered and is not logged. The downloads share app in his homelab asks each download request this way, and takes the card back when he decides the request on its own page or the request runs out.
+- An app that should only ask him gets a key of its own in `~/.hq/asker`. `/ask` takes it, to ask and to take a question back, and nothing else does, so the app cannot add or read tasks or send a worker's hook.
 
 ### Tests
 

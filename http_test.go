@@ -5253,6 +5253,56 @@ func TestAskTakenBackLeavesTheQueue(t *testing.T) {
 	assert.NotContains(t, page(started, cookie, "/log").body, "Move the media stack to lime?")
 }
 
+func TestAskersKeyOnlyRaisesAndTakesBackQuestions(t *testing.T) {
+	home := t.TempDir()
+	started := start(t, t.TempDir(), home)
+	cookie := pair(t, started)
+	file, err := os.ReadFile(filepath.Join(home, ".hq", "asker"))
+	require.NoError(t, err)
+	asker := "Bearer " + strings.TrimSpace(string(file))
+	require.NotEqual(t, "Bearer "+started.token, asker)
+
+	// With the key an app asks, and gets the answer back.
+	held := make(chan reply, 1)
+	go func() {
+		held <- request(context.Background(), http.MethodPost, started.url+"/ask", "Authorization", asker, outsideAsk)
+	}()
+	id := waitForCard(t, started, cookie, "Move the media stack to lime?")
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {id}, "q0": {"Move it"}}).status)
+	assert.Equal(t, "Move it", await(t, held).body)
+
+	// It takes back a question it asked.
+	later := `{"id":"2","question":"Let Sam download film.mkv?","options":["Approve","Decline"]}`
+	go func() {
+		held <- request(context.Background(), http.MethodPost, started.url+"/ask", "Authorization", asker, later)
+	}()
+	waitForCard(t, started, cookie, "Let Sam download film.mkv?")
+	back := request(context.Background(), http.MethodDelete, started.url+"/ask", "Authorization", asker, later)
+	require.NoError(t, back.err)
+	assert.Equal(t, http.StatusNoContent, back.status)
+	assert.Equal(t, http.StatusServiceUnavailable, await(t, held).status)
+	assert.Contains(t, page(started, cookie, "/").body, "Nothing is waiting on you.")
+
+	for _, test := range []struct {
+		name    string
+		method  string
+		path    string
+		body    string
+		wantErr string
+	}{
+		{"AddATask", http.MethodPost, "/tasks", url.Values{"id": {uuid.New().String()}, "text": {greeting}, "dir": {repository(t)}}.Encode(), "this device is not paired"},
+		{"ListTheTasks", http.MethodPost, "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "bad token"},
+		{"SendAWorkersHook", http.MethodPost, "/hook", bashPrompt, "bad token"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := request(context.Background(), test.method, started.url+test.path, "Authorization", asker, test.body)
+			require.NoError(t, got.err)
+			assert.Equal(t, http.StatusUnauthorized, got.status)
+			assert.Contains(t, got.body, test.wantErr)
+		})
+	}
+}
+
 func TestAskCannotNameAWorkersCard(t *testing.T) {
 	turns := agents(t)
 	started := start(t, t.TempDir(), t.TempDir())

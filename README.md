@@ -34,7 +34,7 @@ A device let in through Tailscale is counted once it turns on notifications.
 
 `-tailscale` puts `hq` on your tailnet as a machine of its own, with no proxy: `./hq -tailscale hq ~/hq-store`. It serves HTTPS at `https://hq.<tailnet>.ts.net`, and every device signed in to Tailscale as you is let in there without a pairing code. See [Sign in with Tailscale](#sign-in-with-tailscale).
 
-It keeps seven files in `~/.hq/`: `url`, the address its workers post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; `vapid`, the secret its push key is derived from; `github`, the secret GitHub signs its webhook with (see [Conflicts GitHub tells hq of](#conflicts-github-tells-hq-of)); and `orchestrator`, the key the orchestrator's chat turns read `hq` with. The path is fixed on purpose, so `hq` and its workers agree whatever `XDG_CONFIG_HOME` says.
+It keeps eight files in `~/.hq/`: `url`, the address its workers post to; `token`, which they send; `worker`, the key its own workers send with a permission prompt, made anew at each start; `device`, one line per paired device with its cookie hash and push subscription; `vapid`, the secret its push key is derived from; `github`, the secret GitHub signs its webhook with (see [Conflicts GitHub tells hq of](#conflicts-github-tells-hq-of)); `orchestrator`, the key the orchestrator's chat turns read `hq` with; and `asker`, the key of an app that may only ask you (see [A question from another agent](#a-question-from-another-agent)). The path is fixed on purpose, so `hq` and its workers agree whatever `XDG_CONFIG_HOME` says.
 
 With `-tailscale`, `~/.hq/tailscale/` holds the state and HTTPS certificate of `hq`'s machine on the tailnet. Delete it to sign that machine out.
 
@@ -631,6 +631,8 @@ If the call is cut off, or `hq` restarts, send the very same body again. While t
 To take a question back, such as one settled somewhere else, send the very same body with `DELETE`. A reply of 204 means no card for it is on the Queue any more. The card goes unanswered and is not logged, and a call still waiting on it gets 503.
 
 The orchestrator never answers these, and no summary is written for them.
+
+An app that should only ask, such as one open to the internet, sends the key in `~/.hq/asker` in place of the token. `/ask` takes it, to ask and to take a question back, and nothing else does: with it an app cannot add or read tasks, or send a worker's hook. It can still ask as many questions as the token can.
 
 ### A task from another agent
 
