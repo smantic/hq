@@ -152,6 +152,37 @@ func TestMergeNeverReplacesAFileTheUserKeepsOutOfGit(t *testing.T) {
 	assert.Equal(t, "mine\n", string(kept))
 }
 
+func TestMergeHqMakesAgainAfterARestartIsTheSameCommit(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	address, store, home := temporal(t), t.TempDir(), t.TempDir()
+	started := start(t, store, home, "-temporal", address)
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	commit(t, repo, "notes.txt", "Written while the worker ran.\n")
+	require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+	worker.print <- typed(greetingDone)
+	// hq pushed its merge of the moved branch, and its checks passed. hq stops while the judge reads the work.
+	tip := pushedMerge(t, bare, id)
+	stopping := next(t, turns)
+	require.Equal(t, 0, started.stop())
+	stopped(t, stopping)
+
+	// The next hq checks the work again from its start. Its merge of the same two commits is the same commit, so the
+	// pull request keeps the commit its checks ran on.
+	again := start(t, store, home, "-temporal", address)
+	judge := next(t, turns)
+	assert.Equal(t, tip, pushedMerge(t, bare, id))
+	judge.print <- typed(passed)
+	require.Eventually(t, func() bool {
+		return strings.Contains(calls(t, bare), "pr merge hq/"+id+" --merge --match-head-commit "+tip+" ")
+	}, patience, tick)
+	assert.NotContains(t, page(again, cookie, "/").body, "<article ")
+}
+
 func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 	for _, test := range []struct {
 		name string

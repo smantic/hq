@@ -62,8 +62,14 @@ func (j *job) merged(ctx context.Context, before, head string) (string, string, 
 	case err != nil:
 		return "", "", err
 	}
-	tip, err := j.git(
-		ctx, j.task.Dir, "commit-tree", written, "-p", before, "-p", head, "-m", "Merge commit '"+head+"'",
+	// Dated as the later of the two commits, a merge made again, as after a restart, is the commit GitHub has checked.
+	dated, err := j.git(ctx, j.task.Dir, "log", "-1", "--format=%cd", "--date=raw", before, head)
+	if err != nil {
+		return "", "", err
+	}
+	tip, err := j.limited(
+		ctx, gitTimeout, j.task.Machine, j.task.Dir, "", "env", "GIT_AUTHOR_DATE="+dated, "GIT_COMMITTER_DATE="+dated,
+		"git", "commit-tree", written, "-p", before, "-p", head, "-m", "Merge commit '"+head+"'",
 	)
 	return tip, "", err
 }

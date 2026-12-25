@@ -364,6 +364,7 @@ One line for each piece. A new piece is a new line at the end.
 - An agent outside `hq` takes back a question it asked through `/ask` by sending the same body with `DELETE`: the card leaves the Queue unanswered and is not logged. The downloads share app in his homelab asks each download request this way, and takes the card back when he decides the request on its own page or the request runs out.
 - A required check whose run GitHub listed a moment after the others is waited for, and a pull request that conflicts, on which GitHub starts no workflow, goes back to its worker. On 2026-12-24 the first had hq run a task's other checks three times and send it back, which used up its budget, and the second had hq close and reopen its pull request for checks that could not start.
 - The image has Rust, stable with clippy and rustfmt and a pinned nightly with rust-src that `cargo +nightly` finds, and Node 24 with Playwright and its Chromium, so workers and goal checks build and test repositories written in them, such as smantic/bank's crates, its WebAssembly core and its test bank with its page tests.
+- `hq`'s merge of the branch into a worker's commit is the same commit each time it is made from the same two commits. On 2026-12-25 a restart during a task's checks had `hq` merge again and push a new commit over one whose checks had just passed.
 
 ### Tests
 
