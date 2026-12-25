@@ -375,6 +375,8 @@ func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
 	assert.Contains(t, summary.stdin, "The card asks for a decision.")
 	assert.Contains(t, summary.stdin, "Which mark should the greeting end with?")
 	assert.Contains(t, summary.stdin, "Its options:\n- Exclamation mark\n- Period\n")
+	// The lead names an answer as the card does, so the user finds the one it means.
+	assert.Contains(t, summary.flags, "Call each answer by its own words, never Yes or No unless an option reads so.")
 	summary.print <- typed(`{"summary":"Should the greeting end with an exclamation mark or a period? It ends with the one you pick."}`)
 
 	decision := waitForCard(t, started, cookie,

@@ -578,6 +578,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A move is not offered to a directory that holds the same GitHub repository as the task's own, since the task would stay where it is.
 - An option that waits on another task, such as "Make the slow tests faster as their own task, then merge this one", cannot be done now, since neither the worker nor the orchestrator can add that task. The worker's rules say not to offer one, and the orchestrator leaves it off the card. The start-up `question` cards follow the same rule.
 - A screen reader names each of the worker's pictures and videos on the card as "A picture from the worker" or "A video from the worker".
+- The card's summary calls each answer by its own words, so it never says what Yes does when no answer is called Yes.
 
 #### `review`
 
