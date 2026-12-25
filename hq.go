@@ -64,7 +64,8 @@ const (
 
 	accept = "Accept"
 	retry  = "Retry"
-	// closeTask is the choice on a question, decision or review card that cancels its task at once, and ended says so.
+	// closeTask is the choice on a question, decision, review or failure card that cancels its task at once, and ended
+	// says so.
 	closeTask = "Close task"
 	ended     = "Ends the task. Its other cards go with it."
 	// inShort leads the summary hq writes at the top of a card's text, which the card shows as its first line.

@@ -1184,9 +1184,11 @@ func TestCardClosesItsTaskWithNoWorkerTurnAndNoChecklist(t *testing.T) {
 		{"QuestionCloseTask", true, showQuestion, url.Values{"q0": {"Close task"}}},
 		{"DecisionCloseTask", false, showDecision, url.Values{"q0": {"Close task"}}},
 		{"ReviewCloseTask", false, showReview, url.Values{"q0": {"Close task"}}},
+		{"FailureCloseTask", false, showFailure, url.Values{"q0": {"Close task"}}},
 		{"QuestionTyped", true, showQuestion, url.Values{"q0other": {"close this task its reachable now"}}},
 		{"DecisionTyped", false, showDecision, url.Values{"q0other": {"close this task its reachable now"}}},
 		{"ReviewTyped", false, showReview, url.Values{"q0other": {"Cancel the task, it works now"}}},
+		{"FailureTyped", false, showFailure, url.Values{"q0other": {"close the task, it is not needed"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			kinds := []string{criteriaAsk}
@@ -1383,4 +1385,13 @@ func showReview(t *testing.T, turns, lists <-chan turn, started site, cookie, id
 	commit(t, worker.dir, "greeting.txt", "Hello!\n")
 	worker.print <- typed(greetingDone)
 	return waitForCard(t, started, cookie, "Not merged: no GitHub Actions workflow checks this work")
+}
+
+// showFailure has the worker stop without finishing or asking, which comes to the user on a failure card, and returns
+// the card's id.
+func showFailure(t *testing.T, turns, lists <-chan turn, started site, cookie, id string) string {
+	t.Helper()
+	next(t, lists).print <- typed(checked)
+	begin(t, turns, id).print <- typed(`{"status":"blocked","report":"Waiting on CI","options":[]}`)
+	return waitForCard(t, started, cookie, "The worker stopped without finishing its work or asking you anything.")
 }

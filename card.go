@@ -168,7 +168,7 @@ func (j *job) unblocked(asked entry, card *held, fix entry) (position, bool) {
 // worker's question.
 func (j *job) card(asked entry) *held {
 	labels := slices.Clone(j.at.Options)
-	if j.at.Kind == decision || j.at.Kind == review {
+	if j.at.Kind == decision || j.at.Kind == review || j.at.Kind == failure && !slices.Contains(labels, closeTask) {
 		labels = append(labels, closeTask)
 	}
 	offered := choices(j.at.Kind, labels)
