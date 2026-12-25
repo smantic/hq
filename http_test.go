@@ -4273,8 +4273,9 @@ func TestShareIsSetForEachRepositoryOnTheWorkersPage(t *testing.T) {
 
 	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "12.5", "12.5"))
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<span>share</span> <span>by you</span>")
-	assert.Contains(t, log, `<p class="answer">12.5</p>`)
+	assert.Contains(t, log, "<span>budget</span> <span>by you</span>")
+	assert.Contains(t, log, `<p class="answer">12.5%</p>`)
+	assert.Contains(t, page(started, cookie, "/log?q=budget").body, "<span>budget</span> <span>by you</span>")
 	// Setting it again replaces it.
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "12.5", "20").status)
 	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "20", "20"))
@@ -4287,7 +4288,9 @@ func TestShareIsSetForEachRepositoryOnTheWorkersPage(t *testing.T) {
 	// Left empty, the repository has no share and its workers run with no cap.
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "20", "").status)
 	assert.Contains(t, page(started, cookie, "/workers").body, fmt.Sprintf(row, "", ""))
-	assert.Contains(t, page(started, cookie, "/log").body, "No share of the weekly limit for the workers in "+filepath.Base(repo)+": they run with no cap.")
+	log = page(started, cookie, "/log").body
+	assert.Contains(t, log, `<p class="answer">No cap</p>`)
+	assert.Contains(t, log, "No share of the weekly limit for the workers in "+filepath.Base(repo)+": they run with no cap.")
 }
 
 func TestShareFormIsValidated(t *testing.T) {
@@ -4829,7 +4832,7 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	assert.NotContains(t, queue, "Somewhere new")
 	assert.NotContains(t, queue, "Fourth")
 	log := page(started, cookie, "/log").body
-	assert.Contains(t, log, "<b>all repositories</b> <span>evaluation</span> <span>by the orchestrator</span>")
+	assert.Contains(t, log, "<b>all repositories</b> <span>review of hq&#39;s work</span> <span>by the orchestrator</span>")
 	assert.Contains(t, log, "Tasks are canceled before their first turn ends.")
 	assert.Equal(t, 1, strings.Count(log, "<article>"))
 	// What the proposal says should stop shows on its card and in the review's entry, and is no part of the task's text.
@@ -5128,7 +5131,7 @@ func TestReviewRunsAtTheUsersTap(t *testing.T) {
 
 	log := page(started, cookie, "/log").body
 	assert.NotContains(t, log, `class="notice"`)
-	assert.Contains(t, log, "<b>all repositories</b> <span>evaluation</span> <span>by the orchestrator</span>")
+	assert.Contains(t, log, "<b>all repositories</b> <span>review of hq&#39;s work</span> <span>by the orchestrator</span>")
 	assert.Contains(t, log, "One task, canceled.")
 	// The task it reviewed is not reviewed again, once that review lets go.
 	require.Eventually(t, func() bool { return await(t, reviewNow(started, cookie)).status == http.StatusConflict }, patience, tick)
@@ -5283,7 +5286,7 @@ func TestReviewThatFailsIsLoggedAndItsTasksAreReviewedNextTime(t *testing.T) {
 	again := next(t, turns)
 	assert.Contains(t, again.stdin, "Your last report: none, this is the first review.")
 	assert.Contains(t, again.stdin, "closed cancel by device")
-	assert.Contains(t, page(started, cookie, "/log").body, "<span>evaluation</span> <span>by the orchestrator</span> <span>a tool failed</span>")
+	assert.Contains(t, page(started, cookie, "/log").body, "<span>review of hq&#39;s work</span> <span>by the orchestrator</span> <span>a tool failed</span>")
 	assert.Contains(t, page(started, cookie, "/log").body, "The review did not run: claude: exit status 22")
 	again.print <- typed(`{"report":"Nothing recurs.","proposals":[]}`)
 
@@ -5420,7 +5423,7 @@ func TestReviewProposesToCloseAnOpenTaskALaterDecisionGoesAgainst(t *testing.T) 
 				return err == nil && strings.Contains(string(stored), "answer: cancel") == test.closed &&
 					(card(page(started, cookie, "/").body, "Which key should SOPS use?") == "") == test.closed
 			}, patience, tick)
-			assert.Contains(t, page(started, cookie, "/log").body, `<header data-kind="close">`)
+			assert.Contains(t, page(started, cookie, "/log").body, `<header data-kind="close"><b>`+filepath.Base(repo)+`</b> <span>closing a task</span>`)
 			assert.Empty(t, turns)
 		})
 	}

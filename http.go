@@ -1630,8 +1630,10 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", info.ModTime(), file)
 }
 
-// causeWords says each cause in a few plain words, on the Log page's entries and its filter.
-var causeWords = map[string]string{
+// logWords says each cause, and each kind of entry whose name is not the user's word, in a few plain words, on the Log
+// page's entries, its filter and its search.
+var logWords = map[string]string{
+	evaluation: "review of hq's work", closing: "closing a task", "share": "budget",
 	leftUncommitted: "work left uncommitted", conflicted: "conflict", movedOn: "branch moved",
 	heldByRule: "held by a rule", judgedNo: "judge said no", toolFailed: "a tool failed", pushFailed: "push failed",
 	checksFailed: "checks failed", mergeRefused: "GitHub refused the merge", budgetSpent: "share used",
@@ -1699,7 +1701,7 @@ func (s *server) logPage(w http.ResponseWriter, r *http.Request) {
 		Words        map[string]string
 		Newer, Older string
 		Reviewed     string
-	}{entries[from:min(from+logged, len(entries))], number, query, cause, causes, causeWords, newer, older, reviewed})
+	}{entries[from:min(from+logged, len(entries))], number, query, cause, causes, logWords, newer, older, reviewed})
 }
 
 // searched keeps the entries that, or whose task's number and first line, hold every word of query, in any letter case.
@@ -1715,7 +1717,7 @@ func searched(entries, tasks []entry, query string) []entry {
 				task = "#" + strconv.Itoa(number[e.Session]) + "\n" + title[e.Session]
 			}
 			return !strings.Contains(strings.ToLower(strings.Join(
-				[]string{e.Where(), e.Kind, e.By, e.Cause, causeWords[e.Cause], e.Answer, e.Subject, task},
+				[]string{e.Where(), e.Kind, logWords[e.Kind], e.By, e.Cause, logWords[e.Cause], e.Answer, e.Subject, task},
 				"\n",
 			)), word)
 		})

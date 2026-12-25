@@ -103,8 +103,8 @@
 <article>
   <details class="entry">
     <summary>
-      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{.Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}}{{if eq .By "device"}} <span>by you</span>{{else if eq .By "orchestrator"}} <span>by the orchestrator</span>{{else if .By}} <span>by {{.By}}</span>{{end}}{{with .Cause}} <span>{{or (index $.Words .) .}}</span>{{end}} <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
-      <p class="answer">{{if and (eq .Kind "permission") (eq .Answer "allow")}}Allow{{else if and (eq .Kind "permission") (eq .Answer "deny")}}Deny{{else}}{{.Answer}}{{end}}</p>
+      <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{or (index $.Words .Kind) .Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}}{{if eq .By "device"}} <span>by you</span>{{else if eq .By "orchestrator"}} <span>by the orchestrator</span>{{else if .By}} <span>by {{.By}}</span>{{end}}{{with .Cause}} <span>{{or (index $.Words .) .}}</span>{{end}} <time>{{.Answered.Local.Format "Jan 2 15:04"}}</time></header>
+      <p class="answer">{{if and (eq .Kind "permission") (eq .Answer "allow")}}Allow{{else if and (eq .Kind "permission") (eq .Answer "deny")}}Deny{{else if eq .Kind "share"}}{{with .Answer}}{{.}}%{{else}}No cap{{end}}{{else}}{{.Answer}}{{end}}</p>
       <p class="about">{{.Lead}}</p>
     </summary>
     <pre>{{.Subject}}</pre>
