@@ -203,6 +203,8 @@ A digest that did not go while `hq` was off goes when `hq` starts that same even
 
 The digest also lists each loop that read a repository, after the reviews: the repository, the time and what the loop found. Its count says how many ran, such as "3 loops ran". An idea a loop proposes is a card, and pushes as one.
 
+A tap on a card's notification opens the Queue at that card, with its heading clear of the tabs. A place the Tab key lands scrolls clear of them too.
+
 ## Models
 
 The orchestrator and the judge run on `claude-fable-5-2`, and so does every other turn that is not a worker's: answers to workers, the summaries on cards and checks of a command. A worker runs on `claude-opus-5-5`.

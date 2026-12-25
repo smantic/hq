@@ -605,12 +605,14 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 						`.map(row => row.map(([name]) => name).join(" and "))`))
 					require.NoError(t, err)
 					assert.Empty(t, uneven)
-					// Each place the Tab key lands shows that it has the focus.
+					// Each place the Tab key lands shows that it has the focus, and is not under the tabs.
 					var unseen []string
 					for range 40 {
 						require.NoError(t, chromedp.Do(tab, chromedp.KeyEvent("\t")))
-						at, err := chromedp.Run(tab, chromedp.Evaluate[string](`document.activeElement === document.body || `+
-							`getComputedStyle(document.activeElement).outlineStyle !== "none" ? "" : document.activeElement.outerHTML.slice(0, 80)`))
+						at, err := chromedp.Run(tab, chromedp.Evaluate[string](`(() => { const focused = document.activeElement, `+
+							`drawn = focused.getBoundingClientRect(), tabs = document.querySelector("nav").getBoundingClientRect(); `+
+							`return focused === document.body || getComputedStyle(focused).outlineStyle !== "none" && `+
+							`(focused.closest("nav") || drawn.bottom <= tabs.top || drawn.top >= tabs.bottom) ? "" : focused.outerHTML.slice(0, 80) })()`))
 						require.NoError(t, err)
 						if at != "" {
 							unseen = append(unseen, at)
@@ -1511,6 +1513,34 @@ func TestTapOnANotificationOpensOnlyHqsOwnPages(t *testing.T) {
 			})()`, chromedp.EvalAwaitPromise))
 			require.NoError(t, err)
 			assert.Equal(t, test.opened, opened)
+		})
+	}
+}
+
+func TestTapOnANotificationOpensItsCardClearOfTheTabs(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// Three cards on a short screen, so the one the notification names is off the screen until it is scrolled to.
+	for _, name := range []string{"greet", "shop", "notes"} {
+		asking(t, turns, started, cookie, named(t, name))
+	}
+	named := waitForCard(t, started, cookie, "git push origin main", "<b>shop</b>")
+	tab := browser(t, started, cookie)
+	for _, size := range screens {
+		t.Run("on a "+size.name, func(t *testing.T) {
+			require.NoError(t, chromedp.Do(tab,
+				chromedp.EmulateViewport(size.width, 400, chromedp.EmulateScale(size.scale)),
+				chromedp.Navigate(started.url+"/?"+named+"#"+named),
+			))
+			// The card's heading, with its task's number and repository, is on the screen and not under the tabs.
+			hidden, err := chromedp.Run(tab, chromedp.Evaluate[bool](`new Promise(done => requestAnimationFrame(() => {
+				const heading = document.getElementById(`+strconv.Quote(named)+`).querySelector("header").getBoundingClientRect();
+				const tabs = document.querySelector("nav").getBoundingClientRect();
+				done(heading.top < 0 || heading.bottom > innerHeight || heading.bottom > tabs.top && heading.top < tabs.bottom);
+			}))`, chromedp.EvalAwaitPromise))
+			require.NoError(t, err)
+			assert.False(t, hidden)
 		})
 	}
 }
