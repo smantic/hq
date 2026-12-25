@@ -380,6 +380,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq`'s own pages, cards, phone alerts and terminal UI are held to his design standard of 2026-12-24: names not paths, each card leading with its question in large type, a phone alert as one short question, Close and Cancel set apart and asking once, what failed in its own words under Details, an empty page saying what to do, and every page checked at 320px by the layout test.
 - Work that waits on a task to fix CI or `hq` keeps the commit of the branch its checks failed on, and is checked again once the branch on GitHub is elsewhere, also after a restart. Compared with the branch as last fetched, work parked before a restart missed a fix that another task's fetch had brought in first.
 - A question asked before a worker starts, a proposal and a card to close a task send no push when a restart shows them again. On 2026-12-25 one question was asked again in new words, and pushed, at two restarts 28 minutes apart.
+- On a device with notifications on, a page opened while `hq` cannot be reached, as from an alert while it restarts, says so in place of the browser's error, and opens what was asked for once `hq` answers.
 
 ### Tests
 
@@ -395,6 +396,7 @@ The count below is the one taken on 2026-11-17. A task does not change it; `go t
 - On 2026-11-30, in a container that ran as root and had git 2.43, all passed under the race detector except the two that make a file unwritable, which failed the same way before the change. `TestTaskInARepositoryThatCannotBranchRaisesAFailureCard` now passes under git 2.43: the task's branch is made with `git branch`, which fails in a repository with no commit.
 - On 2026-11-30, after the lint rules and the split of `step`, the same two failed in such a container and all others passed. Both passed there once run as a user other than root.
 - `TestEveryPageWorksOnAPhoneAndForEveryone` lays every page out in Chromium on a 320-pixel phone and a desktop, and fails on axe-core's WCAG 2.2 A and AA findings, sideways scroll or a focus with no outline. It found the Principles document's box, which the keyboard could not scroll, and the Workers page's budgets, which kept no order. On 2026-12-22 every page was also rendered as three phones (320, 360 and 412 pixels wide) and each fit the screen.
+- Since 2026-12-25 `TestEveryPageWorksOnAPhoneAndForEveryone` also measures each box's hint words against the box, which axe-core does not, and fails under 4.5 to 1. It fails too on a box with no label whose spoken name does not hold the words it shows.
 
 ### Proven and not proven
 
