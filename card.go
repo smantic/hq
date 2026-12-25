@@ -190,7 +190,7 @@ func (j *job) card(asked entry) *held {
 	if j.at.Kind == decision || j.at.Kind == review || j.at.Kind == failure && !slices.Contains(labels, closeTask) {
 		labels = append(labels, closeTask)
 	}
-	offered := choices(j.at.Kind, labels)
+	offered := choices(j.at.Kind, j.at.Cause, labels)
 	// Accept is marked only on the judge's pass: the turn that sums a card up does not vouch for the work.
 	offered.Recommended = j.at.Recommend
 	if j.at.Advice != accept {
@@ -622,7 +622,7 @@ func (j *job) summarize(ctx context.Context, link string) {
 		fence + "\n" + j.subject(j.at.Shown, j.at.Checks, link, j.at.Unpushed, j.at.Note) + "\n" + fence + "\n"
 	// Each answer comes with what it does, so the one the turn recommends is picked by what it leads to.
 	prompt += "\nIts options:\n"
-	for _, offered := range choices(j.at.Kind, j.at.Options).Options {
+	for _, offered := range choices(j.at.Kind, j.at.Cause, j.at.Options).Options {
 		prompt += "- " + offered.Label
 		if offered.Does != "" {
 			prompt += ": " + offered.Does

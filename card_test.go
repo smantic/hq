@@ -63,11 +63,12 @@ func TestAnswerOnAReviewOfWorkThatConflictsSendsItsWorkerTheConflict(t *testing.
 	for _, answer := range []string{"Retry", "Accept"} {
 		t.Run(answer, func(t *testing.T) {
 			identity(t)
-			turns := agents(t)
+			turns, summaries := scribes(t)
 			repo, bare := hub(t)
 			started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
 			cookie := pair(t, started)
 			id := besideGreeting(t, turns, started, cookie, repo, bare, "words.txt", tooLong, 3)
+			next(t, summaries).print <- ""
 			waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
 
 			// Another task lands the large file and a clashing greeting. The orchestrator writes no task to fix hq's
@@ -77,9 +78,17 @@ func TestAnswerOnAReviewOfWorkThatConflictsSendsItsWorkerTheConflict(t *testing.
 			clashing := later("greet.go", "package greet\n\nconst Greeting = \"Good day\"\n")
 			require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", clashing).Run())
 			next(t, turns).print <- typed(`{"text":"","dir":""}`)
+			// The turn that sums the card up is told what Accept does on it, so its lead cannot say Accept merges the work
+			// as it stands.
+			summary := next(t, summaries)
+			assert.Contains(t, summary.stdin, "- Accept: Has the worker resolve any conflict first, then merges the work and closes the task.\n")
+			summary.print <- ""
 			review := waitForCard(t, started, cookie, "Not merged: the repository&#39;s branch changed the same lines as the work.")
-			assert.Contains(t, page(started, cookie, "/").body,
+			queue := page(started, cookie, "/").body
+			assert.Contains(t, queue,
 				`<button name="q0" value="Retry">Retry<small>Checks the work again, as when its worker reported it.</small></button>`)
+			// Accept does not merge the work as it stands: the worker resolves the conflict first.
+			assert.Contains(t, queue, `value="Accept">Accept<small>Has the worker resolve any conflict first, then merges the work and closes the task.</small></button>`)
 
 			// Either answer has the work checked again, and its worker is sent the conflict to keep both changes.
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {answer}}).status)

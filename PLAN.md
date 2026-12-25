@@ -408,6 +408,7 @@ One line for each piece. A new piece is a new line at the end.
 - Work a restart pushed again is where its task stands from then on, so a later restart neither pushes it nor sums its card up again. On 2026-12-25 task #99's card was summed up anew at every deploy, at a cost to its budget each time, since Temporal kept the step's first position.
 - Accept is marked Recommended only on the judge's pass, never by the turn that sums a card up. On 2026-12-25 that turn marked Accept on the wallet's sign-in work, which the judge had left to him as a security choice, and on a card whose lead said Accept merges work that GitHub says conflicts.
 - An answer on a review card that a conflict holds undoes the merge hq left open in the worker's clone, so the next check finds the conflict again and sends it to the worker as a conflict, not as files left uncommitted. Retry's text on a review card now says it checks the work again as when its worker reported it, which holds on such a card too.
+- On a review card held for a conflict, the line under Accept says the worker resolves any conflict first, and the turn that sums up the card reads that line, not "Merges the work".
 
 ### Tests
 

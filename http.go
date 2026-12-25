@@ -729,7 +729,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 			Created: now,
 			Subject: describe(event.Tool, event.Input),
 		},
-		Choices: []choice{choices(permission, []string{allow, deny})},
+		Choices: []choice{choices(permission, "", []string{allow, deny})},
 		tool:    event.Tool,
 		input:   input,
 		blocked: event.Name == "PermissionDenied",
@@ -3711,7 +3711,7 @@ func (s *server) propose(ctx context.Context) {
 				labels = []string{closeTask, keepTask}
 			}
 			// hq puts the card up to propose its first answer, so that is the answer it recommends.
-			asked := choices(offer.Kind, labels)
+			asked := choices(offer.Kind, "", labels)
 			asked.Recommended = labels[0]
 			card := &held{entry: offer, Choices: []choice{asked}, done: make(chan string, 1)}
 			s.open = append(s.open, card)

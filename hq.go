@@ -462,8 +462,10 @@ var legends = map[string]string{
 	closing:    "Close this task, or keep it? Words you type keep it.",
 }
 
-// does says, under an answer's button, what it does on a card of a kind.
+// does says, under an answer's button, what it does on a card of a kind, or on a card held for a cause where it does
+// more.
 var does = map[[2]string]string{
+	{conflicted, accept}:    "Has the worker resolve any conflict first, then merges the work and closes the task.",
 	{permission, allow}:     "Runs it once.",
 	{permission, deny}:      "Keeps it from running. The worker goes on without it.",
 	{review, accept}:        "Merges the work, if it changes anything, and closes the task.",
@@ -481,11 +483,14 @@ var does = map[[2]string]string{
 	{closing, keepTask}:     "Keeps the task. Its other cards come back.",
 }
 
-// choices heads a card's answers with what to do on its kind of card, and says under each answer what it does.
-func choices(kind string, labels []string) choice {
+// choices heads a card's answers with what to do on its kind of card, and says under each answer what it does there,
+// on a card held for cause.
+func choices(kind, cause string, labels []string) choice {
 	options := make([]option, 0, len(labels))
 	for _, label := range labels {
-		options = append(options, option{Label: label, Does: does[[2]string{kind, label}]})
+		options = append(options, option{
+			Label: label, Does: cmp.Or(does[[2]string{cause, label}], does[[2]string{kind, label}]),
+		})
 	}
 	return choice{Question: legends[kind], Options: options}
 }
