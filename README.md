@@ -211,6 +211,8 @@ The orchestrator and the judge run on `claude-fable-5-2`, and so does every othe
 
 When the orchestrator adds a task, it may name `claude-sonnet-5-5` for an easier one. The task shows its model. The orchestrator can name no other model, and a name it makes up is dropped. A task you add on the Tasks page always runs on Opus. The names are constants in `hq.go`.
 
+The Tasks page names a model the orchestrator chose in plain words, such as Sonnet, not by its code.
+
 ## Tasks
 
 On the Tasks page, add a task: what you want, in your words, and the git repository it is for. Pick it from the list, which holds the repositories given with `-repo` and those earlier tasks used, then under "On GitHub" the repositories its GitHub login owns or is a collaborator on, or type the full path of another beside it; with neither, type the path. A typed path is a folder already cloned on the machine `hq` runs on, such as `/home/you/project`; `hq` does not expand `~`.

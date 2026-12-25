@@ -4397,12 +4397,12 @@ func TestOneRepositorysUseDoesNotCountAgainstAnothers(t *testing.T) {
 
 func TestWorkerRunsOnTheModelTheOrchestratorNamedForItsTask(t *testing.T) {
 	for _, test := range []struct {
-		name, model, want string
+		name, model, want, shown string
 	}{
-		{"An easier task", "claude-sonnet-5-5", "claude-sonnet-5-5"},
-		{"No model named", "", "claude-opus-5-5"},
-		{"A model the orchestrator may not name", "claude-fable-5-2", "claude-opus-5-5"},
-		{"A model that does not exist", "some-other-model", "claude-opus-5-5"},
+		{"An easier task", "claude-sonnet-5-5", "claude-sonnet-5-5", "Sonnet"},
+		{"No model named", "", "claude-opus-5-5", ""},
+		{"A model the orchestrator may not name", "claude-fable-5-2", "claude-opus-5-5", ""},
+		{"A model that does not exist", "some-other-model", "claude-opus-5-5", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -4422,6 +4422,12 @@ func TestWorkerRunsOnTheModelTheOrchestratorNamedForItsTask(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 			resumed := next(t, turns)
 			assert.Contains(t, resumed.flags, "--model\n"+test.want+"\n")
+			// The Tasks page names a model the orchestrator chose as the user does, never by its code.
+			tasks := page(started, cookie, "/tasks").body
+			assert.NotContains(t, tasks, "claude-")
+			if test.shown != "" {
+				assert.Contains(t, tasks, "<span>"+test.shown+"</span>")
+			}
 			resumed.print <- ""
 		})
 	}

@@ -417,9 +417,9 @@ const (
 	orchestratorModel = fable
 )
 
-// models are the ones the orchestrator may name for a task. Anything else it writes is dropped, since the choice spends
-// the user's money.
-var models = []string{sonnet, opus}
+// models are the ones the orchestrator may name for a task, each with the name the Tasks page gives it. Anything else
+// it writes is dropped, since the choice spends the user's money.
+var models = map[string]string{sonnet: "Sonnet", opus: "Opus"}
 
 // legends heads the answers on each kind of card, and says what words typed there do.
 var legends = map[string]string{

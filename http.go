@@ -46,7 +46,9 @@ import (
 var pagesHTML string
 
 var pages = template.Must(
-	template.New("pages").Funcs(template.FuncMap{"points": points, "elapsed": elapsed}).Parse(pagesHTML),
+	template.New("pages").Funcs(template.FuncMap{
+		"points": points, "elapsed": elapsed, "model": func(name string) string { return models[name] },
+	}).Parse(pagesHTML),
 )
 
 // static holds what a browser fetches without the device cookie: the pages' style and script, the push worker and
@@ -2552,7 +2554,7 @@ func (s *server) add(ctx context.Context, task entry) error {
 		return errors.New("the task is empty")
 	}
 	task.Machine = strings.TrimSpace(task.Machine)
-	if !slices.Contains(models, task.Model) {
+	if _, named := models[task.Model]; !named {
 		task.Model = ""
 	}
 	err = s.cloned(ctx, task.Machine, task.Dir)
