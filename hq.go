@@ -68,10 +68,12 @@ const (
 	closeTask = "Close task"
 	ended     = "Ends the task. Its other cards go with it."
 	// inShort leads the summary hq writes at the top of a card's text, which the card shows as its first line.
-	inShort  = "In short: "
-	finished = "done"
-	asking   = "needs_decision"
-	nudge    = "hq restarted. If you were waiting on the user's answer, give the same result again and change nothing. " +
+	inShort = "In short: "
+	// wentWrong starts the part of a failure card's text that holds what failed in its own words, shown under Details.
+	wentWrong = "What went wrong: "
+	finished  = "done"
+	asking    = "needs_decision"
+	nudge     = "hq restarted. If you were waiting on the user's answer, give the same result again and change nothing. " +
 		"Otherwise finish the task and give your result."
 	// asksSecret is the status of a worker that needs a new secret, such as a password, which hq makes for it.
 	asksSecret = "needs_secret"

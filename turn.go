@@ -572,7 +572,7 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 	switch {
 	case failed != nil:
 		next.Kind, next.Options, next.Cause = failure, []string{retry}, runFailed
-		next.Report = "The worker's run stopped before it gave a result.\n\nWhat went wrong: " + failed.Error()
+		next.Report = "The worker's run stopped before it gave a result.\n\n" + wentWrong + failed.Error()
 		// A program that exited badly, git or claude, is hq's own failure. A spent share and what the worker returned
 		// are not.
 		if errors.Is(failed, errBudget) {
@@ -589,7 +589,7 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 			return position{Turn: told, Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since}
 		}
 		next.Kind, next.Options, next.Cause = failure, []string{retry}, toolFailed
-		next.Report = "hq could not make the secret the worker asked for.\n\nWhat went wrong: " + err.Error()
+		next.Report = "hq could not make the secret the worker asked for.\n\n" + wentWrong + err.Error()
 	case run.Status == asking:
 		next.Kind, next.Options, next.Artifacts = decision, run.Options, run.Artifacts
 		// A question links the task's own pull request while that is open, so earlier work can be read beside it.
