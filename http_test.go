@@ -961,11 +961,12 @@ func TestPushAsksOneShortQuestion(t *testing.T) {
 		wantBody string
 	}{
 		{name: "a first line that asks is sent up to its question", report: "Publish the draft? It is ready.\nIt has 3 posts.", wantBody: "Publish the draft?"},
-		{name: "a first line that does not ask is followed by the question the card asks", report: "Blog draft ready.\nPublish it?", wantBody: "Blog draft ready. What should the worker do?"},
-		{name: "a question mark inside a link does not end the question", report: "See https://example.com/?page=2 for it.", wantBody: "See https://example.com/?page=2 for it. What should the worker do?"},
+		{name: "a first line that does not ask is followed by the question the card asks", report: "Blog draft ready.\nPublish it?", wantBody: "Blog draft ready: what should the worker do?"},
+		{name: "a question mark inside a link does not end the question", report: "See https://example.com/?page=2 for it.", wantBody: "See https://example.com/?page=2 for it: what should the worker do?"},
 		// A long line is cut to 100 characters, counted as characters and not bytes.
 		{name: "a long question is cut and still asks", report: strings.Repeat("é", 150) + "?", wantBody: strings.Repeat("é", 99) + "…?"},
-		{name: "a long line is cut and the question follows", report: strings.Repeat("é", 150) + ".", wantBody: strings.Repeat("é", 99) + "… What should the worker do?"},
+		{name: "a long line is cut and the question follows", report: strings.Repeat("é", 150) + ".", wantBody: strings.Repeat("é", 99) + "…: what should the worker do?"},
+		{name: "an empty report is the question the card asks", report: "", wantBody: "What should the worker do?"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			turns := agents(t)
@@ -977,7 +978,7 @@ func TestPushAsksOneShortQuestion(t *testing.T) {
 
 			begin(t, turns, assign(t, started, cookie, greeting, repo)).print <- needs(t, test.report, "Yes")
 
-			waitForCard(t, started, cookie, test.report[:10])
+			waitForCard(t, started, cookie, "What should the worker do?")
 			require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
 			assert.Equal(t, filepath.Base(repo), device.open(t, device.received()[0].body)["title"])
 			assert.Equal(t, test.wantBody, device.open(t, device.received()[0].body)["body"])
@@ -2583,7 +2584,7 @@ func TestWorkersCardIsPushedAtOnce(t *testing.T) {
 	review := waitForCard(t, started, cookie, "go test passes")
 	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
 	// The push names the repository, and asks about the worker's report.
-	assert.Equal(t, map[string]string{"title": filepath.Base(repo), "body": "The greeting ends with an exclamation mark. go test passes. Accept this work?", "url": "/?" + review + "#" + review},
+	assert.Equal(t, map[string]string{"title": filepath.Base(repo), "body": "The greeting ends with an exclamation mark. go test passes: accept this work?", "url": "/?" + review + "#" + review},
 		device.open(t, device.received()[0].body))
 }
 

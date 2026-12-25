@@ -197,7 +197,7 @@ A device on the tailnet is stored in `~/.hq/device` by its Tailscale node, as `t
 
 Tap "Turn on notifications" on the Queue page. `hq` then sends a push the moment a worker's card arrives: nobody sits at a worker's terminal.
 
-A push names the task's repository, for example "shop", and asks one short question, which shows on the lock screen. It is the first question in the first line of what was asked: "Can the worker run git push origin main?" for a command, or the question a card's summary opens with. A first line that asks nothing, such as the worker's report when there is no summary, is followed by the question its card asks, such as "Accept this work?". What was asked is cut to 100 characters. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
+A push names the task's repository, for example "shop", and asks one short question, which shows on the lock screen. It is the first question in the first line of what was asked: "Can the worker run git push origin main?" for a command, or the question a card's summary opens with. A first line that asks nothing, such as the worker's report when there is no summary, is followed, after a colon, by the question its card asks, so the push is one question: "Blog draft ready: accept this work?". What was asked is cut to 100 characters. The push is encrypted for the device, so the push service cannot read it. Tapping it opens the queue at that card.
 
 A tap on a notification opens only a page of `hq`'s own. A notification that names any other address opens the Queue.
 
