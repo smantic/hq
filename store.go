@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,8 +92,27 @@ func (e entry) Where() string {
 	return name
 }
 
-// Waiting is how long the ask has been open.
-func (e entry) Waiting() string { return time.Since(e.Created).Truncate(time.Second).String() }
+// Waiting is how long the ask has been open, in words.
+func (e entry) Waiting() string { return elapsed(time.Since(e.Created)) }
+
+// elapsed says a span of time in words, in the largest of seconds, minutes, hours and days it holds one of.
+func elapsed(span time.Duration) string {
+	count, unit := span/time.Second, "second"
+	switch {
+	case span < time.Second:
+		return "under a second"
+	case span >= 24*time.Hour:
+		count, unit = span/(24*time.Hour), "day"
+	case span >= time.Hour:
+		count, unit = span/time.Hour, "hour"
+	case span >= time.Minute:
+		count, unit = span/time.Minute, "minute"
+	}
+	if count == 1 {
+		return "1 " + unit
+	}
+	return strconv.Itoa(int(count)) + " " + unit + "s"
+}
 
 // unapproved is whether an agent added the task and the user has not approved it. The orchestrator reads none of it.
 func (e entry) unapproved() bool { return e.Pending && e.Moved == "" }

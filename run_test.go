@@ -348,7 +348,7 @@ func TestQuietWorkerOnTheWorkersRunnerIsStoppedByRetry(t *testing.T) {
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greetingTask, repo)
 	worker := begin(t, turns, id)
-	quiet := waitForCard(t, started, cookie, "The worker has made no call for 300ms.")
+	quiet := waitForCard(t, started, cookie, "The worker has made no call for under a second.")
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {quiet}, "q0": {"Retry"}}).status)
 

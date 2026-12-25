@@ -51,7 +51,7 @@ func (j *job) clarify(ctx context.Context) (position, bool, error) {
 	case err != nil:
 		return position{ //nolint:nilerr // the failure is reported to the user in the position
 			Phase: waiting, By: device, Turn: j.at.Turn, Kind: failure,
-			Report:  "The orchestrator could not read the task before its worker started: " + err.Error(),
+			Report:  "The orchestrator could not read the task before its worker started.\n\nWhat went wrong: " + err.Error(),
 			Options: []string{retry}, Cause: toolFailed,
 		}, true, nil
 	case len(open) > 0:

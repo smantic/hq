@@ -45,11 +45,14 @@ import (
 //go:embed pages.html
 var pagesHTML string
 
-var pages = template.Must(template.New("pages").Funcs(template.FuncMap{"points": points}).Parse(pagesHTML))
+var pages = template.Must(
+	template.New("pages").Funcs(template.FuncMap{"points": points, "elapsed": elapsed}).Parse(pagesHTML),
+)
 
-// static holds what a browser fetches without the device cookie: the push worker and the home-screen manifest.
+// static holds what a browser fetches without the device cookie: the pages' style and script, the push worker and
+// the home-screen manifest.
 //
-//go:embed sw.js manifest.json
+//go:embed pages.css pages.js sw.js manifest.json
 var static embed.FS
 
 const (
@@ -88,7 +91,7 @@ const (
 	// rejected is how a task closes whose pull request was closed on GitHub without merging, and gitHub who closed it.
 	rejected = "reject"
 	gitHub   = "github"
-	// goalMet is how a task hq added for a goal closes when the goal's check passes before any worker started it.
+	// goalMet is how a task hq added for a goal closes when the goal's check passes while the task is open.
 	goalMet = "met"
 	// stillOpen is the word for a task that has not closed, and inLine the state of one that waits for a worker.
 	stillOpen = "open"
@@ -480,6 +483,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /hook", s.hook)
 	mux.HandleFunc("POST /github", s.webhook)
 	mux.HandleFunc("POST /ask", s.ask)
+	mux.HandleFunc("DELETE /ask", s.ask)
 	mux.HandleFunc("POST /mcp", s.tools)
 	mux.HandleFunc("POST /answer", s.answer)
 	mux.HandleFunc("POST /subscribe", s.subscribe)
@@ -489,8 +493,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /chat", s.talk)
 	mux.HandleFunc("POST /principles", s.revise)
 	mux.HandleFunc("POST /log", s.review)
-	mux.Handle("GET /sw.js", http.FileServerFS(static))
-	mux.Handle("GET /manifest.json", http.FileServerFS(static))
+	for _, name := range []string{"/pages.css", "/pages.js", "/sw.js", "/manifest.json"} {
+		mux.Handle("GET "+name, http.FileServerFS(static))
+	}
 	mux.HandleFunc("GET /pair", s.pair)
 	mux.HandleFunc("GET /log", s.logPage)
 	mux.HandleFunc("GET /principles", s.principlePage)
@@ -694,6 +699,7 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 			Created: now,
 			Subject: describe(event.Tool, event.Input),
 		},
+		Choices: []choice{choices(permission, []string{allow, deny})},
 		tool:    event.Tool,
 		input:   input,
 		blocked: event.Name == "PermissionDenied",
@@ -702,10 +708,15 @@ func (s *server) hook(w http.ResponseWriter, r *http.Request) {
 	if ask.blocked {
 		ask.Subject += "\n\nAuto mode blocked this: " + flat(event.Reason)
 	}
-	ask.Subject += "\n\nAllow lets the worker run this once. " +
-		"Deny keeps it from running, and the worker goes on without it."
+	// Input that is no object names no command, and the alert names the tool instead.
+	var called struct{ Command string }
+	_ = json.Unmarshal(event.Input, &called)
+	wants := "Can the worker use " + event.Tool + "?"
+	if called.Command != "" {
+		wants = "Can the worker run " + flat(called.Command) + "?"
+	}
 	// Nobody sits at a worker's terminal, so the push goes at once. One that fails still leaves the card on the queue.
-	s.push(r.Context(), ask.entry, describe(event.Tool, event.Input))
+	s.push(r.Context(), ask.entry, wants)
 	s.hold(w, r, ask)
 }
 
@@ -764,15 +775,24 @@ func (s *server) push(ctx context.Context, card entry, asked string) {
 	if quiet {
 		return
 	}
-	// Only the first line of what was asked is sent, cut short: enough to judge it from the lock screen.
+	// The lock screen shows a short question: the first one in the first line of what was asked, or that line and
+	// then the question its kind of card asks, which opens the card's legend.
 	line, _, _ := strings.Cut(strings.TrimSpace(asked), "\n")
+	end := "."
+	if asks, _, found := strings.Cut(legends[card.Kind], "? "); found {
+		end = ". " + asks + "?"
+	}
+	if at := strings.Index(line+" ", "? "); at >= 0 {
+		line, end = line[:at], "?"
+	}
+	line = strings.TrimRight(line, ".!:;, ")
 	if brief := []rune(line); len(brief) > pushBrief {
-		line = strings.TrimSpace(string(brief[:pushBrief-1])) + "…"
+		line, end = strings.TrimSpace(string(brief[:pushBrief-1]))+"…", strings.TrimPrefix(end, ".")
 	}
 	// A map of strings always encodes.
 	message, _ := json.Marshal(map[string]string{
-		"title": card.Where() + " · " + card.Kind,
-		"body":  line,
+		"title": card.Where(),
+		"body":  strings.TrimPrefix(line+end, ". "),
 		"url":   "/?" + card.ID + "#" + card.ID,
 	})
 	// Every subscribed device is tried: one that fails does not keep the push from the rest.
@@ -1227,6 +1247,12 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 	// The card's id is made from the whole body.
 	// So a resend is the same card, and no caller can name a card that is not its own.
 	id := outsideID + digest(string(body))
+	// The asker takes its question back with the same body: the card leaves the Queue unanswered, and is not logged.
+	if r.Method == http.MethodDelete {
+		s.release(func(h *held) bool { return h.ID == id })
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	s.mu.Lock()
 	prior, err := load(s.asks, id)
 	at := slices.IndexFunc(s.open, func(h *held) bool { return h.ID == id })
@@ -1293,8 +1319,14 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	// Two empty strings compare equal, so a closed server refuses before comparing.
 	if s.code == "" || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("code")), []byte(s.code)) != 1 {
-		http.Error(w, "That code does not work. Each code works once, and a restart of hq ends it. "+
-			"For a new one, tap Pair another device on the Queue page of a paired device.", http.StatusForbidden)
+		const refused = "That code does not work. Each code works once, and a restart of hq ends it. " +
+			"For a new one, tap Pair another device on the Queue page of a paired device."
+		// A link opened in a browser gets the pairing page, with the reason beside its box.
+		if strings.Contains(r.Header.Get("Accept"), "text/html") {
+			render(w, http.StatusForbidden, "pair", map[string]string{"Code": r.URL.Query().Get("code"), "Refused": refused})
+			return
+		}
+		http.Error(w, refused, http.StatusForbidden)
 		return
 	}
 	value, previous := rand.Text()+rand.Text(), maps.Clone(s.devices)
@@ -2034,7 +2066,7 @@ func worded(tasks []entry, number map[string]int, waiting map[string]bool, queue
 		ahead, waits := queued[task.ID]
 		switch {
 		case !task.Answered.IsZero():
-			states[task.ID] = status{"closed", task.Answer}
+			states[task.ID] = status{"closed", cmp.Or(endings[ending{task.Answer, task.By}], task.Answer)}
 		case waiting[task.ID]:
 			states[task.ID] = status{"waiting", "waiting on you"}
 		case waits && task.Start.After(time.Now()):
@@ -3247,7 +3279,7 @@ func (s *server) improve(
 	return true
 }
 
-// ending is how a task closed, as the digest words it: its answer and who gave it.
+// ending is how a task closed, as the Tasks page and the digest word it: its answer and who gave it.
 type ending struct{ Answer, By string }
 
 var endings = map[ending]string{
@@ -3257,7 +3289,7 @@ var endings = map[ending]string{
 	{rejected, gitHub}:       "closed on GitHub without merging",
 	{canceled, device}:       "canceled by you",
 	{canceled, orchestrator}: "canceled by the orchestrator, on your word",
-	{goalMet, orchestrator}:  "closed by hq before any work, as its goal was met",
+	{goalMet, orchestrator}:  "closed by hq, as other work met its goal",
 }
 
 // digest logs on the Log, with no push, each task closed since the last digest and the goal it met, each loop that ran
@@ -3663,12 +3695,12 @@ func closings(tasks []entry, later map[string][]ruling, found []contradiction, n
 			Machine: task.Machine,
 			Created: now,
 			By:      orchestrator,
-			Subject: "Your decision of " + made.day.Format(time.DateOnly) + " goes against this open task, so the " +
+			Subject: "Your decision of " + made.day.Format("Jan 2") + " goes against this open task, so the " +
 				"review proposes to close it. Its questions wait until you answer.\n\nDecision: " + made.text +
 				"\n\nWhy: " + strings.TrimSpace(against.Why),
 		})
-		told += "\n\nProposed to close, in " + task.Dir + ": " + cut(task.Subject) + "\nIt goes against the decision of " +
-			made.day.Format(time.DateOnly) + ": " + cut(made.text)
+		told += "\n\nProposed to close, in " + task.Where() + ": " + cut(task.Subject) +
+			"\nIt goes against the decision of " + made.day.Format("Jan 2") + ": " + cut(made.text)
 	}
 	return cards, told
 }
@@ -3686,13 +3718,13 @@ func (s *server) recheck(stale []entry, verdicts []verdict, now time.Time) strin
 		switch word.Verdict {
 		case "happens":
 			offer.Stops, offer.Unverified = cmp.Or(strings.TrimSpace(word.Stops), offer.Stops), ""
-			told += "\n\nStill happens, in " + offer.Dir + ": " + cut(offer.Subject) + "\nNow: " + offer.Stops
+			told += "\n\nStill happens, in " + offer.Where() + ": " + cut(offer.Subject) + "\nNow: " + offer.Stops
 		case "fixed":
 			offer.Answered, offer.By, offer.Answer = now, orchestrator, "Withdrawn: "+cmp.Or(why, "it is fixed.")
-			told += "\n\nWithdrawn, in " + offer.Dir + ": " + cut(offer.Subject) + "\n" + why
+			told += "\n\nWithdrawn, in " + offer.Where() + ": " + cut(offer.Subject) + "\n" + why
 		default:
 			offer.Unverified = cmp.Or(why, "The review did not say.")
-			told += "\n\nNot verified, in " + offer.Dir + ": " + cut(offer.Subject) + "\n" + offer.Unverified
+			told += "\n\nNot verified, in " + offer.Where() + ": " + cut(offer.Subject) + "\n" + offer.Unverified
 		}
 		if write(s.asks, offer) != nil {
 			continue
@@ -3790,10 +3822,9 @@ func (s *server) round(ctx context.Context, dir string) {
 			tries, last = tries+1, tried
 		}
 		check := checked.FindStringSubmatch(words)
-		// A task no worker has started is not needed once its goal's check passes, so hq closes it with its cards.
-		_, unstarted := os.Stat(filepath.Join(s.trees, last.ID, ".git"))
-		if tries > 0 && last.Answered.IsZero() && check != nil && unstarted != nil &&
-			s.passes(ctx, dir, commit, folder, check[1]) && s.settle(last.ID, goalMet, orchestrator) == nil {
+		// An open task is not needed once its goal's check passes.
+		if tries > 0 && last.Answered.IsZero() && check != nil && s.passes(ctx, dir, commit, folder, check[1]) &&
+			s.retire(ctx, last) == nil {
 			read = append(read, goal{Words: heading, Met: true, Last: last.ID})
 			continue
 		}
@@ -3829,6 +3860,22 @@ func (s *server) round(ctx context.Context, dir string) {
 	if added > 0 && open+added > 1 {
 		s.reorder(ctx)
 	}
+}
+
+// retire closes an open task whose goal other work met, with its cards. Its pull request closes first, so none merges
+// after: one that will not, as when it merged meanwhile, leaves the task to its own end.
+func (s *server) retire(ctx context.Context, task entry) error {
+	if task.Pull != 0 {
+		closing, stop := context.WithTimeout(ctx, gitTimeout)
+		_, err := s.run(
+			closing, task.Machine, "", task.Dir, "", "gh", "pr", "close", strconv.Itoa(task.Pull), "--repo", task.Repo,
+		)
+		stop()
+		if err != nil {
+			return fmt.Errorf("closing the pull request of task %s: %w", task.ID, err)
+		}
+	}
+	return s.settle(task.ID, goalMet, orchestrator)
 }
 
 // branch is the commit of the branch tasks in dir start from: origin's, fetched now, for a repository on GitHub.
@@ -4195,8 +4242,12 @@ func stranger(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this device is not paired", http.StatusUnauthorized)
 		return
 	}
-	render(w, http.StatusUnauthorized, "pair", r.URL.Query().Get("code"))
+	render(w, http.StatusUnauthorized, "pair", map[string]string{"Code": r.URL.Query().Get("code")})
 }
+
+// policy is the content security policy of every page.
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+	"manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 func render(w http.ResponseWriter, status int, page string, data any) {
 	var out bytes.Buffer
@@ -4206,8 +4257,8 @@ func render(w http.ResponseWriter, status int, page string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// No other page may frame this one and place its own button under a tap, and no picture comes from elsewhere.
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; img-src 'self'")
+	// A page runs, shows and sends only what hq itself serves, and no other page may frame it.
+	w.Header().Set("Content-Security-Policy", policy)
 	w.WriteHeader(status)
 	_, _ = w.Write(out.Bytes())
 }
