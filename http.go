@@ -2253,11 +2253,12 @@ func (s *server) workerPage(w http.ResponseWriter, r *http.Request) {
 		Working   []agent
 		Busy      int
 		Waiting   int
+		Open      bool
 		Projects  []shared
 		Workflow  string
 	}{
-		cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy, budgets,
-		s.history,
+		cmp.Or(host, "this machine"), s.temporal != nil, others, unreached, working, busy, len(working) - busy,
+		slices.ContainsFunc(tasks, func(task entry) bool { return task.Answered.IsZero() }), budgets, s.history,
 	})
 }
 

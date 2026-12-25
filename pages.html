@@ -282,7 +282,7 @@
     {{if not .Waits}}<p class="doing">{{.Doing}}</p>{{end}}
   </article>
   {{else}}
-  <p class="empty">No agent is working. Add a task on the Tasks page, and an agent starts on it.</p>
+  <p class="empty">No agent is working. {{if .Open}}The Tasks page says what each open task waits for.{{else}}Add a task on the Tasks page, and an agent starts on it.{{end}}</p>
   {{end}}
   <article>
     <header><b>{{.Host}}</b> <span>this machine</span></header>
