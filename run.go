@@ -122,7 +122,8 @@ func (s *server) run(ctx context.Context, machine, id, dir, input, name string, 
 // carry has the runner on machine run one command, and returns what it printed there.
 func (s *server) carry(ctx context.Context, machine, id, dir, input, name string, args []string) (string, error) {
 	if s.temporal == nil {
-		return "", fmt.Errorf("hq was started without -temporal, so it cannot reach %s", machine)
+		return "", fmt.Errorf("hq is not set up to run work on other machines, so it cannot reach %s. "+
+			"To set it up, follow Tasks on another machine in hq's README", machine)
 	}
 	// A command no runner took never ran, so it is started again while ctx and hq last: a machine that is off is
 	// waited for.
@@ -161,8 +162,8 @@ func (s *server) carry(ctx context.Context, machine, id, dir, input, name string
 		}
 		switch {
 		case err != nil && untaken:
-			return "", fmt.Errorf("%w on %s took the command. Start one there with: "+
-				"hq -temporal <address> -runner %s", errNoRunner, machine, machine)
+			return "", fmt.Errorf("%w on %s took the command. Start hq's runner there, "+
+				"as Tasks on another machine in hq's README says", errNoRunner, machine)
 		case err != nil:
 			return "", fmt.Errorf("%s on %s: %w", name, machine, err)
 		case done.Failure != "":

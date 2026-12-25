@@ -220,6 +220,36 @@ func TestWorkWaitingOnATaskToFixCIMergesOnceSomeoneElseFixesItsBranch(t *testing
 	assert.Empty(t, turns)
 }
 
+func TestWorkWaitingOnATaskToFixCIMergesAfterARestartOnceItsBranchWasFixed(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := scripted(t, "#!/bin/sh\n[ -e fixed ]\n")
+	address, store, home := temporal(t), t.TempDir(), t.TempDir()
+	started := start(t, store, home, "-temporal", address, "-poll", "10ms")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(`{"text":"Make the CI script pass on main","dir":"` + repo + `"}`)
+	require.Eventually(t, func() bool { return fixFor(t, started, id) != "" }, patience, tick)
+	// The task to fix CI waits on the user's answer, so it has no worker running when hq stops.
+	begin(t, turns, fixFor(t, started, id)).print <- typed(greetingAsk)
+	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, 0, started.stop())
+
+	// While hq is stopped, someone else fixes the branch, and a fetch in the checkout brings the fix in before hq starts.
+	fixed := ahead(t, bare)("fixed", "")
+	require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", fixed).Run())
+	require.NoError(t, exec.Command("git", "-C", repo, "fetch", "-q", "origin").Run())
+
+	// The branch is no longer where the checks failed, so the next hq checks the work again, and it merges.
+	again := start(t, store, home, "-temporal", address, "-poll", "10ms")
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	assert.Contains(t, page(again, cookie, "/log").body, "hq ran .github/scripts/ci on the worker&#39;s commit merged with the repository&#39;s branch: passed.")
+}
+
 func TestWorkHqCouldNotMergeIsLeftToTheUserWhenNoTaskWouldUnblockIt(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -1184,9 +1214,11 @@ func TestCardClosesItsTaskWithNoWorkerTurnAndNoChecklist(t *testing.T) {
 		{"QuestionCloseTask", true, showQuestion, url.Values{"q0": {"Close task"}}},
 		{"DecisionCloseTask", false, showDecision, url.Values{"q0": {"Close task"}}},
 		{"ReviewCloseTask", false, showReview, url.Values{"q0": {"Close task"}}},
+		{"FailureCloseTask", false, showFailure, url.Values{"q0": {"Close task"}}},
 		{"QuestionTyped", true, showQuestion, url.Values{"q0other": {"close this task its reachable now"}}},
 		{"DecisionTyped", false, showDecision, url.Values{"q0other": {"close this task its reachable now"}}},
 		{"ReviewTyped", false, showReview, url.Values{"q0other": {"Cancel the task, it works now"}}},
+		{"FailureTyped", false, showFailure, url.Values{"q0other": {"close the task, it is not needed"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			kinds := []string{criteriaAsk}
@@ -1383,4 +1415,13 @@ func showReview(t *testing.T, turns, lists <-chan turn, started site, cookie, id
 	commit(t, worker.dir, "greeting.txt", "Hello!\n")
 	worker.print <- typed(greetingDone)
 	return waitForCard(t, started, cookie, "Not merged: no GitHub Actions workflow checks this work")
+}
+
+// showFailure has the worker stop without finishing or asking, which comes to the user on a failure card, and returns
+// the card's id.
+func showFailure(t *testing.T, turns, lists <-chan turn, started site, cookie, id string) string {
+	t.Helper()
+	next(t, lists).print <- typed(checked)
+	begin(t, turns, id).print <- typed(`{"status":"blocked","report":"Waiting on CI","options":[]}`)
+	return waitForCard(t, started, cookie, "The worker stopped without finishing its work or asking you anything.")
 }

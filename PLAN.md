@@ -376,6 +376,7 @@ One line for each piece. A new piece is a new line at the end.
 - A held task waits only for the tasks the orchestrator put ahead of it, not for one `hq` added to unblock other work. On 2026-12-25 the five other goals of smantic/bank's wallet waited behind the task to fix its CI, which waited on his tap.
 - Work that waits on a task to fix CI or `hq` is checked again once its branch on GitHub moves, read every `-poll` as GitHub's webhook cannot reach `hq` on ripper, and it passes when what would land passes. On 2026-12-25 smantic/bank's wallet key waited on such a task after another agent had fixed the branch, and its worker's own commit still held the broken branch.
 - `hq`'s own pages, cards, phone alerts and terminal UI are held to his design standard of 2026-12-24: names not paths, each card leading with its question in large type, a phone alert as one short question, Close and Cancel set apart and asking once, what failed in its own words under Details, an empty page saying what to do, and every page checked at 320px by the layout test.
+- Work that waits on a task to fix CI or `hq` keeps the commit of the branch its checks failed on, and is checked again once the branch on GitHub is elsewhere, also after a restart. Compared with the branch as last fetched, work parked before a restart missed a fix that another task's fetch had brought in first.
 
 ### Tests
 
