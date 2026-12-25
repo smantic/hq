@@ -2175,7 +2175,7 @@ func TestTaskAnAgentAddsIsListedAndGetsNoWorkerUntilTheUserApprovesIt(t *testing
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, `<header data-kind="approval"><span>#1</span> <b>`)
 	assert.NotContains(t, queue, `<details class="task">`)
-	assert.Contains(t, queue, "<legend>Start this task? Words you type start it too, added to it as changes.</legend>")
+	assert.Contains(t, queue, "<legend>Start this task? Or type changes to it, and it starts with them.</legend>")
 	assert.Contains(t, queue, `<button name="q0" value="Approve">Approve<small>A worker starts it.</small></button>`)
 	assert.Contains(t, queue, `<summary>Close this task</summary>`+"\n    "+`<form method="post" action="/answer"><input type="hidden" name="id" value="`+asked+
 		`"><p>Closes it without starting it.</p><button name="q0" value="Cancel" class="stop">Close task #1</button></form>`)
@@ -4932,7 +4932,7 @@ func TestReviewOfClosedTasksProposesTasksForTheUserToAdd(t *testing.T) {
 	// Only a directory a task has used gets a proposal, and only the first three are kept.
 	proposed := waitForCard(t, started, cookie, "Say in the worker rules that a task can be canceled")
 	queue := page(started, cookie, "/").body
-	assert.Contains(t, queue, "<legend>Add this task? Words you type add it too, with your words as changes.</legend>")
+	assert.Contains(t, queue, "<legend>Add this task? Or type changes to it, and it is added with them.</legend>")
 	assert.Contains(t, queue, `<button name="q0" value="Add task">Add task<small>Adds it to your tasks.</small></button>`)
 	assert.Contains(t, queue, `<button name="q0" value="Dismiss">Dismiss<small>Adds nothing. The next review is told you dismissed it.</small></button>`)
 	assert.Contains(t, queue, "Third")
@@ -5293,7 +5293,7 @@ func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testin
 	// The idea is a card for the user to add, with the budget its loop recommends.
 	proposed := waitForCard(t, started, cookie, "Say on the Tasks page what each button does")
 	queue := page(started, cookie, "/").body
-	assert.Contains(t, queue, "<legend>Add this task? Words you type add it too, with your words as changes.</legend>")
+	assert.Contains(t, queue, "<legend>Add this task? Or type changes to it, and it is added with them.</legend>")
 	assert.Contains(t, queue, `<p class="about">If you add it, it may use 3 points.</p>`)
 	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/log").body, "<span>loop</span>") == 3 }, patience, tick)
 	log := page(started, cookie, "/log").body

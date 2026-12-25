@@ -440,8 +440,8 @@ var legends = map[string]string{
 	decision:   "What should the worker do? Pick an answer, or type your own, and the worker goes on with it.",
 	review:     "Accept this work? Or type what to change, and the worker gets your words.",
 	failure:    "What should hq do next? Pick an answer, or type what the worker should do instead.",
-	approval:   "Start this task? Words you type start it too, added to it as changes.",
-	proposal:   "Add this task? Words you type add it too, with your words as changes.",
+	approval:   "Start this task? Or type changes to it, and it starts with them.",
+	proposal:   "Add this task? Or type changes to it, and it is added with them.",
 	closing:    "Close this task, or keep it? Words you type keep it.",
 }
 
