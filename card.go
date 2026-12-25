@@ -31,6 +31,12 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 	// Each showing of the card is a card of its own, so a tap on one from before hq restarted is refused.
 	asked.ID = uuid.New().String()
 	card := j.card(asked)
+	// However the wait ends, the work waits on no task with no card any more.
+	defer func() {
+		j.site.mu.Lock()
+		delete(j.site.parked, j.task.ID)
+		j.site.mu.Unlock()
+	}()
 	// Finished work on GitHub is merged with its branch each time GitHub's webhook says that branch moved, so a conflict
 	// goes back to its worker at once. A worker's question is read again then, as its options may no longer hold.
 	base := ""
@@ -38,28 +44,24 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		base, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
 	}
 	pushed := j.listen(base)
+	// Work that waits with no card on a task to fix CI or hq is checked again once its branch moves, which someone else
+	// may have fixed. GitHub's webhook may never reach hq, so hq reads the branch on GitHub every poll.
+	var polled <-chan time.Time
+	branch, seen := "", ""
+	if j.hosted != "" && j.at.Waits != "" && j.at.Cause == stalled && j.site.poll > 0 {
+		branch, _ = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
+		seen, _ = j.git(ctx, j.task.Dir, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+branch)
+	}
+	if branch != "" {
+		ticker := time.NewTicker(j.site.poll)
+		defer ticker.Stop()
+		polled = ticker.C
+	}
 	told := digest(fmt.Sprint(j.at))
 	for shown := false; ; {
-		// The channel is taken before the task is read, so a close between the two still wakes this.
-		var changed chan struct{}
-		j.site.mu.Lock()
-		fix, err := load(j.site.tasks, j.at.Waits)
-		if j.at.Waits != "" && err == nil {
-			changed = j.site.changed
-		}
-		// Work waits on a task that fixes hq's process with no card, unless that task closes unmerged. Checked under the
-		// lock that settle holds, so a canceled task never gains a card.
-		showing := !shown && (changed == nil || fix.Cause == "")
-		if showing && ctx.Err() != nil {
-			j.site.mu.Unlock()
-			return j.at, ctx.Err()
-		}
-		if showing {
-			j.site.open, shown = append(j.site.open, card), true
-		}
-		j.site.mu.Unlock()
-		if showing {
-			j.tell(ctx, card, told)
+		fix, changed, err := j.show(ctx, card, told, &shown)
+		if err != nil {
+			return j.at, err
 		}
 		if changed != nil && !fix.Answered.IsZero() {
 			if next, goes := j.unblocked(asked, card, fix); goes {
@@ -70,6 +72,13 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 		}
 		select {
 		case <-changed:
+		case <-polled:
+			listed, err := j.git(ctx, j.task.Dir, "ls-remote", origin, "refs/heads/"+branch)
+			head, _, _ := strings.Cut(listed, "\t")
+			if err == nil && head != "" && head != seen {
+				j.at.Phase, j.at.Waits = settling, ""
+				return j.at, nil
+			}
 		case <-pushed:
 			// listen is taken before origin is fetched, so a push that lands during the fetch still wakes this.
 			pushed = j.listen(base)
@@ -89,6 +98,38 @@ func (j *job) wait(ctx context.Context, asked entry) (position, error) {
 			return j.at, ctx.Err()
 		}
 	}
+}
+
+// show reads the task the work waits on, with the channel closed when a task changes, and puts the card on the queue
+// once. Work that waits on a task to fix CI or hq's process gets no card, unless that task closes unmerged.
+func (j *job) show(ctx context.Context, card *held, told string, shown *bool) (entry, chan struct{}, error) {
+	// The channel is taken before the task is read, so a close between the two still wakes this.
+	var changed chan struct{}
+	j.site.mu.Lock()
+	fix, err := load(j.site.tasks, j.at.Waits)
+	if j.at.Waits != "" && err == nil {
+		changed = j.site.changed
+	}
+	// Checked under the lock that settle holds, so a canceled task never gains a card.
+	showing := !*shown && (changed == nil || fix.Cause == "")
+	// The Tasks page says what such work waits on.
+	if changed != nil && fix.Cause != "" && fix.Answered.IsZero() {
+		j.site.parked[j.task.ID] = fix.ID
+	} else {
+		delete(j.site.parked, j.task.ID)
+	}
+	if showing && ctx.Err() != nil {
+		j.site.mu.Unlock()
+		return fix, changed, ctx.Err()
+	}
+	if showing {
+		j.site.open, *shown = append(j.site.open, card), true
+	}
+	j.site.mu.Unlock()
+	if showing {
+		j.tell(ctx, card, told)
+	}
+	return fix, changed, nil
 }
 
 // unblocked is where the work goes once the task made for it has closed, with true. Merged, the work goes on as Retry

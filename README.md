@@ -46,6 +46,8 @@ The store holds `asks/` (answered cards), `tasks/`, `chat/` (messages to the orc
 
 `-quiet` sets how long a worker may hold its slot without making a call before you get a card about it, 30 minutes unless you say: `./hq -quiet 1h ~/hq-store`. `-quiet 0` turns that card off. See the `failure` card below.
 
+`-poll` sets how often `hq` reads a branch on GitHub under work that waits on a task to fix CI or `hq`, a minute unless you say. `-poll 0` turns that off. See [Merging](#merging).
+
 `-orchestrator` runs the turns that answer the Chat page on the runner of that name, so a deploy of `hq` does not cut them short. See [The orchestrator in a container of its own](#the-orchestrator-in-a-container-of-its-own).
 
 `-digest` sets when each evening's digest goes, as the time after midnight in `hq`'s time zone, 18 hours unless you say: `./hq -digest 20h30m ~/hq-store`. `-digest 0` turns the digest off. See [Notifications](#notifications).
@@ -744,6 +746,8 @@ A merge, yours or the orchestrator's, has the same steps:
 20. When no run has started 30 seconds after the push, `hq` first asks GitHub whether the pull request would merge. GitHub runs no workflow on a pull request that conflicts with your branch, so that work goes back to its worker as in step 12, and the pull request is not reopened.
 21. GitHub can list one run of a push a moment after the others. Before `hq` runs any check again because a check GitHub requires has no job of its name, it lists the commit's runs again and waits for each one listed since.
 20. A worker that commits nothing gets no pull request, as GitHub opens none for a branch with no commit of its own. Its card says the work changes nothing, and Accept closes the task with nothing merged.
+22. When the CI script fails on the work but passes on your branch, and your branch has moved past the work, `hq` runs it once more on the work merged with your branch, in a clone where workers run. That merge is what lands and what GitHub's checks read, so if it passes, the work passes. Work begun on a branch that someone fixed since does not go back to its worker.
+23. Work that waits with no card on a task to fix CI or `hq` has its checks run again as soon as its branch on GitHub moves, as someone else may fix the branch first. GitHub's webhook does not reach every `hq`, so `hq` reads the branch on GitHub every minute, or as `-poll` sets. Meanwhile the Tasks page marks the work "waiting for #3 to close". The task to fix CI stays open, and closes as any other.
 
 When one of `hq`'s own tools stops the orchestrator's merge, the orchestrator may add a task to put it right. That happens when git cannot read the repository's branch or the judge does not answer. The orchestrator is shown your words for the work and what the tool said, and picks a repository an earlier task has used. The new task goes first in the order, is never held, and is marked "to unblock #1" on the Tasks page. The blocked work's card says what was added. Once that task merges, the orchestrator checks the blocked work again by itself. If the task is canceled, the card stays for you. The judge reads the new task against what you wrote for the work it unblocks, and it merges under the same rules as any other task, so a change to a `Dockerfile`, CI or deploy file still comes to you. A merge GitHub refuses, a failed test, a judge's refusal and a conflict never get such a task. Each blocked work gets one at most, and a task made this way gets none of its own.
 
@@ -952,6 +956,7 @@ In a worktree of a repository on GitHub, the `origin/` branches are GitHub's, as
 - Orchestrator turns over the task list run one at a time, so a message sent while tasks are being put in order waits for that turn.
 - Work sent back to the worker has already been pushed to its branch.
 - `hq` hears of a push only from GitHub's webhook, and acts only on the `push` and `pull_request` events. A delivery GitHub could not make, as when `hq` was down, is not made again: the conflict is found at the next push or at Accept, and a merged or closed pull request at the next start or within the hour.
+- Work that waits on a task to fix CI or `hq` is the one exception: `hq` reads its branch on GitHub every `-poll`. It compares the branch with the commit it last fetched there, so a move that another task's fetch brought in first is found only at the branch's next move.
 - A restart judges every finished task again, so work that waited for your tap may be merged by the orchestrator instead.
 - A principle is used to answer workers' questions, to order tasks and by the judge. The judge is a model reading it, so a principle such as "always ask me before touching sign-in" stops a merge only as far as the judge applies it: no rule in code checks it.
 - A worker can read `<store>/chat/`, so it can word a question to fit a principle. It still gets only one of its own options back.

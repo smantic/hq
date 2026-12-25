@@ -167,6 +167,10 @@ func TestWorkThatOneFaultOfCIStopsWaitsOnOneTaskToFixIt(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Count(page(started, cookie, "/log").body, "Waiting, with no card, on a task to fix CI or hq.") == 2
 	}, patience, tick)
+	// The Tasks page says what both wait for.
+	require.Eventually(t, func() bool {
+		return strings.Count(page(started, cookie, "/tasks").body, "<span>waiting for #3 to close</span>") == 2
+	}, patience, tick)
 	tasks, err := os.ReadDir(filepath.Join(started.store, "tasks"))
 	require.NoError(t, err)
 	assert.Len(t, tasks, 3)
@@ -182,6 +186,38 @@ func TestWorkThatOneFaultOfCIStopsWaitsOnOneTaskToFixIt(t *testing.T) {
 		asked := calls(t, bare)
 		return strings.Contains(asked, "pr merge hq/"+first+" ") && strings.Contains(asked, "pr merge hq/"+second+" ")
 	}, patience, tick)
+}
+
+func TestWorkWaitingOnATaskToFixCIMergesOnceSomeoneElseFixesItsBranch(t *testing.T) {
+	// The work is checked on top of the fixed branch, which takes a merge commit.
+	identity(t)
+	turns := agents(t)
+	// The script passes only once the repository holds a file named fixed, as on a branch someone has fixed.
+	repo, bare := scripted(t, "#!/bin/sh\n[ -e fixed ]\n")
+	started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(`{"text":"Make the CI script pass on main","dir":"` + repo + `"}`)
+	require.Eventually(t, func() bool { return fixFor(t, started, id) != "" }, patience, tick)
+	fix := fixFor(t, started, id)
+	begin(t, turns, fix)
+
+	// Someone else fixes the branch on GitHub, and no webhook tells hq.
+	fixed := ahead(t, bare)("fixed", "")
+	require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", fixed).Run())
+
+	// hq finds the branch moved and checks the work again. What would land passes, though the worker's own commit
+	// does not, so the judge reads it and it merges with no word to its worker, while the task to fix CI is still open.
+	next(t, turns).print <- typed(passed)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	assert.Contains(t, page(started, cookie, "/log").body, "hq ran .github/scripts/ci on the worker&#39;s commit merged with the repository&#39;s branch: passed.")
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", fix+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "\nanswer: \"\"\n")
+	assert.Empty(t, turns)
 }
 
 func TestWorkHqCouldNotMergeIsLeftToTheUserWhenNoTaskWouldUnblockIt(t *testing.T) {

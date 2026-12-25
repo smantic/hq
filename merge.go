@@ -1152,6 +1152,17 @@ func (m *merge) script(ctx context.Context) string {
 		m.at.Cause = stalled
 		return note + "\nIt fails on the repository's branch too, at " + m.head + "."
 	}
+	// What lands is the work with the branch merged in, as GitHub's checks read it, and the branch may have been fixed
+	// since the worker began. That merge passing is the work passing.
+	if m.tip != m.before && m.task.Machine == "" &&
+		m.site.passes(ctx, m.task.Dir, m.tip, "", ciScript+" > /dev/null 2>&1") {
+		m.ran = "hq ran " + ciScript + " on the worker's commit merged with the repository's branch: passed."
+		m.at.Checks = m.ran
+		return ""
+	}
+	if ctx.Err() != nil {
+		return m.halted(ctx.Err())
+	}
 	m.at.Cause, m.back, m.red = checksFailed, true, true
 	return note
 }
