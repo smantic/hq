@@ -1454,6 +1454,8 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	}
 	// What it reports is shown on a card as it is, so it is asked for plain sentences.
 	assert.Contains(t, worker.flags, "in plain sentences with no Markdown: the user reads it as it is, on a card.")
+	// hq pushes the work after the report, so the report would be out of date on whether it is pushed.
+	assert.Contains(t, worker.flags, "so never say in the report whether it is pushed or merged.")
 	// The user asks about outcomes, so no agent whose words reach them cites a pull request.
 	assert.Contains(t, worker.flags, "Never cite a pull request or its number to the user, who may not have read it: say what the work does or will do.")
 	// The card marks the recommended answer itself, so an option does not say so in its words.

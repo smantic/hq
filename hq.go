@@ -94,6 +94,8 @@ const (
 		"Write the report, and any question, in plain sentences with no Markdown: the user reads it as it is, on a card. " +
 		outcomesOnly +
 		"Never push, merge or switch branches. " +
+		"hq pushes and merges the work after your report, and its card says where the work stands, " +
+		"so never say in the report whether it is pushed or merged. " +
 		"If you need a decision only the user can make, return status " + asking +
 		" with the question in report and two to four options. " +
 		"Write each option as the answer alone, with no word such as Recommended: hq marks the one it recommends. " +

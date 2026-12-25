@@ -394,6 +394,7 @@ One line for each piece. A new piece is a new line at the end.
 - The pictures of the pages, which the judge is shown, give each time in the words the page uses at one fixed moment, such as "waiting 4 minutes", instead of one stand-in date for every time.
 - A phone alert cut at 100 characters, and a task or report the digest cuts at 300, ends after its last whole word, not inside one.
 - The Workers page, and the card of a worker that went quiet, say what an agent is doing in plain words when its call has none of its own, such as "Searching the files", never its search pattern, an undescribed command or a tool's name.
+- A worker is asked not to say whether its work is pushed or merged, which `hq` does after its report: on 2026-12-25 a card said "not pushed" beside the pull request of that same work.
 
 ### Tests
 
