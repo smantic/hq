@@ -81,6 +81,9 @@ const (
 	// outcomesOnly tells each agent whose words reach the user to name outcomes, never a pull request.
 	outcomesOnly = "Never cite a pull request or its number to the user, who may not have read it: " +
 		"say what the work does or will do. "
+	// glance keeps what leads a card, and what its phone alert asks, readable at a glance.
+	glance = "Write what the user reads as plain text: no backticks, asterisks or other Markdown, and no file path, " +
+		"flag, commit or error code. Name what a thing is instead, such as a hidden file or a CI workflow. "
 
 	workerRules = "You are a worker for hq, the user's task list. Do only what the task asks, inside this directory. " +
 		"Run what the task needs to build, run, lint and test. Never deploy, publish, release, push or delete data. " +
@@ -93,6 +96,7 @@ const (
 		"Never push, merge or switch branches. " +
 		"If you need a decision only the user can make, return status " + asking +
 		" with the question in report and two to four options. " +
+		"Write each option as the answer alone, with no word such as Recommended: hq marks the one it recommends. " +
 		"Offer only options you can carry out within these rules, as the repository is now, and that lose no work. " +
 		"Each option is work you do in this task: none waits on a task that does not exist, since you cannot add one. " +
 		"When the task cannot be done as asked, or a test looks wrong, return status " + asking +
@@ -334,7 +338,7 @@ const (
 		"A worker agent made the card: it asks the user for a decision, or for a review of its finished work. " +
 		"First ask what the user is asked to decide, in one short sentence of plain words that ends with a question mark. " +
 		"Then say what each answer leads to, in one more short sentence. " +
-		outcomesOnly +
+		outcomesOnly + glance + "Use at most 40 words in all. " +
 		"For a review, ask whether to accept the change and name what it does, " +
 		"then say why it was not merged without them. " +
 		"Name only what the card and the diff show. " +
@@ -378,9 +382,10 @@ const (
 		"Before the worker starts, list each choice the task leaves open that changes what gets built: " +
 		"one a worker would have to make without the user's word for it, " +
 		"a part of what they asked that it would leave out included. " +
-		"For each, set question to one short question for the user in plain words that says what its answer changes, " +
+		"For each, set question to one short question for the user, with no sentence before it, " +
+		"that says what its answer changes, " +
 		"options to two to four answers, the one you recommend first, and why to one sentence on why that one. " +
-		outcomesOnly +
+		outcomesOnly + glance +
 		"Offer only answers that can be done now and lose or break nothing. " +
 		"An answer that waits on a task that does not exist cannot be done now, since you cannot add one. " +
 		"A choice with one such answer is not a choice: give it with important false. " +

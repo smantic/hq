@@ -25,6 +25,9 @@ func TestUnclearTaskFromTheFormIsAskedAboutBeforeItsWorkerStarts(t *testing.T) {
 	assert.Contains(t, check.stdin, "\n\nThe task:\n"+greetingTask+"\n\n")
 	// Its questions reach the user, so they name outcomes, never a pull request.
 	assert.Contains(t, check.flags, "Never cite a pull request or its number to the user, who may not have read it: say what the work does or will do.")
+	// A question leads its card and is its phone alert, so it comes first and is plain.
+	assert.Contains(t, check.flags, "set question to one short question for the user, with no sentence before it,")
+	assert.Contains(t, check.flags, "Write what the user reads as plain text: no backticks, asterisks or other Markdown, and no file path, flag, commit or error code.")
 	check.print <- typed(`{"questions":[{"question":"Which mark should the greeting end with?","options":["Exclamation mark","Period"],"quote":"","why":"It is how greetings end.","important":true}]}`)
 
 	// The card names its task by number, with the task's text folded under it. It leads with the question, then the

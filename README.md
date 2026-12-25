@@ -543,6 +543,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - A card shows a worker's text as it is, so each worker is asked to write its report and its questions in plain sentences with no Markdown.
 - A `failure` card leads with what stopped. What went wrong, in the words of what failed, follows under Details.
 - A worker, the orchestrator that sums up a card or asks about a task, and the Chat page's replies never cite a pull request or its number to you: each says what the work does or will do.
+- The summary that leads a card, and a question asked before a worker starts, are asked for plain text to read at a glance: no Markdown, no file path, flag, commit or error code, and the question first. A summary is asked to keep to 40 words. A worker is asked not to write "Recommended" in an option, since the card marks it.
 
 #### `question`
 

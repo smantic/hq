@@ -1441,6 +1441,8 @@ func TestTaskFromTheTasksPageGoesToAWorkerInItsOwnWorktree(t *testing.T) {
 	assert.Contains(t, worker.flags, "in plain sentences with no Markdown: the user reads it as it is, on a card.")
 	// The user asks about outcomes, so no agent whose words reach them cites a pull request.
 	assert.Contains(t, worker.flags, "Never cite a pull request or its number to the user, who may not have read it: say what the work does or will do.")
+	// The card marks the recommended answer itself, so an option does not say so in its words.
+	assert.Contains(t, worker.flags, "Write each option as the answer alone, with no word such as Recommended: hq marks the one it recommends.")
 	// No list of commands is given: what a worker may run is auto mode's call.
 	assert.NotContains(t, worker.flags, "--allowedTools")
 	// Beside its three hooks, a merge asks and auto mode blocks a push to the default branch and a release, each of which the user can still allow.

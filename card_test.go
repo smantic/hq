@@ -343,6 +343,9 @@ func TestReviewCardLeadsWithASummaryOfTheChange(t *testing.T) {
 	}
 	// It leads the card, so it names what the work does, never a pull request.
 	assert.Contains(t, summary.flags, "Never cite a pull request or its number to the user, who may not have read it: say what the work does or will do.")
+	// It is read at a glance, on the card and as the phone alert, so it is short and plain.
+	assert.Contains(t, summary.flags, "Write what the user reads as plain text: no backticks, asterisks or other Markdown, and no file path, flag, commit or error code.")
+	assert.Contains(t, summary.flags, "Use at most 40 words in all.")
 	assert.True(t, strings.HasPrefix(summary.stdin, "What the user wrote:\n"+greetingTask+"\n"))
 	assert.Contains(t, summary.stdin, "The card asks for a review.")
 	assert.Contains(t, summary.stdin, "The greeting ends with an exclamation mark. go test passes.")
