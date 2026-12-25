@@ -355,6 +355,8 @@ When the judge looks again at work it turned down, it is also shown its reason t
 
 The judge also reads your principles: the document and the messages kept as principles. Work that breaks one does not do what you asked, so it goes back to its worker with the principle named. Work that a principle leaves to you is risky, so it comes to you. When `hq` cannot read the document, the work comes to you with cause `tools`, since the judge could not hold it to them.
 
+A card that holds work by the second rule names the kind of file and the file, such as "Not merged: this work changes a program, tool.sh, and programs merge only with you." A file whose name or folder starts with a dot is called a hidden file. A file that stops being a link or a program changes one too.
+
 ### Changes that show on the pages
 
 The judge holds work that changes how a repository's pages look to the design standard in your principles. You grade such work until the judge agrees with you.
