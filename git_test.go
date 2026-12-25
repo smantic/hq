@@ -218,13 +218,13 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 			if !test.hosted {
 				assert.NotContains(t, queue, "Review on GitHub")
 				assert.Empty(t, calls(t, bare))
-				assert.NotContains(t, page(started, cookie, "/tasks").body, "pull request")
+				assert.NotContains(t, page(started, cookie, "/tasks").body, `">On GitHub</a>`)
 				return
 			}
 			// The pull request goes from the task's branch into the repository's, titled with the task's id, with what the
-			// user wrote as its text. The Tasks page names it by its number.
+			// user wrote as its text. The Tasks page links to it without citing its number.
 			assert.Contains(t, queue, `<a class="review" href="`+pullRequest+`">Review on GitHub</a>`)
-			assert.Contains(t, page(started, cookie, "/tasks").body, `<a href="`+pullRequest+`">pull request 1</a>`)
+			assert.Contains(t, page(started, cookie, "/tasks").body, `<a href="`+pullRequest+`">On GitHub</a>`)
 			assert.Contains(t, calls(t, bare), "pr create --head hq/"+id+" --base main --title "+id+" --body-file -")
 			body, err := os.ReadFile(filepath.Join(bare, "gh.body"))
 			require.NoError(t, err)
@@ -242,7 +242,7 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 			require.GreaterOrEqual(t, checks, 0)
 			assert.Greater(t, merge, checks)
 			assert.Contains(t, page(started, cookie, "/log").body, pullRequest)
-			assert.Contains(t, page(started, cookie, "/tasks").body, `<a href="`+pullRequest+`">pull request 1</a>`)
+			assert.Contains(t, page(started, cookie, "/tasks").body, `<a href="`+pullRequest+`">On GitHub</a>`)
 			// The user's checkout is left as it was: the work reaches it through a pull from origin.
 			_, err = os.Stat(filepath.Join(repo, "greeting.txt"))
 			require.ErrorIs(t, err, os.ErrNotExist)
