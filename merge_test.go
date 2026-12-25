@@ -1979,6 +1979,24 @@ func TestChangeThatShowsIsGradedByTheUserBeforeTheyAreToldTheJudgesVerdict(t *te
 	assert.Empty(t, turns)
 }
 
+func TestChangeTheUserGradesMarksNoAnswer(t *testing.T) {
+	turns, summaries := scribes(t)
+	repo, _, _ := drawing(t)
+	store := t.TempDir()
+	started := start(t, store, t.TempDir())
+	cookie := pair(t, started)
+	require.NoError(t, os.WriteFile(filepath.Join(store, "principles", "COMMANDMENTS.md"), []byte(designed), 0o600))
+	id := assign(t, started, cookie, blueTask, repo)
+	worker := begin(t, turns, id)
+	paint(t, worker.dir, "queue-phone-1.png", 60)
+	worker.print <- typed(blueDone)
+	next(t, turns).print <- typed(bluePassed)
+
+	// The user grades the change before they see what the judge would do, so the card recommends no answer either.
+	next(t, summaries).print <- typed(`{"summary":"Merge the blue buttons?","recommend":"Accept"}`)
+	waitForCard(t, started, cookie, gradeCard, `<p class="lead">Merge the blue buttons?</p>`)
+	assert.NotContains(t, page(started, cookie, "/").body, `class="recommended"`)
+}
 func TestChangeThatShowsAndMergesOnlyWithTheUserIsNotPutToThemToGrade(t *testing.T) {
 	turns := agents(t)
 	repo, bare, _ := drawing(t)

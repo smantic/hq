@@ -191,7 +191,7 @@ func (j *job) card(asked entry) *held {
 		labels = append(labels, closeTask)
 	}
 	offered := choices(j.at.Kind, labels)
-	offered.Recommended = j.at.Recommend
+	offered.Recommended = cmp.Or(j.at.Recommend, j.at.Advice)
 	// Typed words wait for points on a task that used its budget, so only a number is asked for there.
 	if j.at.Cause == exhausted {
 		offered.Question = "How many points? Its worker goes on with them. Pick an answer, or type another number."
@@ -611,6 +611,15 @@ func (j *job) summarize(ctx context.Context, link string) {
 	fence := rand.Text()
 	prompt := j.brief + "\nThe card asks for a " + j.at.Kind + ". Its text, between two lines that read " + fence + ":\n" +
 		fence + "\n" + j.subject(j.at.Shown, j.at.Checks, link, j.at.Unpushed, j.at.Note) + "\n" + fence + "\n"
+	// Each answer comes with what it does, so the one the turn recommends is picked by what it leads to.
+	prompt += "\nIts options:\n"
+	for _, offered := range choices(j.at.Kind, j.at.Options).Options {
+		prompt += "- " + offered.Label
+		if offered.Does != "" {
+			prompt += ": " + offered.Does
+		}
+		prompt += "\n"
+	}
 	var known []string
 	var tasks []entry
 	if j.at.Kind == decision {
@@ -618,8 +627,7 @@ func (j *job) summarize(ctx context.Context, link string) {
 		tasks, _ = answered(j.site.tasks)
 		j.site.mu.Unlock()
 		known = dirs(tasks)
-		prompt += "\nIts options:\n- " + strings.Join(j.at.Options, "\n- ") + "\n" +
-			"\nThe task's directory: " + j.task.Dir + "\nThe directories on hq's list:\n" + about(known)
+		prompt += "\nThe task's directory: " + j.task.Dir + "\nThe directories on hq's list:\n" + about(known)
 	}
 	// The worker's change alone, from where its branch left the user's. One too large is left out, and the card's text
 	// stands.
@@ -628,13 +636,19 @@ func (j *job) summarize(ctx context.Context, link string) {
 		prompt += "\nThe diff, between two lines that read " + fence + ":\n" + fence + "\n" + diff + "\n" + fence + "\n"
 	}
 	var summary struct {
-		Summary string `json:"summary"`
-		Move    string `json:"move"`
+		Summary   string `json:"summary"`
+		Recommend string `json:"recommend"`
+		Move      string `json:"move"`
 	}
 	// The card holds all it says without a summary, so a turn that fails leaves the summary out.
 	_, err = j.consult(ctx, prompt+"\n"+summaryAsk, summarySchema, summaryRules, &summary)
 	if err == nil {
 		j.at.Summary = flat(summary.Summary)
+	}
+	// The card marks only an answer it offers, and none on a change the user grades before they see the judge's verdict.
+	j.at.Advice = ""
+	if err == nil && j.at.Cause != graded && slices.Contains(j.at.Options, summary.Recommend) {
+		j.at.Advice = summary.Recommend
 	}
 	// The move is offered only to another repository a task has used here, so the turn cannot send the task somewhere new.
 	move := filepath.Clean(strings.TrimSpace(summary.Move))

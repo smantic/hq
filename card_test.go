@@ -364,6 +364,38 @@ func TestReviewCardLeadsWithASummaryOfTheChange(t *testing.T) {
 	}, patience, tick)
 }
 
+func TestReviewCardMarksTheAnswerTheOrchestratorWouldGive(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		recommend string
+		marks     bool
+	}{
+		{name: "an answer the card offers is marked", recommend: "Accept", marks: true},
+		{name: "an answer the card does not offer marks none", recommend: "Merge it now", marks: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns, summaries := scribes(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repository(t))
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greeting.txt", "Hello!\n")
+			worker.print <- typed(greetingDone)
+
+			// The summary is given each answer with what it does, and picks the one it would give.
+			summary := next(t, summaries)
+			assert.Contains(t, summary.stdin, "Its options:\n- Accept: Merges the work, if it changes anything, and closes the task.\n")
+			assert.Contains(t, summary.flags, "Set recommend to the one answer you would give the user, one of the options exactly as written")
+			summary.print <- typed(`{"summary":"Accept the greeting?","recommend":"` + test.recommend + `"}`)
+
+			waitForCard(t, started, cookie, `<p class="lead">Accept the greeting?</p>`)
+			queue := page(started, cookie, "/").body
+			assert.Equal(t, test.marks, strings.Contains(queue, `<button name="q0" value="Accept" class="recommended">Accept <em>Recommended</em>`))
+			assert.Equal(t, test.marks, strings.Contains(queue, `class="recommended"`))
+		})
+	}
+}
+
 func TestDecisionCardAndItsPushLeadWithASummary(t *testing.T) {
 	turns, summaries := scribes(t)
 	repo := repository(t)

@@ -568,6 +568,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The Log shows the orchestrator's and the judge's answers, and a verdict kept from you, without those marks too. An answer of yours shows as you wrote it.
 - A worker is asked not to say in its report whether its work is pushed or merged. `hq` does both after the report, and the card says where the work stands, so a report that said "not pushed" would be out of date by the time you read it.
 - A card a restart shows again says how long it has waited since it was first put up, and the Tasks page counts that time. A card put up again after you answered it waits from then.
+- A `review` or `decision` card left to you marks the answer the orchestrator would give, picked by the turn that sums the card up, from what you asked for, the card and the diff. A card for a change you grade marks none, so your grade is your own.
 
 #### `question`
 
@@ -1129,6 +1130,7 @@ On a device with notifications on, a page opened while `hq` cannot be reached, a
 - The checklist is the orchestrator's reading of your words, which can be wrong. The judge still answers whether the change adds anything your own words do not ask for, so an item that widens the ask stops the merge rather than passing it.
 - A task added before the checklist was built, and one whose checklist turn failed, has none. Neither is written later unless you answer the worker's question.
 - Without Temporal, a restart has each worker give its result again, so that result's card is a new one and says it has waited only since then.
+- A `failure` card other than one for a spent budget, a `permission` card and an `approval` card mark no answer.
 - The rules version is a digest of the rules' text, not `hq`'s commit. A change to the Go rules of a merge does not change it.
 - The review sees at most the 50 latest closed tasks and its own 20 latest proposals, and the first 300 characters of each entry's text. Its proposals are a model's reading of that history, and so is the next review's word on whether a fix helped: the tasks differ, so a count before and after is no experiment.
 - A proposal says what to change and why, in one text. The task it becomes has the same text.
