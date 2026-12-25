@@ -4200,6 +4200,21 @@ func TestWorkersPageSaysNoOtherMachineIsReachableWithoutTemporal(t *testing.T) {
 	assert.Contains(t, page(started, cookie, "/workers").body, "<b>1</b> agent working</p>")
 }
 
+func TestWorkersPageShowsWhoIsWorkingBeforeTheMachines(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	begin(t, turns, assign(t, started, cookie, "First task", repository(t)))
+
+	workers := page(started, cookie, "/workers").body
+
+	// How many agents work, and on what, come first. The machines they run on come after.
+	count, task, machine := strings.Index(workers, "<b>1</b> agent working"), strings.Index(workers, "First task"), strings.Index(workers, "<span>this machine</span>")
+	require.NotEqual(t, -1, count)
+	assert.Less(t, count, task)
+	assert.Less(t, task, machine)
+}
+
 func TestWorkersPageListsTheRunnersOnEachMachinesQueue(t *testing.T) {
 	turns := agents(t)
 	repo, address := repository(t), temporal(t)

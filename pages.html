@@ -269,6 +269,16 @@
 {{define "workers"}}{{template "head" "Workers"}}
 <main>
 <div id="working" data-live>
+  <p class="doing"><b>{{.Busy}}</b> {{if eq .Busy 1}}agent{{else}}agents{{end}} working{{with .Waiting}}, <b>{{.}}</b> waiting on you{{end}}</p>
+  {{range .Working}}
+  <article>
+    <header{{if .Waits}} data-state="{{.State}}"{{end}}><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if .Waits}} <span>{{.Label}}</span>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
+    <p class="answer">{{.Task}}</p>
+    {{if not .Waits}}<p class="doing">{{.Doing}}</p>{{end}}
+  </article>
+  {{else}}
+  <p class="empty">No agent is working. Add a task on the Tasks page, and an agent starts on it.</p>
+  {{end}}
   <article>
     <header><b>{{.Host}}</b> <span>this machine</span></header>
     {{if not .Remote}}<p class="about">Workers run on this machine only. To run them on other machines too, set hq up with Temporal, as its README says.</p>
@@ -282,16 +292,6 @@
     {{range .Runners}}<p class="doing">{{.}}</p>
     {{end}}
   </article>
-  {{end}}
-  <p class="doing"><b>{{.Busy}}</b> {{if eq .Busy 1}}agent{{else}}agents{{end}} working{{with .Waiting}}, <b>{{.}}</b> waiting on you{{end}}</p>
-  {{range .Working}}
-  <article>
-    <header{{if .Waits}} data-state="{{.State}}"{{end}}><span>#{{.Number}}</span> <b>{{.Where}}</b>{{if .Waits}} <span>{{.Label}}</span>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
-    <p class="answer">{{.Task}}</p>
-    {{if not .Waits}}<p class="doing">{{.Doing}}</p>{{end}}
-  </article>
-  {{else}}
-  <p class="empty">No agent is working. Add a task on the Tasks page, and an agent starts on it.</p>
   {{end}}
 </div>
 {{if .Projects}}
