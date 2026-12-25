@@ -187,11 +187,11 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 	}{
 		{"NothingCommitted", func(*testing.T, string) {}, "Not merged: the work changes nothing, so there is nothing to merge. Accept closes the task as it is.", "go test passes"},
 		{"DiffTooLarge", func(t *testing.T, tree string) {
-			commit(t, tree, "greet.go", "package greet\n\n// "+strings.Repeat("long ", 25<<10)+"\n")
+			commit(t, tree, "greet.go", "package greet\n\n// "+strings.Repeat("long ", 55<<10)+"\n")
 		}, "Not merged: the diff is too large to judge.", "greet.go"},
 		// Git would show a binary file as one line. The judge is given its bytes, which here are too many.
 		{"LargeBinaryFile", func(t *testing.T, tree string) {
-			commit(t, tree, "README.md", strings.Repeat("\x00\x01binary", 20<<10))
+			commit(t, tree, "README.md", strings.Repeat("\x00\x01binary", 40<<10))
 		},
 			"Not merged: the diff is too large to judge.", "- README.md: not a text file"},
 		// What kind of file changed decides this in code, whatever a judge would say. A hidden file is not pushed unread,

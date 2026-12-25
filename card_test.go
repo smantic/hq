@@ -637,6 +637,35 @@ func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestWorkTooLargeToJudgeIsJudgedOnceWhatWouldLandOfItFits(t *testing.T) {
+	const held = "Not merged: the diff is too large to judge."
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	// The work carries another task's large file, which has not landed yet, beside its own small change.
+	large := strings.Repeat("long ", 55<<10)
+	commit(t, worker.dir, "words.txt", large)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	waitForCard(t, started, cookie, held)
+
+	// The other task lands the large file as the work has it, so what would land of the work is its own change. hq finds
+	// the move with no webhook, and the judge reads that change alone.
+	later := ahead(t, bare)
+	require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", later("words.txt", large)).Run())
+	judging := next(t, turns)
+	assert.NotContains(t, judging.stdin, "words.txt")
+	assert.Contains(t, judging.stdin, "+++ b/greet.go")
+	judging.print <- typed(passed)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+	assert.Empty(t, turns)
+}
+
 func TestOrchestratorAnswersAWorkersQuestionFromAPrinciple(t *testing.T) {
 	turns, answers := advisers(t)
 	started := start(t, t.TempDir(), t.TempDir())

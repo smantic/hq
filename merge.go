@@ -763,7 +763,7 @@ func (m *merge) judge(ctx context.Context) string {
 	}
 	if len(diff) > diffLimit {
 		m.at.Cause = heldByRule
-		return "Not merged: the diff is too large to judge."
+		return tooLarge
 	}
 	// A later pass whose diff is byte for byte the one the judge passed keeps that verdict: a second one could only flip
 	// by chance.

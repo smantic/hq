@@ -359,6 +359,8 @@ The judge also reads your principles: the document and the messages kept as prin
 
 A card that holds work by the second rule names the kind of file and the file, such as "Not merged: this work changes a program, tool.sh, and programs merge only with you." A file whose name or folder starts with a dot is called a hidden file. A file that stops being a link or a program changes one too.
 
+The judge reads a diff of up to 256 KB, about 130,000 tokens and an eighth of what it can read at once. Work with a larger diff comes to you on a `review` card that says the diff is too large to judge.
+
 ### Changes that show on the pages
 
 The judge holds work that changes how a repository's pages look to the design standard in your principles. You grade such work until the judge agrees with you.
@@ -482,6 +484,7 @@ On each push to a branch, `hq` looks at every task on that repository whose fini
 - `hq` makes the same check of every open task's pull request when it starts and every hour after, so a merge or close it missed, as while it was down, still closes the task.
 - Without the webhook, `hq` still finds each move of the branch under work on a `review` card: it reads the branch on GitHub every `-poll`, and once after each start, and merges it into the work as above.
 - Work that waits on its card only because it changes a file that merges with you alone, with Accept marked Recommended, is checked again once the branch holds that file as the work has it, as when another task you accepted landed it. If the judge and the checks pass it, it merges with no card.
+- Work on its card because its diff was too large to judge is checked again once what would land of it fits, as when another task landed part of it. If the judge and the checks pass it, it merges with no card.
 
 ### Who is working
 
@@ -522,7 +525,7 @@ Under Budgets on the Workers page, give each repository that has had a task a sh
 
 ### Cards
 
-A `decision` or `review` card leads with a question, what you are asked to decide, and a sentence on what each answer leads to, and the worker's own text follows under Details. A Claude turn with no tools writes them. It reads what you wrote, the card's text and its options. For a review it also reads the worker's diff, unless the diff is over 100 KB. If that turn fails, the card leads with the worker's own first lines. The Log keeps them after "In short:".
+A `decision` or `review` card leads with a question, what you are asked to decide, and a sentence on what each answer leads to, and the worker's own text follows under Details. A Claude turn with no tools writes them. It reads what you wrote, the card's text and its options. For a review it also reads the worker's diff, unless the diff is over 256 KB. If that turn fails, the card leads with the worker's own first lines. The Log keeps them after "In short:".
 
 Each card below has one line for each fact, so a new fact is a new line at the end of its card.
 

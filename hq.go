@@ -113,8 +113,10 @@ const (
 		`"options":{"type":"array","items":{"type":"string"}},` +
 		`"artifacts":{"type":"array","items":{"type":"string"}}},"required":["status","report","options"]}`
 
-	// A larger diff goes to the user unjudged: a verdict on one that size would be a guess.
-	diffLimit = 100 << 10
+	// The most of a diff the judge reads: at about half a token a byte, an eighth of its window. A larger diff goes to the
+	// user unjudged, on a card that says so.
+	diffLimit = 256 << 10
+	tooLarge  = "Not merged: the diff is too large to judge."
 	// A shorter quote, such as a single word, would be found in almost anything the user wrote.
 	quoteLength = 12
 	// The orchestrator sends a task's work back to its worker this many times in a row. Then a task fixes hq's process,

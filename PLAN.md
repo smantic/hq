@@ -388,6 +388,7 @@ One line for each piece. A new piece is a new line at the end.
 - Cards, their phone alerts and the Log show a model's text without Markdown's bold and code marks. On 2026-12-25 four of the four review cards on his Queue held them in the worker's report, though workers are asked for none, and summaries held backticks.
 - A review card lists the files that would land, and how its checks ended, in words, and shows its pull request only as its button. On 2026-12-25 git's own list on the cards wrapped into lines of plus signs on a phone, and each card gave its pull request's address twice.
 - A goal's task leads with the goal's own words, and ends with the file the goal is in. On 2026-12-25 every task from the wallet's goals began with the same line naming that file.
+- The judge reads a diff of up to 256 KB, and work held as too large to judge is checked again once what would land of it fits. On 2026-12-25 three of the wallet's reviews, 125 to 148 KB, waited on his Queue as too large for the old limit of 100 KB, and two of them stayed too large even once the work they carried from the first review landed. Seven turns of the judge on those diffs, with its rules, schema, model and flags as `hq` gives them, each took 16 to 33 seconds of its 2 minutes, including one of 296 KB in 17 seconds, at about half a token a byte, and each named the exact files behind its verdict.
 
 ### Tests
 

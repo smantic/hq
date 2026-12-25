@@ -250,9 +250,15 @@ func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (
 	if err != nil {
 		return position{}, false
 	}
-	// Work held only for what merges with the user alone is checked again once the branch holds that as the work does.
+	// Work held only for what merges with the user alone is checked again once the branch holds that as the work does,
+	// and work too large to judge once what would land of it fits.
 	probe := *j
-	if clashing == "" && j.at.Recommend == accept && (&merge{job: &probe, head: head, tip: tip}).reserved(ctx) == "" {
+	again := clashing == "" && j.at.Recommend == accept && (&merge{job: &probe, head: head, tip: tip}).reserved(ctx) == ""
+	if clashing == "" && j.at.Note == tooLarge {
+		landing, err := j.git(ctx, j.task.Dir, "diff", "--text", "--no-ext-diff", "--no-textconv", head, tip)
+		again = err == nil && len(landing) <= diffLimit
+	}
+	if again {
 		j.site.release(func(h *held) bool { return h == card })
 		j.at.Phase, j.at.By, j.at.Reply = settling, orchestrator, ""
 		return j.at, true
