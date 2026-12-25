@@ -604,6 +604,18 @@ func drawn(t *testing.T, checked bool) map[string][]byte {
 					))
 					require.NoError(t, err)
 					assert.Empty(t, violations)
+					// axe does not measure a box's hint, which is the only words some boxes show, so it is measured here.
+					faint, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`const shade = color => { `+
+						`const [red, green, blue] = color.match(/[\d.]+/g).slice(0, 3).map(part => part / 255)`+
+						`.map(part => part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4); `+
+						`return 0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05 }; `+
+						`[...document.querySelectorAll("[placeholder]")].filter(box => box.offsetParent).filter(box => { `+
+						`let back = box; while (getComputedStyle(back).backgroundColor.endsWith(", 0)")) back = back.parentElement; `+
+						`const [hint, under] = [getComputedStyle(box, "::placeholder").color, `+
+						`getComputedStyle(back).backgroundColor].map(shade); `+
+						`return Math.max(hint, under) / Math.min(hint, under) < 4.5 }).map(box => box.placeholder)`))
+					require.NoError(t, err)
+					assert.Empty(t, faint)
 					refused, err := chromedp.Run(tab, chromedp.Evaluate[[]string](`refused`))
 					require.NoError(t, err)
 					assert.Empty(t, refused)
