@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -101,7 +103,7 @@ func (r remote) call(ctx context.Context, method, path string, form url.Values) 
 	}
 	response, err := r.client.Do(request)
 	if err != nil {
-		return "", fmt.Errorf("reach hq: %w", err)
+		return "", fmt.Errorf("hq could not be reached: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)
@@ -334,7 +336,7 @@ func passphrase(opts Options, prompt string) (string, error) {
 func (r remote) watch(ctx context.Context, program *tea.Program) {
 	for ctx.Err() == nil {
 		err := r.stream(ctx, program)
-		program.Send(fetched{err: fmt.Errorf("lost hq's updates, trying again: %w", err)})
+		program.Send(fetched{err: fmt.Errorf("hq cannot be reached, so these cards may be out of date: %w", err)})
 		select {
 		case <-ctx.Done():
 		case <-time.After(reconnect):
@@ -416,8 +418,8 @@ type fetched struct {
 type sent struct {
 	note string
 	err  error
-	// task is set for the new-task form, which stays open with its text when hq refuses it.
-	task bool
+	// from is the form's mode. It stays open, with what was typed, when the form cannot be sent or hq refuses it.
+	from mode
 }
 
 // offered is the list of repositories the Tasks page offers: their names, in its order, and the folder of each name.
@@ -451,7 +453,9 @@ type console struct {
 	chosen        int
 	scroll        int
 	status        string
-	mode          mode
+	// stale marks a status that says the cards may be out of date, which the next cards from hq put right.
+	stale bool
+	mode  mode
 	// For an answer: the question being answered, the row the cursor is on,
 	// and the answers given so far as the page's form fields.
 	question int
@@ -475,28 +479,7 @@ func (c *console) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case second:
 		return c, tick()
 	case fetched:
-		if message.err != nil {
-			c.status = message.err.Error()
-			return c, nil
-		}
-		// The cursor stays on the card it was on, wherever the card has moved to.
-		chosen := ""
-		if c.chosen < len(c.cards) {
-			chosen = c.cards[c.chosen].ID
-		}
-		c.cards, c.signIn, c.commandments = message.cards, message.signIn, message.commandments
-		c.chosen = min(c.chosen, max(len(c.cards)-1, 0))
-		for at, card := range c.cards {
-			if card.ID == chosen {
-				c.chosen = at
-			}
-		}
-		if c.mode == answering && (len(c.cards) == 0 || c.cards[c.chosen].ID != chosen) {
-			c.mode, c.status = browsing, "That card was settled elsewhere."
-		}
-		if chosen != "" && (len(c.cards) == 0 || c.cards[c.chosen].ID != chosen) {
-			c.scroll = 0
-		}
+		c.refresh(message)
 	case offered:
 		c.known = message
 		c.repository.SetSuggestions(message.names)
@@ -505,11 +488,12 @@ func (c *console) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case sent:
 		if message.err != nil {
-			c.status = message.err.Error()
+			c.status = sentence(message.err)
 			return c, nil
 		}
-		c.status = message.note
-		if message.task {
+		// hq took the form, and the cards are fetched again at once.
+		c.status, c.stale = message.note, false
+		if c.mode == message.from {
 			c.mode = browsing
 		}
 		return c, c.fetch(c.ctx)
@@ -527,6 +511,35 @@ func (c *console) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return c, nil
+}
+
+// refresh shows the cards hq sent, or says they may be out of date when it could not send them.
+func (c *console) refresh(message fetched) {
+	if message.err != nil {
+		c.status, c.stale = sentence(message.err), true
+		return
+	}
+	if c.stale {
+		c.status, c.stale = "hq answers again. These cards are up to date.", false
+	}
+	// The cursor stays on the card it was on, wherever the card has moved to.
+	chosen := ""
+	if c.chosen < len(c.cards) {
+		chosen = c.cards[c.chosen].ID
+	}
+	c.cards, c.signIn, c.commandments = message.cards, message.signIn, message.commandments
+	c.chosen = min(c.chosen, max(len(c.cards)-1, 0))
+	for at, card := range c.cards {
+		if card.ID == chosen {
+			c.chosen = at
+		}
+	}
+	if c.mode == answering && (len(c.cards) == 0 || c.cards[c.chosen].ID != chosen) {
+		c.mode, c.status = browsing, "That card was settled elsewhere."
+	}
+	if chosen != "" && (len(c.cards) == 0 || c.cards[c.chosen].ID != chosen) {
+		c.scroll = 0
+	}
 }
 
 // browse moves through the cards, and opens a form.
@@ -624,11 +637,11 @@ func (c *console) answer(key tea.KeyMsg) tea.Cmd {
 			c.typed.Blur()
 			return nil
 		}
-		c.mode, c.status = browsing, "Sending…"
+		c.status = "Sending…"
 		form := c.answers
 		return func() tea.Msg {
 			_, err := c.call(c.ctx, http.MethodPost, "/answer", form)
-			return sent{note: "Answered.", err: err}
+			return sent{note: "Answered.", err: err, from: answering}
 		}
 	default:
 		if typing {
@@ -671,7 +684,7 @@ func (c *console) add(key tea.KeyMsg) tea.Cmd {
 		form := url.Values{"id": {c.form}, "text": {c.text.Value()}, "dir": {dir}}
 		return func() tea.Msg {
 			_, err := c.call(c.ctx, http.MethodPost, "/tasks", form)
-			return sent{note: "Task added.", err: err, task: err == nil}
+			return sent{note: "Task added.", err: err, from: adding}
 		}
 	case tea.KeyShiftTab, tea.KeyUp:
 		if c.onRepository {
@@ -821,4 +834,17 @@ func truncate(line string, width int) string {
 		return string(runes[:width-1]) + "…"
 	}
 	return line
+}
+
+// sentence shows an error as the pages show a reason: a capital first, unless it opens with hq's own name, and a full
+// stop last.
+func sentence(err error) string {
+	text := err.Error()
+	if first, size := utf8.DecodeRuneInString(text); !strings.HasPrefix(text, "hq ") {
+		text = string(unicode.ToUpper(first)) + text[size:]
+	}
+	if !strings.HasSuffix(text, ".") && !strings.HasSuffix(text, "?") && !strings.HasSuffix(text, "!") {
+		text += "."
+	}
+	return text
 }

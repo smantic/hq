@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,6 +272,81 @@ func TestTerminalFollowsTheQueueLive(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, tap(started, console.cookie, map[string][]string{"id": {id}, "q0": {"Move it"}}).status)
 	assert.Equal(t, "Move it", await(t, held).body)
 	console.screen.shows(t, "Nothing is waiting on you.", "Move the media stack to lime?")
+}
+
+// wire is the link between a terminal UI and hq, which a test can cut and mend. Cut, it closes each connection it has
+// and each one it is asked for, with no reply, as when hq's machine goes away.
+type wire struct {
+	cut    atomic.Bool
+	server *httptest.Server
+}
+
+func (w *wire) sever() {
+	w.cut.Store(true)
+	w.server.CloseClientConnections()
+}
+
+func (w *wire) mend() { w.cut.Store(false) }
+
+// relayed runs a terminal UI that reaches the started hq over a wire.
+func relayed(t *testing.T, started site) (console, *wire) {
+	t.Helper()
+	address, err := url.Parse(started.url)
+	require.NoError(t, err)
+	forward := httputil.NewSingleHostReverseProxy(address)
+	link := &wire{}
+	link.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !link.cut.Load() {
+			forward.ServeHTTP(w, r)
+			return
+		}
+		connection, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = connection.Close()
+		}
+	}))
+	t.Cleanup(link.server.Close)
+	cookie := pair(t, started)
+	require.Equal(t, http.StatusSeeOther, request(context.Background(), http.MethodPost, started.url+"/pair", "Cookie", cookie, "").status)
+	console := run(t, t.TempDir(), []string{"-pair", pairingCode(page(started, cookie, "/").body), link.server.URL}, phrase, phrase)
+	console.screen.shows(t, "waiting on you")
+	return console, link
+}
+
+func TestTerminalSaysWhenHqCannotBeReachedAndWhenItAnswersAgain(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	console, link := relayed(t, started)
+	console.screen.shows(t, "Nothing is waiting on you.")
+
+	link.sever()
+	console.screen.shows(t, "hq cannot be reached, so these cards may be out of date")
+
+	// A card asked while hq was out of reach shows once it answers again, and the status line says the cards are current.
+	held := ask(started, outsideAsk)
+	link.mend()
+	console.screen.shows(t, "Move the media stack to lime?")
+	console.screen.shows(t, "hq answers again. These cards are up to date.")
+	console.press(t, enter, enter)
+	assert.Equal(t, "Move it", await(t, held).body)
+}
+
+func TestTerminalKeepsAnAnswerThatCouldNotBeSent(t *testing.T) {
+	started := start(t, t.TempDir(), t.TempDir())
+	held := ask(started, outsideAsk)
+	console, link := relayed(t, started)
+	console.screen.shows(t, "Move the media stack to lime?")
+	console.press(t, enter, down, down, "Ask me next week")
+	console.screen.shows(t, "Ask me next week")
+
+	link.sever()
+	console.press(t, enter)
+	console.screen.shows(t, "hq could not be reached")
+
+	// The answer is still open with what was typed, so Enter sends it once hq answers.
+	link.mend()
+	console.press(t, enter)
+	assert.Equal(t, "Ask me next week", await(t, held).body)
+	console.screen.shows(t, "Answered.")
 }
 
 func TestTerminalSaysWhenNoAgentIsGivenTheUsersCommandments(t *testing.T) {
