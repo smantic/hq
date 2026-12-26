@@ -80,6 +80,8 @@ type entry struct {
 	Cause string `yaml:"cause,omitempty"`
 	// Unread is why hq cannot read the checks on GitHub for the task's work, while it keeps trying.
 	Unread string `yaml:"unread,omitempty"`
+	// Down is why GitHub did not start the checks of the task's work, while hq runs them again until it does.
+	Down string `yaml:"down,omitempty"`
 	// Secrets names the secrets hq made in the user's Bitwarden for a task's worker, whose work then merges only with
 	// the user.
 	Secrets []string `yaml:"secrets,omitempty"`

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"html"
 	"image"
 	"image/png"
 	"net/http"
@@ -2552,6 +2553,113 @@ func TestChecksThatCannotRunPutUpNoCard(t *testing.T) {
 				require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
 				assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 			}
+		})
+	}
+}
+
+// billing is what GitHub says on a job it did not start because the account's payments failed.
+const billing = "The job was not started because recent account payments have failed or your spending limit needs to be " +
+	"increased. Please check the 'Billing & plans' section in your settings"
+
+func TestChecksGitHubDoesNotStartAreRunAgainUntilItDoes(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	// GitHub ends the run with its job never started, as while the account's payments fail, then runs it.
+	for name, content := range map[string]string{"gh.unstarted": "1", "gh.annotations": ".github\t" + billing + "\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(bare, name), []byte(content), 0o600))
+	}
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+
+	// The work gets no card, no task to fix CI and no send-back. The Queue says what GitHub said, and one push asks the
+	// user to fix it.
+	line := `<p class="warning">GitHub is not starting the checks of work in acme/greet, so none of it can merge. GitHub says: ` +
+		html.EscapeString(billing) + " hq runs them again until GitHub starts them.</p>"
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/").body, line) }, patience, tick)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "GitHub did not start the checks of this work, so it cannot merge.")
+	require.Eventually(t, func() bool { return len(device.received()) == 1 }, patience, tick)
+	alert := device.open(t, device.received()[0].body)
+	assert.Equal(t, "acme/greet", alert["title"])
+	assert.Equal(t, "GitHub is not starting this repository's checks. Can you fix what it says on the Queue?", alert["body"])
+
+	// Once GitHub starts the checks and they pass, the judge reads the work and it merges, and the line goes.
+	judge := next(t, turns)
+	assert.Contains(t, judge.stdin, "The diff")
+	judge.print <- typed(passed)
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	assert.Equal(t, 1, strings.Count(calls(t, bare), "run rerun 7 "))
+	assert.NotContains(t, page(started, cookie, "/").body, "GitHub is not starting")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+	assert.Empty(t, fixFor(t, started, id))
+	assert.Len(t, device.received(), 1)
+	assert.Empty(t, turns)
+}
+
+func TestChecksGitHubDoesNotStartForSeveralTasksPushOnce(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	for name, content := range map[string]string{"gh.unstarted": "1000", "gh.annotations": ".github\t" + billing + "\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(bare, name), []byte(content), 0o600))
+	}
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	device := newPhone(t, http.StatusCreated)
+	require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+	for _, task := range []struct{ text, file string }{{greetingTask, "greet.go"}, {"Say goodbye", "farewell.txt"}} {
+		worker := begin(t, turns, assign(t, started, cookie, task.text, repo))
+		commit(t, worker.dir, task.file, "package greet\n")
+		worker.print <- typed(greetingDone)
+	}
+
+	// Both tasks wait on the same refusal of GitHub's, which the user hears of once.
+	require.Eventually(t, func() bool {
+		return strings.Count(page(started, cookie, "/tasks").body, "GitHub did not start the checks of this work") == 2
+	}, patience, tick)
+	assert.Equal(t, 1, strings.Count(page(started, cookie, "/").body, "GitHub is not starting the checks of work in acme/greet,"))
+	assert.Len(t, device.received(), 1)
+	assert.Empty(t, turns)
+}
+
+func TestChecksThatFailWithNoStepRunAreNotTakenForGitHubsRefusal(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		files map[string]string
+	}{
+		{"WorkflowFileError", map[string]string{
+			"gh.unstarted": "9", "gh.annotations": ".github\t.github/workflows/ci.yml (Line: 8, Col: 14): Unexpected symbol\n",
+		}},
+		{"CancelledJob", map[string]string{
+			"gh.conclusion": "cancelled", "gh.jobs": "test\tcancelled\t0\t70\n", "gh.annotations": ".github\tThe operation was canceled.\n",
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity(t)
+			turns := agents(t)
+			repo, bare := hub(t)
+			for name, content := range test.files {
+				require.NoError(t, os.WriteFile(filepath.Join(bare, name), []byte(content), 0o600))
+			}
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greet.go", greetingCode)
+			worker.print <- typed(greetingDone)
+
+			// A failure the work may be to blame for goes back to its worker, as any failed check does.
+			told := next(t, turns)
+			assert.Contains(t, told.flags, "--resume\n"+id+"\n")
+			assert.True(t, strings.HasPrefix(told.stdin, "hq checked your work and did not accept it."))
+			assert.Zero(t, strings.Count(calls(t, bare), "run rerun 7 "))
+			assert.NotContains(t, page(started, cookie, "/").body, "GitHub is not starting")
 		})
 	}
 }

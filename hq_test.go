@@ -623,9 +623,9 @@ func github(t *testing.T, bare string) {
 		// A pull request is named by its branch, owner:branch from a fork, or by the number gh.number.<number> maps.
 		`task() { case "$1" in *hq/*) echo "${1#*hq/}" ;; *) cat "$at.number.$1" ;; esac; }`+"\n"+
 		`case "$1 $2" in`+"\n"+
-		// gh.required lists the branch's required checks, gh.repo the repository's owner type and whether the login is
-		// its admin, gh.fork the name of the login's fork, and gh.pulls the open pull requests, one a line.
-		`"api "*) case "$2" in */rules/*) ;; */branches/*) cat "$at.required" 2>/dev/null || : ;; */forks) cat "$at.fork" ;; */pulls\?*) cat "$at.pulls" 2>/dev/null || : ;; repos/*) cat "$at.repo" 2>/dev/null || : ;; esac ;;`+"\n"+
+		// gh.required lists the branch's required checks, gh.repo the repository's owner type and whether the login is its
+		// admin, gh.fork the login's fork, gh.pulls the open pull requests and gh.annotations a job's path and message.
+		`"api "*) case "$2" in */rules/*) ;; */branches/*) cat "$at.required" 2>/dev/null || : ;; */forks) cat "$at.fork" ;; */pulls\?*) cat "$at.pulls" 2>/dev/null || : ;; */annotations) cat "$at.annotations" 2>/dev/null || : ;; repos/*) cat "$at.repo" 2>/dev/null || : ;; esac ;;`+"\n"+
 		// A merged pull request cannot be closed, as on GitHub.
 		`"pr close") case "$(cat "$at.state.$(task "$3")" 2>/dev/null)" in MERGED*) echo "X Pull request acme/greet#$3 can't be closed because it was already merged" >&2; exit 1 ;; esac ;;`+"\n"+
 		// Each pull request opened is numbered in turn, and comes from the repository its head names. As on GitHub, a branch
@@ -648,11 +648,12 @@ func github(t *testing.T, bare string) {
 		// gh.runs lists the commit's Actions runs, 7 otherwise; gh.base is how the latest run of workflow 11 on another
 		// commit ended, with no run there unless it is given.
 		`"run list") case "$*" in *--workflow*) cat "$at.base" 2>/dev/null ;; *) cat "$at.runs" 2>/dev/null || echo 7 ;; esac ;;`+"\n"+
-		// gh.pending is how many more times the run is still going when watched. Each rerun takes one off.
-		`"run rerun") n=$(cat "$at.pending" 2>/dev/null || echo 0); [ "$n" -eq 0 ] || echo $((n - 1)) > "$at.pending" ;;`+"\n"+
+		// gh.pending is how many more times the run is still going when watched, and gh.unstarted how many more times it
+		// ends with its job never started, as when GitHub refuses to run it. Each rerun takes one off each.
+		`"run rerun") for count in pending unstarted; do n=$(cat "$at.$count" 2>/dev/null || echo 0); [ "$n" -eq 0 ] || echo $((n - 1)) > "$at.$count"; done ;;`+"\n"+
 		// gh.conclusion is how the run ended, success otherwise, gh.jobs.<run> or gh.jobs its jobs and how each ended, one
 		// named test that ended so otherwise, and gh.log what --log-failed prints. gh.pending keeps it in_progress.
-		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *workflowDatabaseId*) echo 11 ;; *) if [ "$(cat "$at.pending" 2>/dev/null || echo 0)" -gt 0 ]; then echo in_progress; else echo completed; fi; ended=$(cat "$at.conclusion" 2>/dev/null || echo success); echo "$ended"; cat "$at.jobs.$3" 2>/dev/null || cat "$at.jobs" 2>/dev/null || printf 'test\t%s\n' "$ended" ;; esac ;;`+"\n"+
+		`"run view") case "$*" in *--log-failed*) cat "$at.log" ;; *workflowDatabaseId*) echo 11 ;; *) if [ "$(cat "$at.unstarted" 2>/dev/null || echo 0)" -gt 0 ]; then printf 'completed\nfailure\ntest\tfailure\t0\t70\n'; exit 0; fi; if [ "$(cat "$at.pending" 2>/dev/null || echo 0)" -gt 0 ]; then echo in_progress; else echo completed; fi; ended=$(cat "$at.conclusion" 2>/dev/null || echo success); echo "$ended"; cat "$at.jobs.$3" 2>/dev/null || cat "$at.jobs" 2>/dev/null || printf 'test\t%s\n' "$ended" ;; esac ;;`+"\n"+
 		// gh.moves lists commits already in bare: each watch points main at the next, as another merge would, and one
 		// marked unstarted empties gh.runs too.
 		`"run watch") if [ -s "$at.moves" ]; then line=$(head -n 1 "$at.moves"); git --git-dir="`+bare+`" update-ref refs/heads/main "${line%% *}"; tail -n +2 "$at.moves" > "$at.moves.next"; mv "$at.moves.next" "$at.moves"; case "$line" in *" unstarted") : > "$at.runs" ;; esac; fi`+"\n"+

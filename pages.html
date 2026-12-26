@@ -25,6 +25,7 @@
 <main>
 {{with .SignIn}}<p class="warning">The Claude sign-in ends {{.}}. Sign in again on the machine hq runs on before then: after it, no agent can run.</p>{{end}}
 {{with .Commandments}}{{with failing .}}<div class="warning">{{index . 0}}{{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}</div>{{end}}{{end}}
+{{range .Outages}}<p class="warning">{{.}}</p>{{end}}
 <div id="summary" data-live>{{with .Cards}}<p class="status">{{len .}} waiting on you</p>{{end}}</div>
 <div id="cards" data-live>
 {{range .Cards}}{{$card := .}}
@@ -244,7 +245,7 @@
 {{range .Open}}
 <article id="{{.ID}}">
   <header data-state="{{(index $.States .ID).State}}"><span>#{{index $.Number .ID}}</span> <b>{{.Where}}</b>{{with model .Model}} <span>{{.}}</span>{{end}}{{template "took" .}}{{if .Unblocks}} <span>{{if .Cause}}to fix hq's process for{{else}}to unblock{{end}} #{{index $.Number .Unblocks}}</span>{{end}}{{if .Moved}} <span>moved from #{{index $.Number .Moved}}</span>{{else if .Pending}} <span>added by an agent</span>{{end}} <span>{{(index $.States .ID).Label}}</span> <time>added {{when .Created}}</time>{{if .Pull}} <a href="https://github.com/{{.Repo}}/pull/{{.Pull}}">On GitHub</a>{{end}}{{if $.Workflow}} <a href="{{$.Workflow}}{{.ID}}">Workflow</a>{{end}}</header>
-  {{with .Unread}}{{with failing .}}<div class="warning">{{index . 0}}{{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}</div>{{end}}{{end}}
+  {{with or .Down .Unread}}{{with failing .}}<div class="warning">{{index . 0}}{{with index . 1}}<details class="more"><summary>Details</summary><p class="text">{{.}}</p></details>{{end}}</div>{{end}}{{end}}
   <pre>{{.Subject}}</pre>
   {{template "criteria" .}}
   <details class="end">
