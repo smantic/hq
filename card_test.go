@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 	"uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -58,53 +57,6 @@ func TestRetryOnAReviewHasTheOrchestratorCheckTheWorkAgain(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(stored), "Changes you asked for:")
 	assert.Empty(t, turns)
-}
-
-func TestAnswerOnAReviewOfWorkThatConflictsSendsItsWorkerTheConflict(t *testing.T) {
-	for _, answer := range []string{"Retry", "Accept"} {
-		t.Run(answer, func(t *testing.T) {
-			identity(t)
-			turns, summaries := scribes(t)
-			repo, bare := hub(t)
-			started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
-			cookie := pair(t, started)
-			id := besideGreeting(t, turns, started, cookie, repo, bare, "words.txt", tooLong, 3)
-			next(t, summaries).print <- ""
-			waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
-
-			// Another task lands the large file, a note and a clashing greeting. The orchestrator writes no task to fix
-			// hq's process, so the conflict is the user's card.
-			later := ahead(t, bare)
-			later("words.txt", tooLong)
-			later("notes.txt", "Kept beside the greeting.\n")
-			clashing := later("greet.go", "package greet\n\nconst Greeting = \"Good day\"\n")
-			require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", clashing).Run())
-			next(t, turns).print <- typed(`{"text":"","dir":""}`)
-			// The turn that sums the card up is told what Accept does on it, so its lead cannot say Accept merges the work
-			// as it stands.
-			summary := next(t, summaries)
-			assert.Contains(t, summary.stdin, "- Accept: Has the worker resolve any conflict first, then merges the work and closes the task.\n")
-			summary.print <- ""
-			review := waitForCard(t, started, cookie, "Not merged: the repository&#39;s branch changed the same lines as the work.")
-			queue := page(started, cookie, "/").body
-			assert.Contains(t, queue,
-				`<button name="q0" value="Retry">Retry<small>Checks the work again, as when its worker reported it.</small></button>`)
-			// Accept does not merge the work as it stands: the worker resolves the conflict first.
-			assert.Contains(t, queue, `value="Accept">Accept<small>Has the worker resolve any conflict first, then merges the work and closes the task.</small></button>`)
-			// The worktree is then used from another machine, as a new workers' container uses it, which leaves git's
-			// record of the note the open merge staged out of date.
-			moved := time.Now().Add(time.Hour)
-			require.NoError(t, os.Chtimes(filepath.Join(started.store, "work", id, "notes.txt"), moved, moved))
-
-			// Either answer has the work checked again, and its worker is sent the conflict to keep both changes.
-			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {answer}}).status)
-			told := next(t, turns)
-			assert.Contains(t, told.flags, "--resume\n"+id+"\n")
-			assert.Contains(t, told.stdin, "with conflicts in:\ngreet.go\n")
-			assert.NotContains(t, told.stdin, "uncommitted")
-			assert.Empty(t, turns)
-		})
-	}
 }
 
 func TestAcceptOnWorkWithFilesLeftUncommittedSendsThemToItsWorker(t *testing.T) {
@@ -702,7 +654,7 @@ func TestPushThatConflictsWithWorkOnACardSendsItBackToItsWorker(t *testing.T) {
 	}
 }
 
-func TestPushThatConflictsWithWorkSentBackThreeTimesInARowLeavesItOnItsCard(t *testing.T) {
+func TestPushThatConflictsWithWorkSentBackThreeTimesInARowSendsItsWorkerTheConflictUncounted(t *testing.T) {
 	identity(t)
 	turns := agents(t)
 	repo, bare := hub(t)
@@ -711,31 +663,26 @@ func TestPushThatConflictsWithWorkSentBackThreeTimesInARowLeavesItOnItsCard(t *t
 	id := besideGreeting(t, turns, started, cookie, repo, bare, "words.txt", tooLong, 3)
 	waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
 
-	// The branch moves with a words.txt of its own, which clashes with the work's, and the work is still too large to
-	// judge. hq finds the move with no webhook.
+	// The branch moves with a words.txt of its own, which clashes with the work's. hq finds the move with no webhook and
+	// sends the worker the conflict, however often its work was sent back.
 	later := ahead(t, bare)
-	moved := func(commit string) {
-		require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", commit).Run())
-	}
-	clashing := later("words.txt", "short\n")
-	moved(clashing)
-	require.Eventually(t, func() bool {
-		fetched, err := exec.Command("git", "-C", repo, "rev-parse", "refs/remotes/origin/main").Output()
-		return err == nil && strings.TrimSpace(string(fetched)) == clashing
-	}, patience, tick)
+	require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", later("words.txt", "short\n")).Run())
+	worker := next(t, turns)
+	assert.Contains(t, worker.flags, "--resume\n"+id+"\n")
+	assert.Contains(t, worker.stdin, "hq has left the merge open in the worktree, with conflicts in:\nwords.txt\n")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 
-	// Then the branch takes the work's words.txt, so the work merges cleanly and fits. The first turn after both moves
-	// is the judge's: the worker was not sent back a fourth time for the conflict.
-	moved(later("words.txt", tooLong))
-	judging := next(t, turns)
-	assert.NotContains(t, judging.flags, "--resume\n"+id+"\n")
-	assert.Contains(t, judging.stdin, "+++ b/greet.go")
-	judging.print <- typed(passed)
-	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
-	assert.Empty(t, turns)
+	// The conflict did not count toward the three: checks that then fail are the fourth send-back in a row, so the
+	// orchestrator is asked for a task that fixes hq's process.
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.conclusion"), []byte("failure"), 0o600))
+	commit(t, worker.dir, "words.txt", "short\n")
+	worker.print <- typed(greetingDone)
+	asked := next(t, turns)
+	assert.Contains(t, asked.flags, "hq adds one task that fixes its own process")
+	assert.Contains(t, asked.stdin, "Not merged: the checks on the pull request did not pass")
 }
 
-func TestHeldWorkSentBackThreeTimesInARowThatNowConflictsWaitsOnATaskThatFixesHqsProcess(t *testing.T) {
+func TestHeldWorkSentBackThreeTimesInARowThatNowConflictsSendsItsWorkerTheConflict(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		// file is what the worker commits beside its greeting, as another task's work has it, and held is the reason
@@ -746,8 +693,8 @@ func TestHeldWorkSentBackThreeTimesInARowThatNowConflictsWaitsOnATaskThatFixesHq
 	}{
 		{"TooLargeToJudge", "words.txt", tooLong, "Not merged: the diff is too large to judge.", false},
 		{
-			"HiddenFile", ".gitignore", "/target\n",
-			"Not merged: this work changes a hidden file, .gitignore, and hidden files merge only with you.", true,
+			"HiddenFile", ".editorconfig", "root = true\n",
+			"Not merged: this work changes a hidden file, .editorconfig, and hidden files merge only with you.", true,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -769,19 +716,17 @@ func TestHeldWorkSentBackThreeTimesInARowThatNowConflictsWaitsOnATaskThatFixesHq
 			waitForCard(t, started, cookie, test.held)
 
 			// Another task lands the file as the work has it, so the card's reason no longer holds, and a clashing greeting.
-			// As at any merge, the orchestrator is asked for a task that fixes hq's process, not for a fourth send-back.
+			// As at any merge, the worker is sent the conflict, however often its work was sent back.
 			later := ahead(t, bare)
 			later(test.file, test.content)
 			clashing := later("greet.go", "package greet\n\nconst Greeting = \"Good day\"\n")
 			require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", clashing).Run())
-			asked := next(t, turns)
-			assert.Contains(t, asked.flags, "hq adds one task that fixes its own process")
-			assert.Contains(t, asked.stdin, "Not merged: the repository's branch changed the same lines as the work")
-			assert.Contains(t, asked.stdin, "greet.go")
-			asked.print <- typed(`{"text":"Tell workers to merge the branch before they report","dir":"` + repo + `"}`)
-			require.Eventually(t, func() bool { return fixFor(t, started, id) != "" }, patience, tick)
+			worker := next(t, turns)
+			assert.Contains(t, worker.flags, "--resume\n"+id+"\n")
+			assert.Contains(t, worker.stdin, "Not merged: the repository's branch changed the same lines as the work.")
+			assert.Contains(t, worker.stdin, "with conflicts in:\ngreet.go\n")
 			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
-			assert.Contains(t, page(started, cookie, "/tasks").body, "<span>to fix hq's process for #1</span>")
+			assert.Empty(t, fixFor(t, started, id))
 		})
 	}
 }
@@ -821,7 +766,7 @@ func TestPushThatMergesCleanlyLeavesTheWorkOnItsCard(t *testing.T) {
 }
 
 func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
-	const held = "Not merged: this work changes a hidden file, .gitignore, and hidden files merge only with you."
+	const held = "Not merged: this work changes a hidden file, .editorconfig, and hidden files merge only with you."
 	identity(t)
 	turns := agents(t)
 	repo, bare := hub(t)
@@ -835,7 +780,7 @@ func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greetingTask, repo)
 	worker := begin(t, turns, id)
-	commit(t, worker.dir, ".gitignore", "/target\n")
+	commit(t, worker.dir, ".editorconfig", "root = true\n")
 	commit(t, worker.dir, "greet.go", greetingCode)
 	worker.print <- typed(greetingDone)
 	next(t, turns).print <- typed(passed)
@@ -857,9 +802,9 @@ func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
 
 	// Another task lands the same file as the work has it. What would land holds no hidden file now, so hq checks the
 	// work again, and it merges once the judge passes it, with no tap.
-	moved(later(".gitignore", "/target\n"))
+	moved(later(".editorconfig", "root = true\n"))
 	judging := next(t, turns)
-	assert.NotContains(t, judging.stdin, ".gitignore")
+	assert.NotContains(t, judging.stdin, ".editorconfig")
 	judging.print <- typed(passed)
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge factory:hq/"+id+" ") }, patience, tick)
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")

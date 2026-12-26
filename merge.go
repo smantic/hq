@@ -125,8 +125,13 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 	if merging.own != "" && j.at.By == orchestrator && !merging.back {
 		j.unblock(ctx, merging.own, false)
 	}
+	// A conflict and checks that could not run are no fault of the work's, so they do not count toward the three.
+	streak := j.at.Streak
+	if j.at.Cause != conflicted && !stall {
+		streak++
+	}
 	// Work sent back three times in a row waits, with no card, on a task that fixes hq's process, then goes back again.
-	capped := j.at.Streak == unattended && !stall
+	capped := j.at.Streak == unattended && streak > unattended
 	if merging.back && (j.at.By != device || merging.red) && capped {
 		j.at.Turn = sentBack + j.at.Note + debugging[j.at.Cause]
 		j.unblock(ctx, j.at.Note, true)
@@ -141,7 +146,7 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 		j.at.Merge = ""
 	}
 	return position{
-		Turn: sentBack + j.at.Note + debugging[j.at.Cause], Streak: j.at.Streak + 1,
+		Turn: sentBack + j.at.Note + debugging[j.at.Cause], Streak: streak,
 		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
 		Merge: j.at.Merge,
 	}, nil
@@ -545,6 +550,15 @@ var reservedFiles = map[string]string{
 // hiddenFile is the kind of a file whose name, or a folder's above it, starts with a dot.
 const hiddenFile = "hidden"
 
+// names is a path's names, in lower case, that the rules on files read. A .gitignore runs nothing, so it is left out.
+func names(path string) []string {
+	parts := strings.Split(strings.ToLower(path), "/")
+	if parts[len(parts)-1] == ".gitignore" {
+		return parts[:len(parts)-1]
+	}
+	return parts
+}
+
 // reserved is why the work merges only with the user whatever a judge says. Their word to merge settles a task hq
 // proposed and a secret it made, not a link, a program, a hidden file such as a workflow, their principles or goals.
 func (m *merge) reserved(ctx context.Context) string {
@@ -599,7 +613,7 @@ func (m *merge) reserved(ctx context.Context) string {
 		// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
 		ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") &&
 			(modes[1] == "100644" || modes[1] == "000000")
-		parts := strings.Split(strings.ToLower(path), "/")
+		parts := names(path)
 		named := slices.IndexFunc(parts, func(part string) bool {
 			return strings.HasPrefix(part, ".") || part == strings.ToLower(commandmentsFile) || part == goalsFile
 		})
