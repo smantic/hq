@@ -381,7 +381,26 @@ func (m *merge) locate(ctx context.Context) string {
 	// Work left uncommitted would stay behind.
 	dirty, err := m.worked(ctx, "status", "--porcelain")
 	if err == nil && dirty != "" {
-		err, m.back = errors.New("the worker left files uncommitted:\n"+dirty), true
+		// A count reads at a glance where git's list of codes and paths would not, and git status shows the worker each.
+		files := strings.Split(dirty, "\n")
+		clashing := len(slices.DeleteFunc(slices.Clone(files), func(line string) bool {
+			return !slices.ContainsFunc([]string{"DD", "AU", "UD", "UA", "DU", "AA", "UU"}, func(code string) bool {
+				return strings.HasPrefix(line, code+" ")
+			})
+		}))
+		left := fmt.Sprintf("the worker left %d files uncommitted", len(files))
+		if len(files) == 1 {
+			left = "the worker left 1 file uncommitted"
+		}
+		switch {
+		case clashing == 1 && len(files) == 1:
+			left += ", with a conflict it has not resolved"
+		case clashing == 1:
+			left += ", 1 of them with a conflict it has not resolved"
+		case clashing > 1:
+			left += fmt.Sprintf(", %d of them with conflicts it has not resolved", clashing)
+		}
+		err, m.back = errors.New(left), true
 	}
 	// A checkout that is on no branch, as in the middle of a rebase, has nowhere for the work to go.
 	var detached error

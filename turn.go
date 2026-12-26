@@ -567,6 +567,13 @@ func (j *job) create(ctx context.Context, name, note string) (kept, error) {
 	return made, err
 }
 
+// recommends matches the word Recommended that a worker writes into an option though told not to, as in "Recommended:
+// Period" or "Period (recommended)". The card marks its own recommendation, so the option shows without it.
+var recommends = regexp.MustCompile(
+	`(?i)^(?:\(recommended\)|recommended\s*[:\x{2013}\x{2014}-])\s*|` +
+		`\s*(?:\(recommended\)|[\x{2013}\x{2014}-]\s*recommended)$`,
+)
+
 // submit sorts what the worker's turn came to into a review, a decision or a failure, pushes finished work to origin
 // for review, and returns the result for the orchestrator to settle.
 func (j *job) submit(ctx context.Context, run result, failed error) position {
@@ -599,7 +606,10 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 		next.Kind, next.Options, next.Cause = failure, []string{retry}, toolFailed
 		next.Report = "hq could not make the secret the worker asked for.\n\n" + wentWrong + err.Error()
 	case run.Status == asking:
-		next.Kind, next.Options, next.Artifacts = decision, run.Options, run.Artifacts
+		next.Kind, next.Options, next.Artifacts = decision, nil, run.Artifacts
+		for _, option := range run.Options {
+			next.Options = append(next.Options, recommends.ReplaceAllString(option, ""))
+		}
 		// A question links the task's own pull request while that is open, so earlier work can be read beside it.
 		if j.hosted != "" {
 			if pull := strings.Fields(j.pull(ctx)); len(pull) > 1 && pull[0] == opened {

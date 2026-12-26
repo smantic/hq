@@ -179,7 +179,7 @@ func TestTaskOnGitHubStartsFromWhatOriginHolds(t *testing.T) {
 	require.NoError(t, exec.Command("git", "-C", worker.dir, "fetch", "-q", "origin").Run())
 	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "draft.txt"), []byte("draft\n"), 0o600))
 	worker.print <- typed(greetingDone)
-	assert.Contains(t, next(t, turns).stdin, "the worker left files uncommitted")
+	assert.Contains(t, next(t, turns).stdin, "the worker left 1 file uncommitted")
 	seen, err = exec.Command("git", "-C", worker.dir, "rev-parse", "refs/remotes/origin/main").Output()
 	require.NoError(t, err)
 	assert.Equal(t, string(theirs), string(seen))
@@ -201,6 +201,30 @@ func TestWorkersQuestionPushesNothing(t *testing.T) {
 	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 	assert.Error(t, exec.Command("git", "-C", bare, "rev-parse", "--verify", "-q", "refs/heads/hq/"+id).Run())
 	assert.NotContains(t, page(started, cookie, "/").body, "Review on GitHub")
+}
+
+func TestWorkersOptionShowsWithoutTheWordRecommended(t *testing.T) {
+	for _, test := range []struct {
+		name, option, shown string
+	}{
+		{"before it, with a colon", "Recommended: Period", "Period"},
+		{"after it, in brackets", "Period (recommended)", "Period"},
+		{"before it, in brackets", "(Recommended) Period", "Period"},
+		{"after it, with a dash", "Period - recommended", "Period"},
+		{"as a word of the answer itself", "Recommended settings", "Recommended settings"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			worker := begin(t, turns, assign(t, started, cookie, greetingTask, repository(t)))
+
+			worker.print <- needs(t, "Which mark should the greeting end with?", test.option, "Exclamation mark")
+
+			// The card marks its own recommendation, so the worker's word for it would say so twice.
+			waitForCard(t, started, cookie, `<button name="q0" value="`+test.shown+`">`+test.shown+`</button>`)
+		})
+	}
 }
 
 func TestWorkerThatAsksForASecretIsToldOnlyItsId(t *testing.T) {

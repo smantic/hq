@@ -412,6 +412,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq` has an app icon, so a phone can install it as an app: Chrome installs a page only when its manifest has icons of 192 and 512 pixels, and hq's had none.
 - The Log shows the first line of an answer `hq` or the orchestrator gave as the answer and the lines after it in a box of their own, so a send-back for a failed CI script is no longer a page of bold output. Checks still going when `hq` stops waiting say "30 minutes", not Go's "30m0s".
 - `hq-tui` leads a card with its first line in bold and shows what the Queue page folds under Details faint, so a summed-up card no longer opens with "In short:" there.
+- From ripper's real cards of Dec 26: work left uncommitted is counted in words, not listed in git's codes (one card listed 139 lines), and a worker's option loses the word Recommended it wrote, which made its marked button say it twice.
 
 ### Tests
 
