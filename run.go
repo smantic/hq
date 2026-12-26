@@ -208,11 +208,12 @@ func (s *server) claude(
 			"-p", "--strict-mcp-config", "--permission-prompts", "none",
 			"--output-format", "stream-json", "--verbose", "--json-schema", schema,
 		}, flags)...)
-		// The last line is the run's result. The lines before it hold what Claude Code said of the usage limits as
-		// the run went.
+		// The last line is the run's result, if it gave one. The lines before it hold what Claude Code said of the usage
+		// limits as the run went.
 		lines := strings.Split(strings.TrimSpace(printed), "\n")
 		spent, refused := limits(lines[:len(lines)-1])
 		var turn struct {
+			Kind   string          `json:"type"`
 			Failed bool            `json:"is_error"`
 			Ended  string          `json:"subtype"`
 			Text   string          `json:"result"`
@@ -259,6 +260,8 @@ func (s *server) claude(
 			return spent, failed
 		case err != nil:
 			return spent, fmt.Errorf("read claude output: %w", err)
+		case turn.Kind != "result":
+			return spent, fmt.Errorf("%w, after it printed %s", errUnfinished, lines[len(lines)-1])
 		case turn.Failed || len(turn.Typed) == 0 || string(turn.Typed) == "null":
 			return spent, fmt.Errorf("claude gave no typed result: %s", turn.Text)
 		}

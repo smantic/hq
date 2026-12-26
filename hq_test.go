@@ -458,7 +458,7 @@ func next(t *testing.T, turns <-chan turn) turn {
 
 // costing is typed for a run whose session has cost that many dollars so far.
 func costing(result, dollars string) string {
-	return `{"is_error":false,"result":"","total_cost_usd":` + dollars + `,"structured_output":` + result + `}`
+	return `{"type":"result","is_error":false,"result":"","total_cost_usd":` + dollars + `,"structured_output":` + result + `}`
 }
 
 // allot sets a repository's share of the weekly limit on the Workers page, from the share the page showed for it.
@@ -480,7 +480,7 @@ func refusal(resets time.Time) string {
 
 // typed is a typed result the way claude -p prints it.
 func typed(result string) string {
-	return `{"is_error":false,"result":"","structured_output":` + result + `}`
+	return `{"type":"result","is_error":false,"result":"","structured_output":` + result + `}`
 }
 
 // repository makes a git repository with one commit, which a task's worktree branches from.
@@ -1209,6 +1209,66 @@ func TestReviewCardForAFaultOfHqsOwnToolsIsCheckedAgainAfterARestart(t *testing.
 	assert.Contains(t, calls(t, bare), "pr merge hq/"+id+" ")
 	assert.NotContains(t, page(last, cookie, "/").body, "<article ")
 	assert.Len(t, device.received(), 1)
+}
+
+func TestTurnHqsOwnProgramsStoppedRunsAgainAfterARestart(t *testing.T) {
+	for _, test := range []struct {
+		name, printed, card string
+		// triaged is set when the failure is hq's own, so the orchestrator is asked for a task to put it right, and fix
+		// is the task it adds.
+		triaged bool
+		fix     string
+		// again is set when the next hq runs the turn again instead of showing its card. That run's fresh session then
+		// prints rerun, and the card after is pushed only when it differs, to make pushed in all.
+		again        bool
+		rerun, after string
+		pushed       int
+	}{
+		{name: "a turn claude exited from runs again, with no card", printed: "", card: "exit status 22", triaged: true, again: true, rerun: "", after: "exit status 22", pushed: 1},
+		{name: "a turn claude ended before its result runs again, with no card", printed: `{"type":"system","subtype":"session_writes_lost","error_code":"ENOSPC"}`, card: "claude ended without a result", triaged: true, again: true, rerun: `{"type":"system","subtype":"session_writes_lost","error_code":"ENOSPC"}`, after: "claude ended without a result", pushed: 1},
+		{name: "a turn run again that fails another way puts up a new card", printed: "", card: "exit status 22", triaged: true, again: true, rerun: `{"type":"system","subtype":"session_writes_lost","error_code":"ENOSPC"}`, after: "claude ended without a result", pushed: 2},
+		{name: "a turn that waits on a task to put it right waits for that task", printed: "", card: "hq added a task to unblock this: Make claude start", triaged: true, fix: "Make claude start"},
+		{name: "a turn the worker's own output stopped shows its card again", printed: `{"type":"result","is_error":false,"result":"Just prose"}`, card: "claude gave no typed result: Just prose"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
+			started := start(t, store, home, "-temporal", address)
+			cookie := pair(t, started)
+			device := newPhone(t, http.StatusCreated)
+			require.Equal(t, http.StatusNoContent, subscribe(started, cookie, device.subscription()).status)
+			id := assign(t, started, cookie, greetingTask, repo)
+			begin(t, turns, id).print <- test.printed
+			if test.triaged {
+				triage := next(t, turns)
+				dir := strings.TrimPrefix(strings.Split(triage.stdin, "\n")[4], "- ")
+				triage.print <- typed(`{"text":"` + test.fix + `","dir":"` + dir + `"}`)
+			}
+			waitForCard(t, started, cookie, test.card)
+			recorded(t, filepath.Join(store, "tasks", id+".md"))
+			require.Len(t, device.received(), 1)
+			require.Equal(t, 0, started.stop())
+
+			again := start(t, store, home, "-temporal", address)
+
+			if !test.again {
+				// The card is shown again as it was, with no second push. A fix task's worker is at work meanwhile.
+				waitForCard(t, again, cookie, test.card)
+				assert.Len(t, device.received(), 1)
+				return
+			}
+			// The turn runs again in the same session, as on Retry, and no card is shown while it runs.
+			retried := next(t, turns)
+			assert.Contains(t, retried.flags, "--resume\n"+id+"\n")
+			assert.NotContains(t, page(again, cookie, "/").body, "<article ")
+			// A failure as before is the card it put up, which is not pushed again.
+			retried.print <- ""
+			next(t, turns).print <- test.rerun
+			next(t, turns).print <- typed(`{"text":"","dir":""}`)
+			waitForCard(t, again, cookie, test.after)
+			assert.Len(t, device.received(), test.pushed)
+		})
+	}
 }
 
 func TestWorkThatCouldNotBePushedIsPushedAgainAfterARestart(t *testing.T) {

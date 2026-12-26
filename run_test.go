@@ -537,7 +537,7 @@ func TestWorkerRefusedAtAUsageLimitRunsTheSameTurnOnceItResets(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 	resets := time.Now().Add(2 * time.Second).Truncate(time.Second).UTC()
 
-	next(t, turns).print <- refusal(resets) + "\n" + `{"is_error":true,"result":"You've hit your limit"}`
+	next(t, turns).print <- refusal(resets) + "\n" + `{"type":"result","is_error":true,"result":"You've hit your limit"}`
 
 	// The task waits for the limit to reset, with no card and no new session started in place of the refused one.
 	require.Eventually(t, func() bool {

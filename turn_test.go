@@ -364,7 +364,7 @@ func TestRepositoryWithItsShareUsedUpWaitsForItsWeekToEnd(t *testing.T) {
 }
 
 func TestWorkerStoppedAtItsTurnCapRaisesACardWithRetry(t *testing.T) {
-	const capped = `stopped:{"is_error":true,"subtype":"error_max_turns","result":"","total_cost_usd":0.5}`
+	const capped = `stopped:{"type":"result","is_error":true,"subtype":"error_max_turns","result":"","total_cost_usd":0.5}`
 	for _, test := range []struct {
 		name string
 		// run returns the run that reaches the cap: the one that starts the session, or a later turn of it.
@@ -419,7 +419,7 @@ func TestWorkerStoppedAtItsShareWaitsForItsWeekToEnd(t *testing.T) {
 	run := next(t, turns)
 	require.Contains(t, run.flags, "--max-budget-usd\n4.00\n")
 
-	run.print <- "stopped:" + limits(0.12, week) + "\n" + limits(0.2, week) + "\n" + `{"is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":5}`
+	run.print <- "stopped:" + limits(0.12, week) + "\n" + limits(0.2, week) + "\n" + `{"type":"result","is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":5}`
 
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/tasks").body, "starts "+week.Local().Format("Jan 2 at 3:04 PM"))
@@ -540,7 +540,7 @@ func TestWorkerStoppedAtItsBudgetAsksForMore(t *testing.T) {
 	require.Contains(t, run.flags, "--max-budget-usd\n4.00\n")
 
 	// Claude Code stops the run at its cap. The session has cost $4.90, $3.90 of it in this run, as 7.8 points moved.
-	run.print <- "stopped:" + limits(0.22, week) + "\n" + limits(0.298, week) + "\n" + `{"is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":4.9}`
+	run.print <- "stopped:" + limits(0.22, week) + "\n" + limits(0.298, week) + "\n" + `{"type":"result","is_error":true,"subtype":"error_max_budget_usd","result":"","total_cost_usd":4.9}`
 
 	// The task has used its budget, by Claude Code's count, and asks for more rather than waiting for the week.
 	waitForCard(t, started, cookie, "It has used its budget: 10 of 10 points.")

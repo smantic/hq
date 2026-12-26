@@ -581,13 +581,14 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 	case failed != nil:
 		next.Kind, next.Options, next.Cause = failure, []string{retry}, runFailed
 		next.Report = "The worker's run stopped before it gave a result.\n\n" + wentWrong + failed.Error()
-		// A program that exited badly, git or claude, is hq's own failure. A spent share and what the worker returned
-		// are not.
+		// git or claude exiting badly, or claude ending before its result, is hq's own failure. A spent share and what
+		// the worker returned are not.
+		fault := cmp.Or(run.fault, failed)
 		if errors.Is(failed, errBudget) {
 			next.Cause = budgetSpent
 			next.Report = "The worker's run was stopped at this repository's share of your weekly limit, and hq could not " +
 				"read when the week ends."
-		} else if errors.As(cmp.Or(run.fault, failed), &exit) {
+		} else if errors.As(fault, &exit) || errors.Is(fault, errUnfinished) {
 			next.Own = "the worker's turn failed: " + failed.Error()
 		}
 	// A secret is the worker's to use, not to see, and its work comes to the user before it merges.
@@ -627,5 +628,8 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 	}
 	// The orchestrator decides first. What it cannot settle from the user's words, or cannot merge, goes to the user.
 	next.Asked = uuid.New().String()
+	if next.Kind == failure && next.Report == j.at.Report && j.at.Asked != "" {
+		next.Asked = j.at.Asked
+	}
 	return next
 }

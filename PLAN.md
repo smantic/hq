@@ -425,6 +425,7 @@ One line for each piece. A new piece is a new line at the end.
 - A conflict with newer work and checks that could not run go back to the worker uncounted, so neither brings work to him or to a task that fixes `hq`'s process. On 2026-12-25 #99, #104 and #106 of the wallet run reached him as conflicts counted as send-backs. With no card left holding an open merge, `hq` no longer undoes one on an answer.
 - A `.gitignore` outside a hidden folder is pushed and merges as an ordinary file does, once the judge passes it. On 2026-12-25 four reviews of the wallet, #100 among them, waited on him only for `apps/wallet/.gitignore`.
 - A clone made for one run, such as a goal's check, takes the first free place under the work folder, so Go's build cache, kept by folder, serves the next run there. On 2026-12-26 the workers' 20 GB home was full, 19 GB of it Go's cache, since every check built the repository in a new folder; bank's three loops and three bank tasks failed on it.
+- A worker's turn that git or `claude` stopped runs again at a restart of `hq`, as Retry does, with no card, unless a task to put it right is open. If it fails as before, its card comes back with no push. `claude` ending before its result counts as such a stop, and the card names the last line it printed. On 2026-12-25 a full disk made `claude` end that way for three bank tasks, whose cards said nothing after "What went wrong".
 
 ### Tests
 
@@ -628,7 +629,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - The orchestrator names every held task each turn. One it leaves out runs beside the tasks ahead of it.
 - A task made to unblock a merge starts with no confirming tap, like a task the chat adds. Its merge follows the usual rules, so a `Dockerfile` or deploy fix still comes to him.
 - A failed push is not yet one of the stops that get such a task: `hq`'s error for it can carry file names a worker chose.
-- Of a worker's failed turns, only those where git or `claude` exited with an error count as an infrastructure failure. A run stopped at its share waits for the week, and a turn that ran but gave no usable result carries the worker's own text.
+- Of a worker's failed turns, only those where git or `claude` exited with an error, or `claude` ended before its result, count as an infrastructure failure. A run stopped at its share waits for the week, and a turn that ran but gave no usable result carries the worker's own text.
 - A failed turn's fix task, once merged, reruns the turn with no tap of his, like Retry.
 - Retry on a review card is offered only when the orchestrator left the work to him, not after his own Accept failed: Accept again does that.
 - Work merges without his tap only on GitHub, once Actions checks have started and at least one run has passed on its pull request. With no workflow, or off GitHub, it comes to him. Checks from anything but Actions are not counted.
@@ -746,6 +747,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - Temporal's own variable names carry the client certificate, from the environment only, so no file of it is left for a worker to read.
 - His words of 2026-12-23, "I want only high level issues to be surfaced to me", and his "Yes, both" of 2026-12-24 on having `hq` fix failed checks itself, are read as replacing his choice of 2026-11-20 that a check failing on the repository's branch too comes to him on a card. Such work now waits on a task to fix CI or `hq`, and `hq`'s own run of the CI script is compared with the branch the same way.
 - A choice is his only when the answer the orchestrator would give changes a decision of his or what he asked for, cannot be undone or needs more budget. One where only an answer it would not give leaves part of his ask out is a detail. On 2026-12-25 the wallet's README task asked him whether to describe every command, though his goal said every command and the answer it recommended kept that.
+- A failed turn `hq` runs again at a restart is run again at every restart, until it runs or a task to put it right is open. A restart comes with each deploy.
 
 ## Risks
 

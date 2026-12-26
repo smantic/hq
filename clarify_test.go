@@ -487,7 +487,7 @@ func TestTaskAddedWhileAUsageLimitRefusesIsReadOnceItResets(t *testing.T) {
 	id := assign(t, started, cookie, greetingTask, repo)
 	resets := time.Now().Add(2 * time.Second).Truncate(time.Second).UTC()
 
-	next(t, checks).print <- refusal(resets) + "\n" + `{"is_error":true,"result":"You've hit your limit"}`
+	next(t, checks).print <- refusal(resets) + "\n" + `{"type":"result","is_error":true,"result":"You've hit your limit"}`
 
 	// The orchestrator reads the task again once the limit resets, and no card says it could not.
 	next(t, checks).print <- typed(`{"questions":[]}`)

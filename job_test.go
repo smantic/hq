@@ -32,7 +32,7 @@ func TestOrchestratorsTurnsForATaskCountAgainstItsBudget(t *testing.T) {
 }
 
 func TestOrchestratorsTurnRefusedAtAUsageLimitRunsAgainOnceItResets(t *testing.T) {
-	const refused = `{"is_error":true,"result":"You've hit your limit"}`
+	const refused = `{"type":"result","is_error":true,"result":"You've hit your limit"}`
 	t.Run("Judge", func(t *testing.T) {
 		turns := agents(t)
 		repo, _ := hub(t)
@@ -142,7 +142,7 @@ func TestCardWhoseSummaryAUsageLimitRefusesComesAtOnce(t *testing.T) {
 	begin(t, turns, id).print <- typed(greetingAsk)
 	resets := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
 
-	next(t, summaries).print <- refusal(resets) + "\n" + `{"is_error":true,"result":"You've hit your limit"}`
+	next(t, summaries).print <- refusal(resets) + "\n" + `{"type":"result","is_error":true,"result":"You've hit your limit"}`
 
 	// The question is the user's either way, so its card comes now, without a summary.
 	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
