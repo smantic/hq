@@ -15,13 +15,11 @@ permissions:
 
 jobs:
   lint:
-    # A pod on ripper, in the image's own base, which has go.mod's Go (homelab's docs/runners.md).
+    # A pod on ripper, in the image's own base, which has go.mod's Go and check-comments' Python (homelab's docs/runners.md).
     runs-on: ripper
     container: golang:1.27.5-bookworm
     steps:
       - uses: actions/checkout@v7
-      # check-comments is Python, which the base lacks.
-      - run: apt-get update -qq && apt-get install -qq -y --no-install-recommends python3 > /dev/null
       # The version hq's image installs, so CI and a worker read .golangci.yml the same way.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
