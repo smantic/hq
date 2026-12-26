@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/smantic/hq/judge"
 )
 
 const (
@@ -36,10 +37,6 @@ const (
 	// screensScript draws a repository's pages into the folder it is given, one picture a screen, and fails when a page
 	// does not work on a phone or for everyone. A change whose pictures differ shows on the pages.
 	screensScript = ".github/scripts/screens"
-	// The judge is shown at most this many parts of pages that changed, each picture within what Claude reads.
-	picturesLimit = 10
-	pictureBytes  = 512 << 10
-	pictureSide   = 2000
 	// The user grades this many changes that show before the judge decides them alone, once enough of their last grades
 	// agree with it. After that, the next one to show after this many merges by the judge alone is theirs again.
 	gradesNeeded = 10
@@ -67,12 +64,6 @@ const (
 	// A drive gets at most this many dollars, and this long.
 	driveDollars = 2.0
 	driveTimeout = 15 * time.Minute
-
-	judgeSchema = `{"type":"object","properties":{"meets":{"type":"boolean"},"nothing_extra":{"type":"boolean"},` +
-		`"low_risk":{"type":"boolean"},"certain":{"type":"boolean"},"why":{"type":"string"},"drive":{"type":"boolean"},` +
-		`"criteria":{"type":"array","items":{"type":"object","properties":{"criterion":{"type":"string"},` +
-		`"met":{"type":"boolean"}},"required":["criterion","met"]}}},` +
-		`"required":["meets","nothing_extra","low_risk","certain","why","criteria"]}`
 )
 
 // land checks accepted work and merges it, again while the repository's branch keeps moving under it. It closes the
@@ -674,8 +665,8 @@ func (m *merge) look(ctx context.Context) string {
 	if len(unfit) > 0 {
 		m.at.Cause, m.back = checksFailed, true
 		return "Not merged: " + screensScript + " drew files the judge cannot be shown: " + strings.Join(unfit, ", ") +
-			". Each must be a PNG picture of at most " + strconv.Itoa(pictureBytes>>10) + " KiB and " +
-			strconv.Itoa(pictureSide) + " pixels a side."
+			". Each must be a PNG picture of at most " + strconv.Itoa(judge.PictureBytes>>10) + " KiB and " +
+			strconv.Itoa(judge.PictureSide) + " pixels a side."
 	}
 	names := slices.Sorted(maps.Keys(after))
 	for name := range before {
@@ -689,7 +680,7 @@ func (m *merge) look(ctx context.Context) string {
 			m.changed = append(m.changed, name)
 		}
 	}
-	if len(m.changed) > picturesLimit {
+	if len(m.changed) > judge.Pictures {
 		m.at.Cause = heldByRule
 		return "Not merged: the work changes " + strconv.Itoa(len(m.changed)) + " parts of the repository's pages, " +
 			"more than the judge is shown at once, so it is yours to look at."
@@ -743,13 +734,13 @@ func (m *merge) pictures(folder string) (map[string][]byte, []string) {
 	for _, found := range entries {
 		path := filepath.Join(folder, found.Name())
 		info, err := tree.Stat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > pictureBytes {
+		if err != nil || !info.Mode().IsRegular() || info.Size() > judge.PictureBytes {
 			unfit = append(unfit, found.Name())
 			continue
 		}
 		data, err := tree.ReadFile(path)
 		shape, unread := png.DecodeConfig(bytes.NewReader(data))
-		if err != nil || unread != nil || shape.Width > pictureSide || shape.Height > pictureSide {
+		if err != nil || unread != nil || shape.Width > judge.PictureSide || shape.Height > judge.PictureSide {
 			unfit = append(unfit, found.Name())
 			continue
 		}
@@ -775,7 +766,7 @@ func (m *merge) judge(ctx context.Context) string {
 	if m.at.Accepted != "" && diff == "" {
 		return ""
 	}
-	if len(diff) > diffLimit {
+	if len(diff) > judge.Limit {
 		m.at.Cause = heldByRule
 		return tooLarge
 	}
@@ -791,8 +782,8 @@ func (m *merge) judge(ctx context.Context) string {
 		m.at.Cause = toolFailed
 		return "Not merged: " + err.Error()
 	}
-	var verdict judgement
-	spent, err := m.consult(ctx, heard.prompt, judgeSchema, judgeRules, &verdict, heard.flags...)
+	var verdict judge.Verdict
+	spent, err := m.consult(ctx, heard.prompt, judge.Schema, judge.Rules, &verdict, heard.flags...)
 	m.refused = spent.Refused
 	if err != nil {
 		m.own = "the judge did not answer: " + err.Error()
@@ -800,7 +791,7 @@ func (m *merge) judge(ctx context.Context) string {
 		return "Not merged: the judge did not answer: " + err.Error()
 	}
 	// A verdict with a part missing is no verdict, and the user weighs the work.
-	if verdict.Meets == nil || verdict.Exact == nil || verdict.Safe == nil || verdict.Certain == nil {
+	if !verdict.Full() {
 		m.at.Cause = judgedNo
 		return "Not merged. The judge gave no full verdict: " + verdict.Why
 	}
@@ -814,20 +805,6 @@ func (m *merge) judge(ctx context.Context) string {
 		return m.judge(ctx)
 	}
 	return m.sentence(diff, heard, verdict)
-}
-
-// judgement is the judge's verdict on a change. Every answer must be true to merge, so a verdict with a part missing
-// sends the work to the user.
-type judgement struct {
-	Meets    *bool  `json:"meets"`
-	Exact    *bool  `json:"nothing_extra"`
-	Safe     *bool  `json:"low_risk"`
-	Certain  *bool  `json:"certain"`
-	Why      string `json:"why"`
-	Drive    bool   `json:"drive"`
-	Criteria []struct {
-		Met bool `json:"met"`
-	} `json:"criteria"`
 }
 
 // hearing is what the judge is shown of a change, the items its verdict marks, and whether the user grades it.
@@ -892,7 +869,7 @@ func (m *merge) hear(ctx context.Context, diff, fence string) (hearing, error) {
 
 // sentence is what the judge's full verdict on the diff does with the work: it merges, goes back to its worker, or is
 // the user's to weigh or to grade. It returns why the work does not merge.
-func (m *merge) sentence(diff string, heard hearing, verdict judgement) string {
+func (m *merge) sentence(diff string, heard hearing, verdict judge.Verdict) string {
 	// A judge that cannot tell from the diff gives the worker no reason it could put right, so the user weighs the work.
 	if !*verdict.Certain {
 		m.at.Cause = judgedNo
@@ -902,7 +879,7 @@ func (m *merge) sentence(diff string, heard hearing, verdict judgement) string {
 	// met.
 	unmet := ""
 	for at, item := range heard.criteria {
-		if at >= len(verdict.Criteria) || !verdict.Criteria[at].Met {
+		if !verdict.Met(at) {
 			unmet += "\n- " + item
 		}
 	}
@@ -1038,27 +1015,10 @@ var designRule = regexp.MustCompile(`^\d+\.\s+\*\*(.+?)\*\*`)
 // shown is the judge's prompt as a message of Claude Code's stream-json input, followed by each picture of a part of a
 // page that changed, before and after, and by each picture a test drive of the change kept.
 func (m *merge) shown(prompt string, driven bool) string {
-	type source struct {
-		Type      string `json:"type"`
-		MediaType string `json:"media_type"`
-		Data      string `json:"data"`
+	var shown []judge.Picture
+	add := func(name string, picture []byte) {
+		shown = append(shown, judge.Picture{Name: name, Type: "image/png", Data: picture})
 	}
-	type part struct {
-		Type   string  `json:"type"`
-		Text   string  `json:"text,omitempty"`
-		Source *source `json:"source,omitempty"`
-	}
-	// The kind of a part that holds words.
-	const text = "text"
-	var parts []part
-	add := func(words string, picture []byte) {
-		parts = append(parts, part{Type: text, Text: words})
-		if picture != nil {
-			parts = append(parts,
-				part{Type: "image", Source: &source{"base64", "image/png", base64.StdEncoding.EncodeToString(picture)}})
-		}
-	}
-	add(prompt+"\nEach picture follows a line that names it.\n", nil)
 	folder := filepath.Join(scratch, "screens")
 	before, _ := m.pictures(filepath.Join(folder, "before"))
 	after, _ := m.pictures(filepath.Join(folder, "after"))
@@ -1073,19 +1033,11 @@ func (m *merge) shown(prompt string, driven bool) string {
 	if driven {
 		kept, _ := m.pictures(filepath.Join(scratch, "drive"))
 		names := slices.Sorted(maps.Keys(kept))
-		for _, name := range names[:min(len(names), picturesLimit)] {
+		for _, name := range names[:min(len(names), judge.Pictures)] {
 			add("From the test drive: "+name, kept[name])
 		}
 	}
-	type content struct {
-		Role    string `json:"role"`
-		Content []part `json:"content"`
-	}
-	line, _ := json.Marshal(struct {
-		Type    string  `json:"type"`
-		Message content `json:"message"`
-	}{"user", content{"user", parts}})
-	return string(line) + "\n"
+	return judge.Message(prompt, shown)
 }
 
 // drive has an agent use the change in a clone of what would land, as the user would, within the task's budget, and
@@ -1141,7 +1093,7 @@ func (m *merge) drive(ctx context.Context) string {
 	m.drove = strings.TrimSpace(drove.Report)
 	kept, _ := m.pictures(filepath.Join(scratch, "drive"))
 	names := slices.Sorted(maps.Keys(kept))
-	for _, name := range names[:min(len(names), picturesLimit)] {
+	for _, name := range names[:min(len(names), judge.Pictures)] {
 		m.at.Artifacts = append(m.at.Artifacts, filepath.Join(scratch, "drive", name))
 	}
 	return ""
@@ -1154,7 +1106,7 @@ func (m *merge) recall(ctx context.Context, diff, fence string) string {
 		return ""
 	}
 	since, err := m.git(ctx, m.task.Dir, "diff", "--text", "--no-ext-diff", "--no-textconv", m.at.Since, m.before)
-	if err != nil || since == "" || len(diff)+len(since) > diffLimit {
+	if err != nil || since == "" || len(diff)+len(since) > judge.Limit {
 		return ""
 	}
 	// Its own earlier reason is model text shaped by a diff, so it is fenced like the diff. The whole diff still follows.

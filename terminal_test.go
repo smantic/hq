@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"hq"
+	"github.com/smantic/hq"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"

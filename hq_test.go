@@ -34,7 +34,7 @@ import (
 	"time"
 	"uuid"
 
-	"hq"
+	"github.com/smantic/hq"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

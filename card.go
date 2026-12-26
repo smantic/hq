@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"uuid"
+
+	"github.com/smantic/hq/judge"
 )
 
 const (
@@ -268,7 +270,7 @@ func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (
 	again := j.at.Recommend == accept && (&merge{job: &probe, head: head, tip: tip}).reserved(ctx) == ""
 	if j.at.Note == tooLarge {
 		landing, err := j.git(ctx, j.task.Dir, "diff", "--text", "--no-ext-diff", "--no-textconv", head, tip)
-		again = err == nil && len(landing) <= diffLimit
+		again = err == nil && len(landing) <= judge.Limit
 	}
 	if again {
 		j.site.release(func(h *held) bool { return h == card })
@@ -635,7 +637,7 @@ func (j *job) summarize(ctx context.Context, link string) {
 	// The worker's change alone, from where its branch left the user's. One too large is left out, and the card's text
 	// stands.
 	diff, err := j.git(ctx, j.task.Dir, "diff", "--text", "--no-ext-diff", "--no-textconv", "HEAD...hq/"+j.task.ID)
-	if j.at.Kind == review && err == nil && diff != "" && len(diff) <= diffLimit {
+	if j.at.Kind == review && err == nil && diff != "" && len(diff) <= judge.Limit {
 		prompt += "\nThe diff, between two lines that read " + fence + ":\n" + fence + "\n" + diff + "\n" + fence + "\n"
 	}
 	var summary struct {

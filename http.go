@@ -37,6 +37,7 @@ import (
 
 	"github.com/SherClockHolmes/webpush-go"
 	"github.com/skip2/go-qrcode"
+	"github.com/smantic/hq/judge"
 	"github.com/yuin/goldmark"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
@@ -3660,8 +3661,8 @@ func reviewed(tasks, logged, closed []entry, last time.Time, checks string) stri
 	var prompt strings.Builder
 	prompt.WriteString("The rules hq gives its agents, as they are in hq's source, version " + rulesVersion +
 		":\n- To each worker: " + workerRules +
-		"\n- To the judge: " + judgeRules +
-		"\n- To the turn that writes a task's checklist: " + criteriaRules +
+		"\n- To the judge: " + judge.Rules +
+		"\n- To the turn that writes a task's checklist: " + judge.ChecklistRules +
 		"\n- To the turn that answers a worker's question: " + answerRules +
 		"\n- To the orchestrator's chat: " + chatRules +
 		"\n\nDirectories you may propose a task in:\n- " + strings.Join(dirs(tasks), "\n- ") +
