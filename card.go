@@ -275,8 +275,7 @@ func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (
 		j.at.Phase, j.at.By, j.at.Reply = settling, orchestrator, ""
 		return j.at, true
 	}
-	// Work sent back three times in a row since the user last replied stays on its card through a conflict.
-	if clashing == "" || j.at.Streak >= unattended {
+	if clashing == "" {
 		return position{}, false
 	}
 	// Files the worker left uncommitted would block leaving the merge open, and its card already says so.
@@ -296,7 +295,7 @@ func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (
 	j.site.amend(j.task.ID, func(stored *entry) { stored.Sent++ })
 	return position{
 		Turn:   sentBack + sent + conflictAdvice,
-		Streak: j.at.Streak + 1, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since,
+		Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since,
 	}, true
 }
 
@@ -340,13 +339,6 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 	if ends(j.at.Kind, answer) {
 		_ = j.site.settle(j.task.ID, canceled, device)
 		return position{Done: true}
-	}
-	// hq, not the worker, left the conflict on a review's card open in the worker's clone. The next pass merges the
-	// branch in again, so the open merge is undone first, or it would read as files the worker left uncommitted.
-	if j.at.Kind == review && j.at.Cause == conflicted {
-		// git will not undo a merge while its record of the files is stale, as once another machine used the clone.
-		_, _ = j.worked(context.WithoutCancel(ctx), "update-index", "-q", "--refresh")
-		_, _ = j.worked(context.WithoutCancel(ctx), "merge", "--abort")
 	}
 	// Words that ask to merge on a review are Accept, by the method they name. Words that ask for a change first send the
 	// worker that change alone, and its work merges once it passes the judge and the checks, with no card.
