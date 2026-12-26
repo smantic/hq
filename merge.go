@@ -75,6 +75,9 @@ const (
 		`"required":["meets","nothing_extra","low_risk","certain","why","criteria"]}`
 )
 
+// unchanged is why work that changes nothing does not merge without the user.
+const unchanged = "Not merged: the work changes nothing, so there is nothing to merge. Accept closes the task as it is."
+
 // land checks accepted work and merges it, again while the repository's branch keeps moving under it. It closes the
 // task, sends work its worker can put right back to it, or leaves the work to the user.
 func (j *job) land(ctx context.Context, asked entry) (position, error) {
@@ -88,6 +91,9 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 		if !merging.moved || number == unattended {
 			break
 		}
+	}
+	if j.at.Note == unchanged && j.fulfilled() {
+		return position{Done: true}, nil
 	}
 	if j.at.Note == "" {
 		// A close that cannot be stored leaves the task open; its worker is asked again at the next start.
@@ -145,6 +151,20 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
 		Merge: j.at.Merge,
 	}, nil
+}
+
+// fulfilled reads the goals again for a goal's task, as a push made outside hq may have met the goal, and says whether
+// that closed the task: the reading closes it when the goal's check passes.
+func (j *job) fulfilled() bool {
+	j.site.mu.Lock()
+	aimed := slices.ContainsFunc(j.site.goals[j.task.Dir], func(aim goal) bool { return aim.Last == j.task.ID })
+	j.site.mu.Unlock()
+	if !aimed {
+		return false
+	}
+	j.site.round(j.site.ctx, j.task.Dir)
+	closed, err := load(j.site.tasks, j.task.ID)
+	return err == nil && !closed.Answered.IsZero()
 }
 
 // merge is accepted work on its way into the repository's branch: what its passes find and what the last one left.
@@ -215,7 +235,7 @@ func (m *merge) pass(ctx context.Context) string {
 	if m.at.Shown == "" {
 		if m.at.By == orchestrator {
 			m.at.Cause = heldByRule
-			return "Not merged: the work changes nothing, so there is nothing to merge. Accept closes the task as it is."
+			return unchanged
 		}
 		return ""
 	}

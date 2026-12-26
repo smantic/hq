@@ -965,6 +965,8 @@ Check: `grep -q ! greet.go`
 3. A goal with no check is met once a task for it has merged. Until then, `hq` adds one.
 4. A goal whose last task is still open has its check run. If it passes, other work met the goal, so `hq` closes that task's pull request and then the task, with its cards, and stops its worker. The goal is met. A pull request that will not close, as when it merged meanwhile, leaves the task to close by its own merge. With no check, or a check that fails, the task is left as it is.
 
+`hq` also reads them when a goal's work changes nothing, before it puts up a card. If the goal's check passes, as after a push made outside `hq`, the task closes as in step 4, with no card.
+
 A task for a goal is added like one from the Tasks page, and needs no Approve: `goals.md` holds your words for it. Its text is the goal as written, from its heading on, and the judge holds the work to those words. A goal's next task starts from the last one's text, which holds your answers to its cards.
 
 A goal is known by its words. Change them, and it is a new goal: its tasks start again, and a task you canceled for the old words no longer holds it back.
