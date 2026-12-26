@@ -675,8 +675,8 @@ func TestHeldWorkSentBackThreeTimesInARowThatNowConflictsSendsItsWorkerTheConfli
 	}{
 		{"TooLargeToJudge", "words.txt", tooLong, "Not merged: the diff is too large to judge.", false},
 		{
-			"HiddenFile", ".gitignore", "/target\n",
-			"Not merged: this work changes a hidden file, .gitignore, and hidden files merge only with you.", true,
+			"HiddenFile", ".editorconfig", "root = true\n",
+			"Not merged: this work changes a hidden file, .editorconfig, and hidden files merge only with you.", true,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -748,7 +748,7 @@ func TestPushThatMergesCleanlyLeavesTheWorkOnItsCard(t *testing.T) {
 }
 
 func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
-	const held = "Not merged: this work changes a hidden file, .gitignore, and hidden files merge only with you."
+	const held = "Not merged: this work changes a hidden file, .editorconfig, and hidden files merge only with you."
 	identity(t)
 	turns := agents(t)
 	repo, bare := hub(t)
@@ -762,7 +762,7 @@ func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greetingTask, repo)
 	worker := begin(t, turns, id)
-	commit(t, worker.dir, ".gitignore", "/target\n")
+	commit(t, worker.dir, ".editorconfig", "root = true\n")
 	commit(t, worker.dir, "greet.go", greetingCode)
 	worker.print <- typed(greetingDone)
 	next(t, turns).print <- typed(passed)
@@ -784,9 +784,9 @@ func TestWorkHeldOnlyForAFileMergesOnceTheBranchHoldsThatFile(t *testing.T) {
 
 	// Another task lands the same file as the work has it. What would land holds no hidden file now, so hq checks the
 	// work again, and it merges once the judge passes it, with no tap.
-	moved(later(".gitignore", "/target\n"))
+	moved(later(".editorconfig", "root = true\n"))
 	judging := next(t, turns)
-	assert.NotContains(t, judging.stdin, ".gitignore")
+	assert.NotContains(t, judging.stdin, ".editorconfig")
 	judging.print <- typed(passed)
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge factory:hq/"+id+" ") }, patience, tick)
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")

@@ -550,6 +550,15 @@ var reservedFiles = map[string]string{
 // hiddenFile is the kind of a file whose name, or a folder's above it, starts with a dot.
 const hiddenFile = "hidden"
 
+// names is a path's names, in lower case, that the rules on files read. A .gitignore runs nothing, so it is left out.
+func names(path string) []string {
+	parts := strings.Split(strings.ToLower(path), "/")
+	if parts[len(parts)-1] == ".gitignore" {
+		return parts[:len(parts)-1]
+	}
+	return parts
+}
+
 // reserved is why the work merges only with the user whatever a judge says. Their word to merge settles a task hq
 // proposed and a secret it made, not a link, a program, a hidden file such as a workflow, their principles or goals.
 func (m *merge) reserved(ctx context.Context) string {
@@ -604,7 +613,7 @@ func (m *merge) reserved(ctx context.Context) string {
 		// Mode 100644 is an ordinary file and 000000 none: a link, a program or a nested repository is something else.
 		ordinary := at+1 < len(changed) && len(modes) == 5 && (modes[0] == ":100644" || modes[0] == ":000000") &&
 			(modes[1] == "100644" || modes[1] == "000000")
-		parts := strings.Split(strings.ToLower(path), "/")
+		parts := names(path)
 		named := slices.IndexFunc(parts, func(part string) bool {
 			return strings.HasPrefix(part, ".") || part == strings.ToLower(commandmentsFile) || part == goalsFile
 		})

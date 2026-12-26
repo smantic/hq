@@ -374,6 +374,8 @@ The judge also reads your principles: the document and the messages kept as prin
 
 A card that holds work by the second rule names the kind of file and the file, such as "Not merged: this work changes a program, tool.sh, and programs merge only with you." A file whose name or folder starts with a dot is called a hidden file. A file that stops being a link or a program changes one too.
 
+A `.gitignore` is not a hidden file unless a folder above it is. It runs nothing, so it is pushed before you read it and merges once the judge passes it.
+
 The judge reads a diff of up to 256 KB, about 130,000 tokens and an eighth of what it can read at once. Work with a larger diff comes to you on a `review` card that says the diff is too large to judge.
 
 A question is yours only when the option the orchestrator would pick changes a decision of yours or what you asked for, cannot be undone or needs more budget. An option it would not pick that would leave part of your ask out does not make it yours, so it answers with the one that keeps it.

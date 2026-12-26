@@ -201,6 +201,12 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 			commit(t, tree, ".github/check.go", "package check\n")
 		}, "Not merged: .github/check.go is a hidden file, as CI workflows are, and hidden files are not pushed before you read them",
 			"- .github/check.go: 1 line changed"},
+		// A .gitignore merges as an ordinary file does only outside a hidden folder.
+		{"GitignoreInAHiddenDirectory", func(t *testing.T, tree string) {
+			require.NoError(t, os.MkdirAll(filepath.Join(tree, ".github"), 0o700))
+			commit(t, tree, ".github/.gitignore", "/target\n")
+		}, "Not merged: .github/.gitignore is a hidden file, as CI workflows are, and hidden files are not pushed before you read them",
+			"- .github/.gitignore: 1 line changed"},
 		// A file taken out is one the work changes, with its lines counted as removed.
 		{"HiddenFileRemoved", func(t *testing.T, tree string) {
 			require.NoError(t, exec.Command("git", "-C", tree, "rm", "-q", ".github/workflows/ci.yml").Run())
@@ -226,6 +232,33 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 			assert.Contains(t, queue, test.detail)
 			assert.NotContains(t, calls(t, bare), "pr merge")
 			assert.Empty(t, turns)
+		})
+	}
+}
+
+func TestGitignoreMergesOnceTheJudgePassesIt(t *testing.T) {
+	for _, test := range []struct{ name, path string }{
+		{"AtTheTop", ".gitignore"},
+		{"InAFolder", "apps/wallet/.gitignore"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo, bare := hub(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(worker.dir, test.path)), 0o700))
+			commit(t, worker.dir, test.path, "/target\n")
+			commit(t, worker.dir, "greet.go", greetingCode)
+			worker.print <- typed(greetingDone)
+
+			// A .gitignore runs nothing, so the work is pushed and merges once the judge passes it, with no card.
+			judge := next(t, turns)
+			assert.Contains(t, judge.stdin, "+++ b/"+test.path)
+			judge.print <- typed(passed)
+			require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 		})
 	}
 }
