@@ -412,6 +412,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq` has an app icon, so a phone can install it as an app: Chrome installs a page only when its manifest has icons of 192 and 512 pixels, and hq's had none.
 - The Log shows the first line of an answer `hq` or the orchestrator gave as the answer and the lines after it in a box of their own, so a send-back for a failed CI script is no longer a page of bold output. Checks still going when `hq` stops waiting say "30 minutes", not Go's "30m0s".
 - `hq-tui` leads a card with its first line in bold and shows what the Queue page folds under Details faint, so a summed-up card no longer opens with "In short:" there.
+- The orchestrator's rules for reading a task and for answering a worker's question say that the order work lands in is no choice of his: an answer that builds on open work changes when the task lands, not what it builds. On 2026-12-25 the wallet's README task put to him whether to describe the commands still in open work.
 
 ### Tests
 
