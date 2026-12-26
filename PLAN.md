@@ -243,6 +243,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "Also i never want to have an invalid option presented to me." Every option on a card can be done when he taps it, and a card whose options stop holding changes or goes.
 - "We need a software project that you can just run automonously through the factory so you can identify the weak points and self improve them recursively", then "Can you have it build a wallet interface / CLI for bank? using an API key". Asked whether to build it inside smantic/bank, beside the Bank project's work, he chose "In bank, the wallet only": the factory builds the wallet in bank on its verified core, and bank's own goals, in its root `goals.md`, stay with the Bank project.
 
+2026-12-25:
+
+- "We need to build CI that runs on ripper". Asked whether GitHub keeps starting the runs, with every CI job running on ripper, he chose "Yes, jobs move onto ripper": the workflow files stay and GitHub starts each run, every job runs in a pod on ripper, `hq` merges as now, and he approves one GitHub app that registers ripper's runners. Against it was dropping GitHub Actions, with `hq` running each repository's CI script itself.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -589,6 +593,7 @@ His decisions of 2026-12-20, in this order. Each step is proven on ripper with a
 - A proposal card marks Add task, and a card to close a task marks Close task, as what `hq` proposes, so those cards carry a recommendation (his goal: only important decisions, one at a time with a recommendation). Both stay his taps.
 - Work on his review card that waits only for a file that merges with him alone is checked again once the branch holds that file as the work has it, and merges if the judge and checks pass. hq reads the branch under each review card every poll, as GitHub's webhook never reaches ripper, so a conflict there goes back to its worker too. On 2026-12-25 four reviews of the wallet waited on him only for the same `apps/wallet/.gitignore`, and three of them carried the first one's work.
 - A decision card's lead calls each answer by its own words. On 2026-12-25 a card whose one answer ended its task led with what Yes does, and no answer was called Yes.
+- **It runs on your cluster, not on GitHub Actions** reaches CI: every job of `hq`'s workflows runs in a pod on ripper, and GitHub still starts each run, so the checks `hq` reads are the same Actions runs. The image is built there with kaniko and pushed to the cluster's registry over the cluster's network, so no push crosses the tailnet, where it failed on DNS. A job runs in a namespace of its own, apart from the runners' GitHub key, with no token and no way to the cluster's API, the tailnet or the home network (homelab's `docs/runners.md`).
 
 ### Smaller pieces
 
@@ -747,5 +752,6 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 | 9 | `-tailscale` lets in whatever Tailscale says is his, so a machine signed in to the tailnet as him that runs a worker or someone else's code counts as him there. It also adds `tailscale.com`, a large dependency, held at v1.104.0 because newer ones need a newer Go than the image's. A smaller design was not safe: `tailscale serve` names the user in a header, and any process on `hq`'s machine can send that header to `hq`'s port. | Tyler |
 | 10 | The workers' container must reach Temporal for its runner, so a worker there reaches it too. Where Temporal takes calls without a certificate, Risk 8 applies to every worker: it can forge where a task stands, an Accept of his included, or run a command on any machine with a runner. The runner's key is kept from its workers by Linux alone, which root and `kubectl exec` get around. | Tyler |
 | 11 | A chat turn on the orchestrator's runner carries his conversation, his principles and the orchestrator's key through Temporal, so where Temporal takes calls without a certificate a worker can read them, and with the key read the Queue, the tasks and the Log. He accepted this on 2026-12-22 until workers are kept off Temporal. | Tyler |
+| 12 | CI's jobs run on ripper, a pull request's code included. It runs as root in a pod, so a flaw in the kernel could let it onto ripper. On public `hq` a stranger's pull request runs only once someone with write access approves it, and no one should. The GitHub app that registers the runners can administer every repository it is installed on; its key is in Bitwarden and in a namespace only the runner controller reads. | Tyler |
 
 The Mandate is the rule at Tyler's work that even a compromised backend must not lose customer funds. All work on `hq` must respect The Mandate: the work copy must never become a way around the reviews that protect it.
