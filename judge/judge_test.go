@@ -430,9 +430,8 @@ func served(t *testing.T, document string) string {
 	return server.URL + "/"
 }
 
-// fake puts a fake claude first on PATH and returns the folder that keeps the prompt and flags of each of its runs,
-// numbered from 0. A run that writes the checklist prints checklist's answer, any other verdict's, and exit:<status>
-// ends a run with that status.
+// fake puts a fake claude first on PATH and returns the folder of each run's prompt and flags, numbered from 0. The
+// checklist's run prints checklist, any other run verdict, and an answer of exit:<status> ends the run with that status.
 func fake(t *testing.T, checklist, verdict string) string {
 	t.Helper()
 	runs, bin := t.TempDir(), t.TempDir()

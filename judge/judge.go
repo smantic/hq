@@ -335,9 +335,8 @@ type record struct {
 	} `json:"attachment"`
 }
 
-// said reads, from the record of the session the command runs in, each turn the session was sent, in order, and the
-// rules of the project it started with. The session's replies, its tools' output and its summaries of itself are left
-// out, and so is what Claude Code or another agent added.
+// said reads each turn sent to the session the command runs in, and the project rules it started with, from its record.
+// It leaves out replies, tools' output, summaries, its agents' reports and turns Claude Code marks as its own.
 func said() (string, string, error) {
 	file, err := own()
 	if err != nil {
