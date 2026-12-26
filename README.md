@@ -109,7 +109,9 @@ Run a version of `claude` that `hq` was measured on, as the `Dockerfile` does: i
 
 The `Dockerfile` builds an image with `hq`, `claude`, `git`, `gh`, `bws`, Go, `golangci-lint`, Chromium, Rust, Node and Playwright. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
 
-A push to `main` runs `go vet` and `go test -race`, then pushes the image to the home cluster's own registry over the tailnet (homelab's `docs/registry.md`), and for now to `ghcr.io/smantic/hq` too, tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
+A push to `main` runs `go vet` and `go test -race`, then builds the image with kaniko and pushes it to the home cluster's own registry (homelab's `docs/registry.md`), tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
+
+GitHub starts each run of the workflows, and every job runs in a pod on ripper, the home cluster, with `runs-on: ripper` (homelab's `docs/runners.md`). A job runs with no token and no way to the cluster's API, the tailnet or the home network. A pull request from someone outside the repository runs only once someone with write access approves it.
 
 Each push to `main`, each pull request and a daily run also check the code and its dependencies for known vulnerabilities with `govulncheck`, in `.github/workflows/vulncheck.yml`. A new advisory fails that check on `main` and on every pull request until a dependency or Go is updated, so until then no work merges without you.
 
@@ -375,6 +377,8 @@ A card that holds work by the second rule names the kind of file and the file, s
 The judge reads a diff of up to 256 KB, about 130,000 tokens and an eighth of what it can read at once. Work with a larger diff comes to you on a `review` card that says the diff is too large to judge.
 
 A question is yours only when the option the orchestrator would pick changes a decision of yours or what you asked for, cannot be undone or needs more budget. An option it would not pick that would leave part of your ask out does not make it yours, so it answers with the one that keeps it.
+
+The order work lands in does not make a question yours either. An answer that builds on open work, and so lands after it, changes when the task lands, not what it builds.
 
 ### Changes that show on the pages
 

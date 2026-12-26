@@ -14,11 +14,10 @@ permissions:
 
 jobs:
   govulncheck:
-    runs-on: ubuntu-latest
+    # A pod on ripper, in the image's own base, so the standard library checked is go.mod's (homelab's docs/runners.md).
+    runs-on: ripper
+    container: golang:1.27.5-bookworm
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
       # Reports only vulnerabilities in code the module calls, in its dependencies and in the standard library.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
