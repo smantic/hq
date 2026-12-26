@@ -344,7 +344,7 @@ The key stays in `hq`'s own environment:
 | asks a question | answers it with one of the worker's own options, with its reason, unless the question is yours to decide and your words do not settle it | the answer would change a decision of yours or what you asked for, could not be undone, or would need more budget than the task has; the worker asks again or keeps asking without getting further; or the orchestrator gives no answer, or one the worker did not offer |
 | says it is finished | merges the work, in any language, if a judge finds the diff does what you asked, adds nothing else and is low risk, and its tests pass. The tests are the project's own: the pull request's GitHub Actions checks. `hq` waits for at least one run to pass and none to fail, then merges the pull request | there is no test to run: the repository is not on GitHub or has no Actions workflow; no run passed; a link, a program, a hidden file, a principle or the goals changed; the judge calls work that does what you asked risky, cannot tell from the diff, or gives no full verdict; the work could not be pushed; GitHub refuses the merge for a reason other than a conflict; or the worker has been sent back three times in a row and once more after a task to fix `hq`'s process merged (see [Work sent back three times in a row](#work-sent-back-three-times-in-a-row)) |
 | finishes work whose pull request checks fail | sends the failed checks back to the worker, with no card, whether the orchestrator or you accepted it, unless the same check fails on your branch too: then the work waits, with no card, on a task to fix CI or `hq`. Work merges only once its checks pass | that has happened three times in a row since you last replied and once more after a task to fix `hq`'s process merged (see [Work sent back three times in a row](#work-sent-back-three-times-in-a-row)). Accept on that card waits for the checks again |
-| finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it, with no card, whether the orchestrator or you accepted it; the resolved work is then tested and judged like any other, except that after your Accept the judge reads only the resolution | that has happened three times in a row since you last replied and once more after a task to fix `hq`'s process merged (see [Work sent back three times in a row](#work-sent-back-three-times-in-a-row)), or the merge brought in a commit of yours that `origin` does not have |
+| finishes work that conflicts with what your branch gained meanwhile | leaves the merge open in the worktree and sends the worker back to resolve it, with no card, whether the orchestrator or you accepted it; the resolved work is then tested and judged like any other, except that after your Accept the judge reads only the resolution. It does this however often in a row | the merge brought in a commit of yours that `origin` does not have |
 | leaves a file uncommitted, part of the ask undone or something extra in | sends the finding back to the worker as its next turn, with no card, even when the judge also calls the work risky | that has happened three times in a row since you last replied and once more after a task to fix `hq`'s process merged (see [Work sent back three times in a row](#work-sent-back-three-times-in-a-row)) |
 | asks for a new secret | has `hq` make it in your Bitwarden and tells the worker only its id, with no card (see [Secrets a worker asks for](#secrets-a-worker-asks-for)) | `hq` cannot make it, and always for the work that uses it, before it merges |
 
@@ -373,6 +373,8 @@ When the judge looks again at work it turned down, it is also shown its reason t
 The judge also reads your principles: the document and the messages kept as principles. Work that breaks one does not do what you asked, so it goes back to its worker with the principle named. Work that a principle leaves to you is risky, so it comes to you. When `hq` cannot read the document, the work comes to you with cause `tools`, since the judge could not hold it to them.
 
 A card that holds work by the second rule names the kind of file and the file, such as "Not merged: this work changes a program, tool.sh, and programs merge only with you." A file whose name or folder starts with a dot is called a hidden file. A file that stops being a link or a program changes one too.
+
+A `.gitignore` is not a hidden file unless a folder above it is. It runs nothing, so it is pushed before you read it and merges once the judge passes it.
 
 The judge reads a diff of up to 256 KB, about 130,000 tokens and an eighth of what it can read at once. Work with a larger diff comes to you on a `review` card that says the diff is too large to judge.
 
@@ -502,14 +504,14 @@ On each push to a branch, `hq` looks at every task on that repository whose fini
 - With no conflict, the work and the card stay as they were.
 - With a conflict, it leaves the merge open in the worktree and sends that task's worker the files that clash, as its next turn. The card goes, and the Log page shows the send-back with the cause `conflict`. The resolved work is then tested and judged like any other.
 - A delivery whose signature does not match the secret is refused. A signed one can only have `hq` look for a conflict, or ask GitHub about pull requests, so a worker that read the secret could do no more than that.
-- Work whose worker left files uncommitted, or that was sent back three times in a row since you last replied, is left as it is.
+- Work whose worker left files uncommitted is left as it is.
 - When a pull request is closed on GitHub, `hq` asks GitHub itself for the state of each open task's pull request on that repository. One that was merged closes its task as `Accept`, which the Tasks page shows as "merged on GitHub". One closed without merging closes its task as `reject`, which it shows as "closed on GitHub without merging". Either way the task's cards leave the Queue and its worker stops.
 - A pull request reopened on GitHub leaves its task closed.
 - `hq` makes the same check of every open task's pull request when it starts and every hour after, so a merge or close it missed, as while it was down, still closes the task.
 - Without the webhook, `hq` still finds each move of the branch under work on a `review` card: it reads the branch on GitHub every `-poll`, and once after each start, and merges it into the work as above.
 - Work that waits on its card only because it changes a file that merges with you alone, with Accept marked Recommended, is checked again once the branch holds that file as the work has it, as when another task you accepted landed it. If the judge and the checks pass it, it merges with no card.
 - Work on its card because its diff was too large to judge is checked again once what would land of it fits, as when another task landed part of it. If the judge and the checks pass it, it merges with no card.
-- Either of these checks runs even when the work now conflicts, however often it was sent back. The conflict is then met as at any merge: the worker resolves it, or, after three send-backs in a row, the work waits on a task to fix `hq`'s process.
+- Either of these checks runs even when the work now conflicts, however often it was sent back. The conflict is then met as at any merge: the worker resolves it.
 
 ### Who is working
 
@@ -635,7 +637,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The files that would land read as words, one to a line, such as "- api/openapi.yaml: 6 lines changed" or "- logo.png: not a text file", then "16 files changed, 3894 lines added, 23 lines removed." The Log shows them the same way. Git writes a long name shortened, as ".../tests/sign_in.rs".
 - The checks read as words too: "hq ran the repository's CI script on the worker's commit, and it passed.", then each check on GitHub with how it ended, such as "- ci: passed", "- image: skipped" or "- lint: no result".
 - The pull request is the card's Review on GitHub button, so its address is not in the card's text again. The Log, which has no button, keeps the address.
-- Files left uncommitted in the worker's worktree go back to the worker after any answer, Accept too, as a conflict does: no answer can merge a file that no commit holds. `hq`'s own open merge, left for a conflict on the card, is undone first, even after another machine has used the worktree.
+- Files left uncommitted in the worker's worktree go back to the worker after any answer, Accept too, as a conflict does: no answer can merge a file that no commit holds.
 
 #### `permission`
 
@@ -899,6 +901,8 @@ Work is not given up on after three send-backs. When the orchestrator would send
 7. When the orchestrator writes no task, or the work already had a task to unblock it, the work is your card at once.
 
 The judge reads the new task against what you wrote for the work it is for, and it merges under the same rules as any other task.
+
+A conflict with newer work and checks that could not run go back to the worker however often in a row, and do not count toward the three, as neither is the work's fault. Failed checks, the judge's no and files left uncommitted count.
 
 A task made this way, or to unblock work, has no checklist. Your words for the work it is for would give that work's checklist, which the new task must not do. The judge holds it to its purpose instead.
 

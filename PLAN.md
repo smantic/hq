@@ -247,6 +247,10 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 
 - "We need to build CI that runs on ripper". Asked whether GitHub keeps starting the runs, with every CI job running on ripper, he chose "Yes, jobs move onto ripper": the workflow files stay and GitHub starts each run, every job runs in a pod on ripper, `hq` merges as now, and he approves one GitHub app that registers ripper's runners. Against it was dropping GitHub Actions, with `hq` running each repository's CI script itself.
 
+2026-12-26:
+
+- "14 cards are really a lot, even if it's just 11 real ones seems like too much. What did I need to know?" Shown that his own rules sent most of them, he chose "Yes, change all three": a conflict with newer work and checks that could not run no longer count toward three send-backs in a row, and still go back to the worker each time; a `.gitignore` merges once the judge passes it, since it runs nothing, and every other hidden file still comes to him; and `hq` closes a repair task it added itself once no work waits on it, which his evening digest says. Failed checks and the judge's no still count, and security choices still come to him.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -404,7 +408,7 @@ One line for each piece. A new piece is a new line at the end.
 - A card for work not pushed because of commits only in his copy names the repository and says to push them, then tap Accept, instead of "Push or fetch in" a folder; refused pushes and merges off GitHub no longer say `origin`.
 - The Principles page gives a day as "Dec 24, 2026", and a grade's verdict from the judge without Markdown marks.
 - The task box says plainly that leaving it empty works on the repository's goals, `hq-tui` starts them that way too instead of saying a task needs words, and the Log's goals entry reads "Started" in place of a folder.
-- Work on a `review` card is watched for moves of its branch however often it was sent back. On 2026-12-25 the wallet's pay review, sent back three times in a row before it was held as too large to judge, was never checked again once it fit. A conflict still leaves such work on its card, as a fourth send-back in a row is not made.
+- Work on a `review` card is watched for moves of its branch however often it was sent back. On 2026-12-25 the wallet's pay review, sent back three times in a row before it was held as too large to judge, was never checked again once it fit.
 - A card that a restart shows again keeps the time it was first put up. On 2026-12-25 task #99's card said "waiting 15 minutes" after more than four hours on his Queue, since ripper restarts `hq` at each deploy.
 - A task that fixes `hq`'s process changes only what the repository's branch holds, and leaves a test or file only the work adds to the work's worker. On 2026-12-25 the fix for the wallet's deposit address work was asked to change that work's own new test, so its worker built on the whole work, and the judge held it for him.
 - Held work whose card's reason stops holding is checked again even when it now conflicts, so the conflict is met as at any merge. On 2026-12-25 the wallet's pay card, sent back three times in a row, still said it was too large to judge after it fit, while the real stop was a clash with the bank's own new work.
@@ -416,8 +420,10 @@ One line for each piece. A new piece is a new line at the end.
 - `hq` has an app icon, so a phone can install it as an app: Chrome installs a page only when its manifest has icons of 192 and 512 pixels, and hq's had none.
 - The Log shows the first line of an answer `hq` or the orchestrator gave as the answer and the lines after it in a box of their own, so a send-back for a failed CI script is no longer a page of bold output. Checks still going when `hq` stops waiting say "30 minutes", not Go's "30m0s".
 - `hq-tui` leads a card with its first line in bold and shows what the Queue page folds under Details faint, so a summed-up card no longer opens with "In short:" there.
-- `hq` brings git's record of a worktree's files up to date before it undoes its own open merge there, and files left uncommitted go back to the worker even after his Accept. On 2026-12-25 his Accept on the wallet's pay card came straight back as files left uncommitted: git would not undo the merge, as the workers' container that made it had been replaced, and Accept on the new card could never have merged.
+- Files left uncommitted go back to the worker even after his Accept. On 2026-12-25 his Accept on the wallet's pay card came straight back as files left uncommitted: git would not undo the merge, as the workers' container that made it had been replaced, and Accept on the new card could never have merged.
 - The orchestrator's rules for reading a task and for answering a worker's question say that the order work lands in is no choice of his: an answer that builds on open work changes when the task lands, not what it builds. On 2026-12-25 the wallet's README task put to him whether to describe the commands still in open work.
+- A conflict with newer work and checks that could not run go back to the worker uncounted, so neither brings work to him or to a task that fixes `hq`'s process. On 2026-12-25 #99, #104 and #106 of the wallet run reached him as conflicts counted as send-backs. With no card left holding an open merge, `hq` no longer undoes one on an answer.
+- A `.gitignore` outside a hidden folder is pushed and merges as an ordinary file does, once the judge passes it. On 2026-12-25 four reviews of the wallet, #100 among them, waited on him only for `apps/wallet/.gitignore`.
 
 ### Tests
 

@@ -201,6 +201,12 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 			commit(t, tree, ".github/check.go", "package check\n")
 		}, "Not merged: .github/check.go is a hidden file, as CI workflows are, and hidden files are not pushed before you read them",
 			"- .github/check.go: 1 line changed"},
+		// A .gitignore merges as an ordinary file does only outside a hidden folder.
+		{"GitignoreInAHiddenDirectory", func(t *testing.T, tree string) {
+			require.NoError(t, os.MkdirAll(filepath.Join(tree, ".github"), 0o700))
+			commit(t, tree, ".github/.gitignore", "/target\n")
+		}, "Not merged: .github/.gitignore is a hidden file, as CI workflows are, and hidden files are not pushed before you read them",
+			"- .github/.gitignore: 1 line changed"},
 		// A file taken out is one the work changes, with its lines counted as removed.
 		{"HiddenFileRemoved", func(t *testing.T, tree string) {
 			require.NoError(t, exec.Command("git", "-C", tree, "rm", "-q", ".github/workflows/ci.yml").Run())
@@ -226,6 +232,33 @@ func TestWorkTheOrchestratorCannotVouchForGoesToTheUserUnjudged(t *testing.T) {
 			assert.Contains(t, queue, test.detail)
 			assert.NotContains(t, calls(t, bare), "pr merge")
 			assert.Empty(t, turns)
+		})
+	}
+}
+
+func TestGitignoreMergesOnceTheJudgePassesIt(t *testing.T) {
+	for _, test := range []struct{ name, path string }{
+		{"AtTheTop", ".gitignore"},
+		{"InAFolder", "apps/wallet/.gitignore"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo, bare := hub(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(worker.dir, test.path)), 0o700))
+			commit(t, worker.dir, test.path, "/target\n")
+			commit(t, worker.dir, "greet.go", greetingCode)
+			worker.print <- typed(greetingDone)
+
+			// A .gitignore runs nothing, so the work is pushed and merges once the judge passes it, with no card.
+			judge := next(t, turns)
+			assert.Contains(t, judge.stdin, "+++ b/"+test.path)
+			judge.print <- typed(passed)
+			require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 		})
 	}
 }
@@ -1330,6 +1363,30 @@ func TestFixToHqsProcessSentBackThreeTimesInARowGoesToTheUser(t *testing.T) {
 	waitForCard(t, started, cookie, "Task: Tell workers how to read a failed check")
 	assert.Equal(t, 1, strings.Count(page(started, cookie, "/").body, "<article "))
 	assert.Empty(t, turns)
+}
+
+func TestChecksThatCannotRunDoNotCountTowardTheThree(t *testing.T) {
+	turns, started, cookie, bare, _, fix := mending(t)
+	// A task that fixes hq's process gets no task of its own, so checks of its that cannot run send it back.
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.pending"), []byte("9"), 0o600))
+	worker := begin(t, turns, fix)
+	commit(t, worker.dir, "advice.md", "Read a failed check from its first error.\n")
+	worker.print <- typed(greetingDone)
+	for sent := 1; sent <= 3; sent++ {
+		worker = next(t, turns)
+		assert.Contains(t, worker.flags, "--resume\n"+fix+"\n")
+		assert.Contains(t, worker.stdin, "were still going after 30 minutes")
+		if sent == 3 {
+			require.NoError(t, os.Remove(filepath.Join(bare, "gh.pending")))
+		}
+		worker.print <- typed(greetingDone)
+	}
+
+	// Its checks then run and fail. Only that send-back counts, so the task goes back to its worker, not to the user.
+	worker = next(t, turns)
+	assert.Contains(t, worker.flags, "--resume\n"+fix+"\n")
+	assert.Contains(t, worker.stdin, "Not merged: the checks on the pull request did not pass")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
 
 func TestWorkTheJudgeTurnsDownTwiceForWhatTheWorkerDidNotChangeGoesToTheUser(t *testing.T) {
