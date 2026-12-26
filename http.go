@@ -499,6 +499,7 @@ type server struct {
 	held    map[string]bool               // open tasks that wait for those ahead of them in their repository to close
 	parked  map[string]string             // the task that finished work waits on with no card, by the work's task id
 	untaken map[string]time.Time          // when a command for each machine last waited out its time with no runner
+	places  []int                         // the places under trees that clones made for one run hold now
 	pushed  map[string]chan struct{}      // closed, and dropped, when GitHub says "owner/name branch" moved
 	goals   map[string][]goal             // each repository's goals at its last reading, by directory
 	reread  chan struct{}                 // closed once every repository's goals have been read since hq started
@@ -4165,15 +4166,27 @@ func (s *server) passes(ctx context.Context, dir, commit, folder, check string) 
 // inClone runs work in a clone of the repository in dir at commit, made for it alone where workers run, and removes the
 // clone after.
 func (s *server) inClone(ctx context.Context, dir, commit string, work func(clone string) error) error {
-	clone := filepath.Join(s.trees, "read-"+uuid.New().String())
+	// Each clone takes the first free place, so a build cache keyed by folder, as Go's is, serves the next clone there.
+	s.mu.Lock()
+	place := 0
+	for slices.Contains(s.places, place) {
+		place++
+	}
+	s.places = append(s.places, place)
+	s.mu.Unlock()
+	clone := filepath.Join(s.trees, "read-"+strconv.Itoa(place))
 	defer func() {
 		removing, removed := context.WithTimeout(context.WithoutCancel(ctx), gitTimeout)
 		defer removed()
 		_, _ = s.run(removing, s.pool, "", "", "", "rm", "-rf", clone)
+		s.mu.Lock()
+		s.places = slices.DeleteFunc(s.places, func(taken int) bool { return taken == place })
+		s.mu.Unlock()
 	}()
+	// A clone a stopped hq left in that place is removed first.
 	_, err := s.run(
 		ctx, s.pool, "", "", "", "sh", "-c",
-		`git init -q "$3" && git -C "$3" fetch -q "$1" "$2" && git -C "$3" checkout -q --detach FETCH_HEAD`,
+		`rm -rf "$3" && git init -q "$3" && git -C "$3" fetch -q "$1" "$2" && git -C "$3" checkout -q --detach FETCH_HEAD`,
 		"sh", dir, commit, clone,
 	)
 	if err != nil {

@@ -424,6 +424,7 @@ One line for each piece. A new piece is a new line at the end.
 - The orchestrator's rules for reading a task and for answering a worker's question say that the order work lands in is no choice of his: an answer that builds on open work changes when the task lands, not what it builds. On 2026-12-25 the wallet's README task put to him whether to describe the commands still in open work.
 - A conflict with newer work and checks that could not run go back to the worker uncounted, so neither brings work to him or to a task that fixes `hq`'s process. On 2026-12-25 #99, #104 and #106 of the wallet run reached him as conflicts counted as send-backs. With no card left holding an open merge, `hq` no longer undoes one on an answer.
 - A `.gitignore` outside a hidden folder is pushed and merges as an ordinary file does, once the judge passes it. On 2026-12-25 four reviews of the wallet, #100 among them, waited on him only for `apps/wallet/.gitignore`.
+- A clone made for one run, such as a goal's check, takes the first free place under the work folder, so Go's build cache, kept by folder, serves the next run there. On 2026-12-26 the workers' 20 GB home was full, 19 GB of it Go's cache, since every check built the repository in a new folder; bank's three loops and three bank tasks failed on it.
 
 ### Tests
 

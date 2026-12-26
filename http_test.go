@@ -6355,6 +6355,26 @@ func TestGoalsCheckRunsWithoutTheGitHubToken(t *testing.T) {
 	assert.Equal(t, "\n", string(tokens))
 }
 
+func TestGoalsCheckRunsAgainInTheFolderItRanInBefore(t *testing.T) {
+	// A build cache keyed by folder, as Go's is, is found by the next check only in the same folder.
+	agents(t)
+	store, home, repo := t.TempDir(), t.TempDir(), repository(t)
+	counted, seen := filepath.Join(t.TempDir(), "read"), filepath.Join(t.TempDir(), "folders")
+	goals(t, repo, counted, "Checks run in one folder\nCheck: `pwd >> "+seen+"`")
+	first := start(t, store, home, "-repo", repo)
+	readings(t, counted, 1)
+	require.Equal(t, 0, first.stop())
+
+	start(t, store, home, "-repo", repo)
+
+	readings(t, counted, 2)
+	folders, err := os.ReadFile(seen)
+	require.NoError(t, err)
+	lines := strings.Fields(string(folders))
+	require.Len(t, lines, 2)
+	assert.Equal(t, lines[0], lines[1])
+}
+
 func TestGoalIsWorkedOnUntilItsCheckPasses(t *testing.T) {
 	turns := agents(t)
 	repo, counted := repository(t), filepath.Join(t.TempDir(), "read")

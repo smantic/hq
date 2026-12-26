@@ -148,6 +148,8 @@ Give it its own `~/.claude` and `~/.claude.json` on a volume of its own, so the 
 
 Give the workers' runner a client certificate for Temporal, as [Temporal that checks who calls it](#temporal-that-checks-who-calls-it) says, and a worker there cannot call Temporal: no worker is given the key, and none can read it from the runner.
 
+Builds in that container keep their caches in its home, such as Go's in `~/.cache/go-build`. A clone made for one run, such as a goal's check, takes the first free place under `<store>/work`, `read-0` and on, so Go's cache, which is kept by folder, serves the next run there instead of gaining a whole build of the repository each time. Go drops only what no build used for five days, so give that volume room for a few days of builds.
+
 ### The orchestrator in a container of its own
 
 To keep the chat's turns running through a deploy, run them in a container of their own: the same image, started as `hq -temporal <address> -runner orchestrator`, with `HQ_URL` set to the address it reaches `hq` at, such as `http://hq:8700`. Then start `hq` with `-orchestrator orchestrator`.
