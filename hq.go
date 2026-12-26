@@ -1391,6 +1391,13 @@ func (s *server) work(ctx context.Context, task entry) {
 // step moves a task on one step from where it is, at: a worker's turn, the settling of its result, or the wait for the
 // user's answer. The orchestrator settles what it can; the rest become cards. An error means it was cut off there.
 func (s *server) step(ctx context.Context, task entry, at position) (position, error) {
+	// Work that goes on, other than to settle again, without the task added to unblock it no longer waits on that task.
+	leaving := func(next position, err error) (position, error) {
+		if at.Waits != "" && err == nil && !next.Done && next.Phase != settling && next.Waits != at.Waits {
+			s.workers.Go(func() { s.dismiss(s.ctx, at.Waits) })
+		}
+		return next, err
+	}
 	// A card hq put up before 2026-12-24 for checks that could not run is no card now: the work is checked again.
 	if at.Phase == waiting && at.Cause == "stuck" {
 		at.Phase, at.By, at.Reply, at.Streak, at.Cause = settling, orchestrator, "", 0, ""
@@ -1406,7 +1413,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		Verdict: at.Verdict,
 	}
 	if at.Phase == waiting {
-		return work.wait(ctx, asked)
+		return leaving(work.wait(ctx, asked))
 	}
 	// A result held for a usage limit waits in line for the reset, as a worker refused there does, also across a restart.
 	if task.Start.After(time.Now()) {
@@ -1423,7 +1430,7 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 		_, err = work.hold(ctx, work.refused, false)
 		return at, err
 	}
-	return next, err
+	return leaving(next, err)
 }
 
 // again is where a review card Temporal gave out again stands: a card from a fault of hq's own tools is settled again,

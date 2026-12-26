@@ -112,8 +112,9 @@ func (j *job) polled(ctx context.Context, branch, base string, seen *string, ask
 		return position{}, false
 	}
 	*seen = head
+	// The work still waits on the task to fix CI while its checks run again, and goes on waiting if they stall again.
 	if j.at.Waits != "" && j.at.Cause == stalled {
-		j.at.Phase, j.at.Waits = settling, ""
+		j.at.Phase = settling
 		return j.at, true
 	}
 	return j.moved(ctx, base, asked, card)
