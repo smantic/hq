@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -203,6 +206,7 @@ func (s *server) claude(
 	ctx context.Context, machine, id, dir, prompt, schema string, result any, flags ...string,
 ) (spend, error) {
 	for attempt := 1; ; attempt++ {
+		began := time.Now()
 		// Without --strict-mcp-config every turn would load the account's MCP tool schemas, hundreds of thousands of tokens.
 		printed, failed := s.run(ctx, machine, id, dir, prompt, "claude", slices.Concat([]string{
 			"-p", "--strict-mcp-config", "--permission-prompts", "none",
@@ -237,7 +241,17 @@ func (s *server) claude(
 				s.push(ctx, told, told.Subject)
 			}
 		}
-		spent.Dollars = turn.Cost
+		spent.Dollars, spent.Began = turn.Cost, began
+		// Another machine may be signed in to another account, whose meter says nothing of this one's limit.
+		if machine != "" && machine != s.pool && machine != s.brain {
+			spent.Meter = nil
+		}
+		// A resumed session's cost counts its earlier runs, so its caller measures what this run alone cost.
+		if !slices.Contains(flags, resumeFlag) {
+			s.mu.Lock()
+			s.measure(spent, spent.Dollars)
+			s.mu.Unlock()
+		}
 		// A refusal is the run's only when the run failed. One that went on past it was answered after all.
 		if failed != nil || err != nil || turn.Failed {
 			spent.Refused = refused
@@ -270,12 +284,12 @@ func (s *server) claude(
 	}
 }
 
-// limits reads what Claude Code said of the usage limits as a run went: when the week ends and the points of it
-// that moved, and for a limit that refused the run, when it resets.
+// limits reads what Claude Code said of the usage limits as a run went: when the week ends and how much of it was used
+// as the run read it, and for a limit that refused the run, when it resets.
 func limits(events []string) (spend, time.Time) {
 	var spent spend
-	var first, last float64
 	var refused time.Time
+	whole := true
 	for _, line := range events {
 		var event struct {
 			Type string `json:"type"`
@@ -300,17 +314,123 @@ func limits(events []string) (spend, time.Time) {
 			ends := time.Unix(week.Resets, 0).UTC()
 			switch {
 			case spent.Week.IsZero():
-				first = week.Used
-			// A week that reset during the run counts from zero.
+				spent.Meter = &meter{First: week.Used}
+			// A run that went on past its week's end spent dollars in two weeks, which it cannot tell apart.
 			case !ends.Equal(spent.Week):
-				first = 0
+				whole = false
 			}
-			spent.Week, last = ends, week.Used
+			spent.Week, spent.Meter.Last = ends, week.Used
 		}
 	}
-	// The figures are fractions of the limit. A point is one percent of it.
-	spent.Points = max(0, math.Round((last-first)*10000)/100)
+	if !whole {
+		spent.Meter = nil
+	}
 	return spent, refused
+}
+
+// weekFile holds, in the store, what hq has measured of the weekly limit in the week that ends last.
+const weekFile = "week.json"
+
+// gauge is what hq has measured of the weekly limit in the week that ends at Week: the dollars of its runs that began
+// at each whole percent of the meter, the highest reading and when it came, and the limit measured before a fall.
+type gauge struct {
+	Week time.Time `json:"week"`
+	// Since is when the meter was last seen to fall: only a run that began after it counts.
+	Since  time.Time       `json:"since"`
+	Spent  map[int]float64 `json:"spent"`
+	Latest float64         `json:"latest"`
+	Read   time.Time       `json:"read"`
+	Floor  float64         `json:"floor"`
+}
+
+// slack is the least a reading of the meter must fall by to show that it fell, past float error and rounding.
+const slack = 0.005
+
+// limit is the week's limit in dollars: the most, over each percent a run began at, of the dollars of runs that began
+// there or later per what the meter can have moved since, rounding included. Zero before any run was measured.
+func (g gauge) limit() float64 {
+	best, dollars := g.Floor, 0.0
+	// Summed from the top in one order, so the same measure always gives the same limit to the last digit.
+	for _, from := range slices.Backward(slices.Sorted(maps.Keys(g.Spent))) {
+		dollars += g.Spent[from]
+		best = max(best, dollars/(g.Latest-float64(from)/100+0.01))
+	}
+	return best
+}
+
+// add counts one run in the measure, at now. A meter that fell, as a reset or a raise of the limit makes it, starts the
+// measure again from there, with what was measured before as its floor.
+func (g gauge) add(spent spend, dollars float64, now time.Time) gauge {
+	switch {
+	case spent.Week.After(g.Week):
+		g = gauge{Week: spent.Week}
+	case spent.Week.Before(g.Week) || spent.Began.Before(g.Since):
+		return g
+	}
+	read := *spent.Meter
+	// Within a week the meter only climbs. A run that read it lower than it read it first, or than a reading taken
+	// before the run began, saw it fall.
+	if read.Last < read.First-slack || spent.Began.After(g.Read) && read.First < g.Latest-slack {
+		return gauge{Week: g.Week, Since: now, Latest: read.Last, Read: now, Floor: g.limit()}
+	}
+	if g.Spent == nil {
+		g.Spent = map[int]float64{}
+	}
+	// A reading of 0.29 is 28.999... in floating point, so a hair is added before it is cut to its whole percent.
+	g.Spent[int(math.Floor(read.First*100+1e-6))] += dollars
+	if top := max(read.First, read.Last); top > g.Latest {
+		g.Latest, g.Read = top, now
+	}
+	return g
+}
+
+// gauged reads what hq has measured of the weekly limit. A store with no measure yet has measured nothing.
+func (s *server) gauged() (gauge, error) {
+	var week gauge
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(s.chat), weekFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return week, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &week)
+	}
+	if err != nil {
+		return gauge{}, fmt.Errorf("read the measure of the weekly limit: %w", err)
+	}
+	return week, nil
+}
+
+// measure counts dollars that one run of hq's cost in its measure of the week's limit, and frees the tasks that
+// waited for a share the measure has grown past. The caller holds the lock.
+func (s *server) measure(spent spend, dollars float64) {
+	if spent.Meter == nil || dollars <= 0 {
+		return
+	}
+	week, err := s.gauged()
+	// A measure the disk would not give is left for the next run. One that does not decode is started again.
+	var unread *fs.PathError
+	if errors.As(err, &unread) {
+		return
+	}
+	before := week.limit()
+	week = week.add(spent, dollars, time.Now().UTC())
+	data, _ := json.Marshal(week)
+	// A run that could not be stored is left out of the measure, which only makes the limit smaller.
+	if replace(filepath.Join(filepath.Dir(s.chat), weekFile), data) != nil || week.limit() <= before {
+		return
+	}
+	tasks, err := answered(s.tasks)
+	if err != nil {
+		return
+	}
+	held := slices.DeleteFunc(slices.Clone(tasks), func(task entry) bool {
+		return !task.Answered.IsZero() || !task.Start.After(time.Now())
+	})
+	for _, dir := range dirs(held) {
+		_ = s.renew(tasks, dir)
+	}
+	s.hand()
+	s.touch()
 }
 
 // killed tells whether err is that of a claude stopped by a signal rather than one that failed of itself.

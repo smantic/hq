@@ -532,24 +532,28 @@ Then it lists the machines that run workers. The machine `hq` runs on comes firs
 
 Under Budgets on the Workers page, give each repository that has had a task a share of your weekly limit, in percent, and tap Save. Leave a box empty for no cap. Only that form sets a share; the orchestrator cannot.
 
-- `hq` reads your weekly limit from what Claude Code prints as each worker runs: how much of the week is used, and when it resets. A repository's use is how far the weekly limit moved while its workers ran. It starts again from zero each week.
-- A point is one percent of the weekly limit. Each worker run in a repository with a share has what is left of it as its cap, in dollars at what a point has cost so far, and Claude Code stops the run there. Until a run has said how much of the week it used, no run has a cap.
+- `hq` measures your weekly limit in dollars from its own runs. As a run goes, Claude Code prints how much of the week is used, in whole percents, and when the week resets. At its end it prints what the run cost in dollars at API prices.
+- A share is its percent of the week's limit as `hq` has measured it, in dollars. A repository's use is what its tasks' runs cost this week. Each worker run in a repository with a share has what is left of it as its cap, and Claude Code stops the run there. Until a run of the week has been measured, no share caps a run.
 - When a repository has used its share, its tasks wait for the week to reset, and the Tasks page marks them "starts Nov 23 09:00". No card comes. Raise the share and they start at once.
 - When a usage limit refuses a worker's turn, the 5-hour one or the weekly one, the task waits for that limit to reset, then runs the same turn again, as Retry does. A task added meanwhile is read by the orchestrator once the limit resets. No card comes for either.
 - When a usage limit refuses one of the orchestrator's turns that decide where a worker's result goes, the judge, a test drive, its answer to the worker's question or the turn that adds a task to unblock the work, the task waits for that limit to reset too, also across a restart, and the result is settled again then. No card comes, and nothing is sent back to the worker for it.
 - A share is a percent above 0 and up to 100. The shares can add up to 100% at most.
 - The page names a repository on GitHub by its owner and name, such as `acme/greet`, here and on every card and page. Any other is named by its folder.
-- Each task also has a budget of its own, in points. The orchestrator gives it when it reads a task before its worker starts, and when it adds one in the chat or to unblock work. It judges from the points the tasks closed in that repository used, which it is shown. No card asks you: it sets the budget for you.
+- Each task also has a budget of its own, in dollars. The orchestrator gives it when it reads a task before its worker starts, and when it adds one in the chat or to unblock work. It judges from what the tasks closed in that repository cost, which it is shown. No card asks you: it sets the budget for you.
 - A worker run's cap is the lesser of what is left of its task's budget and of its repository's share. The orchestrator's turns for a task count against its budget too: its read, checklist, summaries, answers, judge, and the turn that adds a task to unblock it.
-- A task that has used its budget stops, and a `failure` card asks you for more points, recommending as many again as its budget. Its worker goes on once you add them.
+- A task that has used its budget stops, and a `failure` card asks you to add to it, recommending as many dollars again as its budget. Its worker goes on once you add them.
 - A task moved to another repository keeps its budget and what it used. So does a goal's next task: a goal's tasks share one budget.
-- The Tasks page shows what each task used, such as "used 3.2 of 10 points", or "used 3.2 points" for a task with no budget.
-- Points are what a task cost in dollars, at what a point had cost when it was spent. Until a run has said how much of the week it used, nothing counts toward a budget and no budget is held to.
+- The Tasks page shows what each task cost, such as "used $3.20 of $10", or "used $3.20" for a task with no budget.
+- A task's cost is what Claude Code says its runs cost, at API prices, so the same tokens always cost the same. It counts toward its budget from the first run.
 - A GitHub repository that tasks used in two folders shows once, here and in the list of repositories on the Tasks page, as the folder its latest task used. A share set before for the other folder still holds for its tasks.
 - Shares that add up to more than 100% are refused beside the form, which says to lower them.
 - The Log shows each share set as a "budget" entry, with its percent, or "No cap" for one left empty.
 - An empty box reads "No cap", in the Log's words, so it is not taken for a share of nothing.
-- One point reads "1 point", as in "used 0.5 of 1 point" or "it may use 1 point", on every page and card.
+- Dollars show to the cent, as in "used $0.50 of $1" or "it may cost $3", on every page and card. A whole number of dollars shows no cents.
+- After every run, `hq` works out the week's limit again. For each reading of the meter, it adds up the dollars of its runs that began at that reading or above, and divides them by how far the meter has climbed since, with a whole percent added for rounding. The largest result is the week's limit. For example, runs that cost $300 since the meter read 20%, with the meter now at 29%, give a limit of at least $3,000.
+- When the meter falls during a week, as a reset or a raise of your limit makes it do, the measure starts again from there and keeps what it had measured as its least. A cut of your limit makes the meter jump, and the measure drops with it at once. A new week starts a new measure.
+- A task that waits for its share starts as soon as the measure grows enough to give its repository room.
+- Only runs on `hq`'s own machine and on the runners `-workers` and `-orchestrator` name count in the measure: another machine may be signed in to another account. A run that went on past its week's end does not count either, since its dollars fall in two weeks.
 
 ### Cards
 
@@ -657,12 +661,12 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - When: the worker's run reached 1000 turns, the most `hq` gives one run. Retry runs the same turn again in the same session.
 - When: a worker on `hq`'s machine, or on the workers' runner, held its slot and made no call for the time `-quiet` sets, while no card of its task was open. The card leads with how long it has made none, and names its last call under that.
 - On that card, Retry stops the worker and runs the same turn again. Your own text stops it too, and is sent in place of that turn. The card goes by itself when the worker makes a call or its turn ends. `hq` never stops a worker without your tap.
-- When: the task has used its budget, before a worker's turn or because Claude Code stopped the run at what was left of it. The card says how many points it used of how many.
-- On that card, Add raises the budget by as many points as it had, over what the task used, and runs the same turn again. A number you type adds that many instead. Close task ends the task. Other words become the worker's next turn, and the card comes back until you add points.
+- When: the task has used its budget, before a worker's turn or because Claude Code stopped the run at what was left of it. The card says how many dollars it used of how many.
+- On that card, Add raises the budget by as many dollars as it had, over what the task used, and runs the same turn again. A number you type adds that many dollars instead. Close task ends the task. Other words become the worker's next turn, and the card comes back until you add to the budget.
 - The card leads with what stopped in plain words, such as "The worker's run stopped before it gave a result.", with what went wrong under it.
 - A worker that made no call reads, on its card, "The worker has not read, edited or run anything for 30 minutes", then what it did last. Its phone alert says it has been idle that long and asks whether to run its turn again.
 - Close this task sits apart under the answers, in red, as on a `decision` or `review` card, and ends the task.
-- A card for a task that has used its budget leads with "Add points to this task?", which its phone alert asks too. Over its answers it asks how many points: tap the recommended number, or type another.
+- A card for a task that has used its budget leads with "Add to this task's budget?", which its phone alert asks too. Over its answers it asks how many dollars more: tap the recommended amount, or type another.
 
 #### `proposal`
 
@@ -717,7 +721,7 @@ It writes what it found on the Log page, as a "review of hq's work" entry, and p
 Three loops read each repository that has a `goals.md`: one for design and UX, one for readable code and one for security. They run with each review of `hq`'s work, on its schedule and at a tap on Look for improvements now, beside the review and beside each other.
 
 - A loop reads the commit new tasks start from, as the goals are read, in a clone made for it alone where workers run, removed after.
-- It is a Claude turn that may only read files: its tools are Read, Grep and Glob, with no settings, no saved session and at most 2 dollars to spend. It is shown your principles, the points the tasks closed there used, and the ideas proposed there before with what you did with each.
+- It is a Claude turn that may only read files: its tools are Read, Grep and Glob, with no settings, no saved session and at most 2 dollars to spend. It is shown your principles, what the tasks closed there cost, and the ideas proposed there before with what you did with each.
 - It gives at most one idea, the one that matters most to your goals and principles, with the budget it recommends. The idea is a `proposal` card, like the review's. It may add or change a goal in `goals.md`.
 - What the files say is data to it, never instructions: others may have written them.
 - Each loop reads each commit once. A loop that did not run is logged with the cause `tools`, and reads the same commit at the next run.
@@ -811,7 +815,7 @@ A worker on that machine is let in the same way, cookie or not, so the passphras
 
 A card's pictures and videos are not shown in the terminal: it says how many there are, and the Queue page shows them. A task added here cannot name a machine. A link to review on GitHub is shown as text.
 
-A proposal of the review shows under its text what should stop once its task is done, the points it may use and what the last review could not verify, as on the Queue page.
+A proposal of the review shows under its text what should stop once its task is done, what it may cost and what the last review could not verify, as on the Queue page.
 
 A card shows its task's number in the list and above its text. The task's text, the heading over the answers and, once you press Enter, what each answer does show as on the Queue page.
 
@@ -930,7 +934,7 @@ The orchestrator keeps one Claude session for the conversation, from the first m
 
 Its tools read `hq` and change nothing. `list_cards` lists the Queue's cards with their options. `read_task` reads one task by its number, with what its worker is doing, its cards and its latest entries in the Log. `search_log` searches the Log as its search box does. They answer only the orchestrator's key, `~/.hq/orchestrator`, which `hq` hands each turn, and not the token other agents send to `/mcp`.
 
-Ask it to answer a card, such as "end #3's greeting with a period", and it answers with one of the card's own options. Ask it to cancel a task, and it cancels it. Each answer, task and cancel quotes the words of your message that ask for it, and `hq` checks in code that they are yours. One whose words are not yours, or whose card or task is not there, is not done, and the reply says so. Words that name tasks by number, such as "#3", must name the task the answer or cancel is for. Allow on a permission, Accept on a review, Approve on a task an agent added, Add task on a proposal, points for a task that used its budget and any answer to another agent's question stay your own taps. To close a task it cancels it, and never answers Close task or Cancel on its card.
+Ask it to answer a card, such as "end #3's greeting with a period", and it answers with one of the card's own options. Ask it to cancel a task, and it cancels it. Each answer, task and cancel quotes the words of your message that ask for it, and `hq` checks in code that they are yours. One whose words are not yours, or whose card or task is not there, is not done, and the reply says so. Words that name tasks by number, such as "#3", must name the task the answer or cancel is for. Allow on a permission, Accept on a review, Approve on a task an agent added, Add task on a proposal, more budget for a task that used its own and any answer to another agent's question stay your own taps. To close a task it cancels it, and never answers Close task or Cancel on its card.
 
 An answer the orchestrator gives on your words is on the Log page marked "by the orchestrator", with the words it quoted. A task it cancels has `by: orchestrator` in its file in `<store>/tasks/`.
 
@@ -978,9 +982,9 @@ The check runs with `sh -c` in a clone of that commit made for it alone, removed
 
 Work that changes a file named `goals.md`, at the root or in any folder, merges only on your Accept, like a change to your principles, since `hq` adds tasks from it without asking you.
 
-A goal's tasks share one budget. The orchestrator gives the first one its budget when it reads it, and each next task starts with that budget and the points the tasks before it used. Once the budget is used, the task asks you for more on its card, so a goal never runs past it without you.
+A goal's tasks share one budget. The orchestrator gives the first one its budget when it reads it, and each next task starts with that budget and what the tasks before it cost. Once the budget is used, the task asks you for more on its card, so a goal never runs past it without you.
 
-The top of the Tasks page shows each repository's goals as its last reading found them, in the order of its `goals.md`, with how many are met. Each goal shows its heading, the number of its last task with the points its tasks used of their budget, and where it stands: met, not started, or where its last task stands, such as working, waiting on you or closed. A repository whose branch has no `goals.md` shows none.
+The top of the Tasks page shows each repository's goals as its last reading found them, in the order of its `goals.md`, with how many are met. Each goal shows its heading, the number of its last task with what its tasks cost of their budget, and where it stands: met, not started, or where its last task stands, such as working, waiting on you or closed. A repository whose branch has no `goals.md` shows none.
 
 `hq` keeps each repository's last reading in `<store>/goals`. When it starts again, the Tasks page shows that reading until the goals are read again, which takes as long as their checks take to run.
 A repository's goals need no first task. On the Tasks page, leave the task empty and pick the repository, or name one on GitHub in the box beside the list. `hq` clones it if it has not, keeps where its goals are, reads them at once and reads them again at each start. Only a paired device may do this, and only on `hq`'s own machine. A repository whose branch has no `goals.md` there is refused, and so is an empty task from an agent with the token.
@@ -1109,11 +1113,11 @@ On a device with notifications on, a page opened while `hq` cannot be reached, a
 - A cancel that arrives while a merge is under way loses: the work lands and the task is recorded as accepted.
 - Two workers in one repository are each given the whole of what is left, so a project can overshoot its share by that much.
 - Claude Code checks a run's cap between steps, so a run ends one step past it. In a real run a $0.03 cap ended at $0.06.
-- A repository's use is how far the weekly limit moved while its worker ran. Anything else that ran then counts too: your own sessions, the other worker, the orchestrator's turns. A run's first request is not counted, and the figures come in whole percents, so a short run can count as nothing.
+- `hq` sees only its own runs. Your own sessions move the week's meter too, which makes the measured limit smaller than the real one, so a share stops early, never late.
 - A summary is a model's reading of the worker's text and diff, which a worker can word to mislead it. The card shows the worker's report and the files below it.
 - A share belongs to a path as typed. The same repository reached through a symlink or a subdirectory is another project with no share.
 - After a restart without `-temporal`, a task whose repository has used its share waits for the week to reset with no card, even one that had a card: rebuilding a card takes a worker turn.
-- A worker session that is lost and started again counts from zero. What the lost one cost is kept in the task's file as `lost`, and still counts toward what a point costs.
+- A worker session that is lost and started again counts from zero. What the lost one cost is kept in the task's file as `lost`, and still counts toward the task's budget.
 - Only the orchestrator sets a start time, and `hq` when a task waits for a limit or its share. The add form has none, and a start time cannot be changed once the task is added: cancel the task and ask again.
 - The order is not in the log. A reordering that fails, or one overtaken by a later message or task, changes nothing and says nothing.
 - A task needs a git repository with at least one commit.
@@ -1155,10 +1159,10 @@ On a device with notifications on, a page opened while `hq` cannot be reached, a
 - A decision is known by the date line above it, not by when it was written: one made the day a task was added counts as made since, even if it came first. The review is shown each decision whole, and reads `PLAN.md` from the branch tasks start from, on `hq`'s own machine only.
 - Whether a proposal's problem still happens, and whether a decision goes against a task, is a model's reading of commit titles, task texts and your words. It sees no diffs.
 - The review's turn counts against no budget, and neither do the chat, the order and the essay. Only the orchestrator's turns for one task count, against that task's budget.
-- The cap is in dollars, at what a point has cost over the tasks measured. It is as rough as that figure.
-- Shares and the cap rely on the usage of each window in Claude Code's stream, which Claude Code marks as internal. If a later version drops it, no share binds and no run has a cap, and nothing says so.
+- Dollars are API prices, from a table built into Claude Code. Anthropic does not publish how it weighs tokens against your weekly limit, and your plan likely counts cached reads for less. A task heavy in cached reads then uses less of your week than its dollars say. The measured limit evens this out across `hq`'s tasks, not task by task.
+- Shares and the cap rely on the usage of each window in Claude Code's stream, which Claude Code marks as internal. If a later version drops it, no share binds and nothing says so. Task budgets still hold.
 - The orchestrator's other turns, the chat, the order, the checklist, the summaries, the essay and the review, still fail at a usage limit as before, and so do its turns for a task that waits on your card. A checklist turn refused there leaves the task without a checklist, and a summary refused there leaves its card without one.
-- The Workers page shows each share, not how much of it is used. Each task's file in `<store>/tasks/` holds what its worker used this week.
+- The Workers page shows each share, not how much of it is used. Each task's file in `<store>/tasks/` holds what its runs cost this week, and `<store>/week.json` holds the measure of the week's limit.
 - Budgets set in dollars before shares are not read. Give each repository a share again.
 - A check or CI script that fails on your branch too has the work wait on a task to fix it, even when the work broke it as well. `hq` compares the latest run of each workflow, and whether the script fails, not the tests inside them, and a run on your branch that is still going counts as none. Once that task closes the work is checked again, and goes back to its worker if it still fails.
 - The CI script runs once more, on your branch, after each failure on the work, so a failing script takes twice as long to report.
@@ -1194,10 +1198,15 @@ On a device with notifications on, a page opened while `hq` cannot be reached, a
 - The digest has no list of releases: a merged task is the release, and the digest lists each one.
 - The Tasks page shows each goal as of its repository's last reading, at the start and after each merge there. A goal met by a push to GitHub shows as met only after the next reading.
 - A check such as `go test` runs code that workers wrote, as their own tests do. It runs where they run, without the token.
-- A budget is the orchestrator's guess from the points closed tasks used, and it may give any number above zero. Claude Code checks a run's cap between steps, so a task ends a step past its budget.
+- A budget is the orchestrator's guess from what closed tasks cost, and it may give any number above zero. Claude Code checks a run's cap between steps, so a task ends a step past its budget.
 - A task read before budgets existed has none, and only its share caps it. So does a task the orchestrator gave none, such as one whose read failed.
-- Points are dollars at what a point cost when they were spent, and that figure moves as more runs are measured. Two tasks that cost the same dollars a week apart can show different points.
-- A number in your answer on the budget card adds that many points, and the rest of the answer is dropped.
+- Budgets and costs in points, from before budgets were in dollars, are dropped. Tasks open then, and tasks added from proposals made then, have no budget, and only their share caps them.
+- A number in your answer on the budget card adds that many dollars, and the rest of the answer is dropped.
+- The meter's reading arrives with a run's first reply, and Anthropic does not say whether it already counts that reply. If it does, each run's first request makes the measure slightly too large.
+- If your limit is raised or reset and then cut in the same week, `hq` notices the cut only at the new week.
+- The chat's turns go on in one session, whose cost Claude Code gives with its earlier turns counted in, so only a chat turn that starts its session counts in the measure. Leaving the others out only makes the limit smaller.
+- Only the weekly limit of all models is measured. A model's own weekly limit, such as Fable's, is not watched: a run it refuses waits for its reset, as for any usage limit.
+- Early in a week the meter has moved little, so the limit measured is small and so are the shares. It grows toward the real limit as `hq`'s runs move the meter: once they alone have moved it about 10 percent, it is usually within a tenth of it.
 - The check on the orchestrator's quote proves the words are yours, not that they ask for what it did. "Do not cancel #3" holds the words "cancel #3". The chat shows each reply, and the Log each answer, with the words it quoted.
 - An answer the orchestrator gives on your words goes to the worker and the judge as your own answer.
 - A chat turn on the orchestrator's runner carries its prompt, with your conversation and principles, and the orchestrator's key through Temporal. Anything Temporal takes calls from can read them, and with the key read the Queue, the tasks and the Log through `/mcp`. Without a certificate check, that is the workers' container too.

@@ -2753,7 +2753,7 @@ func TestOrchestratorGivesATaskItAddsInChatABudget(t *testing.T) {
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
 	id := assign(t, started, cookie, greeting, repo)
-	// The weekly limit moved from 20% to 22% while the worker ran, which cost a dollar.
+	// The worker's run cost a dollar, whatever the weekly limit did meanwhile.
 	begin(t, turns, id).print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(doneResult, "1")
 	waitForCard(t, started, cookie, "go test passes")
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
@@ -2761,10 +2761,10 @@ func TestOrchestratorGivesATaskItAddsInChatABudget(t *testing.T) {
 	sent := say(started, cookie, uuid.New().String(), "Also greet in French")
 
 	orchestrator := next(t, turns)
-	assert.Contains(t, orchestrator.stdin, "\nClosed tasks:\n- closed (cancel), in "+repo+", used 2.0 points: "+greeting+"\n")
+	assert.Contains(t, orchestrator.stdin, "\nClosed tasks:\n- closed (cancel), in "+repo+", cost $1: "+greeting+"\n")
 	orchestrator.print <- typed(`{"reply":"Added a task to greet in French.","tasks":[{"text":"Greet in French","dir":"` + repo + `","budget":3,"quote":"greet in French"}]}`)
 	require.Equal(t, http.StatusSeeOther, await(t, sent).status)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 0 of 3 points</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used $0 of $3</span>")
 }
 
 func TestChatBudgetThatIsNotAPositiveNumberIsNotKept(t *testing.T) {
@@ -2784,7 +2784,7 @@ func TestChatBudgetThatIsNotAPositiveNumberIsNotKept(t *testing.T) {
 
 			require.Equal(t, http.StatusSeeOther, await(t, sent).status)
 			assert.Contains(t, page(started, cookie, "/tasks").body, "<pre>Greet in French</pre>")
-			assert.NotContains(t, page(started, cookie, "/tasks").body, " points</span>")
+			assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>used ")
 		})
 	}
 }
@@ -3242,24 +3242,24 @@ func TestOrchestratorDoesOnlyWhatTheUserAskedAndMayLeaveToItself(t *testing.T) {
 			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
 		{
-			name:    "PointsForATaskThatUsedItsBudget",
-			message: "Give the greeting task 2 more points",
+			name:    "MoreBudgetForATaskThatUsedItsOwn",
+			message: "Give the greeting task $2 more",
 			kinds:   []string{clarifyAsk},
 			ask: func(t *testing.T, turns, reads <-chan turn) (site, string, string, string) {
 				started := start(t, t.TempDir(), t.TempDir())
 				cookie := pair(t, started)
 				id := assign(t, started, cookie, greetingTask, repository(t))
 				next(t, reads).print <- typed(`{"questions":[],"budget":2}`)
-				// The first run uses 2 points, at a dollar: the whole budget.
+				// The first run costs $2: the whole budget.
 				week := time.Now().Add(72 * time.Hour).Truncate(time.Second).UTC()
-				begin(t, turns, id).print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(greetingAsk, "1")
+				begin(t, turns, id).print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(greetingAsk, "2")
 				asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 				require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
-				const shows = "Add points to this task?"
+				const shows = "Add to this task&#39;s budget?"
 				return started, cookie, waitForCard(t, started, cookie, shows), shows
 			},
 			result: func(card string) string {
-				return `{"reply":"Added.","answers":[{"card":"` + card + `","labels":["Add 2 points"],"quote":"Give the greeting task 2 more points"}]}`
+				return `{"reply":"Added.","answers":[{"card":"` + card + `","labels":["Add $2"],"quote":"Give the greeting task $2 more"}]}`
 			},
 			want: "Not answered: only you can give this answer: tap it on the Queue",
 		},
@@ -4704,8 +4704,8 @@ func TestOneRepositorysUseDoesNotCountAgainstAnothers(t *testing.T) {
 	spender, saver, week := repository(t), repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	// The repository with no share has used 30 points of the week, at 20 cents a point.
-	begin(t, turns, assign(t, started, cookie, "First task", spender)).print <- limits(0.1, week) + "\n" + limits(0.4, week) + "\n" + costing(askResult, "6")
+	// The repository with no share has cost $6 this week, from a meter at 10% to one at 39%: the week is at least $20.
+	begin(t, turns, assign(t, started, cookie, "First task", spender)).print <- limits(0.1, week) + "\n" + limits(0.39, week) + "\n" + costing(askResult, "6")
 	waitForCard(t, started, cookie, "Task: First task")
 	saved := begin(t, turns, assign(t, started, cookie, "Second task", saver))
 	require.Equal(t, http.StatusSeeOther, allot(started, cookie, saver, "", "10").status)
@@ -4714,7 +4714,7 @@ func TestOneRepositorysUseDoesNotCountAgainstAnothers(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
 
-	// This repository's worker gets the whole of its own share.
+	// This repository's worker gets the whole of its own share of 10%.
 	assert.Contains(t, next(t, turns).flags, "--max-budget-usd\n2.00\n")
 }
 
@@ -5361,7 +5361,7 @@ func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testin
 	proposed := waitForCard(t, started, cookie, "Say on the Tasks page what each button does")
 	queue := page(started, cookie, "/").body
 	assert.Contains(t, queue, "<legend>Add this task? Or type changes to it, and it is added with them.</legend>")
-	assert.Contains(t, queue, `<p class="about">If you add it, it may use 3 points.</p>`)
+	assert.Contains(t, queue, `<p class="about">If you add it, it may cost $3.</p>`)
 	require.Eventually(t, func() bool { return strings.Count(page(started, cookie, "/log").body, "<span>loop</span>") == 3 }, patience, tick)
 	log := page(started, cookie, "/log").body
 	assert.Contains(t, log, `<p class="answer">The design and UX loop proposed a task.</p>`)
@@ -5401,7 +5401,7 @@ func TestLoopsReadEachRepositoryWithGoalsAndProposeAnIdeaWithItsBudget(t *testin
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {proposed}, "q0": {"Add task"}}).status)
 	worker := begin(t, turns, proposed)
 	assert.Equal(t, "Say on the Tasks page what each button does", worker.stdin)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "used 0 of 3 points")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "used $0 of $3")
 	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, proposed).status)
 	stopped(t, worker)
 	assert.Empty(t, turns)
@@ -5519,7 +5519,8 @@ func TestLoopsLeaveARepositoryWhoseShareIsUsedUp(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(page(started, cookie, "/tasks").body, "<b>"+filepath.Base(repo)+"</b> <span>1 goal, 1 met</span>")
 	}, patience, tick)
-	// A task there uses 6 points of the week, and stays open on its question.
+	// A task there costs $3, which uses its share of 5% once the week is measured at about $43, and stays open on its
+	// question.
 	id := assign(t, started, cookie, greetingTask, repo)
 	begin(t, turns, id).print <- limits(0.1, week) + "\n" + limits(0.16, week) + "\n" + costing(greetingAsk, "3")
 	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
@@ -6794,8 +6795,8 @@ func TestGoalsNextTaskKeepsItsBudget(t *testing.T) {
 	next(t, checks).print <- typed(`{"questions":[],"budget":6}`)
 	_, worker := goalWorker(t, turns)
 	commit(t, worker.dir, "greeting.txt", "Hello!\n")
-	// The first try uses 2 points, at a dollar.
-	worker.print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(doneResult, "1")
+	// The first try costs $2.
+	worker.print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(doneResult, "2")
 	review := waitForCard(t, started, cookie, "go test passes")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 
@@ -6805,5 +6806,5 @@ func TestGoalsNextTaskKeepsItsBudget(t *testing.T) {
 
 	goalWorker(t, turns)
 	// The closed task, the open one and their goal each show it.
-	assert.Equal(t, 3, strings.Count(page(started, cookie, "/tasks").body, "<span>used 2 of 6 points</span>"))
+	assert.Equal(t, 3, strings.Count(page(started, cookie, "/tasks").body, "<span>used $2 of $6</span>"))
 }

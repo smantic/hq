@@ -135,20 +135,25 @@ func (j *job) consult(ctx context.Context, prompt, schema, rules string, result 
 	spent, err := j.site.claude(
 		limited, "", "", filepath.Dir(j.site.chat), prompt, schema, result, slices.Concat(flags, silent, []string{rules})...,
 	)
-	j.charge(spent.Dollars)
+	j.charge(spent, spent.Dollars)
 	return spent, err
 }
 
-// charge adds dollars the task cost to the points it has used, at what a point has cost. Until a point has been
-// measured, nothing is added.
-func (j *job) charge(dollars float64) {
+// charge counts dollars one of the task's runs cost against its budget and, for a run that named its week, against its
+// repository's share of that week.
+func (j *job) charge(spent spend, dollars float64) {
 	if dollars <= 0 {
 		return
 	}
 	j.site.amend(j.task.ID, func(stored *entry) {
-		allowed, err := j.site.budget(stored.Dir)
-		if err == nil && allowed.Rate > 0 {
-			stored.Total += dollars / allowed.Rate
+		stored.Total += dollars
+		// A run that said nothing of the weekly limit leaves what the task used this week as it was.
+		if spent.Week.IsZero() {
+			return
 		}
+		if !spent.Week.Equal(stored.Week) {
+			stored.Used, stored.Week = 0, spent.Week
+		}
+		stored.Used += dollars
 	})
 }

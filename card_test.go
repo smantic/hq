@@ -1412,7 +1412,7 @@ func TestMovedTaskKeepsItsBudget(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {move}, "q0": {"Move this task to " + filepath.Base(other)}}).status)
 
 	waitForCard(t, started, cookie, "You moved this task here from "+filepath.Base(repo)+", with the answers you gave there.")
-	assert.Equal(t, 2, strings.Count(page(started, cookie, "/tasks").body, "<span>used 0 of 6 points</span>"))
+	assert.Equal(t, 2, strings.Count(page(started, cookie, "/tasks").body, "<span>used $0 of $6</span>"))
 }
 
 func TestTaskTheOrchestratorMovesOnTheUsersWordsClosesAsItsCancel(t *testing.T) {
@@ -1451,7 +1451,7 @@ func TestTaskToUnblockWorkHasTheBudgetTheOrchestratorGave(t *testing.T) {
 
 	waitForCard(t, started, cookie, "hq added a task to unblock this: Make the judge answer")
 	require.NotEmpty(t, fixFor(t, started, id))
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 0 of 3 points</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used $0 of $3</span>")
 }
 
 func TestQuestionIsLeftToTheUserWhenWhatWasAnsweredBeforeCannotBeRead(t *testing.T) {

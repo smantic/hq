@@ -147,20 +147,20 @@ func (j *job) landed(ctx context.Context) string {
 		strings.TrimRight(pulls, "\n") + "\n" + fence + "\n"
 }
 
-// spending lists up to ten tasks closed in dir, the latest first, each with how it ended and the points it used, for a
-// turn that recommends a budget. A task closed before it was measured is left out.
+// spending lists up to ten tasks closed in dir, the latest first, each with how it ended and the dollars it cost, for a
+// turn that recommends a budget. A task that cost nothing hq counted is left out.
 func spending(tasks []entry, dir string) string {
 	closed := slices.DeleteFunc(slices.Clone(tasks), func(task entry) bool {
 		return task.Dir != dir || task.Answered.IsZero() || task.Total == 0
 	})
 	slices.SortFunc(closed, func(a, b entry) int { return b.Answered.Compare(a.Answered) })
-	listed := "Tasks closed in this directory, the latest first, with the points each used:\n"
+	listed := "Tasks closed in this directory, the latest first, with what each cost:\n"
 	if len(closed) == 0 {
 		listed += "none yet\n"
 	}
 	for _, task := range closed[:min(len(closed), 10)] {
 		title, _, _ := strings.Cut(task.Subject, "\n")
-		listed += fmt.Sprintf("- %s, %.1f points: %s\n", task.Answer, task.Total, title)
+		listed += "- " + task.Answer + ", " + amount(task.Total) + ": " + title + "\n"
 	}
 	return listed
 }

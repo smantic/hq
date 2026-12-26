@@ -311,7 +311,7 @@ func TestTerminalShowsWhatAProposalSaysUnderItsText(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(store, "asks"), 0o700))
 	id := uuid.New().String()
 	stored := "---\nid: " + id + "\nkind: proposal\nsession: evaluation-earlier\ndir: " + repository(t) +
-		"\ncreated: " + time.Now().UTC().Format(time.RFC3339) + "\nby: orchestrator\nbudget: 3\nstops: Lint fails, 3 of 10" +
+		"\ncreated: " + time.Now().UTC().Format(time.RFC3339) + "\nby: orchestrator\nallowance: 3\nstops: Lint fails, 3 of 10" +
 		"\nunverified: No task since ran the linter.\n---\n\nAdd a lint step\n"
 	require.NoError(t, os.WriteFile(filepath.Join(store, "asks", id+".md"), []byte(stored), 0o600))
 	started := start(t, store, t.TempDir())
@@ -321,7 +321,7 @@ func TestTerminalShowsWhatAProposalSaysUnderItsText(t *testing.T) {
 	// As on its card on the Queue page: what should stop once its task is done, what it may use, and what is not verified.
 	console.screen.shows(t, "Add a lint step")
 	console.screen.shows(t, "When it is done, this should stop: Lint fails, 3 of 10")
-	console.screen.shows(t, "If you add it, it may use 3 points.")
+	console.screen.shows(t, "If you add it, it may cost $3.")
 	console.screen.shows(t, "Not verified: the last review could not tell")
 	console.screen.shows(t, "No task since ran the linter.")
 }

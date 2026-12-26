@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -181,7 +180,7 @@ func (j *job) turn(ctx context.Context) (position, error) {
 	}
 	var run result
 	if err == nil {
-		run, err = j.session(ctx, left*allowed.Rate)
+		run, err = j.session(ctx, left)
 	}
 	// The user's answer on the quiet card stopped the run. The slot is kept and the same turn runs again, or their own
 	// words in its place. A run that ended of itself as they tapped keeps its result.
@@ -206,7 +205,7 @@ func (j *job) turn(ctx context.Context) (position, error) {
 	return j.submit(ctx, run, err), nil
 }
 
-// remaining is what a worker's run may use, in points: the lesser of what is left of its repository's share and of its
+// remaining is what a worker's run may use, in dollars: the lesser of what is left of its repository's share and of its
 // task's budget, zero for no cap. binding says it is the budget.
 func remaining(allowed allowance, task entry) (float64, bool) {
 	left := 0.0
@@ -250,33 +249,30 @@ func (j *job) hold(ctx context.Context, when time.Time, share bool) (position, e
 	return j.at, nil
 }
 
-// spent gives up the slot of a task that has used its budget and asks the user for more points, recommending as many
-// again as the budget, or to close the task. The points given run the same turn again.
+// spent gives up the slot of a task that has used its budget and asks the user for more, recommending as much again
+// as the budget, or to close the task. The dollars given run the same turn again.
 func (j *job) spent() position {
 	j.site.free(j.task.ID)
 	j.site.mu.Lock()
 	stored, _ := load(j.site.tasks, j.task.ID)
 	j.site.mu.Unlock()
-	more := "Add " + points(stored.Budget)
+	more := "Add " + amount(stored.Budget)
 	return position{
 		Phase: waiting, By: device, Turn: j.at.Turn, Streak: j.at.Streak, Kind: failure, Cause: exhausted,
-		Report:  "Add points to this task? It has used its budget: " + points(stored.Total, stored.Budget) + ".",
+		Report:  "Add to this task's budget? It has used " + amount(stored.Total, stored.Budget) + ".",
 		Options: []string{more, closeTask}, Recommend: more,
 		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
 		Merge: j.at.Merge,
 	}
 }
 
-// points writes numbers of points to a tenth, as the pages and cards show them: "1 point", or "1.5 of 2 points".
-func points(values ...float64) string {
+// amount writes dollars to the cent, as the pages and cards show them: "$3.20", or "$3.20 of $10".
+func amount(values ...float64) string {
 	shown := make([]string, len(values))
 	for at, value := range values {
-		shown[at] = strconv.FormatFloat(math.Round(value*10)/10, 'f', -1, 64)
+		shown[at] = "$" + strings.TrimSuffix(strconv.FormatFloat(value, 'f', 2, 64), ".00")
 	}
-	if shown[len(shown)-1] == "1" {
-		return strings.Join(shown, " of ") + " point"
-	}
-	return strings.Join(shown, " of ") + " points"
+	return strings.Join(shown, " of ")
 }
 
 // plant makes the task's branch in the repository and the worker's clone of it, and has the task's checklist written
@@ -355,7 +351,7 @@ func (j *job) session(ctx context.Context, limit float64) (result, error) {
 		fresh = false
 		run.spent, err = j.site.claude(
 			turn, cmp.Or(j.task.Machine, j.site.pool), j.task.ID, j.tree, j.at.Turn, workerSchema, &run,
-			slices.Concat(flags, []string{"--resume", j.task.ID})...,
+			slices.Concat(flags, []string{resumeFlag, j.task.ID})...,
 		)
 		if err == nil || run.spent.Dollars != 0 || !run.spent.Refused.IsZero() || turn.Err() != nil {
 			break
@@ -406,20 +402,14 @@ func (j *job) session(ctx context.Context, limit float64) (result, error) {
 			own, stored.Lost, stored.Spent = run.spent.Dollars, stored.Lost+stored.Spent, run.spent.Dollars
 		} else {
 			own, stored.Spent = max(run.spent.Dollars-stored.Spent, 0), max(stored.Spent, run.spent.Dollars)
+			// claude measured a fresh session's run itself, and leaves a resumed one's own cost to be measured here.
+			j.site.measure(run.spent, own)
 		}
 		if run.spent.Refused.IsZero() {
 			stored.Turns++
 		}
-		// A run that said nothing of the weekly limit leaves what the task used as it was.
-		if !run.spent.Week.IsZero() {
-			if !run.spent.Week.Equal(stored.Week) {
-				stored.Used, stored.Week = 0, run.spent.Week
-			}
-			stored.Used += run.spent.Points
-		}
 	})
-	// Counted once what the run used is stored, so the first run to measure a point counts too.
-	j.charge(own)
+	j.charge(run.spent, own)
 	return run, err
 }
 
