@@ -30,7 +30,7 @@ jobs:
           setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/tmp/home GOCACHE=/tmp/gocache GOPATH=/tmp/gopath \
             sh -c 'mkdir -p /tmp/home && .github/scripts/ci vet test'
       - id: tag
-        run: echo "tag=main-${GITHUB_SHA::7}-$(date +%s)" >> "$GITHUB_OUTPUT"
+        run: echo "tag=main-$(printf %.7s "$GITHUB_SHA")-$(date +%s)" >> "$GITHUB_OUTPUT"
       # The cluster registry's push login, for main only, where kaniko's step reads it from DOCKER_CONFIG.
       - if: github.event_name == 'push'
         env:
