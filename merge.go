@@ -182,6 +182,9 @@ type merge struct {
 	drawn         bool
 	changed       []string
 	driven, drove string
+	// idle is the runs GitHub did not start, as when the account's payments failed, and down its words for why.
+	idle []string
+	down string
 }
 
 // pass checks the work once against the repository's branch as it is now, and lands it. It returns why the work did
@@ -1230,8 +1233,11 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 	ended := map[string]string{}
 	runs, note := m.started(ctx, pushed, required)
 	// Checks that could not run are run again, rechecks times, before hq gives up on them.
-	for again := 0; note == ""; {
+	// Checks GitHub refused to start are no fault of the work's or of CI's: they are run again until GitHub starts them.
+	refusals := 0
+	for again, wait := 0, startPoll; note == ""; {
 		clear(ended)
+		m.idle, m.down = nil, ""
 		var pending []string
 		for _, run := range strings.Fields(runs) {
 			still := false
@@ -1241,6 +1247,12 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 			if still {
 				pending = append(pending, run)
 			}
+		}
+		if note == "" && len(m.idle) > 0 {
+			refusals++
+			note = m.unstarted(ctx, wait)
+			wait = min(2*wait, checksTimeout)
+			continue
 		}
 		missing := slices.DeleteFunc(slices.Clone(required), func(name string) bool { return ended[name] != "" })
 		if note != "" || len(pending) == 0 && len(missing) == 0 {
@@ -1264,6 +1276,10 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 		}
 		note = m.rerun(ctx, runs, pending)
 		again++
+	}
+	// Once GitHub starts the checks, the task no longer says it would not.
+	if refusals > 0 || m.task.Down != "" {
+		m.site.amend(m.task.ID, func(stored *entry) { stored.Down = "" })
 	}
 	m.list(required, ended)
 	switch {
@@ -1300,6 +1316,41 @@ func (m *merge) rerun(ctx context.Context, runs string, pending []string) string
 			return m.halted(ctx.Err())
 		case err != nil:
 			return m.stalled(ctx, "hq could not start the checks' run "+run+" on the pull request again: "+err.Error())
+		}
+	}
+	return ""
+}
+
+// unstarted says on the task that GitHub did not start its checks, tells the user once for every task GitHub's words
+// hold back, waits, and has GitHub run them again. It returns why it could not.
+func (m *merge) unstarted(ctx context.Context, wait time.Duration) string {
+	down := "GitHub did not start the checks of this work, so it cannot merge. hq runs them again until GitHub starts " +
+		"them. " + wentWrong + m.down
+	m.site.mu.Lock()
+	tasks, err := answered(m.site.tasks)
+	told := err != nil || slices.ContainsFunc(tasks, func(task entry) bool {
+		return task.Answered.IsZero() && task.Down == down
+	})
+	stored, err := load(m.site.tasks, m.task.ID)
+	if err == nil && stored.Down != down {
+		stored.Down = down
+		err = write(m.site.tasks, stored)
+		m.site.touch()
+	}
+	m.site.mu.Unlock()
+	if !told && err == nil {
+		m.site.push(ctx, entry{ID: m.task.ID, Dir: m.task.Dir, Repo: m.task.Repo, Machine: m.task.Machine},
+			"GitHub is not starting this repository's checks. Can you fix what it says on the Queue?")
+	}
+	select {
+	case <-ctx.Done():
+		return m.halted(ctx.Err())
+	case <-time.After(wait):
+	}
+	for _, run := range m.idle {
+		_, err = m.reach(ctx, gitTimeout, "run", "rerun", run)
+		if err != nil {
+			return m.halted(err)
 		}
 	}
 	return ""
@@ -1375,7 +1426,8 @@ func (m *merge) watched(ctx context.Context, run string, required []string, ende
 	if ctx.Err() == nil {
 		viewed, _ = m.reach(
 			ctx, gitTimeout, "run", "view", run, "--json", "status,conclusion,jobs",
-			"--jq", `.status, .conclusion, (.jobs[] | .name + "\t" + .conclusion)`,
+			"--jq", `.status, .conclusion, (.jobs[] | .name + "\t" + .conclusion + "\t" + (.steps | length | tostring) + `+
+				`"\t" + (.databaseId | tostring))`,
 		)
 	}
 	if ctx.Err() != nil {
@@ -1386,13 +1438,32 @@ func (m *merge) watched(ctx context.Context, run string, required []string, ende
 	// Skipped and neutral are no failure, as GitHub reads them for a required check.
 	passing := []string{"success", "skipped", "neutral"}
 	failed := len(required) == 0 && !slices.Contains(passing, conclusion)
+	// A job that counts and failed with no step run is one GitHub may not have started. Any other failure ran.
+	var unstarted []string
+	ran := false
 	for line := range strings.Lines(jobs) {
-		name, state, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		name, rest, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		state, rest, _ := strings.Cut(rest, "\t")
+		steps, job, _ := strings.Cut(rest, "\t")
 		ended[name] = cmp.Or(state, "pending")
 		failed = failed || slices.Contains(required, name) && !slices.Contains(passing, state)
+		switch {
+		case len(required) > 0 && !slices.Contains(required, name) || slices.Contains(passing, state):
+		case state == gitHubFailed && steps == "0" && job != "":
+			unstarted = append(unstarted, job)
+		default:
+			ran = true
+		}
 	}
 	if status != "completed" {
 		return "", true
+	}
+	if failed && !ran && len(unstarted) > 0 {
+		m.down = m.refusal(ctx, unstarted[0])
+		if m.down != "" {
+			m.idle = append(m.idle, run)
+			return "", false
+		}
 	}
 	// A run that failed is the worker's to put right, with the log of the steps that failed.
 	if failed {
@@ -1401,10 +1472,30 @@ func (m *merge) watched(ctx context.Context, run string, required []string, ende
 	return "", false
 }
 
+// refusal is GitHub's words for why it did not start a job, or none when the work may have stopped it: a job that names
+// a workflow file, or work whose own change touched .github.
+func (m *merge) refusal(ctx context.Context, job string) string {
+	said, err := m.reach(
+		ctx, gitTimeout, "api", "repos/"+m.hosted+"/check-runs/"+job+"/annotations", "--jq", `.[] | .path + "\t" + .message`,
+	)
+	if err != nil || strings.Contains(said, ".github/") || m.ownWorkflows(ctx) {
+		return ""
+	}
+	var words []string
+	for line := range strings.Lines(said) {
+		_, message, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		words = append(words, message)
+	}
+	return strings.TrimSpace(strings.Join(words, " "))
+}
+
+// gitHubFailed is how GitHub says a job or a run failed.
+const gitHubFailed = "failure"
+
 // concluded is how a job on GitHub ended, in the card's words, by the word GitHub gives, or hq's while it runs. Words
 // such as skipped and cancelled read as GitHub gives them.
 var concluded = map[string]string{
-	"success": "passed", "failure": "failed", "neutral": "ended neutral", "timed_out": "timed out",
+	"success": "passed", gitHubFailed: "failed", "neutral": "ended neutral", "timed_out": "timed out",
 	"pending": "still running",
 }
 
@@ -1481,10 +1572,15 @@ func (m *merge) mergeable(ctx context.Context) string {
 // change touched .github goes back to its worker, and other work waits on a task to fix CI or hq.
 func (m *merge) stalled(ctx context.Context, what string) string {
 	m.at.Cause = stalled
-	touched, err := m.git(ctx, m.task.Dir, "diff", "--name-only", m.head+"..."+m.before, "--", ".github/")
-	m.back = err == nil && touched != ""
+	m.back = m.ownWorkflows(ctx)
 	m.red = m.back
 	return "Not merged: " + what + " See the pull request at " + m.link + "."
+}
+
+// ownWorkflows says whether the work's own change touched .github, where the checks it runs are set up.
+func (m *merge) ownWorkflows(ctx context.Context) bool {
+	touched, err := m.git(ctx, m.task.Dir, "diff", "--name-only", m.head+"..."+m.before, "--", ".github/")
+	return err == nil && touched != ""
 }
 
 // halted is what the card says when hq stopped waiting for the checks, which happens as hq stops or the task ends.
@@ -1554,7 +1650,7 @@ func (m *merge) blame(ctx context.Context, run, conclusion string) string {
 			ctx, gitTimeout, "", "run", "list", "--commit", m.head, "--workflow", workflow, "--limit", "1",
 			"--json", "conclusion", "--jq", ".[].conclusion",
 		)
-		if err == nil && slices.Contains([]string{"failure", "timed_out", "startup_failure"}, base) {
+		if err == nil && slices.Contains([]string{gitHubFailed, "timed_out", "startup_failure"}, base) {
 			m.at.Cause = stalled
 			return found + "The same check fails on the repository's branch too, at " + m.head + ".\n" + tail
 		}

@@ -1484,7 +1484,21 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 	}
 	document, unread := s.commandments()
 	behind := s.behind
+	tasks, _ := answered(s.tasks)
 	s.mu.Unlock()
+	// Work GitHub does not start the checks of shows one line for each thing GitHub says, with every repository it holds.
+	stopped := map[string][]string{}
+	for _, task := range tasks {
+		_, said, found := strings.Cut(task.Down, wentWrong)
+		if task.Answered.IsZero() && found && !slices.Contains(stopped[said], task.Where()) {
+			stopped[said] = append(stopped[said], task.Where())
+		}
+	}
+	outages := make([]string, 0, len(stopped))
+	for _, said := range slices.Sorted(maps.Keys(stopped)) {
+		outages = append(outages, "GitHub is not starting the checks of work in "+strings.Join(stopped[said], ", ")+
+			", so none of it can merge. GitHub says: "+said+" hq runs them again until GitHub starts them.")
+	}
 	missing := ""
 	switch {
 	case document == "" || unread != nil:
@@ -1536,7 +1550,8 @@ func (s *server) queue(w http.ResponseWriter, r *http.Request) {
 		QR           template.HTML
 		SignIn       string
 		Commandments string
-	}{cards, number, text, key, code, scan, ends, missing})
+		Outages      []string
+	}{cards, number, text, key, code, scan, ends, missing, outages})
 }
 
 // queued is the Queue's cards as the user sees them, in the order of their tasks, with each task's number and text.
