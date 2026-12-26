@@ -165,7 +165,7 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 		touched, err = j.git(ctx, j.task.Dir, "diff", "--name-only", "--no-renames", "-z", fork, commit)
 		if err == nil {
 			for path := range strings.SplitSeq(strings.TrimSuffix(touched, "\x00"), "\x00") {
-				if slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
+				if slices.ContainsFunc(names(path), func(part string) bool {
 					return strings.HasPrefix(part, ".")
 				}) {
 					err = errors.New(path + " is a hidden file, as CI workflows are, " +
