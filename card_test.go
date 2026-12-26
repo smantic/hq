@@ -180,6 +180,39 @@ func TestWorkHqCouldNotMergeIsUnblockedByATaskTheOrchestratorAdds(t *testing.T) 
 	assert.Empty(t, turns)
 }
 
+func TestTaskToUnblockWorkClosesOnceTheWorkGoesOnWithoutIt(t *testing.T) {
+	for _, test := range []struct {
+		name, answer, ended string
+	}{
+		{"RetryThatMerges", "Retry", "by: orchestrator\nanswer: Accept\n"},
+		{"CloseTask", "Close task", "by: device\nanswer: cancel\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns, started, cookie, id, asked := unblocking(t)
+			repo := strings.TrimPrefix(strings.Split(asked.stdin, "\n")[4], "- ")
+			asked.print <- typed(`{"text":"Make the judge answer","dir":"` + repo + `"}`)
+			review := waitForCard(t, started, cookie, "hq added a task to unblock this")
+			fix := fixFor(t, started, id)
+			begin(t, turns, fix)
+
+			// The work goes on without the task added for it, which then closes and stops its worker, with no card.
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {test.answer}}).status)
+			if test.answer == "Retry" {
+				next(t, turns).print <- typed(passed)
+			}
+			require.Eventually(t, func() bool {
+				stored, err := os.ReadFile(filepath.Join(started.store, "tasks", id+".md"))
+				return err == nil && strings.Contains(string(stored), test.ended)
+			}, patience, tick)
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/tasks").body, "closed by hq, as no work waits on it any more")
+			}, patience, tick)
+			assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+			assert.Empty(t, turns)
+		})
+	}
+}
+
 func TestWorkHqCouldNotMergeGetsOneTaskToUnblockIt(t *testing.T) {
 	turns, started, cookie, id, asked := unblocking(t)
 	repo := strings.TrimPrefix(strings.Split(asked.stdin, "\n")[4], "- ")
@@ -195,13 +228,14 @@ func TestWorkHqCouldNotMergeGetsOneTaskToUnblockIt(t *testing.T) {
 	waitForCard(t, started, cookie, "Task: Make the judge answer")
 	assert.Empty(t, turns)
 
-	// A Retry that stops the same way again adds no second task.
+	// A Retry that stops the same way again adds no second task, and the work waits on the first, which stays open.
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Retry"}}).status)
 	next(t, turns).print <- ""
 	waitForCard(t, started, cookie, "Task: "+greetingTask)
 	tasks, err := os.ReadDir(filepath.Join(started.store, "tasks"))
 	require.NoError(t, err)
 	assert.Len(t, tasks, 2)
+	assert.Contains(t, page(started, cookie, "/").body, "Task: Make the judge answer")
 	assert.Empty(t, turns)
 }
 
@@ -254,6 +288,45 @@ func TestWorkThatOneFaultOfCIStopsWaitsOnOneTaskToFixIt(t *testing.T) {
 	}, patience, tick)
 }
 
+func TestTaskToFixCIClosesOnceNoWorkWaitsOnIt(t *testing.T) {
+	turns := agents(t)
+	repo, _ := scripted(t, "#!/bin/sh\nexit 1\n")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	first := assign(t, started, cookie, greetingTask, repo)
+	greeter := begin(t, turns, first)
+	second := assign(t, started, cookie, "Say goodbye", repo)
+	parter := begin(t, turns, second)
+	commit(t, greeter.dir, "greet.go", greetingCode)
+	greeter.print <- typed(greetingDone)
+	next(t, turns).print <- typed(`{"text":"Make the CI script pass on main","dir":"` + repo + `"}`)
+	require.Eventually(t, func() bool { return fixFor(t, started, first) != "" }, patience, tick)
+	fix := fixFor(t, started, first)
+	begin(t, turns, fix)
+	commit(t, parter.dir, "farewell.txt", "Bye!\n")
+	parter.print <- typed(greetingDone)
+	require.Eventually(t, func() bool {
+		return strings.Count(page(started, cookie, "/tasks").body, "<span>waiting for #3 to close</span>") == 2
+	}, patience, tick)
+
+	// The work the task was added for closes, while other work still waits on it, so it stays open.
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, first).status)
+	require.Eventually(t, func() bool {
+		return strings.Count(page(started, cookie, "/tasks").body, "<span>waiting for #3 to close</span>") == 1
+	}, patience, tick)
+	assert.NotContains(t, page(started, cookie, "/tasks").body, "closed by hq, as no work waits on it any more")
+
+	// Once the last work that waits on it closes, it closes too, and its worker stops.
+	require.Equal(t, http.StatusSeeOther, cancel(started, cookie, second).status)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "closed by hq, as no work waits on it any more")
+	}, patience, tick)
+	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", fix+".md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "by: orchestrator\nanswer: unneeded\n")
+	assert.Empty(t, turns)
+}
+
 func TestWorkWaitingOnATaskToFixCIMergesOnceSomeoneElseFixesItsBranch(t *testing.T) {
 	// The work is checked on top of the fixed branch, which takes a merge commit.
 	identity(t)
@@ -276,13 +349,37 @@ func TestWorkWaitingOnATaskToFixCIMergesOnceSomeoneElseFixesItsBranch(t *testing
 	require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", fixed).Run())
 
 	// hq finds the branch moved and checks the work again. What would land passes, though the worker's own commit
-	// does not, so the judge reads it and it merges with no word to its worker, while the task to fix CI is still open.
+	// does not, so the judge reads it and it merges with no word to its worker, though the task to fix CI was open.
 	next(t, turns).print <- typed(passed)
 	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
 	assert.Contains(t, page(started, cookie, "/log").body, "hq ran the repository&#39;s CI script on the worker&#39;s commit merged with the repository&#39;s branch, and it passed.")
-	stored, err := os.ReadFile(filepath.Join(started.store, "tasks", fix+".md"))
-	require.NoError(t, err)
-	assert.Contains(t, string(stored), "\nanswer: \"\"\n")
+	assert.Empty(t, turns)
+}
+
+func TestTaskToFixCIClosesOnceTheWorkItWasForIsSentBackForItsOwnFault(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	// The script fails on the branch until it holds a file named fixed, and on any commit that holds the work's file.
+	repo, bare := scripted(t, "#!/bin/sh\n[ -e fixed ] && [ ! -e greet.go ]\n")
+	started := start(t, t.TempDir(), t.TempDir(), "-poll", "10ms")
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(`{"text":"Make the CI script pass on main","dir":"` + repo + `"}`)
+	require.Eventually(t, func() bool { return fixFor(t, started, id) != "" }, patience, tick)
+	begin(t, turns, fixFor(t, started, id))
+
+	// Someone else fixes the branch. The work's checks run again and now fail on the work alone, so it goes back to its
+	// worker and waits on the task to fix CI no more, which closes.
+	fixed := ahead(t, bare)("fixed", "")
+	require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", fixed).Run())
+	told := next(t, turns)
+	assert.Contains(t, told.flags, "--resume\n"+id+"\n")
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "closed by hq, as no work waits on it any more")
+	}, patience, tick)
 	assert.Empty(t, turns)
 }
 

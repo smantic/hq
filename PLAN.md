@@ -418,6 +418,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq-tui` leads a card with its first line in bold and shows what the Queue page folds under Details faint, so a summed-up card no longer opens with "In short:" there.
 - `hq` brings git's record of a worktree's files up to date before it undoes its own open merge there, and files left uncommitted go back to the worker even after his Accept. On 2026-12-25 his Accept on the wallet's pay card came straight back as files left uncommitted: git would not undo the merge, as the workers' container that made it had been replaced, and Accept on the new card could never have merged.
 - The orchestrator's rules for reading a task and for answering a worker's question say that the order work lands in is no choice of his: an answer that builds on open work changes when the task lands, not what it builds. On 2026-12-25 the wallet's README task put to him whether to describe the commands still in open work.
+- `hq` closes a task it added to unblock work, fix CI or fix its process once no work waits on it, which the Tasks page and the evening digest say. On 2026-12-25 the wallet's repair tasks #106 and #107 kept running after the work they were for went on without them, and came to him as cards.
 
 ### Tests
 

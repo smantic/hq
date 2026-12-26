@@ -113,6 +113,8 @@ const (
 	gitHub   = "github"
 	// goalMet is how a task hq added for a goal closes when the goal's check passes while the task is open.
 	goalMet = "met"
+	// unneeded is how a task hq added to unblock work closes once no work waits on it.
+	unneeded = "unneeded"
 	// stillOpen is the word for a task that has not closed, and inLine the state of one that waits for a worker.
 	stillOpen = "open"
 	inLine    = "queued"
@@ -2800,6 +2802,19 @@ func (s *server) settle(id, answer, by string) error {
 		s.hand()
 		// The card goes under the same lock, so no tap lands on a task that has just closed.
 		s.withdraw(func(h *held) bool { return h.Session == id })
+		// A closed task waits on nothing, so a task added to unblock it, or that it waited on, may be needed no more.
+		waited := s.parked[id]
+		delete(s.parked, id)
+		s.workers.Go(func() {
+			s.mu.Lock()
+			tasks, _ := answered(s.tasks)
+			s.mu.Unlock()
+			for _, fix := range tasks {
+				if fix.Answered.IsZero() && (fix.Unblocks == id || fix.ID == waited) {
+					s.dismiss(s.ctx, fix.ID)
+				}
+			}
+		})
 	}
 	s.mu.Unlock()
 	return err
@@ -3484,6 +3499,7 @@ var endings = map[ending]string{
 	{canceled, device}:       "canceled by you",
 	{canceled, orchestrator}: "canceled by the orchestrator, on your word",
 	{goalMet, orchestrator}:  "closed by hq, as other work met its goal",
+	{unneeded, orchestrator}: "closed by hq, as no work waits on it any more",
 }
 
 // closure says how a closed task closed, on the Tasks page and in the digest: moved to the task made from it in another
@@ -4054,7 +4070,7 @@ func (s *server) round(ctx context.Context, dir string) {
 		check := checked.FindStringSubmatch(words)
 		// An open task is not needed once its goal's check passes.
 		if tries > 0 && last.Answered.IsZero() && check != nil && s.passes(ctx, dir, commit, folder, check[1]) &&
-			s.retire(ctx, last) == nil {
+			s.retire(ctx, last, goalMet) == nil {
 			read = append(read, goal{Words: heading, Met: true, Last: last.ID})
 			continue
 		}
@@ -4106,9 +4122,9 @@ func (s *server) remember(dir string, read []goal, found bool) {
 	}
 }
 
-// retire closes an open task whose goal other work met, with its cards. Its pull request closes first, so none merges
+// retire closes an open task hq added, with its cards, as answer says. Its pull request closes first, so none merges
 // after: one that will not, as when it merged meanwhile, leaves the task to its own end.
-func (s *server) retire(ctx context.Context, task entry) error {
+func (s *server) retire(ctx context.Context, task entry, answer string) error {
 	if task.Pull != 0 {
 		closing, stop := context.WithTimeout(ctx, gitTimeout)
 		_, err := s.run(
@@ -4119,7 +4135,19 @@ func (s *server) retire(ctx context.Context, task entry) error {
 			return fmt.Errorf("closing the pull request of task %s: %w", task.ID, err)
 		}
 	}
-	return s.settle(task.ID, goalMet, orchestrator)
+	return s.settle(task.ID, answer, orchestrator)
+}
+
+// dismiss closes the task hq added to unblock work, id, once the work went on without it or closed, unless other work
+// waits on it, as on a shared task to fix CI.
+func (s *server) dismiss(ctx context.Context, id string) {
+	s.mu.Lock()
+	fix, err := load(s.tasks, id)
+	waited := slices.Contains(slices.Collect(maps.Values(s.parked)), id)
+	s.mu.Unlock()
+	if err == nil && fix.Unblocks != "" && fix.Answered.IsZero() && !waited {
+		_ = s.retire(ctx, fix, unneeded)
+	}
 }
 
 // branch is the commit of the branch tasks in dir start from: origin's, fetched now, for a repository on GitHub.
