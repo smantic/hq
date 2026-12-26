@@ -23,12 +23,14 @@ import (
 	"image/png"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -36,6 +38,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 	"uuid"
 
 	chrome "github.com/chromedp/cdproto/browser"
@@ -45,6 +48,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
+	"gvisor.dev/gvisor/pkg/tcpip"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration"
@@ -6233,6 +6237,46 @@ func TestNoOneIsLetInByTailscaleOnceHqsMachineIsTagged(t *testing.T) {
 	// A tagged machine belongs to no user, so the laptop of the user who signed it in is shown the pairing form.
 	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusUnauthorized }, time.Minute, tick)
 	assert.Contains(t, laptop(http.MethodGet, "/", "", "").body, `<form method="get" action="/pair">`)
+}
+
+func TestHqKeepsServingOnTheTailnetAfterConnectionsResetBeforeItReadsThem(t *testing.T) {
+	control := tailnet(t)
+	home := t.TempDir()
+	certify(t, home, "hq.tail-scale.ts.net")
+	started := start(t, t.TempDir(), home, "-tailscale", "hq")
+	joined(t, started)
+	device := machine(t, control, "laptop", control.AllNodes()[0].User)
+	laptop := browse(device)
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
+
+	// hq reads one new connection at a time, so most of these wait for it, and are reset before it reads them.
+	resets := make(chan error, 64)
+	for range cap(resets) {
+		go func() {
+			conn, err := device.Dial(context.Background(), "tcp", "hq.tail-scale.ts.net:443")
+			if err == nil {
+				err = reset(conn)
+			}
+			resets <- err
+		}()
+	}
+	for range cap(resets) {
+		require.NoError(t, <-resets)
+	}
+
+	assert.Equal(t, http.StatusOK, laptop(http.MethodGet, "/", "", "").status)
+}
+
+// reset ends conn, a connection through a test device's Tailscale, with a reset instead of a close, as a client that
+// aborts a connection does. Its endpoint is unexported, so it is read with reflection.
+func reset(conn net.Conn) error {
+	field := reflect.ValueOf(conn).Elem().FieldByName("ep")
+	endpoint, ok := reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Interface().(tcpip.Endpoint)
+	if !ok {
+		return fmt.Errorf("%T holds no TCP endpoint", conn)
+	}
+	endpoint.SocketOptions().SetLinger(tcpip.LingerOption{Enabled: true})
+	return conn.Close()
 }
 
 func TestTailnetDeviceKeepsItsNotificationsUntilItPairsWithACode(t *testing.T) {
