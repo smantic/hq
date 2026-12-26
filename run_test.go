@@ -10,7 +10,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
-	"hq"
 	"io"
 	"math/big"
 	"net"
@@ -24,6 +23,8 @@ import (
 	"testing"
 	"time"
 	"uuid"
+
+	"github.com/smantic/hq"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

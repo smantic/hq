@@ -6,7 +6,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"hq"
+	"github.com/smantic/hq"
 )
 
 func main() {

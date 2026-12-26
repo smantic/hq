@@ -250,6 +250,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 2026-12-26:
 
 - "14 cards are really a lot, even if it's just 11 real ones seems like too much. What did I need to know?" Shown that his own rules sent most of them, he chose "Yes, change all three": a conflict with newer work and checks that could not run no longer count toward three send-backs in a row, and still go back to the worker each time; a `.gitignore` merges once the judge passes it, since it runs nothing, and every other hidden file still comes to him; and `hq` closes a repair task it added itself once no work waits on it, which his evening digest says. Failed checks and the judge's no still count, and security choices still come to him.
+- "Id like to decouple the judge from the hq project, so anything Im working on can ask the judge of my instructions have been followed". Shown a page on a judge any of his sessions can ask, he chose "Yes, in hq's repository": the judge's rules and verdict are a package of their own, which `hq`'s judge uses unchanged, and `cmd/judge` asks it from any Claude Code session. It reads his words from the session's own record, never the session's account of its work.
 
 ## Status
 
@@ -425,6 +426,7 @@ One line for each piece. A new piece is a new line at the end.
 - A conflict with newer work and checks that could not run go back to the worker uncounted, so neither brings work to him or to a task that fixes `hq`'s process. On 2026-12-25 #99, #104 and #106 of the wallet run reached him as conflicts counted as send-backs. With no card left holding an open merge, `hq` no longer undoes one on an answer.
 - A `.gitignore` outside a hidden folder is pushed and merges as an ordinary file does, once the judge passes it. On 2026-12-25 four reviews of the wallet, #100 among them, waited on him only for `apps/wallet/.gitignore`.
 - A tailnet connection that its device reset before `hq` read it lets no device in and leaves `hq` serving, as such a connection has no address left. On 2026-12-26 one crashed `hq` in an image build on ripper.
+- The judge is a package of its own, `judge`, that needs nothing of `hq`, and `go run github.com/smantic/hq/cmd/judge@latest` asks it from any Claude Code session whether his instructions were followed. The module is named `github.com/smantic/hq` so the command runs from GitHub.
 
 ### Tests
 
