@@ -1963,8 +1963,9 @@ func TestWorkerThatCannotGiveAResultRaisesAFailureCard(t *testing.T) {
 		triaged bool
 	}{
 		{name: "the run exits with an error", printed: "", lead: halted, wantErr: "exit status 22", triaged: true},
-		{name: "the run reports an error", printed: `{"is_error":true,"result":"The API returned an error"}`, lead: halted, wantErr: "The API returned an error"},
-		{name: "the run gives no typed result", printed: `{"is_error":false,"result":"Just prose"}`, lead: halted, wantErr: "claude gave no typed result: Just prose"},
+		{name: "the run reports an error", printed: `{"type":"result","is_error":true,"result":"The API returned an error"}`, lead: halted, wantErr: "The API returned an error"},
+		{name: "the run ends before its result", printed: `{"type":"system","subtype":"session_writes_lost","error_code":"ENOSPC"}`, lead: halted, wantErr: "claude ended without a result, after it printed {&#34;type&#34;:&#34;system&#34;,&#34;subtype&#34;:&#34;session_writes_lost&#34;,&#34;error_code&#34;:&#34;ENOSPC&#34;}", triaged: true},
+		{name: "the run gives no typed result", printed: `{"type":"result","is_error":false,"result":"Just prose"}`, lead: halted, wantErr: "claude gave no typed result: Just prose"},
 		{name: "the run prints something that is not JSON", printed: "Segmentation fault", lead: halted, wantErr: "read claude output"},
 		{name: "the typed result has the wrong shape", printed: typed(`{"status":7}`), lead: halted, wantErr: "read claude result"},
 		{name: "the typed result is null", printed: typed("null"), lead: halted, wantErr: "claude gave no typed result"},
@@ -6353,6 +6354,26 @@ func TestGoalsCheckRunsWithoutTheGitHubToken(t *testing.T) {
 	tokens, err := os.ReadFile(seen)
 	require.NoError(t, err)
 	assert.Equal(t, "\n", string(tokens))
+}
+
+func TestGoalsCheckRunsAgainInTheFolderItRanInBefore(t *testing.T) {
+	// A build cache keyed by folder, as Go's is, is found by the next check only in the same folder.
+	agents(t)
+	store, home, repo := t.TempDir(), t.TempDir(), repository(t)
+	counted, seen := filepath.Join(t.TempDir(), "read"), filepath.Join(t.TempDir(), "folders")
+	goals(t, repo, counted, "Checks run in one folder\nCheck: `pwd >> "+seen+"`")
+	first := start(t, store, home, "-repo", repo)
+	readings(t, counted, 1)
+	require.Equal(t, 0, first.stop())
+
+	start(t, store, home, "-repo", repo)
+
+	readings(t, counted, 2)
+	folders, err := os.ReadFile(seen)
+	require.NoError(t, err)
+	lines := strings.Fields(string(folders))
+	require.Len(t, lines, 2)
+	assert.Equal(t, lines[0], lines[1])
 }
 
 func TestGoalIsWorkedOnUntilItsCheckPasses(t *testing.T) {

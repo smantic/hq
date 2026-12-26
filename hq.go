@@ -504,6 +504,9 @@ var errBudget = errors.New(
 	"the run was stopped: it reached what was left of the repository's share of the weekly limit",
 )
 
+// errUnfinished is a run that Claude Code ended before its result, as when it cannot write its session.
+var errUnfinished = errors.New("claude ended without a result")
+
 // errTurns is a worker's run that Claude Code stopped at the most turns hq gives one run.
 var errTurns = errors.New(
 	"the run was stopped: it reached " + strconv.Itoa(turnCap) + " turns, the most hq gives one run of a worker",
@@ -1096,7 +1099,7 @@ func (s *server) passer(ctx context.Context) (worker.Worker, error) {
 			s.mu.Unlock()
 		}()
 		go beat(ctx)
-		if activity.GetInfo(ctx).Attempt > 1 && at.Phase == waiting && at.Kind == review {
+		if activity.GetInfo(ctx).Attempt > 1 && at.Phase == waiting && (at.Kind == review || at.Kind == failure) {
 			next := s.again(ctx, task, at)
 			// Work pushed again is where the task stands now, so a later restart neither pushes nor sums it up again.
 			if next.Phase == waiting && next.Unpushed != at.Unpushed && ctx.Err() == nil {
@@ -1426,9 +1429,19 @@ func (s *server) step(ctx context.Context, task entry, at position) (position, e
 	return next, err
 }
 
-// again is where a review card Temporal gave out again stands: a card from a fault of hq's own tools is settled again,
-// and unpushed work is pushed again, after which a card for that push is settled and any other is summed up anew.
+// again is where a card Temporal gave out again stands: a card from a fault of hq's own tools is settled again, and
+// unpushed work is pushed again, after which a card for that push is settled and any other is summed up anew.
 func (s *server) again(ctx context.Context, task entry, at position) position {
+	// A turn hq's own programs stopped runs again as on Retry, unless it waits on a task made to put that right. It
+	// keeps its card's id and report, so failing as before is that card again.
+	if at.Kind == failure {
+		if at.Own == "" || at.Waits != "" {
+			return at
+		}
+		next := s.job(ctx, task, at).onward()
+		next.Asked, next.Report = at.Asked, at.Report
+		return next
+	}
 	settle := at.Cause == toolFailed
 	if at.Cause == pushFailed || at.Unpushed != "" {
 		work := s.job(ctx, task, at)

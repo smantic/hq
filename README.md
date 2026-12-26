@@ -148,6 +148,8 @@ Give it its own `~/.claude` and `~/.claude.json` on a volume of its own, so the 
 
 Give the workers' runner a client certificate for Temporal, as [Temporal that checks who calls it](#temporal-that-checks-who-calls-it) says, and a worker there cannot call Temporal: no worker is given the key, and none can read it from the runner.
 
+Builds in that container keep their caches in its home, such as Go's in `~/.cache/go-build`. A clone made for one run, such as a goal's check, takes the first free place under `<store>/work`, `read-0` and on, so Go's cache, which is kept by folder, serves the next run there instead of gaining a whole build of the repository each time. Go drops only what no build used for five days, so give that volume room for a few days of builds.
+
 ### The orchestrator in a container of its own
 
 To keep the chat's turns running through a deploy, run them in a container of their own: the same image, started as `hq -temporal <address> -runner orchestrator`, with `HQ_URL` set to the address it reaches `hq` at, such as `http://hq:8700`. Then start `hq` with `-orchestrator orchestrator`.
@@ -279,6 +281,7 @@ When `hq` restarts, each workflow gives its step out again and the task goes on 
 - A task whose `review` card a fault of `hq`'s own tools put up, such as a judge that did not answer or a branch git could not read, is tested and judged again instead of showing that card, since the fault may have passed or the new `hq` may not have it. If the fault is still there, the same card comes back, with no push.
 - A task whose work was not pushed, as when GitHub refused the push, has it pushed again. Once that goes through, a `review` card for the push is tested and judged again, and any other card comes back without saying that the work is not pushed, in a new summary too. A push `hq`'s own rules refuse is refused again, so its card comes back.
 - Work pushed again that way is pushed and summed up once. A later restart shows its card as it is.
+- A task whose `failure` card came from git or `claude` stopping the worker's turn has that turn run again, as Retry does, instead of showing that card, since the fault may have passed. If it fails as before, the same card comes back, with no push. A card that waits on a task to put the fault right waits for that task.
 
 The Temporal UI shows each task as one workflow, with a line for every step. Tasks that were open before `-temporal` was set get their workflow at the next start.
 
@@ -862,6 +865,8 @@ A `gh` that cannot say which merge methods the repository allows also stops the 
 A worker's turn that fails because git or `claude` exited with an error is treated the same way. The orchestrator is shown your words and what the program said, and may add one task to put it right. Its `failure` card says what was added. Once that task merges, `hq` runs the worker's turn again, as Retry does. A run stopped at its share, and a turn that ran but gave no usable result, never get such a task.
 
 A worker's run stopped at its turn limit never gets such a task either.
+
+A `claude` that ends before its result, as when a full disk stops it writing its session, counts as one that exited with an error. Its card names the last line it printed.
 
 A fault in `hq`'s own copy of a repository, such as a ref git cannot lock, never gets such a task: a worker changes only its own clone, and cannot reach that copy.
 
