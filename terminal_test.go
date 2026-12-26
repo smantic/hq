@@ -266,6 +266,22 @@ func TestTerminalShowsACardsTaskAndWhatEachAnswerDoes(t *testing.T) {
 	console.screen.shows(t, "Period · Recommended")
 }
 
+func TestTerminalLeadsAReviewWithItsSummaryAsTheQueuePageDoes(t *testing.T) {
+	turns, summaries := scribes(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	console := terminal(t, started)
+	id := assign(t, started, console.cookie, greetingTask, repository(t))
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greeting.txt", "Hello!\n")
+	worker.print <- typed(greetingDone)
+	next(t, summaries).print <- typed(`{"summary":"The greeting now ends with an exclamation mark."}`)
+
+	// The summary leads the card with no label before it, and the worker's own words follow it.
+	console.screen.shows(t, "The greeting now ends with an exclamation mark.")
+	console.screen.shows(t, "The greeting ends with an exclamation mark. go test passes.")
+	assert.NotContains(t, console.screen.String(), "In short:")
+}
+
 func TestTerminalSetsClosingTheTaskApartAndAsksOnceMore(t *testing.T) {
 	_, checks := readers(t)
 	started := start(t, t.TempDir(), t.TempDir())

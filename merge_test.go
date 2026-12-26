@@ -1787,6 +1787,11 @@ func TestCIScriptRunsOnTheWorkersCommitBeforeTheChecksAndTheJudge(t *testing.T) 
 				require.NoError(t, err)
 				assert.Equal(t, "--- FAIL: TestGreet\n"+strings.Repeat("ok\n", 5000), string(kept))
 				assert.Contains(t, again.stdin, "To debug this: read the log above from its first error")
+				// The Log's answer says what was done, and what the script printed is in a box of its own under it.
+				log := page(started, cookie, "/log").body
+				assert.Contains(t, log, `<p class="answer">Sent back to the worker. Not merged: .github/scripts/ci failed on the worker&#39;s commit, as it would in CI. `+
+					`All it printed is in .hq-scratch/ci.log in the worker&#39;s worktree, and it ended:</p>`)
+				assert.Contains(t, log, "ok\nok\nsh: exit status 1</pre>")
 				assert.NotContains(t, calls(t, bare), "run list")
 				assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 			} else {
@@ -2406,7 +2411,7 @@ func TestRunGitHubListsAfterTheOthersIsWaitedFor(t *testing.T) {
 
 func TestChecksThatCannotRunPutUpNoCard(t *testing.T) {
 	const (
-		pending = "Not merged: the checks on the pull request were still going after 30m0s, each of the 3 times hq ran them."
+		pending = "Not merged: the checks on the pull request were still going after 30 minutes, each of the 3 times hq ran them."
 		missing = "Not merged: the repository's branch requires image, and no check by that name ran on the pull request, each of the 3 times hq ran them."
 	)
 	for _, test := range []struct {

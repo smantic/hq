@@ -1253,7 +1253,7 @@ func (m *merge) checks(ctx context.Context, pushed string) string {
 			continue
 		}
 		times := " each of the " + strconv.Itoa(rechecks+1) + " times hq ran them."
-		what := "the checks on the pull request were still going after " + checksTimeout.String() + "," + times
+		what := "the checks on the pull request were still going after " + elapsed(checksTimeout) + "," + times
 		if len(pending) == 0 {
 			what = "the repository's branch requires " + strings.Join(missing, ", ") +
 				", and no check by that name ran on the pull request," + times + " hq reads only the checks of GitHub Actions."

@@ -49,6 +49,15 @@ var pages = template.Must(
 	template.New("pages").Funcs(template.FuncMap{
 		"points": points, "elapsed": elapsed, "when": when, "apart": apart, "readable": readable,
 		"model": func(name string) string { return models[name] },
+		// answer cuts a Log answer after its first line, which says what was done, from the rest, such as what a tool
+		// printed, which shows apart. An answer of the user's stays whole, as they wrote it.
+		"answer": func(e entry) [2]string {
+			if e.By == device {
+				return [2]string{e.Answer, ""}
+			}
+			done, rest, _ := strings.Cut(e.Answer, "\n")
+			return [2]string{done, rest}
+		},
 		// failing cuts a page's text where what went wrong starts, in the words of what failed, which shows under Details.
 		"failing": func(text string) [2]string {
 			said, wrong, found := strings.Cut(text, wentWrong)

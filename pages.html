@@ -104,9 +104,10 @@
   <details class="entry">
     <summary>
       <header data-kind="{{.Kind}}"><b>{{.Where}}</b> <span>{{or (index $.Words .Kind) .Kind}}</span>{{with index $.Number .Session}} <span>#{{.}}</span>{{end}}{{if eq .By "device"}} <span>by you</span>{{else if eq .By "orchestrator"}} <span>by the orchestrator</span>{{else if .By}} <span>by {{.By}}</span>{{end}}{{with .Cause}} <span>{{or (index $.Words .) .}}</span>{{end}} <time>{{when .Answered}}</time></header>
-      <p class="answer">{{if and (eq .Kind "permission") (eq .Answer "allow")}}Allow{{else if and (eq .Kind "permission") (eq .Answer "deny")}}Deny{{else if eq .Kind "share"}}{{with .Answer}}{{.}}%{{else}}No cap{{end}}{{else if eq .Kind "goals"}}Started{{else}}{{.Answer}}{{end}}</p>
+      <p class="answer">{{if and (eq .Kind "permission") (eq .Answer "allow")}}Allow{{else if and (eq .Kind "permission") (eq .Answer "deny")}}Deny{{else if eq .Kind "share"}}{{with .Answer}}{{.}}%{{else}}No cap{{end}}{{else if eq .Kind "goals"}}Started{{else}}{{index (answer .) 0}}{{end}}</p>
       <p class="about">{{.Lead}}</p>
     </summary>
+    {{with index (answer .) 1}}<pre>{{.}}</pre>{{end}}
     <pre>{{.Subject}}</pre>
     {{with .Verdict}}<p class="about">Kept from you until you answered: {{.}}</p>{{end}}
   </details>
