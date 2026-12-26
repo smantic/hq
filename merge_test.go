@@ -1229,7 +1229,19 @@ func TestWorkItsWorkerCanPutRightGoesBackToIt(t *testing.T) {
 		{"UncommittedFile", func(t *testing.T, tree string) {
 			commit(t, tree, "greet.go", greetingCode)
 			require.NoError(t, os.WriteFile(filepath.Join(tree, "draft.go"), []byte("package greet\n"), 0o600))
-		}, "", "", "Not merged: the worker left files uncommitted:\n?? draft.go", "To debug this: run git status."},
+		}, "", "", "Not merged: the worker left 1 file uncommitted\n", "To debug this: run git status."},
+		// The finding counts the files, and those with a conflict, rather than list git's codes for each.
+		{"UncommittedFilesWithAConflict", func(t *testing.T, tree string) {
+			commit(t, tree, "greet.go", greetingCode)
+			branch, err := exec.Command("git", "-C", tree, "branch", "--show-current").Output()
+			require.NoError(t, err)
+			require.NoError(t, exec.Command("git", "-C", tree, "checkout", "-q", "-b", "other").Run())
+			commit(t, tree, "greet.go", "package greet\n\nconst Greeting = \"Hello?\"\n")
+			require.NoError(t, exec.Command("git", "-C", tree, "checkout", "-q", strings.TrimSpace(string(branch))).Run())
+			commit(t, tree, "greet.go", "package greet\n\nconst Greeting = \"Hello.\"\n")
+			require.Error(t, exec.Command("git", "-C", tree, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "merge", "-q", "other").Run())
+			require.NoError(t, os.WriteFile(filepath.Join(tree, "draft.go"), []byte("package greet\n"), 0o600))
+		}, "", "", "Not merged: the worker left 2 files uncommitted, 1 of them with a conflict it has not resolved\n", "To debug this: run git status."},
 		{"NotWhatWasAsked", func(t *testing.T, tree string) { commit(t, tree, "greet.go", greetingCode) },
 			`{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`, "",
 			"Not merged. The judge: greet.go leaves the greeting without punctuation.", "To debug this: read the judge's reason"},
@@ -2982,7 +2994,7 @@ func TestTaskKeepsWhatItTook(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(worker.dir, "notes.txt"), []byte("draft\n"), 0o600))
 	worker.print <- typed(greetingDone)
 	again := next(t, turns)
-	assert.Contains(t, again.stdin, "the worker left files uncommitted")
+	assert.Contains(t, again.stdin, "the worker left 1 file uncommitted")
 	assert.Contains(t, page(started, cookie, "/log").body, "<span>review</span> <span>#1</span> <span>by the orchestrator</span> <span>work left uncommitted</span>")
 	require.NoError(t, os.Remove(filepath.Join(worker.dir, "notes.txt")))
 	again.print <- typed(greetingAsk)

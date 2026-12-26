@@ -73,7 +73,7 @@ func TestAcceptOnWorkWithFilesLeftUncommittedSendsThemToItsWorker(t *testing.T) 
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
 	told := next(t, turns)
 	assert.Contains(t, told.flags, "--resume\n"+id+"\n")
-	assert.Contains(t, told.stdin, "Not merged: the worker left files uncommitted:\n?? draft.go")
+	assert.Contains(t, told.stdin, "Not merged: the worker left 1 file uncommitted\n")
 	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
 

@@ -581,6 +581,8 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - On a review card held for a conflict, Accept says that the worker resolves any conflict first, then the work merges. The summary that leads the card is told the same, so it does not say Accept merges the work as it stands.
 - A `review` or `decision` card left to you marks the answer the orchestrator would give, picked by the turn that sums the card up, from what you asked for, the card and the diff. That turn never marks Accept, which only the judge's pass marks, as it does not vouch for the work. A card for a change you grade marks none, so your grade is your own.
 - On the Log, the first line of an answer that `hq` or the orchestrator gave says what was done. The lines after it, such as the judge's reasons or the end of what a failed CI script printed, show under it in a box of their own, and not in bold with the answer. An answer of yours shows whole, as you wrote it.
+- A worker's option that says "Recommended" anyway, as in "Recommended: Period" or "Period (recommended)", shows without that word, so its button does not say it twice. A word that is part of the answer, as in "Recommended settings", stays.
+- Work sent back for files the worker left uncommitted says how many, and how many still have a conflict, such as "the worker left 139 files uncommitted, 1 of them with a conflict it has not resolved", not git's list of codes and paths. The worker is told to run `git status` for the list.
 
 #### `question`
 
