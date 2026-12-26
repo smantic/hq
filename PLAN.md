@@ -417,6 +417,7 @@ One line for each piece. A new piece is a new line at the end.
 - The Log shows the first line of an answer `hq` or the orchestrator gave as the answer and the lines after it in a box of their own, so a send-back for a failed CI script is no longer a page of bold output. Checks still going when `hq` stops waiting say "30 minutes", not Go's "30m0s".
 - `hq-tui` leads a card with its first line in bold and shows what the Queue page folds under Details faint, so a summed-up card no longer opens with "In short:" there.
 - From ripper's real cards of Dec 26: work left uncommitted is counted in words, not listed in git's codes (one card listed 139 lines), and a worker's option loses the word Recommended it wrote, which made its marked button say it twice.
+- `hq` brings git's record of a worktree's files up to date before it undoes its own open merge there, and files left uncommitted go back to the worker even after his Accept. On 2026-12-25 his Accept on the wallet's pay card came straight back as files left uncommitted: git would not undo the merge, as the workers' container that made it had been replaced, and Accept on the new card could never have merged.
 - The orchestrator's rules for reading a task and for answering a worker's question say that the order work lands in is no choice of his: an answer that builds on open work changes when the task lands, not what it builds. On 2026-12-25 the wallet's README task put to him whether to describe the commands still in open work.
 
 ### Tests
@@ -596,6 +597,7 @@ His decisions of 2026-12-20, in this order. Each step is proven on ripper with a
 - Work on his review card that waits only for a file that merges with him alone is checked again once the branch holds that file as the work has it, and merges if the judge and checks pass. hq reads the branch under each review card every poll, as GitHub's webhook never reaches ripper, so a conflict there goes back to its worker too. On 2026-12-25 four reviews of the wallet waited on him only for the same `apps/wallet/.gitignore`, and three of them carried the first one's work.
 - A decision card's lead calls each answer by its own words. On 2026-12-25 a card whose one answer ended its task led with what Yes does, and no answer was called Yes.
 - **It runs on your cluster, not on GitHub Actions** reaches CI: every job of `hq`'s workflows runs in a pod on ripper, and GitHub still starts each run, so the checks `hq` reads are the same Actions runs. The image is built there with kaniko and pushed to the cluster's registry over the cluster's network, so no push crosses the tailnet, where it failed on DNS. A job runs in a namespace of its own, apart from the runners' GitHub key, with no token and no way to the cluster's API, the tailnet or the home network (homelab's `docs/runners.md`).
+- At the review of 2026-12-25, 9:23 PM, all three loops read `hq` and each proposed an idea. Bank's wallet's three failed that night, as the workers' disk was full of Go's build cache, which homelab now sweeps of what no build used for six hours.
 
 ### Smaller pieces
 
