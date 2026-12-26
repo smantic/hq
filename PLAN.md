@@ -412,6 +412,7 @@ One line for each piece. A new piece is a new line at the end.
 - `hq` has an app icon, so a phone can install it as an app: Chrome installs a page only when its manifest has icons of 192 and 512 pixels, and hq's had none.
 - The Log shows the first line of an answer `hq` or the orchestrator gave as the answer and the lines after it in a box of their own, so a send-back for a failed CI script is no longer a page of bold output. Checks still going when `hq` stops waiting say "30 minutes", not Go's "30m0s".
 - `hq-tui` leads a card with its first line in bold and shows what the Queue page folds under Details faint, so a summed-up card no longer opens with "In short:" there.
+- `hq` brings git's record of a worktree's files up to date before it undoes its own open merge there, and files left uncommitted go back to the worker even after his Accept. On 2026-12-25 his Accept on the wallet's pay card came straight back as files left uncommitted: git would not undo the merge, as the workers' container that made it had been replaced, and Accept on the new card could never have merged.
 
 ### Tests
 

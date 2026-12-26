@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -71,10 +72,11 @@ func TestAnswerOnAReviewOfWorkThatConflictsSendsItsWorkerTheConflict(t *testing.
 			next(t, summaries).print <- ""
 			waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
 
-			// Another task lands the large file and a clashing greeting. The orchestrator writes no task to fix hq's
-			// process, so the conflict is the user's card.
+			// Another task lands the large file, a note and a clashing greeting. The orchestrator writes no task to fix
+			// hq's process, so the conflict is the user's card.
 			later := ahead(t, bare)
 			later("words.txt", tooLong)
+			later("notes.txt", "Kept beside the greeting.\n")
 			clashing := later("greet.go", "package greet\n\nconst Greeting = \"Good day\"\n")
 			require.NoError(t, exec.Command("git", "--git-dir="+bare, "update-ref", "refs/heads/main", clashing).Run())
 			next(t, turns).print <- typed(`{"text":"","dir":""}`)
@@ -89,6 +91,10 @@ func TestAnswerOnAReviewOfWorkThatConflictsSendsItsWorkerTheConflict(t *testing.
 				`<button name="q0" value="Retry">Retry<small>Checks the work again, as when its worker reported it.</small></button>`)
 			// Accept does not merge the work as it stands: the worker resolves the conflict first.
 			assert.Contains(t, queue, `value="Accept">Accept<small>Has the worker resolve any conflict first, then merges the work and closes the task.</small></button>`)
+			// The worktree is then used from another machine, as a new workers' container uses it, which leaves git's
+			// record of the note the open merge staged out of date.
+			moved := time.Now().Add(time.Hour)
+			require.NoError(t, os.Chtimes(filepath.Join(started.store, "work", id, "notes.txt"), moved, moved))
 
 			// Either answer has the work checked again, and its worker is sent the conflict to keep both changes.
 			require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {answer}}).status)
@@ -99,6 +105,24 @@ func TestAnswerOnAReviewOfWorkThatConflictsSendsItsWorkerTheConflict(t *testing.
 			assert.Empty(t, turns)
 		})
 	}
+}
+
+func TestAcceptOnWorkWithFilesLeftUncommittedSendsThemToItsWorker(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := besideGreeting(t, turns, started, cookie, repo, bare, "words.txt", tooLong, 0)
+	review := waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
+	// A file no commit holds cannot merge, whoever accepts the work, so the user's Accept sends it to the worker.
+	require.NoError(t, os.WriteFile(filepath.Join(started.store, "work", id, "draft.go"), []byte("package greet\n"), 0o600))
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+	told := next(t, turns)
+	assert.Contains(t, told.flags, "--resume\n"+id+"\n")
+	assert.Contains(t, told.stdin, "Not merged: the worker left files uncommitted:\n?? draft.go")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
 }
 
 // unblocking finishes a greeting task whose judge does not answer, and returns the orchestrator's turn that is asked for a task to put that right.

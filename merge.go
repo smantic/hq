@@ -159,7 +159,7 @@ type merge struct {
 	// moved is set when the repository's branch moved while a pass checked the work.
 	moved bool
 	// back is set when the reason the work did not land is one its worker can put right. red is set when that reason is
-	// the pull request's checks or a conflict, which go back to the worker even from the user's own tap.
+	// the pull request's checks, a conflict or files left uncommitted, which go back to the worker even from a user's tap.
 	back, red bool
 	// accepted is set when the user's Accept is for the worker's files this pass merges. Only then does it stand through
 	// a conflict, and push hidden files.
@@ -378,10 +378,10 @@ func (m *merge) method(ctx context.Context) (string, string) {
 // locate finds the two ends of the merge: the repository's branch, with the checkout brought level with origin when
 // that is not GitHub, and the worker's own commit. It returns why the work cannot be merged between them.
 func (m *merge) locate(ctx context.Context) string {
-	// Work left uncommitted would stay behind.
+	// Work left uncommitted would stay behind. No answer of the user's can merge it, so it goes back to the worker.
 	dirty, err := m.worked(ctx, "status", "--porcelain")
 	if err == nil && dirty != "" {
-		err, m.back = errors.New("the worker left files uncommitted:\n"+dirty), true
+		err, m.back, m.red = errors.New("the worker left files uncommitted:\n"+dirty), true, true
 	}
 	// A checkout that is on no branch, as in the middle of a rebase, has nowhere for the work to go.
 	var detached error
