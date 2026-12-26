@@ -125,8 +125,13 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 	if merging.own != "" && j.at.By == orchestrator && !merging.back {
 		j.unblock(ctx, merging.own, false)
 	}
+	// A conflict and checks that could not run are no fault of the work's, so they do not count toward the three.
+	streak := j.at.Streak
+	if j.at.Cause != conflicted && !stall {
+		streak++
+	}
 	// Work sent back three times in a row waits, with no card, on a task that fixes hq's process, then goes back again.
-	capped := j.at.Streak == unattended && !stall
+	capped := j.at.Streak == unattended && streak > unattended
 	if merging.back && (j.at.By != device || merging.red) && capped {
 		j.at.Turn = sentBack + j.at.Note + debugging[j.at.Cause]
 		j.unblock(ctx, j.at.Note, true)
@@ -141,7 +146,7 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 		j.at.Merge = ""
 	}
 	return position{
-		Turn: sentBack + j.at.Note + debugging[j.at.Cause], Streak: j.at.Streak + 1,
+		Turn: sentBack + j.at.Note + debugging[j.at.Cause], Streak: streak,
 		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
 		Merge: j.at.Merge,
 	}, nil

@@ -1332,6 +1332,30 @@ func TestFixToHqsProcessSentBackThreeTimesInARowGoesToTheUser(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestChecksThatCannotRunDoNotCountTowardTheThree(t *testing.T) {
+	turns, started, cookie, bare, _, fix := mending(t)
+	// A task that fixes hq's process gets no task of its own, so checks of its that cannot run send it back.
+	require.NoError(t, os.WriteFile(filepath.Join(bare, "gh.pending"), []byte("9"), 0o600))
+	worker := begin(t, turns, fix)
+	commit(t, worker.dir, "advice.md", "Read a failed check from its first error.\n")
+	worker.print <- typed(greetingDone)
+	for sent := 1; sent <= 3; sent++ {
+		worker = next(t, turns)
+		assert.Contains(t, worker.flags, "--resume\n"+fix+"\n")
+		assert.Contains(t, worker.stdin, "were still going after 30 minutes")
+		if sent == 3 {
+			require.NoError(t, os.Remove(filepath.Join(bare, "gh.pending")))
+		}
+		worker.print <- typed(greetingDone)
+	}
+
+	// Its checks then run and fail. Only that send-back counts, so the task goes back to its worker, not to the user.
+	worker = next(t, turns)
+	assert.Contains(t, worker.flags, "--resume\n"+fix+"\n")
+	assert.Contains(t, worker.stdin, "Not merged: the checks on the pull request did not pass")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+}
+
 func TestWorkTheJudgeTurnsDownTwiceForWhatTheWorkerDidNotChangeGoesToTheUser(t *testing.T) {
 	const (
 		first  = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`
