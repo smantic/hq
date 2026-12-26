@@ -2,7 +2,9 @@ package hq
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -238,4 +240,46 @@ func answered(dirs ...string) ([]entry, error) {
 	}
 	slices.SortFunc(entries, func(a, b entry) int { return b.Answered.Compare(a.Answered) })
 	return entries, nil
+}
+
+// said reads the document of the user's principles and what was said in the chat. The caller holds the lock.
+func (s *server) said() (string, []entry, error) {
+	document, err := s.commandments()
+	if err != nil {
+		return "", nil, err
+	}
+	exchanges, err := answered(s.chat)
+	if err != nil {
+		return "", nil, err
+	}
+	return document, exchanges, nil
+}
+
+// commandments reads the document of the user's principles, empty when the folder has none. The caller holds the lock.
+func (s *server) commandments() (string, error) {
+	document, err := os.ReadFile(filepath.Join(s.principles, commandmentsFile))
+	// A folder that is gone is a link that points nowhere, and that is not the same as a folder with no document.
+	if errors.Is(err, fs.ErrNotExist) {
+		_, err = os.Stat(s.principles)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the principles: %w", err)
+	}
+	return strings.TrimSpace(string(document)), nil
+}
+
+// cleared reads when the chat was last cleared, or the zero time if it never was. The caller holds the lock.
+func (s *server) cleared() (time.Time, error) {
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(s.chat), clearedFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read when the chat was cleared: %w", err)
+	}
+	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(data)))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read when the chat was cleared: %w", err)
+	}
+	return at, nil
 }
