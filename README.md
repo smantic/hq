@@ -376,6 +376,8 @@ The judge reads a diff of up to 256 KB, about 130,000 tokens and an eighth of wh
 
 A question is yours only when the option the orchestrator would pick changes a decision of yours or what you asked for, cannot be undone or needs more budget. An option it would not pick that would leave part of your ask out does not make it yours, so it answers with the one that keeps it.
 
+The order work lands in does not make a question yours either. An answer that builds on open work, and so lands after it, changes when the task lands, not what it builds.
+
 ### Changes that show on the pages
 
 The judge holds work that changes how a repository's pages look to the design standard in your principles. You grade such work until the judge agrees with you.
