@@ -59,6 +59,24 @@ func TestRetryOnAReviewHasTheOrchestratorCheckTheWorkAgain(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestAcceptOnWorkWithFilesLeftUncommittedSendsThemToItsWorker(t *testing.T) {
+	identity(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := besideGreeting(t, turns, started, cookie, repo, bare, "words.txt", tooLong, 0)
+	review := waitForCard(t, started, cookie, "Not merged: the diff is too large to judge.")
+	// A file no commit holds cannot merge, whoever accepts the work, so the user's Accept sends it to the worker.
+	require.NoError(t, os.WriteFile(filepath.Join(started.store, "work", id, "draft.go"), []byte("package greet\n"), 0o600))
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Accept"}}).status)
+	told := next(t, turns)
+	assert.Contains(t, told.flags, "--resume\n"+id+"\n")
+	assert.Contains(t, told.stdin, "Not merged: the worker left files uncommitted:\n?? draft.go")
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+}
+
 // unblocking finishes a greeting task whose judge does not answer, and returns the orchestrator's turn that is asked for a task to put that right.
 func unblocking(t *testing.T) (<-chan turn, site, string, string, turn) {
 	t.Helper()
