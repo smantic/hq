@@ -635,6 +635,7 @@ On the Queue page and in `hq-tui`, each card says on its own what it is about an
 - The files that would land read as words, one to a line, such as "- api/openapi.yaml: 6 lines changed" or "- logo.png: not a text file", then "16 files changed, 3894 lines added, 23 lines removed." The Log shows them the same way. Git writes a long name shortened, as ".../tests/sign_in.rs".
 - The checks read as words too: "hq ran the repository's CI script on the worker's commit, and it passed.", then each check on GitHub with how it ended, such as "- ci: passed", "- image: skipped" or "- lint: no result".
 - The pull request is the card's Review on GitHub button, so its address is not in the card's text again. The Log, which has no button, keeps the address.
+- Files left uncommitted in the worker's worktree go back to the worker after any answer, Accept too, as a conflict does: no answer can merge a file that no commit holds. `hq`'s own open merge, left for a conflict on the card, is undone first, even after another machine has used the worktree.
 
 #### `permission`
 

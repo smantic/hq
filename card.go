@@ -344,6 +344,8 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 	// hq, not the worker, left the conflict on a review's card open in the worker's clone. The next pass merges the
 	// branch in again, so the open merge is undone first, or it would read as files the worker left uncommitted.
 	if j.at.Kind == review && j.at.Cause == conflicted {
+		// git will not undo a merge while its record of the files is stale, as once another machine used the clone.
+		_, _ = j.worked(context.WithoutCancel(ctx), "update-index", "-q", "--refresh")
 		_, _ = j.worked(context.WithoutCancel(ctx), "merge", "--abort")
 	}
 	// Words that ask to merge on a review are Accept, by the method they name. Words that ask for a change first send the
