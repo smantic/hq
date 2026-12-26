@@ -424,6 +424,7 @@ One line for each piece. A new piece is a new line at the end.
 - The orchestrator's rules for reading a task and for answering a worker's question say that the order work lands in is no choice of his: an answer that builds on open work changes when the task lands, not what it builds. On 2026-12-25 the wallet's README task put to him whether to describe the commands still in open work.
 - A conflict with newer work and checks that could not run go back to the worker uncounted, so neither brings work to him or to a task that fixes `hq`'s process. On 2026-12-25 #99, #104 and #106 of the wallet run reached him as conflicts counted as send-backs. With no card left holding an open merge, `hq` no longer undoes one on an answer.
 - A `.gitignore` outside a hidden folder is pushed and merges as an ordinary file does, once the judge passes it. On 2026-12-25 four reviews of the wallet, #100 among them, waited on him only for `apps/wallet/.gitignore`.
+- A tailnet connection that its device reset before `hq` read it lets no device in and leaves `hq` serving, as such a connection has no address left. On 2026-12-26 one crashed `hq` in an image build on ripper.
 
 ### Tests
 
