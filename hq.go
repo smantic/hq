@@ -1271,7 +1271,12 @@ func join(ctx context.Context, node *tsnet.Server, remote *http.Server, out io.W
 		if err != nil || self.Self.Tags != nil && self.Self.Tags.Len() > 0 {
 			return ctx
 		}
-		who, err := local.WhoIs(ctx, conn.RemoteAddr().String())
+		// A connection its device reset before hq read it has no address left, and so no device to let in.
+		peer := conn.RemoteAddr()
+		if peer == nil {
+			return ctx
+		}
+		who, err := local.WhoIs(ctx, peer.String())
 		if err != nil || who.Node.IsTagged() || who.Node.User != self.Self.UserID {
 			return ctx
 		}

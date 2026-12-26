@@ -6235,6 +6235,31 @@ func TestNoOneIsLetInByTailscaleOnceHqsMachineIsTagged(t *testing.T) {
 	assert.Contains(t, laptop(http.MethodGet, "/", "", "").body, `<form method="get" action="/pair">`)
 }
 
+func TestTailnetDeviceWhoseConnectionsDropAtOnceLeavesHqServing(t *testing.T) {
+	control := tailnet(t)
+	home := t.TempDir()
+	certify(t, home, "hq.tail-scale.ts.net")
+	started := start(t, t.TempDir(), home, "-tailscale", "hq")
+	joined(t, started)
+	phone := machine(t, control, "phone", control.AllNodes()[0].User)
+	dialed := make(chan error)
+	for range 50 {
+		go func() {
+			_, err := phone.Dial(context.Background(), "tcp", "hq.tail-scale.ts.net:443")
+			dialed <- err
+		}()
+	}
+	for range 50 {
+		require.NoError(t, <-dialed)
+	}
+
+	// A device that leaves resets every connection it has open, and hq takes some of them only after that.
+	require.NoError(t, phone.Close())
+
+	laptop := browse(machine(t, control, "laptop", control.AllNodes()[0].User))
+	require.Eventually(t, func() bool { return laptop(http.MethodGet, "/", "", "").status == http.StatusOK }, time.Minute, tick)
+}
+
 func TestTailnetDeviceKeepsItsNotificationsUntilItPairsWithACode(t *testing.T) {
 	control := tailnet(t)
 	store, home := t.TempDir(), t.TempDir()
