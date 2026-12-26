@@ -14,65 +14,39 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
-  # Joins the tailnet by workload identity, with no stored Tailscale secret.
-  id-token: write
 
 jobs:
   image:
-    runs-on: ubuntu-latest
+    # A pod on ripper, in the image's own base, whose git answers as hq's image's does (homelab's docs/runners.md).
+    runs-on: ripper
+    container: golang:1.27.5-bookworm
     steps:
       - uses: actions/checkout@v7
-      # Tests run in the image's own base, as a user without root, because the runner's git is newer than the image's and answers some commands differently.
-      # Chromium and a font, which the test that draws every page needs as hq's image has them, are installed as root first.
-      - run: >
-          docker run --rm -e HOME=/tmp/home -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/gopath -e GOTOOLCHAIN=local
-          -v "$PWD:/src" -w /src golang:1.27.5-bookworm
-          sh -c "apt-get update -qq && apt-get install -qq -y --no-install-recommends chromium fonts-dejavu-core > /dev/null &&
-          setpriv --reuid=$(id -u) --regid=$(id -g) --clear-groups sh -c 'mkdir -p /tmp/home && .github/scripts/ci vet test'"
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name == 'push'
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      # The home cluster's registry is on the tailnet only (homelab's docs/registry.md). The runner joins as tag:ci,
-      # which reaches the registry's push address and nothing else.
-      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
-        if: github.event_name == 'push'
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          audience: ${{ secrets.TS_AUDIENCE }}
-          tags: tag:ci
-      - name: Wait for the registry
-        if: github.event_name == 'push'
-        run: |
-          for _ in $(seq 36); do
-            [ "$(curl -s -o /dev/null -w '%{http_code}' https://registry-push.tail1133a.ts.net/v2/)" = 401 ] && exit 0
-            sleep 5
-          done
-          echo "registry-push.tail1133a.ts.net did not answer in 3 minutes" >&2
-          exit 1
-      # BuildKit keeps the DNS servers the runner had when it started, so it starts on the host network once the tailnet
-      # is up, where registry-push.tail1133a.ts.net resolves.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          driver-opts: network=host
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name == 'push'
-        with:
-          registry: registry-push.tail1133a.ts.net
-          username: ci
-          password: ${{ secrets.REGISTRY_PASSWORD }}
+      # Chromium and a font, which the test that draws every page needs as hq's image has them, are installed as root.
+      # The tests then run as a user without root.
+      - run: |
+          apt-get update -qq && apt-get install -qq -y --no-install-recommends chromium fonts-dejavu-core > /dev/null
+          chown -R 1000:1000 .
+          setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/tmp/home GOCACHE=/tmp/gocache GOPATH=/tmp/gopath \
+            sh -c 'mkdir -p /tmp/home && .github/scripts/ci vet test'
       - id: tag
-        run: echo "tag=main-${GITHUB_SHA::7}-$(date +%s)" >> "$GITHUB_OUTPUT"
-      # A pull request builds the image to prove it builds, and pushes nothing.
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        run: echo "tag=main-$(printf %.7s "$GITHUB_SHA")-$(date +%s)" >> "$GITHUB_OUTPUT"
+      # The cluster registry's push login, for main only, where kaniko's step reads it from DOCKER_CONFIG.
+      - if: github.event_name == 'push'
+        env:
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/docker"
+          auth=$(printf 'ci:%s' "$REGISTRY_PASSWORD" | base64 -w0)
+          printf '{"auths":{"zot.registry.svc.cluster.local:5000":{"auth":"%s"}}}' "$auth" > "$RUNNER_TEMP/docker/config.json"
+      # kaniko builds the image with no Docker daemon and no privilege. A pull request's build pushes nothing; main's
+      # goes to the cluster's registry over the cluster's own network.
+      - uses: docker://ghcr.io/osscontainertools/kaniko:v1.29.4-debug@sha256:7530b84d61662a85932d563bfc100cfa81918ec50d3ec6c779b87c30caa660df
+        env:
+          DOCKER_CONFIG: /__w/_temp/docker
         with:
-          context: .
-          push: ${{ github.event_name == 'push' }}
-          # ghcr.io too, until the home registry has run for a week.
-          tags: |
-            ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}
-            registry-push.tail1133a.ts.net/hq:${{ steps.tag.outputs.tag }}
-          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          entrypoint: /kaniko/executor
+          args: >-
+            --context=dir:///github/workspace --dockerfile=Dockerfile --ignore-path=/busybox
+            --registry-mirror=mirror.gcr.io --label=org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            ${{ github.event_name == 'push' && format('--insecure --destination=zot.registry.svc.cluster.local:5000/hq:{0}', steps.tag.outputs.tag) || '--no-push' }}

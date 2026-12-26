@@ -377,6 +377,8 @@ const (
 		"Then set recommend to the option you would pick, exactly as written, or leave it empty if none fits, " +
 		"and say in why, in one sentence of plain words to the user, what makes it theirs to decide. " +
 		"An option you would not pick that would change one of those does not make the question theirs. " +
+		"Nor does the order work lands in: an option that builds on open work, and so lands after it, " +
+		"changes when the task lands, not what it builds. " +
 		"Set invalid to each option, exactly as written, that cannot be done now, would lose or break work, " +
 		"or goes against what the user said: the user is never shown it. " +
 		"Check each against the repository's latest commits and open pull requests, which you are given. " +
@@ -403,6 +405,8 @@ const (
 		"Set important to true only when the user must decide it: the answer you recommend would change " +
 		"a decision of theirs or what they asked for, could not be undone, or would need more budget than you recommend. " +
 		"An answer you do not recommend that would leave out part of what they asked for does not make the choice theirs. " +
+		"Nor does the order work lands in: an answer that builds on open work, and so lands after it, " +
+		"changes when the task lands, not what it builds. " +
 		"Otherwise set it to false: hq gives the worker your first option, and the user reads your why on the Log. " +
 		"When the user's own words settle a choice, a principle of theirs or the task itself, " +
 		"put the answer they settle first and set quote to those words, copied exactly: the user is not asked. " +

@@ -986,7 +986,9 @@ func TestOrchestratorAnswersAWorkersQuestionTheUserNeedNotDecide(t *testing.T) {
 			answer := next(t, answers)
 			assert.Contains(t, answer.flags, "Leave answer empty, and the user is asked instead, when the option you would pick would change "+
 				"a decision of theirs or what they asked for, could not be undone, or would need more budget than the task has,")
-			assert.Contains(t, answer.flags, "An option you would not pick that would change one of those does not make the question theirs.")
+			assert.Contains(t, answer.flags, "An option you would not pick that would change one of those does not make the question theirs. "+
+				"Nor does the order work lands in: an option that builds on open work, and so lands after it, "+
+				"changes when the task lands, not what it builds.")
 			answer.print <- typed(`{"answer":"Period","quote":"` + test.quote + `","why":"A period suits\na plain greeting."}`)
 
 			again := next(t, turns)

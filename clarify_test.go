@@ -312,7 +312,9 @@ func TestDetailIsPickedByTheOrchestratorWithItsReasonOnTheLog(t *testing.T) {
 	check := next(t, checks)
 	assert.Contains(t, check.flags, "Set important to true only when the user must decide it: the answer you recommend would change "+
 		"a decision of theirs or what they asked for, could not be undone, or would need more budget than you recommend. "+
-		"An answer you do not recommend that would leave out part of what they asked for does not make the choice theirs.")
+		"An answer you do not recommend that would leave out part of what they asked for does not make the choice theirs. "+
+		"Nor does the order work lands in: an answer that builds on open work, and so lands after it, "+
+		"changes when the task lands, not what it builds.")
 	check.print <- typed(`{"questions":[{"question":"Which mark should the greeting end with?","options":["Period","Exclamation mark"],"quote":"","why":"A period suits\na plain greeting.","important":false}]}`)
 
 	assert.Equal(t, greetingTask+"\n\nThe orchestrator answered these for the user:\nWhich mark should the greeting end with? Answer: Period", begin(t, turns, id).stdin)
