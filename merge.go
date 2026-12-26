@@ -92,7 +92,7 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 			break
 		}
 	}
-	if j.at.Note == unchanged && j.fulfilled() {
+	if j.fulfilled() {
 		return position{Done: true}, nil
 	}
 	if j.at.Note == "" {
@@ -158,9 +158,12 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 	}, nil
 }
 
-// fulfilled reads the goals again for a goal's task, as a push made outside hq may have met the goal, and says whether
-// that closed the task: the reading closes it when the goal's check passes.
+// fulfilled reads the goals again for a goal's task whose work changes nothing, as a push made outside hq may have met
+// the goal, and says whether that closed the task: the reading closes it when the goal's check passes.
 func (j *job) fulfilled() bool {
+	if j.at.Note != unchanged {
+		return false
+	}
 	j.site.mu.Lock()
 	aimed := slices.ContainsFunc(j.site.goals[j.task.Dir], func(aim goal) bool { return aim.Last == j.task.ID })
 	j.site.mu.Unlock()
