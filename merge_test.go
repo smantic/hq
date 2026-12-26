@@ -2604,6 +2604,28 @@ func TestAcceptOfWorkThatChangesNothingClosesTheTask(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestGoalsWorkThatChangesNothingClosesOnceTheGoalIsMet(t *testing.T) {
+	turns := agents(t)
+	repo, counted := repository(t), filepath.Join(t.TempDir(), "read")
+	goals(t, repo, counted, greetingGoal)
+	started := start(t, t.TempDir(), t.TempDir(), "-repo", repo)
+	cookie := pair(t, started)
+	readings(t, counted, 1)
+	_, worker := goalWorker(t, turns)
+
+	// The branch meets the goal outside hq while the goal's worker works, and the worker finds nothing left to do.
+	commit(t, repo, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+
+	// The goals are read again before any card, and the check passes: the task closes with no card.
+	readings(t, counted, 2)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page(started, cookie, "/tasks").body, "closed by hq, as other work met its goal")
+	}, patience, tick)
+	assert.NotContains(t, page(started, cookie, "/").body, "<article ")
+	assert.Empty(t, turns)
+}
+
 func TestAcceptOfWorkAlreadyMergedOnGitHubClosesTheTask(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
