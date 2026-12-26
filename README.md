@@ -993,6 +993,25 @@ The box for the task says that leaving it empty works on the repository's goals.
 
 `hq-tui` starts a repository's goals the same way: press n, leave the task empty and give the repository. Its status line then says `hq` works toward the repository's goals.
 
+### The judge from any session
+
+The judge also runs on its own, for any Claude Code session of yours. Before a session says its work is done, it can ask the judge whether your instructions were followed:
+
+```sh
+go run github.com/smantic/hq/cmd/judge@latest              # the change of the branch here
+go run github.com/smantic/hq/cmd/judge@latest page.html    # files outside git
+```
+
+It needs Go and a `claude` that is signed in. It runs with no `hq`, and it changes, approves and sends nothing.
+
+- It reads your words from the session's own record, which Claude Code keeps under `~/.claude/projects`, and never what the session says of its work. It reads the turns typed or sent to the session, the messages it was sent while it worked, and the `CLAUDE.md` files it started with. It leaves out the session's replies, its tools' output, its summaries of itself, the reports of agents it started, and the turns Claude Code marks as its own.
+- It reads your commandments from `COMMANDMENTS.md` in your dotfiles on GitHub.
+- In a git repository it reads what the branch changed since it left the main branch on `origin`, with the files not yet committed and not ignored. A shallow clone that does not reach back that far is fetched in full. Outside git it reads the files named: text as a diff that adds the file, and PNG, JPEG and GIF files as pictures.
+- A first turn, given only your words and the project's rules, writes the checklist, as for a task. The judge is then given your words, the checklist, your commandments, the project's rules and the work. Its rules and its verdict are those of `hq`'s judge, which is the same code.
+- It prints whether your instructions were followed, the judge's reason, each item of the checklist marked followed or not followed, and whether the work does more than you asked or is risky. It does not run the work, so it never says whether the work builds or its tests pass.
+- It ends with 0 when every instruction was followed, 1 when one was not or the judge cannot tell, and 2 when it could not judge: outside a Claude Code session, with no change, with your commandments out of reach, or with a diff over 256 KB.
+- One ask on this repository's own change of about 110 KB took under half a minute and cost about $0.84, in its two turns.
+
 ## How it works
 
 `POST /hook` takes only what a task's worker sends while it holds a worker slot. An event from any other session, one you run yourself or a task's session resumed by hand after the task closed, gets an empty reply and raises nothing, so Claude Code goes on as if `hq` were not there. Such a session raises a card only by asking outright, through `POST /ask`.
@@ -1223,6 +1242,10 @@ On a device with notifications on, a page opened while `hq` cannot be reached, a
 - On GitHub, each push to your branch costs one turn of the orchestrator's for each card of that task that asks a question, and the turn counts against the task's budget.
 - A card an agent outside `hq` raises through `POST /ask` shows the options it sent. `hq` knows nothing of the work they are about, so it cannot check them.
 - A card shows only a picture or video that is a plain file in the worktree. A link out of the worktree, a pipe or any other kind of file is refused with a 404.
+- The judge command finds a session's record by `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for a session's commands, and reads the record's lines by the fields Claude Code writes today. Claude Code documents neither, so a change to them can stop the command, or let in text you did not send.
+- Nothing makes a session ask the judge: the session decides when to ask.
+- Outside git the session picks which files to name, so it could leave one out.
+- The judge command reads only the words in the session's record. A page you approved on a card, such as a design, is not read, so the judge checks your work against the card's words alone.
 
 ## Test
 
@@ -1251,3 +1274,5 @@ axe-core does not measure the hint words in a box, which are the only words some
 A box with no label of its own, such as "Something else" on a card, is spoken by a name that holds the words it shows, so a voice command that says them reaches it. The test fails on one that is not.
 
 On the pictures each time reads as its page words it, at one fixed moment, such as "waiting 4 minutes" on a card and "added Dec 24 at 12:00 PM" on a task, so the same look draws the same bytes and the judge sees what you would.
+
+The judge's own tests drive `judge.Run` as a session runs the command, with a fake `claude`, a session's record written for the test, and a git repository with an origin of its own.

@@ -10,12 +10,13 @@ import (
 	"math"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"uuid"
+
+	"github.com/smantic/hq/judge"
 )
 
 // relay sends hq a worker's permission prompts, the calls auto mode blocks and each call before it is made. The Worker
@@ -44,16 +45,6 @@ var workerFlags = []string{
 const (
 	// workerModel runs a task whose orchestrator named none.
 	workerModel = opus
-)
-
-// branchState matches a checklist item on whether the branch merges, its checks pass or it is ready to merge, which a
-// judge of the diff cannot settle.
-var branchState = regexp.MustCompile(
-	`(?i)\b(has|have|with|leaves?|left) no (merge )?conflicts|\b(no|without|free of) merge conflicts|` +
-		`\bconflicts? with (the )?(current |latest )?(origin|main|base|upstream)|` +
-		`conflicts (are|were|have been) resolved|\bmerges? cleanly|\bmergeable|` +
-		`\bready (to|for)\b.{0,30}\b(merg|accept)|` +
-		`\b(CI|checks?|builds?) (all )?(pass|succeed|are green|is green)|\bpass(es)? (CI|(the |all )?checks)`,
 )
 
 // queue waits in line until the task is given a worker slot, and gives up its place in line if ctx ends first.
@@ -89,17 +80,12 @@ func (j *job) list(ctx context.Context) bool {
 	var written struct {
 		Criteria []string `json:"criteria"`
 	}
-	_, err := j.consult(ctx, j.brief+"\n"+criteriaAsk, criteriaSchema, criteriaRules, &written)
+	_, err := j.consult(ctx, j.brief+"\n"+judge.ChecklistAsk, judge.ChecklistSchema, judge.ChecklistRules, &written)
 	if err != nil {
 		return false
 	}
-	criteria := []string{}
-	for _, item := range written.Criteria {
-		// An item on the state of the branch, which no diff shows, is dropped. The user's words still reach the worker.
-		if item = flat(item); item != "" && !branchState.MatchString(item) && len(criteria) < criteriaLimit {
-			criteria = append(criteria, item)
-		}
-	}
+	// An item on the state of the branch is dropped, and the user's words still reach the worker.
+	criteria := judge.Checklist(written.Criteria)
 	if len(criteria) == 0 {
 		return false
 	}
