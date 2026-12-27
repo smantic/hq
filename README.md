@@ -1006,7 +1006,7 @@ go run github.com/smantic/hq/cmd/judge@latest              # the change of the b
 go run github.com/smantic/hq/cmd/judge@latest page.html    # files outside git
 ```
 
-It needs Go and a `claude` that is signed in. It runs with no `hq`, and it changes, approves and sends nothing.
+It needs Go and a `claude` that is signed in. It runs with no `hq`. It changes, approves and merges nothing, and sends nothing but its answers to your history.
 
 - It reads your words from the session's own record, which Claude Code keeps under `~/.claude/projects`, and never what the session says of its work. It reads the turns typed or sent to the session, the messages it was sent while it worked, and the `CLAUDE.md` files it started with. It leaves out the session's replies, its tools' output, its summaries of itself, the reports of agents it started, and the turns Claude Code marks as its own.
 - It reads your commandments from `COMMANDMENTS.md` in your dotfiles on GitHub.
@@ -1015,6 +1015,14 @@ It needs Go and a `claude` that is signed in. It runs with no `hq`, and it chang
 - It prints whether your instructions were followed, the judge's reason, each item of the checklist marked followed or not followed, and whether the work does more than you asked or is risky. It does not run the work, so it never says whether the work builds or its tests pass.
 - It ends with 0 when every instruction was followed, 1 when one was not or the judge cannot tell, and 2 when it could not judge: outside a Claude Code session, with no change, with your commandments out of reach, or with a diff over 256 KB.
 - One ask on this repository's own change of about 110 KB took under half a minute and cost about $0.84, in its two turns.
+
+The judge keeps a history in your private repository `smantic/judge-history`, so it learns how you judge work:
+
+- Each answer is a file in `answers/`: the session, the checklist, the verdict, the version of the judge's rules, and how many of your turns it read. What the judge read, pictures and all, is kept beside it in `prompts/`, so the case can be judged again.
+- The next time the same session asks, a turn with no tools reads what you wrote to the session since the judge's last answer there, and says whether your words show that answer was right or wrong. The answer's file then keeps your words and that reading. Words that say neither are read again at the next ask.
+- Each ask shows the judge the 10 newest answers you said were wrong, with the checklist, what the judge said and what you wrote. They are fenced as data, as the diff is, and they are cases, not rules.
+- Work in a git repository whose `origin` is not on your GitHub account, such as your employer's, is judged with no history: nothing of it is kept, and no case is shown. The answer says so.
+- Each ask reads and writes a fresh clone that holds only `answers/`, so two sessions never wait on each other. A push the history refuses, as when another session pushed first, is tried again from a fresh clone, three times. When the history cannot be read or written, the judge still answers, and its answer ends with why it kept nothing.
 
 ## How it works
 
@@ -1255,6 +1263,9 @@ On a device with notifications on, a page opened while `hq` cannot be reached, a
 - Nothing makes a session ask the judge: the session decides when to ask.
 - Outside git the session picks which files to name, so it could leave one out.
 - The judge command reads only the words in the session's record. A page you approved on a card, such as a design, is not read, so the judge checks your work against the card's words alone.
+- The judge learns what you said of its answer only when the same session asks again. A reply to a session that never asks again is not kept. When you say work is not done, the session fixes it and asks again, so that reply is kept.
+- Any session that can push to your history could write an answer, or words of yours, that you did not give. Each answer names the session it came from.
+- A repository is yours to the judge only when its `origin` is written as an address on github.com under `smantic`. One reached through another address, such as a proxy's, counts as not yours, and nothing of it is kept.
 
 ## Test
 
@@ -1284,4 +1295,4 @@ A box with no label of its own, such as "Something else" on a card, is spoken by
 
 On the pictures each time reads as its page words it, at one fixed moment, such as "waiting 4 minutes" on a card and "added Dec 24 at 12:00 PM" on a task, so the same look draws the same bytes and the judge sees what you would.
 
-The judge's own tests drive `judge.Run` as a session runs the command, with a fake `claude`, a session's record written for the test, and a git repository with an origin of its own.
+The judge's own tests drive `judge.Run` as a session runs the command, with a fake `claude`, a session's record written for the test, a git repository with an origin of its own, and a history of its own that git reaches at the history's address.
