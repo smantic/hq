@@ -308,7 +308,6 @@ One line for each piece. A new piece is a new line at the end.
 - Workers and the orchestrator's turns started without the GitHub token in their environment
 - A warning on the Queue and one push before the Claude sign-in ends
 - The merge steps run again when the repository's branch moved while the work was checked
-- A judge shown its earlier reason and what changed since, when it looks at work again
 - A review that says whether its earlier proposals stopped what they were to stop
 - The Workers page from the hooks workers already send
 - A cap of 1000 turns on a worker's run
@@ -684,7 +683,6 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - A task an agent added is read by the orchestrator only once he approves it, as a task from the Tasks page is. Approved, its work follows the usual rules and may merge without him, unlike a task the review proposed. The judge takes its text, with changes he typed on the card, as his words.
 - An agent may add a task in any repository the Tasks page takes, a GitHub repository of his included, which `hq` clones when the task is added. It may not cancel a task. A worker holds the token too, so a worker may add a task, which waits for his Approve like any other.
 - At most three passes, the same count as send-backs. Off GitHub, a fast-forward of the checkout refused after the push reached `origin` is not run again, since `origin` already holds the work.
-- The earlier reason the judge is shown is the one `hq` keeps for its same-reason check: the checklist items not met, or else its words. What changed since is the diff from the worker's commit it judged to its commit now, a merge of the branch the worker made meanwhile included. Work it found only risky keeps no reason, and is not shown one.
 - A proposal's prediction is kept in its file in `<store>/asks/`, not in the text of the task it becomes, so the worker never reads it. The card and the review's log entry show it; the push does not.
 - Tasks open across a change of the rules are not left out of the review: `hq` does not record which version a task's judge ran under.
 - A worker's run stops at 1000 turns. The number is a guess, set high so that only a run going round in circles reaches it. Such a run is his `failure` card with Retry, and gets no task to unblock it.
@@ -754,6 +752,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - Temporal's own variable names carry the client certificate, from the environment only, so no file of it is left for a worker to read.
 - His words of 2026-12-23, "I want only high level issues to be surfaced to me", and his "Yes, both" of 2026-12-24 on having `hq` fix failed checks itself, are read as replacing his choice of 2026-11-20 that a check failing on the repository's branch too comes to him on a card. Such work now waits on a task to fix CI or `hq`, and `hq`'s own run of the CI script is compared with the branch the same way.
 - A choice is his only when the answer the orchestrator would give changes a decision of his or what he asked for, cannot be undone or needs more budget. One where only an answer it would not give leaves part of his ask out is a detail. On 2026-12-25 the wallet's README task asked him whether to describe every command, though his goal said every command and the answer it recommended kept that.
+- The judge starts fresh on each look, in `hq` too: it is shown none of his grades, and not its own earlier reason when it looks again at work it turned down. His words of 2026-12-27 on the judge's memory are read as covering these two. Go still counts his grades to decide which changes are his, and the send-back rules still keep the last reason.
 
 ## Risks
 

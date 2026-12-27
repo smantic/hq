@@ -1502,56 +1502,24 @@ func TestWorkWhosePrinciplesHqCannotReadGoesToTheUser(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
-func TestJudgeLookingAgainIsShownItsEarlierReasonAndWhatChanged(t *testing.T) {
-	const turnedDown = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`
-	large := func(letter string) string { return strings.Repeat(strings.Repeat(letter, 59)+"\n", 2000) }
-	for _, test := range []struct {
-		name string
-		// first is what the worker commits before the judge turns it down, and then what it commits after, if anything.
-		first, then string
-		// change is the part of what changed since that the judge is shown, or "" when it is shown none.
-		change string
-	}{
-		{"ChangedSince", "package greet\n\nconst Greeting = \"Hello\"\n", greetingCode, "-const Greeting = \"Hello\"\n+const Greeting = \"Hello!\"\n"},
-		{"NothingChangedSince", "package greet\n\nconst Greeting = \"Hello\"\n", "", ""},
-		// The diff alone fits the judge's prompt, but not with the change since beside it.
-		{"TooLargeToShow", large("a"), large("b"), ""},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			turns := agents(t)
-			repo, _ := hub(t)
-			started := start(t, t.TempDir(), t.TempDir())
-			cookie := pair(t, started)
-			id := assign(t, started, cookie, greetingTask, repo)
-			worker := begin(t, turns, id)
-			commit(t, worker.dir, "greet.go", test.first)
-			worker.print <- typed(greetingDone)
-			first := next(t, turns)
-			assert.NotContains(t, first.stdin, "You turned this work down before.")
-			first.print <- typed(turnedDown)
-			again := next(t, turns)
-			if test.then != "" {
-				commit(t, again.dir, "greet.go", test.then)
-			}
-			again.print <- typed(greetingDone)
+func TestJudgeLookingAgainIsNotShownItsEarlierReason(t *testing.T) {
+	turns := agents(t)
+	repo, _ := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", "package greet\n\nconst Greeting = \"Hello\"\n")
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(`{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"greet.go leaves the greeting without punctuation."}`)
+	again := next(t, turns)
+	commit(t, again.dir, "greet.go", greetingCode)
+	again.print <- typed(greetingDone)
 
-			judge := next(t, turns)
-
-			// The whole diff is still there, after what the judge said before and what changed since, each between the turn's markers.
-			_, rest, found := strings.Cut(judge.stdin, "\n\nThe diff, between two lines that read ")
-			require.True(t, found)
-			fence, _, _ := strings.Cut(rest, ":\n")
-			if test.change == "" {
-				assert.NotContains(t, judge.stdin, "You turned this work down before.")
-				return
-			}
-			assert.Contains(t, judge.stdin, "\nYou turned this work down before. Your reason then, between two lines that read "+fence+":\n"+fence+"\ngreet.go leaves the greeting without punctuation.\n"+fence+"\n")
-			_, since, found := strings.Cut(judge.stdin, "\nWhat the worker changed since, between two lines that read "+fence+":\n"+fence+"\n")
-			require.True(t, found)
-			change, _, _ := strings.Cut(since, fence)
-			assert.Contains(t, change, test.change)
-		})
-	}
+	// The judge starts fresh on each look: it reads the work as it stands, and nothing it said of the work before.
+	judge := next(t, turns)
+	assert.Contains(t, judge.stdin, "+const Greeting = \"Hello!\"\n")
+	assert.NotContains(t, judge.stdin, "without punctuation")
 }
 
 func TestChangeInTheFolderPrinciplesAreLinkedToGoesToTheUser(t *testing.T) {
@@ -1995,7 +1963,6 @@ func TestChangeThatShowsIsGradedByTheUserBeforeTheyAreToldTheJudgesVerdict(t *te
 		"\nThe rules of the user's design standard, which the checklist goes on with:\n"+
 		"- Show what the user came for first.\n- Say what is true, the same on every page.\n\nThe diff, between two lines that read "))
 	assert.Contains(t, parts[0].Text, "+++ b/pages/queue-phone-1.png\n")
-	assert.NotContains(t, parts[0].Text, "The user's own grades")
 	assert.NotContains(t, parts[0].Text, "The queue's buttons are blue.")
 	assert.Equal(t, "Before: queue-phone-1.png", parts[1].Text)
 	assert.Equal(t, "image", parts[2].Type)
@@ -2149,10 +2116,10 @@ func TestJudgeDecidesChangesThatShowAloneOnceItAgreesWithTheUsersGrades(t *testi
 
 			judge := next(t, turns)
 			if test.shows {
-				// The judge is shown the user's last grades as their taste, newest first.
+				// The judge is shown none of the user's grades, which only decide whether the change is theirs.
 				var shown shownToTheJudge
 				require.NoError(t, json.Unmarshal([]byte(judge.stdin), &shown))
-				assert.Contains(t, shown.Message.Content[0].Text, "\nThe user's own grades of earlier changes that showed on the pages, newest first:\n- They ")
+				assert.NotContains(t, shown.Message.Content[0].Text, "Make it darker.")
 			} else {
 				// A change whose pictures are the same is judged from its words alone, as any other.
 				assert.NotContains(t, judge.flags, "--input-format")
