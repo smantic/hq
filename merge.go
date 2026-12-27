@@ -776,8 +776,8 @@ func (m *merge) judge(ctx context.Context) string {
 		return ""
 	}
 	// The diff is another agent's text. A marker it cannot guess keeps it from passing for the end of the diff.
-	heard, err := m.hear(diff, rand.Text())
-	// Work its judge could not hold to the user's principles is the user's to weigh.
+	heard, err := m.hear(ctx, diff, rand.Text())
+	// Work its judge could not hold to the user's principles and grades is the user's to weigh.
 	if err != nil {
 		m.at.Cause = toolFailed
 		return "Not merged: " + err.Error()
@@ -804,7 +804,35 @@ func (m *merge) judge(ctx context.Context) string {
 		m.driven = digest(diff)
 		return m.judge(ctx)
 	}
+	// The verdict is kept with what the judge read, so the user's answer on the card it leads to can say if it was right.
+	if m.yours() {
+		prompt := heard.prompt
+		if len(heard.flags) == 0 {
+			prompt = judge.Message(prompt, nil)
+		}
+		m.site.missed(judge.Keep(ctx, m.site.historyGit, judge.Case{
+			Session: m.at.Asked, Checklist: heard.criteria, Verdict: verdict, Rules: judge.Version(judge.Rules),
+			Shows: len(m.changed) > 0, Prompt: prompt,
+		}))
+	}
 	return m.sentence(diff, heard, verdict)
+}
+
+// yours reports whether the task's repository is on the user's own GitHub account, whose work the judge keeps.
+func (j *job) yours() bool {
+	return strings.HasPrefix(j.hosted, judge.Owner+"/")
+}
+
+// historyGit runs git for the judge's history on hq's own machine, where the history's clone is made.
+func (s *server) historyGit(ctx context.Context, dir string, args ...string) (string, error) {
+	return (&job{site: s}).limited(ctx, gitTimeout, "", dir, "", "git", args...)
+}
+
+// missed keeps why hq could not read or write the judge's history, for the evening digest, until it next can.
+func (s *server) missed(err error) {
+	s.mu.Lock()
+	s.unkept = err
+	s.mu.Unlock()
 }
 
 // hearing is what the judge is shown of a change, the items its verdict marks, and whether the user grades it.
@@ -816,8 +844,8 @@ type hearing struct {
 }
 
 // hear is what the judge is shown of the diff, fenced by fence: what was asked, the user's principles, and for a
-// change that shows, the rules of their design standard and the pictures.
-func (m *merge) hear(diff, fence string) (hearing, error) {
+// change that shows, the rules of their design standard, their grades and the pictures.
+func (m *merge) hear(ctx context.Context, diff, fence string) (hearing, error) {
 	heard := hearing{prompt: m.brief, criteria: m.task.Criteria}
 	if m.at.Accepted != "" {
 		heard.prompt, heard.criteria = heard.prompt+resolvedAsk, nil
@@ -837,7 +865,7 @@ func (m *merge) hear(diff, fence string) (hearing, error) {
 	if stated := principles(document, exchanges); stated != "" {
 		heard.prompt += "\nPrinciples the user has stated:\n" + stated
 	}
-	// A change that shows is held to each rule of the user's design standard, in their words.
+	// A change that shows is held to each rule of the user's design standard, in their words, and to their grades.
 	grades, merged, err := m.site.grading()
 	if err != nil {
 		return hearing{}, fmt.Errorf("hq could not read your grades of earlier changes: %w", err)
@@ -852,6 +880,15 @@ func (m *merge) hear(diff, fence string) (hearing, error) {
 	if len(m.changed) > 0 {
 		heard.due = gradesDue(grades, merged) && !m.held
 	}
+	// The judge is shown its verdicts the user said were wrong, as cases. Without its history it judges all the same.
+	if m.yours() {
+		cases, err := judge.Recall(ctx, m.site.historyGit)
+		m.site.missed(err)
+		if len(m.changed) > 0 {
+			heard.prompt += judge.Graded(cases, fence)
+		}
+		heard.prompt += judge.Shown(cases, fence)
+	}
 	// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
 	heard.prompt += "\nThe diff, between two lines that read " + fence + ":\n" + fence + "\n" + diff + "\n" + fence + "\n"
 	driven := m.driven == digest(diff)
@@ -860,7 +897,7 @@ func (m *merge) hear(diff, fence string) (hearing, error) {
 			"lines that read " + fence + ":\n" + fence + "\n" + m.drove + "\n" + fence + "\n"
 	}
 	if len(m.changed) > 0 || driven {
-		heard.prompt, heard.flags = m.shown(heard.prompt, driven), []string{"--input-format", "stream-json"}
+		heard.prompt, heard.flags = m.shown(heard.prompt, driven), streamed
 	}
 	return heard, nil
 }
