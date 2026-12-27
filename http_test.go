@@ -3552,7 +3552,7 @@ func TestTaskAndMessageFormsAreValidated(t *testing.T) {
 		{name: "a cancel for a task that does not exist", path: "/tasks", form: url.Values{"cancel": {fresh}}, wantErr: fresh},
 		{name: "a cancel whose id is a path", path: "/tasks", form: url.Values{"cancel": {"../asks/x"}}, wantErr: "bad id"},
 		{name: "a message with no text", path: "/chat", form: url.Values{"id": {fresh}, "message": {" "}}, wantErr: "the message is empty. Type what you need from the orchestrator"},
-		{name: "a message whose id is not a UUID", path: "/chat", form: url.Values{"id": {"../asks/x"}, "message": {"What is open?"}}, wantErr: "bad message"},
+		{name: "a message whose id is not a UUID", path: "/chat", form: url.Values{"id": {"../asks/x"}, "message": {"What is open?"}}, wantErr: "hq could not tell which message this is. Reload the page and send it again"},
 		{name: "a clear for a message that does not exist", path: "/chat", form: url.Values{"clear": {fresh}}, wantErr: fresh},
 		{name: "a clear whose id is a path", path: "/chat", form: url.Values{"clear": {"../asks/x"}}, wantErr: "bad id"},
 	} {
@@ -3565,6 +3565,39 @@ func TestTaskAndMessageFormsAreValidated(t *testing.T) {
 	}
 	assert.Contains(t, page(started, cookie, "/tasks").body, "No open tasks.")
 	assert.Contains(t, page(started, cookie, "/chat").body, "No messages yet.")
+	assert.Empty(t, turns)
+}
+
+func TestAFormTooLongToTakeIsRefusedInPlainWords(t *testing.T) {
+	turns := agents(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	// Two million characters is past the limit of about a million that a person is told.
+	long := "text=" + strings.Repeat("a", 2_000_000)
+
+	for _, test := range []struct {
+		name       string
+		path       string
+		body       string
+		wantStatus int
+	}{
+		{name: "an answer to a card that is too long", path: "/answer", body: long, wantStatus: http.StatusRequestEntityTooLarge},
+		{name: "principles that are too long", path: "/principles", body: long, wantStatus: http.StatusRequestEntityTooLarge},
+		{name: "a task that is too long", path: "/tasks", body: long, wantStatus: http.StatusRequestEntityTooLarge},
+		{name: "budgets that are too long", path: "/workers", body: long, wantStatus: http.StatusRequestEntityTooLarge},
+		{name: "a chat message that is too long", path: "/chat", body: long, wantStatus: http.StatusRequestEntityTooLarge},
+		{name: "an answer to a card that cannot be read", path: "/answer", body: "text=%zz", wantStatus: http.StatusBadRequest},
+		{name: "principles that cannot be read", path: "/principles", body: "text=%zz", wantStatus: http.StatusBadRequest},
+		{name: "a task that cannot be read", path: "/tasks", body: "text=%zz", wantStatus: http.StatusBadRequest},
+		{name: "budgets that cannot be read", path: "/workers", body: "text=%zz", wantStatus: http.StatusBadRequest},
+		{name: "a chat message that cannot be read", path: "/chat", body: "text=%zz", wantStatus: http.StatusBadRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := request(context.Background(), http.MethodPost, started.url+test.path, "Cookie", cookie, test.body)
+			require.NoError(t, got.err)
+			assert.Equal(t, test.wantStatus, got.status)
+		})
+	}
 	assert.Empty(t, turns)
 }
 

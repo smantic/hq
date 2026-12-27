@@ -911,19 +911,32 @@ func (s *server) withdraw(match func(*held) bool) {
 	})
 }
 
+// form reads a page's form of at most formLimit bytes, and otherwise answers why it could not and reports false.
+func form(w http.ResponseWriter, r *http.Request) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
+	err := r.ParseForm()
+	var long *http.MaxBytesError
+	switch {
+	case errors.As(err, &long):
+		http.Error(w, "hq cannot take text this long: it takes about a million characters at most. Shorten it, or put "+
+			"the long part in a file in the repository and name the file here", http.StatusRequestEntityTooLarge)
+	case err != nil:
+		http.Error(w, "hq could not read what was sent. What you typed is still in the form: send it again",
+			http.StatusBadRequest)
+	}
+	return err == nil
+}
+
 // answer records the phone's answer and hands it to the waiting hook request.
 func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.paired(r); !ok {
 		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
-	err := r.ParseForm()
-	if err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+	if !form(w, r) {
 		return
 	}
-	err = s.decide(r.PostForm, device, "")
+	err := s.decide(r.PostForm, device, "")
 	switch {
 	case errors.Is(err, errSettled):
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -1437,7 +1450,8 @@ func (s *server) subscribe(w http.ResponseWriter, r *http.Request) {
 	var device subscriber
 	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, formLimit)).Decode(&device)
 	if err != nil || device.Endpoint == "" || device.Keys.Auth == "" || device.Keys.P256dh == "" || device.Origin == "" {
-		http.Error(w, "bad subscription", http.StatusBadRequest)
+		http.Error(w, "hq could not read what this phone sent to turn on notifications. Tap Turn on notifications again",
+			http.StatusBadRequest)
 		return
 	}
 	stored, err := json.Marshal(device)
@@ -1932,10 +1946,7 @@ func (s *server) revise(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
-	err := r.ParseForm()
-	if err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+	if !form(w, r) {
 		return
 	}
 	if r.PostForm.Has("essay") {
@@ -2406,16 +2417,14 @@ func (s *server) assign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
-	err := r.ParseForm()
-	if err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+	if !form(w, r) {
 		return
 	}
 	if agent && r.PostForm.Has("cancel") {
 		http.Error(w, "only a paired device may cancel a task", http.StatusUnauthorized)
 		return
 	}
+	var err error
 	s.mu.Lock()
 	open := len(s.order)
 	s.mu.Unlock()
@@ -2570,10 +2579,7 @@ func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
-	err := r.ParseForm()
-	if err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+	if !form(w, r) {
 		return
 	}
 	// Only this form sets a share: no model stands between the user and the number. A row left as the page showed it is
@@ -2581,6 +2587,7 @@ func (s *server) apportion(w http.ResponseWriter, r *http.Request) {
 	rows, shares, shown := r.PostForm["dir"], r.PostForm["share"], r.PostForm["shown"]
 	// One lock for the whole save:
 	// two saves at once cannot both pass the total, and a task cannot start a wait the save ends.
+	var err error
 	s.mu.Lock()
 	tasks, failed := answered(s.tasks)
 	stored := map[string]string{}
@@ -2820,10 +2827,7 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, unpaired, http.StatusUnauthorized)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
-	err := r.ParseForm()
-	if err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+	if !form(w, r) {
 		return
 	}
 	// A clear names the latest exchange the page showed, so a resent clear leaves the messages sent since.
@@ -2852,7 +2856,7 @@ func (s *server) talk(w http.ResponseWriter, r *http.Request) {
 	message := strings.TrimSpace(r.PostForm.Get("message"))
 	switch {
 	case err != nil:
-		http.Error(w, "bad message", http.StatusBadRequest)
+		http.Error(w, "hq could not tell which message this is. Reload the page and send it again", http.StatusBadRequest)
 		return
 	case message == "":
 		http.Error(w, "the message is empty. Type what you need from the orchestrator", http.StatusBadRequest)
