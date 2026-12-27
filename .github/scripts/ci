@@ -1,10 +1,10 @@
 #!/bin/sh
-# ci [step...]: runs CI's checks, the steps named or all of them: vet, test, lint, comments, deadcode.
+# ci [step...]: runs CI's checks, the steps named or all of them: vet, test, lint, comments, pins, deadcode.
 # lint.yml, image.yml and hq each run it, so a worker's commit is checked as CI checks it.
 set -eu
 exec 2>&1
 cd "$(dirname "$0")/../.."
-[ $# -gt 0 ] || set -- vet test lint comments deadcode
+[ $# -gt 0 ] || set -- vet test lint comments pins deadcode
 for step in "$@"; do
 	echo "== $step"
 	case "$step" in
@@ -13,6 +13,20 @@ for step in "$@"; do
 	test) go test -race -timeout 20m ./... ;;
 	lint) golangci-lint run ./... ;;
 	comments) .github/scripts/check-comments ;;
+	# Every action from elsewhere is pinned to a commit and every image to a digest, as a tag can be moved.
+	pins)
+		bad=$({
+			grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/*.yml | grep -vE \
+				'uses:[[:space:]]*(\./[^[:space:]]*|[^@[:space:]]+@[0-9a-f]{40}|docker://[^@[:space:]]+@sha256:[0-9a-f]{64})([[:space:]]|$)' || true
+			awk 'toupper($1) == "FROM" {
+			i = 2; while ($i ~ /^--/) i++
+			n = split($i, ref, "@sha256:")
+			if (!(tolower($i) in stage) && !(n == 2 && length(ref[2]) == 64 && ref[2] ~ /^[0-9a-f]+$/)) print FILENAME ":" NR ":" $0
+			if (toupper($(i + 1)) == "AS") stage[tolower($(i + 2))] = 1
+		}' Dockerfile
+		})
+		[ -z "$bad" ] || { echo "not pinned to a commit or digest:"; echo "$bad"; exit 1; }
+		;;
 	deadcode)
 		dead=$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test ./...)
 		[ -z "$dead" ] || { echo "$dead"; exit 1; }

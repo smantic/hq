@@ -1,9 +1,9 @@
-FROM golang:1.27.5-bookworm AS build
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /out/hq ./cmd/hq
 
-FROM golang:1.27.5-bookworm
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
 ARG CLAUDE_VERSION=2.1.325
 # python3 runs .github/scripts/check-comments, which CI's script calls. tzdata holds the time zone TZ names, which the
 # pages show times in and the evening digest goes by. Chromium and a font draw a repository's pages for its screens script.
@@ -11,10 +11,12 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends git openssh-client curl ca-certificates make gcc python3 tzdata \
     chromium fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
-# The installer puts claude under $HOME, so give it a home outside the user's own, which a volume covers.
-RUN HOME=/opt/claude bash -c 'curl -fsSL https://claude.ai/install.sh | bash -s "$0"' "$CLAUDE_VERSION" \
- && ln -s /opt/claude/.local/bin/claude /usr/local/bin/claude \
- && chmod -R a+rX /opt/claude \
+# The checksum is linux-x64's in the release's own manifest.json, beside the binary.
+ARG CLAUDE_SHA256=0dc4f4a9a165fc60746d7ae8489712e5fc352f1e7ad4eb22e7141bd0812eb0cf
+RUN curl -fsSLo /tmp/claude "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/linux-x64/claude" \
+ && echo "${CLAUDE_SHA256}  /tmp/claude" | sha256sum -c - \
+ && install -m 755 /tmp/claude /usr/local/bin/claude \
+ && rm /tmp/claude \
  && claude --version
 # gh opens and merges each task's pull request. The checksum is GitHub's own for this release.
 ARG GH_VERSION=2.104.0

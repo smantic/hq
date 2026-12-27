@@ -19,9 +19,9 @@ jobs:
   image:
     # A pod on ripper, in the image's own base, whose git answers as hq's image's does (homelab's docs/runners.md).
     runs-on: ripper
-    container: golang:1.27.5-bookworm
+    container: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Chromium and a font, which the test that draws every page needs as hq's image has them, are installed as root.
       # The tests then run as a user without root.
       - run: |

@@ -103,11 +103,13 @@ For a Linux machine that stays on. It needs Go 1.21 or newer (the build fetches 
 
 To update: `cd ~/hq && git pull && go build -o hq ./cmd/hq && systemctl --user restart hq`. Paired devices stay paired and open tasks carry on (see Limits).
 
-Run a version of `claude` that `hq` was measured on, as the `Dockerfile` does: install it with `curl -fsSL https://claude.ai/install.sh | bash -s 2.1.325`, and add `Environment=DISABLE_AUTOUPDATER=1` under `[Service]` in the unit above so it does not update itself. Read the headless docs before you move to a newer one.
+Run a version of `claude` that `hq` was measured on, as the `Dockerfile` does: download `https://downloads.claude.ai/claude-code-releases/2.1.325/linux-x64/claude`, check it with `sha256sum` against the `linux-x64` checksum in `manifest.json` beside it, put it on `PATH`, and add `Environment=DISABLE_AUTOUPDATER=1` under `[Service]` in the unit above so it does not update itself. Read the headless docs before you move to a newer one.
 
 ## Run in a container
 
 The `Dockerfile` builds an image with `hq`, `claude`, `git`, `gh`, `bws`, Go, `golangci-lint`, Chromium, Rust, Node and Playwright. Run it as `hq -listen 0.0.0.0 <store>` behind a proxy, and keep the user's home on a volume: the store, `~/.hq`, the repositories and `claude`'s sign-in all live there. Sign `claude` in once inside the container.
+
+Every download the image build makes is pinned: each tool's version sits beside its SHA-256 as `ARG`s in the `Dockerfile`, and the Go base is a tag with its `@sha256:` digest, the one for every processor type. A bump changes the version and its checksum or digest together, taken from the release's own published checksums, and the digest of `golang` in `image.yml`'s `container:` too, so the tests run in the image's base.
 
 A push to `main` runs `go vet` and `go test -race`, then builds the image with kaniko and pushes it to the home cluster's own registry (homelab's `docs/registry.md`), tagged `main-<commit>-<time>`. A pull request runs the same checks and builds the image, and pushes nothing. The workflow is `.github/workflows/image.yml`.
 
@@ -846,7 +848,7 @@ A merge, yours or the orchestrator's, has the same steps:
 11. When `gh` cannot read the checks, for a network, a sign-in or any other error, `hq` asks again, less often each time down to once a minute, and puts up no card. Until GitHub answers, the Tasks page says so on the task, with what to check if it lasts and the error under Details.
 12. Once the checks pass, `hq` asks GitHub whether the pull request would merge. When GitHub says it conflicts with your branch, or is behind it, `hq` merges your branch into the worker's worktree and sends the work back to the worker, with no card.
 13. A `review` card lists the checks: whether `hq`'s run of the CI script passed, then each check that counts and how it ended.
-14. A repository's CI script is `.github/scripts/ci`, run with no arguments. `hq` runs it in the worker's worktree, where the worker runs, without `hq`'s GitHub token, for at most 30 minutes. If it fails, the work goes back to the worker with the end of what it printed, with no card. In this repository it runs `go vet`, `go test -race`, `golangci-lint`, `.github/scripts/check-comments` and `deadcode -test ./...`, and `lint.yml` and `image.yml` call it for their steps, so `hq` checks a worker's commit as CI does.
+14. A repository's CI script is `.github/scripts/ci`, run with no arguments. `hq` runs it in the worker's worktree, where the worker runs, without `hq`'s GitHub token, for at most 30 minutes. If it fails, the work goes back to the worker with the end of what it printed, with no card. In this repository it runs `go vet`, `go test -race`, `golangci-lint`, `.github/scripts/check-comments`, a check that every action and base image is pinned, and `deadcode -test ./...`, and `lint.yml` and `image.yml` call it for their steps, so `hq` checks a worker's commit as CI does.
 15. All the CI script prints is kept in `.hq-scratch/ci.log` in the worker's worktree, and the work goes back with the name of that file. So a worker can find a failing test's name there when the end of the log does not hold it.
 16. After the checks and before the judge, the orchestrator runs a repository's screens script, `.github/scripts/screens`, on what would land and on your branch (see [Changes that show on the pages](#changes-that-show-on-the-pages)).
 17. A squash merge is named by the worker's first commit, with the pull request's number after it, as GitHub names a squash of one commit. The pull request's own title is the task's id.
@@ -1265,7 +1267,7 @@ The tests drive `hq.Run` and its HTTP interface the way a worker's hooks and a p
 
 On GitHub, each pull request and each push to `main` runs `golangci-lint` with the version the image has. The workflow is `.github/workflows/lint.yml`.
 
-The same workflow runs `.github/scripts/check-comments`, which fails on a comment over two lines or one naming a ticket, and `deadcode -test ./...`, which fails on a function nothing reaches.
+The same workflow runs `.github/scripts/check-comments`, which fails on a comment over two lines or one naming a ticket, CI's script's `pins` step, which fails on a workflow's `uses:` not pinned to a full commit, except an action kept in this repository, and on a `Dockerfile` `FROM` with no `@sha256:` digest, and `deadcode -test ./...`, which fails on a function nothing reaches. An action is bumped by its new release's commit, with the version in a trailing comment.
 
 `TestEveryPageWorksOnAPhoneAndForEveryone` draws every page in Chromium, on a 320-pixel phone and a 1280-pixel desktop, with sample tasks and cards. It fails on what axe-core finds under WCAG 2.2 A and AA, such as contrast, target size and labels, on a page that scrolls sideways, and on a focus that shows no outline. It needs Chromium or Chrome on `PATH`. `.github/scripts/screens <folder>` runs it and saves the pictures there. Under the race detector the tests take longer than `go test`'s default ten minutes, so CI's script gives them twenty.
 
