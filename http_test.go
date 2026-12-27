@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	chromepage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
+	"github.com/smantic/hq/judge"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
@@ -5151,6 +5153,56 @@ func TestDigestTellsOfEachLoopThatRan(t *testing.T) {
 	assert.Regexp(t, filepath.Base(repo)+" at [0-9]{1,2}:[0-9]{2} [AP]M: The security loop found nothing worth a task.", page(started, cookie, "/log").body)
 }
 
+func TestDigestSaysHowOftenTheJudgeAgreedWithTheUserThisWeek(t *testing.T) {
+	const (
+		passedIt   = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"It does what was asked."}`
+		turnedDown = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"It misses a period."}`
+	)
+	for _, test := range []struct {
+		name string
+		// lose takes the history out of reach.
+		lose         bool
+		answer, line string
+	}{
+		{"Agreement", false, "1 task closed, 3 verdicts of yours on the judge", "This week the judge agreed with you on 1 of your 3 verdicts on it. It passed 1 piece of work you then turned down."},
+		{"HistoryOutOfReach", true, "1 task closed", "hq could not read or write the judge&#39;s history, so it may not have kept every verdict. What went wrong: "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			past := history(t)
+			hour, days := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), time.Now().AddDate(0, 0, -8).UTC().Format(time.RFC3339)
+			for _, verdict := range []struct{ id, verdict, rest string }{
+				{"20261201T100000Z-AAAAAAAA", passedIt, `"agrees":false,"words":"Not done.","replied":"` + days + `"`},
+				{"20261224T100000Z-BBBBBBBB", passedIt, `"agrees":true,"words":"Thanks.","replied":"` + hour + `"`},
+				{"20261225T100000Z-CCCCCCCC", passedIt, `"agrees":false,"words":"Not done.","replied":"` + hour + `"`},
+				{"20261226T100000Z-DDDDDDDD", turnedDown, `"agrees":false,"words":"It was fine.","replied":"` + hour + `"`},
+				{"20261227T100000Z-EEEEEEEE", passedIt, `"words":""`},
+			} {
+				remember(t, past, "answers/"+verdict.id+".json", `{"session":"s","turns":1,"checklist":[],"verdict":`+verdict.verdict+`,"rules":"r",`+verdict.rest+`}`)
+			}
+			if test.lose {
+				require.NoError(t, os.RemoveAll(past))
+			}
+			turns := agents(t)
+			store, home := t.TempDir(), t.TempDir()
+			repo, _ := hosted(t, "git@github.com:smantic/greet.git")
+			started := start(t, store, home, "-evaluate", "0")
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			require.Equal(t, http.StatusSeeOther, cancel(started, cookie, id).status)
+			stopped(t, worker)
+			require.Equal(t, 0, started.stop())
+
+			started = start(t, store, home, "-evaluate", "0", "-digest", "1ns")
+
+			require.Eventually(t, func() bool {
+				return strings.Contains(page(started, cookie, "/log").body, `<p class="answer">`+test.answer+`</p>`)
+			}, patience, tick)
+			assert.Contains(t, page(started, cookie, "/log").body, test.line)
+		})
+	}
+}
+
 func TestNextReviewIsShownWhatEachProposalWasToStop(t *testing.T) {
 	turns := agents(t)
 	repo := repository(t)
@@ -5537,6 +5589,75 @@ func TestLoopsLeaveARepositoryWhoseShareIsUsedUp(t *testing.T) {
 		next(t, loops).print <- typed(`{"text":"","budget":0}`)
 	}
 	assert.Empty(t, turns)
+}
+
+func TestTrialOfAChangeToTheJudgesRulesIsProposedOnlyWhenItAgreesWithTheUserMore(t *testing.T) {
+	const (
+		passedIt   = `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"It does what was asked."}`
+		turnedDown = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"It misses a period."}`
+	)
+	// The user's verdicts on the judge, oldest first: it caught wrong work, then turned down right work, then passed
+	// wrong work. The rules agree with the user on the first alone.
+	kept := []struct{ id, verdict, agrees string }{
+		{"20261224T100000Z-AAAAAAAA", turnedDown, "true"},
+		{"20261225T100000Z-BBBBBBBB", turnedDown, "false"},
+		{"20261226T100000Z-CCCCCCCC", passedIt, "false"},
+	}
+	for _, test := range []struct {
+		name string
+		// again is the judge's verdict under the change on each, newest first.
+		again    []string
+		found    string
+		answer   string
+		proposed bool
+	}{
+		{"AgreesMore", []string{turnedDown, passedIt, turnedDown}, "The rules agreed with you on 1 of them, and the change would have on 3. Of the work the rules caught, the change passed 0.", "A change to the judge&#39;s rules was tried, and proposed.", true},
+		{"AgreesNoMore", []string{passedIt, turnedDown, turnedDown}, "The rules agreed with you on 1 of them, and the change would have on 1. Of the work the rules caught, the change passed 0.", "A change to the judge&#39;s rules was tried, and not proposed.", false},
+		{"PassesWorkTheRulesCaught", []string{turnedDown, passedIt, passedIt}, "The rules agreed with you on 1 of them, and the change would have on 2. Of the work the rules caught, the change passed 1.", "A change to the judge&#39;s rules was tried, and not proposed.", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			past := history(t)
+			for at, verdict := range kept {
+				remember(t, past, "answers/"+verdict.id+".json", `{"session":"s","turns":1,"checklist":[],"verdict":`+verdict.verdict+
+					`,"rules":"`+judge.Version(judge.Rules)+`","agrees":`+verdict.agrees+`,"words":"Words `+strconv.Itoa(at)+`."}`)
+				remember(t, past, "prompts/"+verdict.id, `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Work `+verdict.id+`"}]}}`+"\n")
+			}
+			turns := agents(t)
+			repo, _ := hosted(t, "git@github.com:smantic/hq.git")
+			started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
+			cookie := pair(t, started)
+			// The task in hq's own repository stays open on its worker's turn.
+			begin(t, turns, assign(t, started, cookie, greetingTask, repo))
+
+			require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
+
+			// The change is written from the rules and the verdicts the user said were wrong, between the turn's markers.
+			draft := next(t, turns)
+			assert.True(t, strings.HasSuffix(draft.stdin, "\nWrite the judge's rules again with one change.\n"))
+			assert.Contains(t, draft.stdin, "\n"+judge.Rules+"\n")
+			assert.Contains(t, draft.stdin, "Then the user wrote: Words 2.\n")
+			assert.Contains(t, draft.stdin, "Then the user wrote: Words 1.\n")
+			assert.NotContains(t, draft.stdin, "Words 0.")
+			draft.print <- typed(`{"rules":"Hold every sentence to its period.","why":"The judge holds punctuation to the letter."}`)
+			// Each verdict is judged again, newest first, from what the judge read then, by the changed rules.
+			for at, verdict := range slices.Backward(kept) {
+				again := next(t, turns)
+				assert.Contains(t, again.flags, "--input-format\nstream-json\n")
+				assert.Contains(t, again.flags, "--system-prompt\nHold every sentence to its period.\n")
+				assert.Equal(t, `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Work `+verdict.id+`"}]}}`+"\n", again.stdin)
+				again.print <- typed(test.again[len(kept)-1-at])
+			}
+
+			require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/log").body, test.answer) }, patience, tick)
+			assert.Contains(t, page(started, cookie, "/log").body, test.found)
+			// Once the run is over, a tap runs nothing: the same verdicts are not tried again.
+			require.Eventually(t, func() bool { return await(t, reviewNow(started, cookie)).status == http.StatusConflict }, patience, tick)
+			queue := page(started, cookie, "/").body
+			assert.Equal(t, test.proposed, strings.Contains(queue, "Change the judge&#39;s rules so it agrees with you more often."))
+			assert.Equal(t, test.proposed, strings.Contains(queue, "Hold every sentence to its period."))
+			assert.Empty(t, turns)
+		})
+	}
 }
 
 func TestReviewThatFailsIsLoggedAndItsTasksAreReviewedNextTime(t *testing.T) {

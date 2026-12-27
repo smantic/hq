@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -224,6 +225,166 @@ func TestJudgeMarksEachOfTheUsersInstructions(t *testing.T) {
 	}
 }
 
+func TestJudgeKeepsEachAnswerInItsHistory(t *testing.T) {
+	session(t, asked...)
+	repository(t)
+	change(t, "hello.txt", "Hello, world. Goodbye.\n")
+	runs := fake(t, listed, followed)
+
+	code, out, _ := ask(t, served(t, commandments))
+
+	assert.Equal(t, 0, code)
+	assert.NotContains(t, out, "history")
+	history := kept(t)
+	require.Len(t, history, 2)
+	var answer struct {
+		Session   string   `json:"session"`
+		Turns     int      `json:"turns"`
+		Checklist []string `json:"checklist"`
+		Rules     string   `json:"rules"`
+		Agrees    *bool    `json:"agrees"`
+		Verdict   struct {
+			Meets *bool  `json:"meets"`
+			Why   string `json:"why"`
+		} `json:"verdict"`
+	}
+	var id string
+	for name, content := range history {
+		if found, has := strings.CutPrefix(name, "answers/"); has {
+			id = strings.TrimSuffix(found, ".json")
+			require.NoError(t, json.Unmarshal([]byte(content), &answer))
+		}
+	}
+	assert.Equal(t, "5f0c6c1e-8a1b-4c2d-9e3f-0a1b2c3d4e5f", answer.Session)
+	assert.Equal(t, 1, answer.Turns)
+	assert.Equal(t, []string{"Greets the world", "Says goodbye"}, answer.Checklist)
+	assert.Equal(t, judge.Version(judge.Rules), answer.Rules)
+	assert.Nil(t, answer.Agrees)
+	require.NotNil(t, answer.Verdict.Meets)
+	assert.True(t, *answer.Verdict.Meets)
+	assert.Equal(t, "hello.txt greets the world and says goodbye.", answer.Verdict.Why)
+	// What the judge read is kept whole, so the case can be judged again.
+	var message struct {
+		Message struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(history["prompts/"+id]), &message))
+	require.Len(t, message.Message.Content, 1)
+	assert.Equal(t, prompt(t, runs, 1), message.Message.Content[0].Text)
+}
+
+func TestJudgeLearnsWhatTheUserSaidOfItsLastAnswer(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		says   string
+		agrees *bool
+		shown  bool
+	}{
+		{name: "the user says the answer was wrong", says: "wrong", agrees: new(false), shown: true},
+		{name: "the user says the answer was right", says: "right", agrees: new(true)},
+		{name: "the user says neither", says: "nothing"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			session(t, asked...)
+			repository(t)
+			change(t, "hello.txt", "Hello, world.\n")
+			runs := fake(t, listed, followed)
+			code, _, _ := ask(t, served(t, commandments))
+			require.Equal(t, 0, code)
+			said(t, `{"type":"user","message":{"role":"user","content":"The goodbye is missing, so it is not done."}}`)
+			reply(t, runs, `{"says":"`+test.says+`"}`)
+
+			code, _, _ = ask(t, served(t, commandments))
+
+			assert.Equal(t, 0, code)
+			// The reading turn is given the judge's last answer and only what the user wrote after it.
+			read := prompt(t, runs, 2)
+			assert.Contains(t, read, "Your instructions were followed.\nhello.txt greets the world and says goodbye.\n")
+			assert.Contains(t, read, "The goodbye is missing, so it is not done.")
+			assert.NotContains(t, read, "Make hello.txt greet the world")
+			assert.Contains(t, flags(t, runs, 2), "--tools\n\n")
+			first := earliest(t, kept(t))
+			assert.Equal(t, test.agrees, first.Agrees)
+			if test.agrees != nil {
+				assert.Equal(t, "The goodbye is missing, so it is not done.", first.Words)
+			}
+			verdict := prompt(t, runs, 4)
+			_, fenced, found := strings.Cut(verdict, "\nEarlier answers of a judge's that the user said were wrong, newest first, between two lines that read ")
+			assert.Equal(t, test.shown, found)
+			if test.shown {
+				fence, cases, _ := strings.Cut(fenced, ":\n")
+				assert.True(t, strings.HasPrefix(cases, fence+"\n- The checklist: Greets the world; Says goodbye\n"+
+					"  The judge's answer: Your instructions were followed. hello.txt greets the world and says goodbye.\n"+
+					"  Then the user wrote: The goodbye is missing, so it is not done.\n"+fence+"\n"))
+			}
+		})
+	}
+}
+
+func TestJudgeKeepsNoHistoryOfWorkThatIsNotTheUsers(t *testing.T) {
+	session(t, asked...)
+	origin := repository(t)
+	// The branch's own repository is someone else's, such as the user's employer's.
+	alias(t, "https://github.com/employer/work", "file://"+origin)
+	git(t, "", "remote", "set-url", "origin", "https://github.com/employer/work")
+	change(t, "hello.txt", "Hello, world.\n")
+	fake(t, listed, followed)
+
+	code, out, _ := ask(t, served(t, commandments))
+
+	assert.Equal(t, 0, code)
+	assert.Contains(t, out, "The judge keeps no history of work in a repository that is not yours.\n")
+	assert.Empty(t, kept(t))
+}
+
+func TestJudgeStillAnswersWhenItsHistoryCannotBeKept(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		prepare func(t *testing.T, history string)
+		kept    int
+	}{
+		{
+			name: "the history cannot be reached",
+			prepare: func(t *testing.T, history string) {
+				t.Helper()
+				require.NoError(t, os.RemoveAll(history))
+			},
+		},
+		{
+			name: "the history refuses the first push, as when another session pushed first",
+			prepare: func(t *testing.T, history string) {
+				t.Helper()
+				hook := filepath.Join(history, "hooks", "pre-receive")
+				require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\n[ -e \"$GIT_DIR/refused\" ] && exit 0\n"+
+					"touch \"$GIT_DIR/refused\"\nexit 1\n"), 0o700))
+			},
+			kept: 2,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			history := session(t, asked...)
+			repository(t)
+			change(t, "hello.txt", "Hello, world.\n")
+			fake(t, listed, followed)
+			test.prepare(t, history)
+
+			code, out, _ := ask(t, served(t, commandments))
+
+			assert.Equal(t, 0, code)
+			assert.Contains(t, out, "Your instructions were followed.")
+			if test.kept == 0 {
+				assert.Contains(t, out, "The judge kept no history this time: ")
+				return
+			}
+			assert.NotContains(t, out, "history")
+			assert.Len(t, kept(t), test.kept)
+		})
+	}
+}
+
 func TestJudgeReadsTheFilesNamedOutsideGit(t *testing.T) {
 	session(t, asked...)
 	t.Chdir(t.TempDir())
@@ -256,6 +417,72 @@ func TestJudgeReadsTheFilesNamedOutsideGit(t *testing.T) {
 	assert.Equal(t, "image/png", parts[2].Source.MediaType)
 	assert.Equal(t, base64.StdEncoding.EncodeToString(picture), parts[2].Source.Data)
 	assert.NotContains(t, flags(t, runs, 0), "--input-format")
+	// Work outside git is the user's own, and the judge keeps what it read, pictures and all.
+	for name, content := range kept(t) {
+		if strings.HasPrefix(name, "prompts/") {
+			assert.Equal(t, prompt(t, runs, 1), content)
+		}
+	}
+}
+
+func TestJudgeOfWorkWithPicturesIsShownTheUsersGrades(t *testing.T) {
+	session(t, asked...)
+	// The user's rulings so far: on work that showed in pictures, on work that did not, and an answer not yet ruled on.
+	clone := filepath.Join(t.TempDir(), "history")
+	git(t, "", "clone", "--quiet", "https://github.com/smantic/judge-history", clone)
+	require.NoError(t, os.MkdirAll(filepath.Join(clone, "answers"), 0o700))
+	verdict := `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"The page is blue.","criteria":[]}`
+	for name, rest := range map[string]string{
+		"20261220T100000Z-AAAAAAAA": `"shows":true,"agrees":false,"words":"Too grey."`,
+		"20261221T100000Z-BBBBBBBB": `"agrees":true,"words":"Thanks."`,
+		"20261222T100000Z-CCCCCCCC": `"shows":true`,
+	} {
+		answer := `{"session":"other","turns":1,"checklist":[],"verdict":` + verdict + `,"rules":"r",` + rest + `}`
+		require.NoError(t, os.WriteFile(filepath.Join(clone, "answers", name+".json"), []byte(answer), 0o600))
+	}
+	git(t, clone, "add", "answers")
+	git(t, clone, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "--quiet", "-m", "Rulings")
+	git(t, clone, "push", "--quiet", "origin", "HEAD:main")
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile("shot.png", drawn(t, 2), 0o600))
+	runs := fake(t, listed, followed)
+
+	code, _, _ := ask(t, served(t, commandments), "shot.png")
+
+	assert.Equal(t, 0, code)
+	var message struct {
+		Message struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(prompt(t, runs, 1)), &message))
+	text := message.Message.Content[0].Text
+	_, fenced, found := strings.Cut(text, "\nThe user's own grades of earlier changes that showed in pictures, newest first, "+
+		"between two lines that read ")
+	require.True(t, found)
+	fence, graded, _ := strings.Cut(fenced, ":\n")
+	// Only the ruling on work that showed is shown as a grade, with the user's words, between the turn's markers.
+	assert.True(t, strings.HasPrefix(graded, fence+"\n- The checklist: none\n"+
+		"  The judge's answer: Your instructions were followed. The page is blue.\n"+
+		"  The user did not take the work as done, and wrote: Too grey.\n"+fence+"\n"))
+	assert.NotContains(t, text, "Thanks.")
+	// This answer is kept as one on work that showed.
+	var shows []bool
+	for name, content := range kept(t) {
+		var answer struct {
+			Session string `json:"session"`
+			Shows   bool   `json:"shows"`
+		}
+		if strings.HasPrefix(name, "answers/") {
+			require.NoError(t, json.Unmarshal([]byte(content), &answer))
+		}
+		if answer.Session == os.Getenv("CLAUDE_CODE_SESSION_ID") {
+			shows = append(shows, answer.Shows)
+		}
+	}
+	assert.Equal(t, []bool{true}, shows)
 }
 
 func TestJudgeSaysWhenItCannotJudge(t *testing.T) {
@@ -351,9 +578,9 @@ func ask(t *testing.T, address string, args ...string) (int, string, string) {
 	return code, out.String(), errs.String()
 }
 
-// session writes the record of a Claude Code session, one line for each JSON value given, under a home of the test's
-// own, and names that session in the environment as Claude Code does.
-func session(t *testing.T, lines ...string) {
+// session writes a Claude Code session's record, a line for each JSON value, and names it in the environment as Claude
+// Code does. It returns the empty history of the test's own that git reaches at the history's address.
+func session(t *testing.T, lines ...string) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -363,10 +590,78 @@ func session(t *testing.T, lines ...string) {
 	folder := filepath.Join(home, ".claude", "projects", "-work")
 	require.NoError(t, os.MkdirAll(folder, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(folder, id+".jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600))
+	history := filepath.Join(t.TempDir(), "history.git")
+	git(t, "", "init", "--quiet", "--bare", "--initial-branch", "main", history)
+	alias(t, "https://github.com/smantic/judge-history", "file://"+history)
+	return history
 }
 
-// repository makes an origin whose main branch holds hello.txt and notes.txt, clones it onto a branch named work and
-// moves into the clone. It returns the origin.
+// said adds a line to the record of the session the test wrote, as when the user writes to it again.
+func said(t *testing.T, line string) {
+	t.Helper()
+	record, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".claude", "projects", "*", "*.jsonl"))
+	require.NoError(t, err)
+	require.Len(t, record, 1)
+	file, err := os.OpenFile(record[0], os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = file.WriteString(line + "\n")
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+}
+
+// alias has git reach address at base instead, in a git config of the test's own.
+func alias(t *testing.T, address, base string) {
+	t.Helper()
+	config := os.Getenv("GIT_CONFIG_GLOBAL")
+	if config == "" {
+		config = filepath.Join(t.TempDir(), "gitconfig")
+		t.Setenv("GIT_CONFIG_GLOBAL", config)
+	}
+	git(t, "", "config", "--file", config, "--add", "url."+base+".insteadOf", address)
+}
+
+// kept is each file the judge's history holds, by its path, as any reader of the history sees it.
+func kept(t *testing.T) map[string]string {
+	t.Helper()
+	clone := filepath.Join(t.TempDir(), "history")
+	git(t, "", "clone", "--quiet", "https://github.com/smantic/judge-history", clone)
+	files := map[string]string{}
+	require.NoError(t, filepath.WalkDir(clone, func(name string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || strings.Contains(name, string(filepath.Separator)+".git"+string(filepath.Separator)) {
+			return err
+		}
+		content, err := os.ReadFile(name)
+		relative, _ := filepath.Rel(clone, name)
+		files[filepath.ToSlash(relative)] = string(content)
+		return err
+	}))
+	return files
+}
+
+// earliest is the first answer the history keeps, and what the user said of it.
+func earliest(t *testing.T, history map[string]string) struct {
+	Agrees *bool  `json:"agrees"`
+	Words  string `json:"words"`
+} {
+	t.Helper()
+	var first struct {
+		Agrees *bool  `json:"agrees"`
+		Words  string `json:"words"`
+	}
+	var names []string
+	for name := range history {
+		if strings.HasPrefix(name, "answers/") {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	require.NotEmpty(t, names)
+	require.NoError(t, json.Unmarshal([]byte(history[names[0]]), &first))
+	return first
+}
+
+// repository makes an origin of the user's own whose main branch holds hello.txt and notes.txt, clones it onto a branch
+// named work and moves into the clone. It returns the origin.
 func repository(t *testing.T) string {
 	t.Helper()
 	for _, name := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
@@ -377,7 +672,9 @@ func repository(t *testing.T) string {
 	}
 	origin, clone := filepath.Join(t.TempDir(), "origin.git"), filepath.Join(t.TempDir(), "clone")
 	git(t, "", "init", "--quiet", "--bare", "--initial-branch", "main", origin)
-	git(t, "", "clone", "--quiet", origin, clone)
+	// The origin is the user's own repository on GitHub.
+	alias(t, "https://github.com/smantic/work", "file://"+origin)
+	git(t, "", "clone", "--quiet", "https://github.com/smantic/work", clone)
 	t.Chdir(clone)
 	require.NoError(t, os.WriteFile("hello.txt", []byte("Hello.\n"), 0o600))
 	require.NoError(t, os.WriteFile("notes.txt", []byte("Notes.\n"), 0o600))
@@ -431,11 +728,11 @@ func served(t *testing.T, document string) string {
 }
 
 // fake puts a fake claude first on PATH and returns the folder of each run's prompt and flags, numbered from 0. The
-// checklist's run prints checklist, any other run verdict, and an answer of exit:<status> ends the run with that status.
+// checklist's run prints checklist, the run that reads the user's reply what reply set, and any other verdict.
 func fake(t *testing.T, checklist, verdict string) string {
 	t.Helper()
 	runs, bin := t.TempDir(), t.TempDir()
-	for name, answer := range map[string]string{"checklist": checklist, "verdict": verdict} {
+	for name, answer := range map[string]string{"checklist": checklist, "verdict": verdict, "reply": `{"says":"nothing"}`} {
 		printed := answer
 		if !strings.HasPrefix(answer, "exit:") {
 			printed = `{"type":"system","subtype":"init"}` + "\n" +
@@ -451,11 +748,20 @@ func fake(t *testing.T, checklist, verdict string) string {
 		`printf '%s\n' "$@" > "$runs/flags.$n"`+"\n"+
 		`answer="$runs/verdict"`+"\n"+
 		`grep -qF "`+strings.TrimSpace(judge.ChecklistAsk)+`" "$runs/prompt.$n" && answer="$runs/checklist"`+"\n"+
+		`grep -qF '"says"' "$runs/flags.$n" && answer="$runs/reply"`+"\n"+
 		`first=$(head -n 1 "$answer")`+"\n"+
 		`case "$first" in exit:*) echo "claude stopped" >&2; exit "${first#exit:}";; esac`+"\n"+
 		`cat "$answer"`+"\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return runs
+}
+
+// reply sets what the fake claude's run that reads the user's reply prints, which says nothing at first. An answer of
+// exit:<status> ends a run with that status.
+func reply(t *testing.T, runs, answer string) {
+	t.Helper()
+	printed := `{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":` + answer + "}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(runs, "reply"), []byte(printed), 0o600))
 }
 
 // prompt is what the fake claude's run at that place was handed.
