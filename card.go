@@ -336,7 +336,6 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 		stored.Waited += time.Since(asked.Created)
 		stored.Raised = time.Time{}
 	})
-	j.heed(ctx, asked, answer)
 	// Closed from the card, the task is canceled as from the Tasks page, with no worker turn and no checklist.
 	does, method, change := asks(answer)
 	if ends(j.at.Kind, answer) {
@@ -420,29 +419,6 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 	}
 	j.at.Phase, j.at.By, j.at.Reply, j.at.Streak = settling, device, answer, 0
 	return j.at
-}
-
-// heed keeps in the judge's history what the user's own answer on a review says of the verdict that put the work to
-// them: Accept says the work was right, and words that send it back say it was not.
-func (j *job) heed(ctx context.Context, asked entry, answer string) {
-	j.site.mu.Lock()
-	given, _ := load(j.site.asks, asked.ID)
-	j.site.mu.Unlock()
-	does, _, _ := asks(answer)
-	judged := j.at.Cause == judgedNo || j.at.Cause == graded || j.at.Cause == heldByRule && j.at.Recommend == accept
-	if j.at.Kind != review || !judged || given.By != device || answer == retry || does == closeTask || !j.yours() {
-		return
-	}
-	// The judge's verdict is kept under the id of the settling that put the card up, and each showing of the card has
-	// an id of its own.
-	cases, err := judge.Recall(ctx, j.site.historyGit)
-	at := slices.IndexFunc(cases, func(kept judge.Case) bool { return kept.Session == j.at.Asked })
-	if err == nil && at >= 0 && cases[at].Agrees == nil {
-		agrees := approved(answer) == cases[at].Passed()
-		cases[at].Agrees, cases[at].Words, cases[at].Replied = &agrees, answer, time.Now().UTC()
-		err = judge.Keep(ctx, j.site.historyGit, cases[at])
-	}
-	j.site.missed(err)
 }
 
 // ends reports whether an answer on a card of a kind closes its task: Close task, or words that ask for it, or Cancel
