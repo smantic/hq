@@ -463,6 +463,9 @@ var debugging = map[string]string{
 	stalled: stallAdvice,
 }
 
+// streamed has a turn read its prompt as a message of Claude Code's stream-json input, which can hold pictures.
+var streamed = []string{"--input-format", "stream-json"}
+
 // silent starts a turn that can only read its prompt and answer: no tools, no settings, no saved session. Its rules
 // follow.
 var silent = []string{

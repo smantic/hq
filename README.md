@@ -216,6 +216,8 @@ A digest that did not go while `hq` was off goes when `hq` starts that same even
 
 The digest also lists each loop that read a repository, after the reviews: the repository, the time and what the loop found. Its count says how many ran, such as "3 loops ran". An idea a loop proposes is a card, and pushes as one.
 
+The digest also says how often the judge agreed with your verdicts on it in the last 7 days, and how much work it passed that you then turned down, such as "This week the judge agreed with you on 5 of your 7 verdicts on it. It passed 1 piece of work you then turned down." Its count says how many verdicts you gave since the last digest, such as "2 verdicts of yours on the judge". When `hq` could not read or write the judge's history, it says so instead, with what went wrong. `hq` reads the history for it once a task is in a repository on your GitHub account.
+
 The digest tells a long task, or a long report, up to its last whole word in 300 characters, and ends it with "…".
 
 A tap on a card's notification opens the Queue at that card, with its heading clear of the tabs. A place the Tab key lands scrolls clear of them too.
@@ -730,6 +732,9 @@ Three loops read each repository that has a `goals.md`: one for design and UX, o
 - The entry of a loop that did not run says that its next run reads the same commit, or the branch again when the branch could not be read. What went wrong is inside the entry.
 - A fetch of a repository's branch that another git in the same clone raced, as a task's fetch can, is tried again. A loop whose branch still cannot be read is logged as one that did not run, not left out.
 - An entry's line reads "Read the latest commit of the branch.", or "Tried to read" it. The commit itself is inside the entry.
+- With the loops, once a week at most, the orchestrator tries one change to the judge's rules. It does so once you have said the judge was wrong at least twice under its rules as they are, once since the last trial, in the judge's history (see [The judge from any session](#the-judge-from-any-session)). A Claude turn with no tools writes the change from the rules and those verdicts, which it is handed between marker lines as data.
+- Each of your 20 newest verdicts under those rules is then judged again with the change, from what the judge read then. Only a change that agrees with you more often, and passes no work the rules caught, becomes a `proposal` card in `hq`'s own repository, with the counts and the new rules word for word. It changes the rules only once you tap Add task, and its work merges only with you.
+- Each trial is a `trial` entry on the Log page with its counts, and the digest lists it with the loops. A trial that did not run is tried again at the next run. It needs a task in `hq`'s own repository, and none runs while that repository's share of the weekly limit is used up. It costs up to 21 turns of the judge's model.
 
 ### A question from another agent
 
@@ -1023,6 +1028,9 @@ The judge keeps a history in your private repository `smantic/judge-history`, so
 - Each ask shows the judge the 10 newest answers you said were wrong, with the checklist, what the judge said and what you wrote. They are fenced as data, as the diff is, and they are cases, not rules.
 - Work in a git repository whose `origin` is not on your GitHub account, such as your employer's, is judged with no history: nothing of it is kept, and no case is shown. The answer says so.
 - Each ask reads and writes a fresh clone that holds only `answers/`, so two sessions never wait on each other. A push the history refuses, as when another session pushed first, is tried again from a fresh clone, three times. When the history cannot be read or written, the judge still answers, and its answer ends with why it kept nothing.
+- `hq`'s judge keeps its verdicts in the same history, on work in a repository on your GitHub account, and is shown the same 10 cases. Each verdict names the check of the work it was given in. Your own answer on the `review` card that verdict put up is your verdict on it: Accept says the work was right, and words that send it back say it was not.
+- Only a card the judge's verdict put up counts: work it turned down again, work it could not tell about or called risky, a change you grade, and work a rule holds that it passed. Retry, a close, and an answer the orchestrator gives count as none. When `hq` cannot read or write the history, the judge judges without it, and the evening digest says so.
+- Once a week at most, a trial tries one change to the judge's rules on the verdicts kept (see [Loops](#loops)).
 
 ## How it works
 
@@ -1266,6 +1274,10 @@ On a device with notifications on, a page opened while `hq` cannot be reached, a
 - The judge learns what you said of its answer only when the same session asks again. A reply to a session that never asks again is not kept. When you say work is not done, the session fixes it and asks again, so that reply is kept.
 - Any session that can push to your history could write an answer, or words of yours, that you did not give. Each answer names the session it came from.
 - A repository is yours to the judge only when its `origin` is written as an address on github.com under `smantic`. One reached through another address, such as a proxy's, counts as not yours, and nothing of it is kept.
+- `hq` keeps why it could not read or write the judge's history only in memory, so after a restart the digest says nothing of it until it fails again.
+- A trial judges again at most your 20 newest verdicts under the judge's rules as they are, and the change it tries was written from some of those same verdicts. With few verdicts its counts say little, so read its card's change before you add it.
+- In a session, your reply is kept only when the session asks the judge again, as it does once you send work back. So the history holds more of your send-backs than of your thanks, and the digest's count of how often the judge agreed with you is lower than the truth.
+- The trial reads only what you said of the judge's verdicts. Work the judge passed and `hq` merged with no card of yours has no verdict of yours, so the trial cannot count a mistake you never saw.
 
 ## Test
 

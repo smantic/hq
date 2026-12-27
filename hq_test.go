@@ -604,16 +604,18 @@ func origin(t *testing.T, repo, url string) string {
 	for _, args := range [][]string{{"remote", "add", "origin", url}, {"config", "url." + bare + ".insteadOf", url}, {"push", "-q", "origin", "main"}} {
 		require.NoError(t, exec.Command("git", append([]string{"-C", repo}, args...)...).Run())
 	}
-	github(t, bare)
+	// The repository's owner and name are the last two parts of its address.
+	parts := strings.FieldsFunc(strings.TrimSuffix(url, ".git"), func(r rune) bool { return r == ':' || r == '/' })
+	github(t, bare, strings.Join(parts[len(parts)-2:], "/"))
 	return bare
 }
 
 // pullRequest is the address the fake gh gives every pull request it opens.
 const pullRequest = "https://github.com/acme/greet/pull/1"
 
-// github puts a fake gh first on PATH, which adds each call's arguments as a line to <bare>/gh.calls and its GH_TOKEN
-// to gh.token. A test steers it with the gh.* files in bare, each described where the script reads it.
-func github(t *testing.T, bare string) {
+// github puts a fake gh first on PATH for the repository named, which adds each call's arguments as a line to
+// <bare>/gh.calls and its GH_TOKEN to gh.token. A test steers it with the gh.* files in bare, as the script reads them.
+func github(t *testing.T, bare, name string) {
 	t.Helper()
 	bin := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+
@@ -632,7 +634,7 @@ func github(t *testing.T, bare string) {
 		// with no commit beyond its base gets none.
 		`"pr create") if [ "$(git --git-dir="`+bare+`" rev-list --count "$6..${4#*:}" 2>/dev/null)" = 0 ]; then echo "pull request create failed: GraphQL: No commits between $6 and $4 (createPullRequest)" >&2; exit 1; fi`+"\n"+
 		`cat > "$at.body"; n=$(($(ls "$at".number.* 2>/dev/null | wc -l) + 1)); echo "${4#*hq/}" > "$at.number.$n"`+"\n"+
-		`from=acme/greet; case "$4" in *:*) from=${4%%:*}/greet ;; esac; echo "OPEN https://github.com/acme/greet/pull/$n $from" > "$at.state.${4#*hq/}"; echo https://github.com/acme/greet/pull/$n ;;`+"\n"+
+		`from=`+name+`; case "$4" in *:*) from=${4%%:*}/greet ;; esac; echo "OPEN https://github.com/acme/greet/pull/$n $from" > "$at.state.${4#*hq/}"; echo https://github.com/acme/greet/pull/$n ;;`+"\n"+
 		// gh.clash points main at the commit it names and fails the merge as GitHub does on a conflict; gh.refused fails it.
 		`"pr merge") if [ -f "$at.clash" ]; then git --git-dir="`+bare+`" update-ref refs/heads/main "$(cat "$at.clash")"; rm "$at.clash"; echo "X Pull request acme/greet#1 is not mergeable: the merge commit cannot be cleanly created." >&2; exit 1; fi`+"\n"+
 		`if [ -f "$at.refused" ]; then cat "$at.refused" >&2; exit 1; fi; echo "MERGED `+pullRequest+`" > "$at.state.$(task "$3")" ;;`+"\n"+
@@ -704,10 +706,57 @@ func calls(t *testing.T, bare string) string {
 // behind its origin (see origin).
 func hub(t *testing.T) (string, string) {
 	t.Helper()
+	return hosted(t, "git@github.com:acme/greet.git")
+}
+
+// hosted is hub for a repository at the address given, such as one on the user's own GitHub account.
+func hosted(t *testing.T, address string) (string, string) {
+	t.Helper()
 	repo := repository(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".github", "workflows"), 0o700))
 	commit(t, repo, ".github/workflows/ci.yml", "on: pull_request\n")
-	return repo, origin(t, repo, "git@github.com:acme/greet.git")
+	return repo, origin(t, repo, address)
+}
+
+// history gives hq an empty judge's history of the test's own, which git reaches at the history's address on GitHub,
+// and returns it.
+func history(t *testing.T) string {
+	t.Helper()
+	bare := t.TempDir()
+	require.NoError(t, exec.Command("git", "init", "-q", "--bare", "--initial-branch", "main", bare).Run())
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	require.NoError(t, exec.Command(
+		"git", "config", "--file", config, "url.file://"+bare+".insteadOf", "https://github.com/smantic/judge-history",
+	).Run())
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	return bare
+}
+
+// judged reads each file of the judge's history, by its path there.
+func judged(t *testing.T, history string) map[string]string {
+	t.Helper()
+	clone := t.TempDir()
+	require.NoError(t, exec.Command("git", "clone", "-q", history, clone).Run())
+	files := map[string]string{}
+	for _, folder := range []string{"answers", "prompts"} {
+		found, _ := os.ReadDir(filepath.Join(clone, folder))
+		for _, file := range found {
+			data, err := os.ReadFile(filepath.Join(clone, folder, file.Name()))
+			require.NoError(t, err)
+			files[folder+"/"+file.Name()] = string(data)
+		}
+	}
+	return files
+}
+
+// remember adds a file to the judge's history, as a session's ask of the judge would.
+func remember(t *testing.T, history, name, content string) {
+	t.Helper()
+	clone := t.TempDir()
+	require.NoError(t, exec.Command("git", "clone", "-q", history, clone).Run())
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(clone, name)), 0o700))
+	commit(t, clone, name, content)
+	require.NoError(t, exec.Command("git", "-C", clone, "push", "-q", "origin", "HEAD:main").Run())
 }
 
 // stopped fails the test unless hq has stopped the run.

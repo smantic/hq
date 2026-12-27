@@ -65,6 +65,78 @@ func TestWorkThatPassesItsTestsAndTheJudgeIsMergedWithoutACard(t *testing.T) {
 	assert.Empty(t, turns)
 }
 
+func TestJudgeKeepsItsVerdictOnTheUsersOwnWorkInItsHistory(t *testing.T) {
+	past := history(t)
+	turns := agents(t)
+	repo, bare := hosted(t, "git@github.com:smantic/greet.git")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	judge := next(t, turns)
+
+	judge.print <- typed(passed)
+
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	files := judged(t, past)
+	require.Len(t, files, 2)
+	var answer, prompt string
+	for name, content := range files {
+		switch {
+		case strings.HasPrefix(name, "answers/") && strings.HasSuffix(name, ".json"):
+			answer = content
+		case strings.HasPrefix(name, "prompts/"):
+			prompt = content
+		}
+	}
+	var stored struct {
+		Session string         `json:"session"`
+		Verdict map[string]any `json:"verdict"`
+		Rules   string         `json:"rules"`
+		Agrees  *bool          `json:"agrees"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(answer), &stored))
+	// The answer names the review it was given for, whose card the user's answer would come on.
+	assert.FileExists(t, filepath.Join(started.store, "asks", stored.Session+".md"))
+	var given map[string]any
+	require.NoError(t, json.Unmarshal([]byte(passed), &given))
+	for name, value := range given {
+		assert.Equal(t, value, stored.Verdict[name])
+	}
+	assert.Regexp(t, "^[0-9a-f]{12}$", stored.Rules)
+	assert.Nil(t, stored.Agrees)
+	// What the judge read is kept as a message it can be given again.
+	var message struct {
+		Message struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(prompt), &message))
+	require.Len(t, message.Message.Content, 1)
+	assert.Equal(t, judge.stdin, message.Message.Content[0].Text)
+}
+
+func TestJudgeKeepsNothingOfWorkInSomeoneElsesRepository(t *testing.T) {
+	past := history(t)
+	turns := agents(t)
+	repo, bare := hub(t)
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+
+	next(t, turns).print <- typed(passed)
+
+	require.Eventually(t, func() bool { return strings.Contains(calls(t, bare), "pr merge hq/"+id+" ") }, patience, tick)
+	assert.Empty(t, judged(t, past))
+}
+
 func TestFileOfAnyKindThatPassesTheJudgeIsMergedWithoutACard(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -1552,6 +1624,43 @@ func TestJudgeLookingAgainIsShownItsEarlierReasonAndWhatChanged(t *testing.T) {
 			assert.Contains(t, change, test.change)
 		})
 	}
+}
+
+func TestJudgeIsShownItsVerdictsTheUserSaidWereWrong(t *testing.T) {
+	past := history(t)
+	verdict := func(why string) string {
+		return `{"meets":true,"nothing_extra":true,"low_risk":true,"certain":true,"why":"` + why + `","criteria":[{"met":true}]}`
+	}
+	remember(t, past, "answers/20261220T100000Z-AAAAAAAA.json",
+		`{"session":"one","turns":2,"checklist":["The greeting ends with a period."],"verdict":`+verdict("It ends with a mark.")+
+			`,"rules":"aaaaaaaaaaaa","agrees":false,"words":"An exclamation mark is not a period."}`)
+	remember(t, past, "answers/20261221T100000Z-BBBBBBBB.json",
+		`{"session":"two","turns":1,"checklist":[],"verdict":`+verdict("It does what was asked.")+
+			`,"rules":"aaaaaaaaaaaa","agrees":true,"words":"Thanks."}`)
+	remember(t, past, "answers/20261222T100000Z-CCCCCCCC.json",
+		`{"session":"three","turns":1,"checklist":[],"verdict":`+verdict("Nothing is missing.")+`,"rules":"aaaaaaaaaaaa"}`)
+	turns := agents(t)
+	repo, _ := hosted(t, "git@github.com:smantic/greet.git")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+
+	worker.print <- typed(greetingDone)
+
+	judge := next(t, turns)
+	shown, rest, found := strings.Cut(judge.stdin, "\n\nThe diff, between two lines that read ")
+	require.True(t, found)
+	fence, _, _ := strings.Cut(rest, ":\n")
+	// Only the verdict the user said was wrong is shown, with their words, between the turn's markers.
+	assert.True(t, strings.HasSuffix(shown, "\nEarlier answers of a judge's that the user said were wrong, newest first, "+
+		"between two lines that read "+fence+":\n"+fence+"\n"+
+		"- The checklist: The greeting ends with a period.\n"+
+		"  The judge's answer: Your instructions were followed. It ends with a mark.\n"+
+		"  Then the user wrote: An exclamation mark is not a period.\n"+fence))
+	assert.NotContains(t, judge.stdin, "Thanks.")
+	assert.NotContains(t, judge.stdin, "Nothing is missing.")
 }
 
 func TestChangeInTheFolderPrinciplesAreLinkedToGoesToTheUser(t *testing.T) {

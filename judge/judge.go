@@ -355,8 +355,11 @@ func sentence(items []string, verdict Verdict) (string, bool) {
 	return answer + "Not checked by the judge: whether the work builds and its tests pass.\n", followed
 }
 
+// Owner is the user's account on GitHub. Work in a repository there is the user's own, which the judge keeps.
+const Owner = "smantic"
+
 // history is the private repository where the judge keeps its answers and what the user said of them.
-const history = "https://github.com/smantic/judge-history"
+const history = "https://github.com/" + Owner + "/judge-history"
 
 const (
 	// The judge is shown at most this many of the user's earlier verdicts, and this much of each.
@@ -418,12 +421,27 @@ func Recall(ctx context.Context, git func(context.Context, string, ...string) (s
 	return cases, err
 }
 
+// Prompts reads from the history what the judge read for each case, so the case can be judged again.
+func Prompts(ctx context.Context, git func(context.Context, string, ...string) (string, error), cases []Case) error {
+	return cloned(ctx, git, func(folder string) error {
+		for at := range cases {
+			prompt, err := git(ctx, folder, "cat-file", "blob", "HEAD:prompts/"+cases[at].ID)
+			if err != nil {
+				return err
+			}
+			// Whatever git does with the end of what it prints, the prompt is one line, as Message writes it.
+			cases[at].Prompt = strings.TrimSuffix(prompt, "\n") + "\n"
+		}
+		return nil
+	})
+}
+
 // Keep adds each case to the history, in place of the one with its id, and pushes it. A case with no id gets a new
 // one, which sorts by the time it was kept. Keeping the same cases again changes nothing.
 func Keep(ctx context.Context, git func(context.Context, string, ...string) (string, error), cases ...Case) error {
 	for at := range cases {
 		if cases[at].ID == "" {
-			cases[at].ID = time.Now().UTC().Format("20060102T150405Z") + "-" + rand.Text()[:8]
+			cases[at].ID = time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + rand.Text()[:8]
 		}
 	}
 	var err error
@@ -570,7 +588,7 @@ func replied(ctx context.Context, cases []Case, session string, turns []string) 
 }
 
 // owner matches the address of a repository on the user's own GitHub account.
-var owner = regexp.MustCompile(`^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)smantic/`)
+var owner = regexp.MustCompile(`^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)` + Owner + `/`)
 
 // mine reports whether the work here is the user's own: outside any git repository, or in one whose origin is on their
 // GitHub account. Work in anyone else's repository, such as their employer's, is not theirs to copy to their history.
