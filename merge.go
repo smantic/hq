@@ -1275,10 +1275,8 @@ func (m *merge) started(ctx context.Context, pushed string, required []string) (
 			}
 			reopened++
 		}
-		select {
-		case <-ctx.Done():
+		if !rest(ctx, startPoll) {
 			err = ctx.Err()
-		case <-time.After(startPoll):
 		}
 		if err == nil {
 			runs, err = m.reach(ctx, gitTimeout, list...)
@@ -1366,10 +1364,8 @@ func (m *merge) mergeable(ctx context.Context) string {
 	state := "UNKNOWN"
 	for asked := 0; strings.HasPrefix(state, "UNKNOWN") && asked < unknownLimit; asked++ {
 		if asked > 0 {
-			select {
-			case <-ctx.Done():
+			if !rest(ctx, startPoll) {
 				return m.halted(ctx.Err())
-			case <-time.After(startPoll):
 			}
 		}
 		var err error
@@ -1434,10 +1430,8 @@ func (m *merge) reach(ctx context.Context, limit time.Duration, args ...string) 
 			stored.Unread = "hq cannot read the checks on GitHub, and keeps trying. If this lasts, check that hq's " +
 				"GitHub login can read this repository. " + wentWrong + err.Error()
 		})
-		select {
-		case <-ctx.Done():
+		if !rest(ctx, wait) {
 			return printed, ctx.Err()
-		case <-time.After(wait):
 		}
 	}
 }

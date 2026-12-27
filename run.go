@@ -65,10 +65,8 @@ func (j *job) limited(
 		// Git moves a ref only from the value it read, which another git in the repository may have moved meanwhile, as
 		// fetches that overlap do. A second try reads it anew.
 		case wait <= outage && (offline(err) || strings.Contains(err.Error(), "cannot lock ref")):
-			select {
-			case <-ctx.Done():
+			if !rest(ctx, wait) {
 				return strings.TrimSpace(printed), err
-			case <-time.After(wait):
 			}
 			wait *= 2
 		default:
@@ -265,7 +263,7 @@ func (s *server) claude(
 		case !killed(failed) || !spent.Refused.IsZero() || ctx.Err() != nil:
 		case attempt == attempts:
 			return spent, fmt.Errorf("claude was killed each of the %d times it was tried: %w", attempts, failed)
-		case rest(ctx):
+		case rest(ctx, pause):
 			continue
 		}
 		switch {
@@ -438,13 +436,13 @@ func killed(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "exit status 143")
 }
 
-// rest waits the pause between two attempts, and tells whether ctx is still live to make the next one.
-func rest(ctx context.Context) bool {
+// rest waits span, and tells whether ctx is still live after it. It returns false at once when ctx is already done.
+func rest(ctx context.Context, span time.Duration) bool {
 	if ctx.Err() != nil {
 		return false
 	}
 	select {
-	case <-time.After(pause):
+	case <-time.After(span):
 		return true
 	case <-ctx.Done():
 		return false

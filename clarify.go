@@ -47,12 +47,10 @@ func (j *job) clarify(ctx context.Context) (position, bool, error) {
 		return j.at, true, ctx.Err()
 	// Refused at a usage limit, the task is read once the limit resets. Its worker would be refused as well.
 	case err != nil && !read.Refused.IsZero():
-		select {
-		case <-time.After(max(time.Until(read.Refused), shortestWait)):
-			return j.at, true, nil
-		case <-ctx.Done():
+		if !rest(ctx, max(time.Until(read.Refused), shortestWait)) {
 			return j.at, true, ctx.Err()
 		}
+		return j.at, true, nil
 	case err != nil:
 		return position{ //nolint:nilerr // the failure is reported to the user in the position
 			Phase: waiting, By: device, Turn: j.at.Turn, Kind: failure,

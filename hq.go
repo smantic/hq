@@ -1123,10 +1123,8 @@ func (s *server) resume() error {
 				s.behind = err
 				s.mu.Unlock()
 			}
-			select {
-			case <-s.ctx.Done():
+			if !rest(s.ctx, recheck) {
 				return
-			case <-time.After(recheck):
 			}
 		}
 	})
@@ -1162,10 +1160,8 @@ func (s *server) schedule(ctx context.Context, every, evening time.Duration) {
 func (s *server) repeat(ctx context.Context, first time.Time, job func() time.Time) {
 	s.workers.Go(func() {
 		for next := first; ; next = job() {
-			select {
-			case <-ctx.Done():
+			if !rest(ctx, time.Until(next)) {
 				return
-			case <-time.After(time.Until(next)):
 			}
 		}
 	})

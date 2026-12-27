@@ -226,9 +226,7 @@ func (j *job) hold(ctx context.Context, when time.Time, share bool) (position, e
 	j.site.mu.Unlock()
 	// A wait the store could not keep is waited out here. Otherwise the task would be given its slot again at once.
 	if err != nil {
-		select {
-		case <-time.After(time.Until(when)):
-		case <-ctx.Done():
+		if !rest(ctx, time.Until(when)) {
 			return j.at, ctx.Err()
 		}
 	}
@@ -370,7 +368,7 @@ func (j *job) session(ctx context.Context, limit float64) (result, error) {
 		}
 		err, run.fault = errors.Join(err, started), started
 		if !strings.Contains(err.Error(), sessionLost) || errors.Is(started, errBudget) || errors.Is(started, errTurns) ||
-			!run.spent.Refused.IsZero() || killed(started) || !rest(turn) {
+			!run.spent.Refused.IsZero() || killed(started) || !rest(turn, pause) {
 			break
 		}
 		if attempt == attempts {

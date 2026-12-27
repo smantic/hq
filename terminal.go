@@ -350,10 +350,7 @@ func (r remote) watch(ctx context.Context, program *tea.Program) {
 	for ctx.Err() == nil {
 		err := r.stream(ctx, program)
 		program.Send(fetched{err: fmt.Errorf("hq cannot be reached, so these cards may be out of date: %w", err)})
-		select {
-		case <-ctx.Done():
-		case <-time.After(reconnect):
-		}
+		rest(ctx, reconnect)
 	}
 }
 

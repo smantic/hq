@@ -227,8 +227,8 @@ func (j *job) destination(ctx context.Context) (string, string, string, error) {
 	if j.hosted == "" {
 		return "", "", origin, nil
 	}
-	state, rest, _ := strings.Cut(j.pull(ctx), " ")
-	link, from, _ := strings.Cut(rest, " ")
+	state, after, _ := strings.Cut(j.pull(ctx), " ")
+	link, from, _ := strings.Cut(after, " ")
 	if state != opened {
 		owned, err := j.gh(
 			ctx, gitTimeout, "", "api", "repos/"+j.hosted, "--jq", `.owner.type+" "+(.permissions.admin|tostring)`,
@@ -257,10 +257,8 @@ func (j *job) destination(ctx context.Context) (string, string, string, error) {
 		case time.Since(since) > gitTimeout:
 			return "", "", "", fmt.Errorf("reach the fork %s: %w", from, unreached)
 		}
-		select {
-		case <-ctx.Done():
+		if !rest(ctx, startPoll) {
 			err = ctx.Err()
-		case <-time.After(startPoll):
 		}
 	}
 	return "", "", "", err
