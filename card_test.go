@@ -1,6 +1,7 @@
 package hq_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
@@ -606,6 +607,90 @@ func TestChangesAskedForOnAReviewAreAddedToTheTask(t *testing.T) {
 	resumed.print <- ""
 	fresh := next(t, turns)
 	assert.Equal(t, greetingTask+"\n\nChanges you asked for:\nGreet the reader by name", strings.TrimSpace(fresh.stdin))
+}
+
+func TestUsersAnswerOnAReviewIsKeptAsTheirVerdictOnTheJudge(t *testing.T) {
+	const (
+		first  = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"The greeting ends with no period."}`
+		second = `{"meets":false,"nothing_extra":true,"low_risk":true,"certain":true,"why":"It still ends with no period."}`
+	)
+	for _, test := range []struct {
+		name   string
+		answer url.Values
+		// agrees is what the kept verdict says of the judge's, and words the user's words kept with it.
+		agrees bool
+		words  string
+	}{
+		{"AcceptOfWorkTheJudgeTurnedDown", url.Values{"q0": {"Accept"}}, false, "Accept"},
+		{"WordsThatSendBackWorkTheJudgeTurnedDown", url.Values{"q0other": {"End it with a period"}}, true, "End it with a period"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			past := history(t)
+			turns := agents(t)
+			repo, _ := hosted(t, "git@github.com:smantic/greet.git")
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			commit(t, worker.dir, "greet.go", greetingCode)
+			worker.print <- typed(greetingDone)
+			next(t, turns).print <- typed(first)
+			next(t, turns).print <- typed(greetingDone)
+			next(t, turns).print <- typed(second)
+			review := waitForCard(t, started, cookie, "The judge turned this work down before")
+
+			test.answer.Set("id", review)
+			require.Equal(t, http.StatusSeeOther, tap(started, cookie, test.answer).status)
+
+			// Of the two verdicts kept, only the one whose card the user answered has their verdict on it.
+			type verdict struct {
+				Verdict struct {
+					Why string `json:"why"`
+				} `json:"verdict"`
+				Agrees *bool  `json:"agrees"`
+				Words  string `json:"words"`
+			}
+			var answered []verdict
+			require.Eventually(t, func() bool {
+				answered = nil
+				for name, content := range judged(t, past) {
+					var stored verdict
+					if strings.HasPrefix(name, "answers/") && json.Unmarshal([]byte(content), &stored) == nil {
+						answered = append(answered, stored)
+					}
+				}
+				return len(answered) == 2 && slices.ContainsFunc(answered, func(one verdict) bool { return one.Agrees != nil })
+			}, patience, tick)
+			at := slices.IndexFunc(answered, func(one verdict) bool { return one.Agrees != nil })
+			assert.Equal(t, "It still ends with no period.", answered[at].Verdict.Why)
+			assert.Equal(t, test.agrees, *answered[at].Agrees)
+			assert.Equal(t, test.words, answered[at].Words)
+		})
+	}
+}
+
+func TestRetryOnAReviewIsNoVerdictOnTheJudge(t *testing.T) {
+	past := history(t)
+	turns := agents(t)
+	repo, _ := hosted(t, "git@github.com:smantic/greet.git")
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	worker := begin(t, turns, id)
+	commit(t, worker.dir, "greet.go", greetingCode)
+	worker.print <- typed(greetingDone)
+	next(t, turns).print <- typed(`{"meets":true,"nothing_extra":true,"low_risk":false,"certain":true,"why":"It changes a constant others read."}`)
+	review := waitForCard(t, started, cookie, "It changes a constant others read.")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {review}, "q0": {"Retry"}}).status)
+
+	// Once the orchestrator checks the work again, the verdict kept before still has no answer of the user's on it.
+	next(t, turns)
+	files := judged(t, past)
+	require.Len(t, files, 2)
+	for _, content := range files {
+		assert.NotContains(t, content, `"agrees"`)
+	}
 }
 
 func TestPushThatConflictsWithWorkOnACardSendsItBackToItsWorker(t *testing.T) {

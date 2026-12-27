@@ -804,7 +804,35 @@ func (m *merge) judge(ctx context.Context) string {
 		m.driven = digest(diff)
 		return m.judge(ctx)
 	}
+	// The verdict is kept with what the judge read, so the user's answer on the card it leads to can say if it was right.
+	if m.yours() {
+		prompt := heard.prompt
+		if len(heard.flags) == 0 {
+			prompt = judge.Message(prompt, nil)
+		}
+		m.site.missed(judge.Keep(ctx, m.site.historyGit, judge.Case{
+			Session: m.at.Asked, Checklist: heard.criteria, Verdict: verdict, Rules: judge.Version(judge.Rules),
+			Prompt: prompt,
+		}))
+	}
 	return m.sentence(diff, heard, verdict)
+}
+
+// yours reports whether the task's repository is on the user's own GitHub account, whose work the judge keeps.
+func (j *job) yours() bool {
+	return strings.HasPrefix(j.hosted, judge.Owner+"/")
+}
+
+// historyGit runs git for the judge's history on hq's own machine, where the history's clone is made.
+func (s *server) historyGit(ctx context.Context, dir string, args ...string) (string, error) {
+	return (&job{site: s}).limited(ctx, gitTimeout, "", dir, "", "git", args...)
+}
+
+// missed keeps why hq could not read or write the judge's history, for the evening digest, until it next can.
+func (s *server) missed(err error) {
+	s.mu.Lock()
+	s.unkept = err
+	s.mu.Unlock()
 }
 
 // hearing is what the judge is shown of a change, the items its verdict marks, and whether the user grades it.
@@ -854,6 +882,12 @@ func (m *merge) hear(ctx context.Context, diff, fence string) (hearing, error) {
 		heard.due = gradesDue(grades, merged) && !m.held
 	}
 	heard.prompt += m.recall(ctx, diff, fence)
+	// The judge is shown its verdicts the user said were wrong, as cases. Without its history it judges all the same.
+	if m.yours() {
+		cases, err := judge.Recall(ctx, m.site.historyGit)
+		m.site.missed(err)
+		heard.prompt += judge.Shown(cases, fence)
+	}
 	// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
 	heard.prompt += "\nThe diff, between two lines that read " + fence + ":\n" + fence + "\n" + diff + "\n" + fence + "\n"
 	driven := m.driven == digest(diff)
@@ -862,7 +896,7 @@ func (m *merge) hear(ctx context.Context, diff, fence string) (hearing, error) {
 			"lines that read " + fence + ":\n" + fence + "\n" + m.drove + "\n" + fence + "\n"
 	}
 	if len(m.changed) > 0 || driven {
-		heard.prompt, heard.flags = m.shown(heard.prompt, driven), []string{"--input-format", "stream-json"}
+		heard.prompt, heard.flags = m.shown(heard.prompt, driven), streamed
 	}
 	return heard, nil
 }
