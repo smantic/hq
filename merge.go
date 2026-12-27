@@ -271,8 +271,8 @@ func (m *merge) finish(ctx context.Context, method string) string {
 	// The merge names the commit the checks passed on, so one the worker pushed since is not merged unchecked. It is
 	// never cut off by a cancel.
 	merging := []string{"pr", "merge", m.label, method, "--match-head-commit", m.tip}
-	// GitHub titles a squash of several commits with the pull request's title, the task's id. The worker's first commit
-	// names the change instead, as it does when it is the only one.
+	// GitHub titles a squash of several commits with the pull request's title, which leads with the task's number. The
+	// worker's first commit names the change instead, as it does when it is the only one.
 	titles, _ := m.git(ctx, m.task.Dir, "log", "--no-merges", "--reverse", "--format=%s", m.head+".."+m.before)
 	if title, _, _ := strings.Cut(titles, "\n"); method == squash && title != "" {
 		if m.task.Pull != 0 {

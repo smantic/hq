@@ -71,7 +71,7 @@ func TestWorkIsPushedWhereItsPullRequestComesFrom(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, string(made), string(pushed))
-			assert.Contains(t, log, "pr create --head factory:hq/"+id+" --base main --title "+id+" --body-file - --repo acme/greet\n")
+			assert.Contains(t, log, "pr create --head factory:hq/"+id+" --base main --title Task 1: .github/workflows/lint.yml --body-file - --repo acme/greet\n")
 			assert.Contains(t, log, "run watch 7 --repo acme/greet\n")
 
 			// The user's Accept merges the pull request from the fork.
@@ -247,13 +247,13 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 				assert.NotContains(t, page(started, cookie, "/tasks").body, `">On GitHub</a>`)
 				return
 			}
-			// The pull request goes from the task's branch into the repository's, titled with the task's id, with what the
-			// user wrote as its text. The Tasks page links to it without citing its number.
+			// The pull request goes from the task's branch into the repository's, titled with the task's number and the
+			// worker's commit, with what the user wrote as its text. The Tasks page links to it without citing its number.
 			assert.Contains(t, queue, `<a class="review" href="`+pullRequest+`">Review on GitHub</a>`)
 			// The card shows its pull request as that button alone, and not its address again in its text.
 			assert.Equal(t, 1, strings.Count(queue, pullRequest))
 			assert.Contains(t, page(started, cookie, "/tasks").body, `<a href="`+pullRequest+`">On GitHub</a>`)
-			assert.Contains(t, calls(t, bare), "pr create --head hq/"+id+" --base main --title "+id+" --body-file -")
+			assert.Contains(t, calls(t, bare), "pr create --head hq/"+id+" --base main --title Task 1: greeting.txt --body-file -")
 			body, err := os.ReadFile(filepath.Join(bare, "gh.body"))
 			require.NoError(t, err)
 			assert.Equal(t, greetingTask, string(body))
@@ -274,6 +274,58 @@ func TestFinishedWorkIsPushedToTheTasksOwnBranchForReview(t *testing.T) {
 			// The user's checkout is left as it was: the work reaches it through a pull from origin.
 			_, err = os.Stat(filepath.Join(repo, "greeting.txt"))
 			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	}
+}
+
+func TestPullRequestIsTitledWithItsTasksNumberAndWhatTheWorkDoes(t *testing.T) {
+	// worked commits with message in a worker's clone, as a worker does.
+	worked := func(t *testing.T, tree, message string) {
+		t.Helper()
+		require.NoError(t, exec.Command("git", "-C", tree, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+			"-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message).Run())
+	}
+	for _, test := range []struct {
+		name string
+		// work is what the worker does in its clone, tree, of the user's repository, repo.
+		work      func(t *testing.T, repo, tree string)
+		wantTitle string
+	}{
+		{"the worker's first commit names the work", func(t *testing.T, _, tree string) {
+			worked(t, tree, "End the greeting with an exclamation mark")
+			worked(t, tree, "Test the greeting's mark")
+		}, "Task 2: End the greeting with an exclamation mark"},
+		{"a long name keeps the whole words that fit", func(t *testing.T, _, tree string) {
+			worked(t, tree, "End the greeting with an exclamation mark, so that every line the program prints reads as a sentence")
+		}, "Task 2: End the greeting with an exclamation mark, so that every line the…"},
+		// A worker that only merged what reached GitHub has no commit of its own to name the work.
+		{"work with only a merge is named by its task", func(t *testing.T, repo, tree string) {
+			commit(t, repo, "notes.txt", "pushed since\n")
+			require.NoError(t, exec.Command("git", "-C", repo, "push", "-q", "origin", "main").Run())
+			require.NoError(t, exec.Command("git", "-C", tree, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+				"-c", "commit.gpgsign=false", "pull", "-q", "--no-ff", "--no-edit", "origin", "main").Run())
+		}, "Task 2: " + greetingTask},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			bare := origin(t, repo, "git@github.com:acme/greet.git")
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			// The task the work is for is the second one added.
+			earlier := assign(t, started, cookie, "Set the module up", repo)
+			setup := next(t, turns)
+			require.Equal(t, http.StatusSeeOther, cancel(started, cookie, earlier).status)
+			stopped(t, setup)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			test.work(t, repo, worker.dir)
+
+			worker.print <- typed(greetingDone)
+
+			waitForCard(t, started, cookie, "go test passes")
+			assert.Contains(t, calls(t, bare), "pr create --head hq/"+id+" --base main --title "+test.wantTitle+" --body-file -")
+			assert.Empty(t, turns)
 		})
 	}
 }
