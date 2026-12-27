@@ -47,6 +47,15 @@ func TestJudgeReadsOnlyWhatTheUserSentTheSession(t *testing.T) {
 		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Output of a tool"}]}}`,
 		`{"type":"attachment","attachment":{"type":"queued_command","prompt":"Also make it say goodbye.","commandMode":"prompt","origin":{"kind":"human"}}}`,
 		`{"type":"attachment","attachment":{"type":"queued_command","prompt":"<agent-message from=\"a1\">A subagent's report</agent-message>","commandMode":"prompt","isMeta":true,"origin":{"kind":"peer"}}}`,
+		// A project's coordinator relays the user's messages in its project chat, copied by the server, with notes of its own.
+		`{"type":"user","isMeta":true,"origin":{"kind":"task-notification","subkind":"projects-relay"},`+
+			`"message":{"role":"user","content":"<relay><cited author=\"user\">Say it twice.</cited><note>The coordinator's note</note></relay>"},`+
+			`"hearthRelayRows":[{"id":"cmsg_1","author_kind":"owner","author_role":"owner","where":"timeline","own_words":true,"text":"Say it twice."},`+
+			`{"id":"cmsg_2","author_kind":"agent","where":"timeline","text":"An agent's question"}]}`,
+		`{"type":"attachment","attachment":{"type":"queued_command","prompt":"<relay><cited author=\"user\">Yes, in capitals.</cited><note>The coordinator's queued note</note></relay>",`+
+			`"commandMode":"prompt","isMeta":true,"origin":{"kind":"task-notification","subkind":"projects-relay"},`+
+			`"hearthRelayRows":[{"id":"cmsg_3","author_kind":"agent","where":"timeline","text":"An agent's proposal"},`+
+			`{"id":"cmsg_4","author_kind":"owner","author_role":"owner","where":"timeline","text":"Yes, in capitals."}]}}`,
 		`{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"The session's summary of itself"}}`,
 		`{"type":"user","isSidechain":true,"message":{"role":"user","content":"A subagent's own task"}}`,
 		`{"type":"attachment","attachment":{"type":"instructions","files":[{"path":"/work/CLAUDE.md","type":"Project","content":"Commit titles start with greet:"}]}}`,
@@ -74,6 +83,8 @@ func TestJudgeReadsOnlyWhatTheUserSentTheSession(t *testing.T) {
 		sent := []int{
 			strings.Index(handed, "Make hello.txt greet the world."),
 			strings.Index(handed, "Also make it say goodbye."),
+			strings.Index(handed, "Say it twice."),
+			strings.Index(handed, "Yes, in capitals."),
 			strings.Index(handed, "Keep it to one line."),
 		}
 		assert.NotContains(t, sent, -1)
@@ -82,6 +93,7 @@ func TestJudgeReadsOnlyWhatTheUserSentTheSession(t *testing.T) {
 		for _, unsent := range []string{
 			"Context Claude Code added", "every test passes", "Output of a tool", "A subagent's report",
 			"The session's summary of itself", "A subagent's own task", "A line half writ",
+			"The coordinator's note", "An agent's question", "The coordinator's queued note", "An agent's proposal",
 		} {
 			assert.NotContains(t, handed, unsent)
 		}

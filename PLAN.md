@@ -437,6 +437,7 @@ One line for each piece. A new piece is a new line at the end.
 - The judge command keeps each answer in his private history, reads at the session's next ask whether his words since say the answer was right, and shows the judge the 10 newest answers he said were wrong. Work in a repository not on his GitHub account keeps nothing.
 - hq's judge keeps its verdicts on his own repositories in the same history, with his Accept or send-back words on the card a verdict put up. Once a week at most, with the loops, a trial writes one change to the judge's rules from the verdicts he said were wrong, judges his 20 newest verdicts again with it, and proposes it only when it agrees with him more and passes no work the rules caught. The evening digest says how often the judge agreed with him that week.
 - The judge's history says whether each answer's work showed in pictures. An ask about such work, in `hq` or a session, shows the judge his 10 newest rulings on work that showed, whichever way they went, in place of `hq`'s own list of his grades.
+- In a thread of a claude.ai project, the judge command also reads his messages the project relays to the session, as its server copied them, and never the notes or words of an agent passed with them.
 
 ### Tests
 

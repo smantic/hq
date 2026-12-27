@@ -637,19 +637,27 @@ type record struct {
 	Message   struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
+	Relayed    []relayed `json:"hearthRelayRows"`
 	Attachment struct {
-		Type   string          `json:"type"`
-		Meta   bool            `json:"isMeta"`
-		Prompt json.RawMessage `json:"prompt"`
-		Files  []struct {
+		Type    string          `json:"type"`
+		Meta    bool            `json:"isMeta"`
+		Prompt  json.RawMessage `json:"prompt"`
+		Relayed []relayed       `json:"hearthRelayRows"`
+		Files   []struct {
 			Path    string `json:"path"`
 			Content string `json:"content"`
 		} `json:"files"`
 	} `json:"attachment"`
 }
 
-// said reads each turn sent to the session the command runs in, and the project rules it started with, from its record.
-// It leaves out replies, tools' output, summaries, its agents' reports and turns Claude Code marks as its own.
+// relayed is a message that a project on claude.ai passed to the session, as its server copied it, with who wrote it.
+type relayed struct {
+	Author string `json:"author_kind"`
+	Text   string `json:"text"`
+}
+
+// said reads each turn sent to the session the command runs in, the user's messages a project relayed to it, and its
+// project rules, from its record. It leaves out replies, tools' output, summaries and other agents' words.
 func said() ([]string, string, error) {
 	file, err := own()
 	if err != nil {
@@ -690,6 +698,11 @@ func said() ([]string, string, error) {
 		}
 		if strings.TrimSpace(sent) != "" {
 			turns = append(turns, sent)
+		}
+		for _, row := range slices.Concat(said.Relayed, said.Attachment.Relayed) {
+			if row.Author == "owner" && strings.TrimSpace(row.Text) != "" {
+				turns = append(turns, row.Text)
+			}
 		}
 	}
 	if len(turns) == 0 {
