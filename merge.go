@@ -138,7 +138,7 @@ func (j *job) land(ctx context.Context, asked entry) (position, error) {
 	}
 	return position{
 		Turn: sentBack + j.at.Note + debugging[j.at.Cause], Streak: streak,
-		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
+		Rejected: j.at.Rejected, Reason: j.at.Reason, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
 		Merge: j.at.Merge,
 	}, nil
 }
@@ -776,8 +776,8 @@ func (m *merge) judge(ctx context.Context) string {
 		return ""
 	}
 	// The diff is another agent's text. A marker it cannot guess keeps it from passing for the end of the diff.
-	heard, err := m.hear(ctx, diff, rand.Text())
-	// Work its judge could not hold to the user's principles and grades is the user's to weigh.
+	heard, err := m.hear(diff, rand.Text())
+	// Work its judge could not hold to the user's principles is the user's to weigh.
 	if err != nil {
 		m.at.Cause = toolFailed
 		return "Not merged: " + err.Error()
@@ -816,8 +816,8 @@ type hearing struct {
 }
 
 // hear is what the judge is shown of the diff, fenced by fence: what was asked, the user's principles, and for a
-// change that shows, the rules of their design standard, their grades and the pictures.
-func (m *merge) hear(ctx context.Context, diff, fence string) (hearing, error) {
+// change that shows, the rules of their design standard and the pictures.
+func (m *merge) hear(diff, fence string) (hearing, error) {
 	heard := hearing{prompt: m.brief, criteria: m.task.Criteria}
 	if m.at.Accepted != "" {
 		heard.prompt, heard.criteria = heard.prompt+resolvedAsk, nil
@@ -837,7 +837,7 @@ func (m *merge) hear(ctx context.Context, diff, fence string) (hearing, error) {
 	if stated := principles(document, exchanges); stated != "" {
 		heard.prompt += "\nPrinciples the user has stated:\n" + stated
 	}
-	// A change that shows is held to each rule of the user's design standard, in their words, and to their grades.
+	// A change that shows is held to each rule of the user's design standard, in their words.
 	grades, merged, err := m.site.grading()
 	if err != nil {
 		return hearing{}, fmt.Errorf("hq could not read your grades of earlier changes: %w", err)
@@ -850,10 +850,8 @@ func (m *merge) hear(ctx context.Context, diff, fence string) (hearing, error) {
 	// A change that shows goes to the user to grade, with the judge's verdict kept from them, whenever that verdict would
 	// act alone: until the judge agrees with their grades, and now and then after.
 	if len(m.changed) > 0 {
-		heard.prompt += m.taste(grades)
 		heard.due = gradesDue(grades, merged) && !m.held
 	}
-	heard.prompt += m.recall(ctx, diff, fence)
 	// The judge reads what was asked and the diff, never the worker's report, so the worker cannot argue its case.
 	heard.prompt += "\nThe diff, between two lines that read " + fence + ":\n" + fence + "\n" + diff + "\n" + fence + "\n"
 	driven := m.driven == digest(diff)
@@ -912,7 +910,7 @@ func (m *merge) sentence(diff string, heard hearing, verdict judge.Verdict) stri
 	if heard.due {
 		return m.grade(wouldSendBack + found)
 	}
-	m.at.Rejected, m.at.Reason, m.at.Since = rejected, reason, m.before
+	m.at.Rejected, m.at.Reason = rejected, reason
 	return "Not merged. The judge: " + found
 }
 
@@ -964,29 +962,6 @@ func (s *server) grading() ([]entry, int, error) {
 func approved(answer string) bool {
 	does, _, change := asks(answer)
 	return does == accept && change == ""
-}
-
-// taste is what the judge is shown of the user's last grades: each task in its words, and what the user did with it.
-func (m *merge) taste(grades []entry) string {
-	if len(grades) == 0 {
-		return ""
-	}
-	shown := "\nThe user's own grades of earlier changes that showed on the pages, newest first:\n"
-	for _, done := range slices.Backward(grades[max(0, len(grades)-gradesNeeded):]) {
-		m.site.mu.Lock()
-		task, _ := load(m.site.tasks, done.Session)
-		m.site.mu.Unlock()
-		answer := "They sent it back: " + flat(done.Answer)
-		if approved(done.Answer) {
-			answer = "They merged it."
-		}
-		// A grade outlives its task, which may have been removed.
-		if task.Subject != "" {
-			answer = "Task: " + flat(task.Subject) + " " + answer
-		}
-		shown += "- " + answer + "\n"
-	}
-	return shown
 }
 
 // designRules are the rules of the user's design standard, the bold words of each numbered item under their
@@ -1097,23 +1072,6 @@ func (m *merge) drive(ctx context.Context) string {
 		m.at.Artifacts = append(m.at.Artifacts, filepath.Join(scratch, "drive", name))
 	}
 	return ""
-}
-
-// recall is what the judge is shown of the last time it turned this work down: its reason then, and what the worker
-// changed since. It is nothing when there was none, or when that change cannot be read, is empty or does not fit.
-func (m *merge) recall(ctx context.Context, diff, fence string) string {
-	if m.at.Reason == "" || m.at.Since == "" {
-		return ""
-	}
-	since, err := m.git(ctx, m.task.Dir, "diff", "--text", "--no-ext-diff", "--no-textconv", m.at.Since, m.before)
-	if err != nil || since == "" || len(diff)+len(since) > judge.Limit {
-		return ""
-	}
-	// Its own earlier reason is model text shaped by a diff, so it is fenced like the diff. The whole diff still follows.
-	return "\nYou turned this work down before. Your reason then, between two lines that read " + fence + ":\n" +
-		fence + "\n" + m.at.Reason + "\n" + fence + "\n" +
-		"\nWhat the worker changed since, between two lines that read " + fence + ":\n" + fence + "\n" + since + "\n" +
-		fence + "\n"
 }
 
 // script runs the repository's CI script on the worker's commit, in the worker's clone and on its machine, where the

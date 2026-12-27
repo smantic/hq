@@ -1874,7 +1874,7 @@ func (s *server) principlePage(w http.ResponseWriter, r *http.Request) {
 		unshown(w, r, "Principles", err)
 		return
 	}
-	// The user's grades are the judge's examples of their taste, newest first, each with the task and its pictures.
+	// The user's grades of changes that showed, newest first, each with the task and its pictures.
 	type grade struct {
 		entry
 		Task     string

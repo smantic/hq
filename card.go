@@ -181,7 +181,7 @@ func (j *job) unblocked(asked entry, card *held, fix entry) (position, bool) {
 	}
 	j.site.amend(j.task.ID, func(stored *entry) { stored.Sent++ })
 	return position{
-		Turn: j.at.Turn, Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since,
+		Turn: j.at.Turn, Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason,
 	}, true
 }
 
@@ -297,7 +297,7 @@ func (j *job) clash(ctx context.Context, base string, asked entry, card *held) (
 	j.site.amend(j.task.ID, func(stored *entry) { stored.Sent++ })
 	return position{
 		Turn:   sentBack + sent + conflictAdvice,
-		Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since,
+		Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason,
 	}, true
 }
 
@@ -582,7 +582,7 @@ func (j *job) settle(ctx context.Context, asked entry) (position, error) {
 // onward is the worker's next turn, with j.at.Turn as its text and what the task has been through so far.
 func (j *job) onward() position {
 	return position{
-		Turn: j.at.Turn, Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since,
+		Turn: j.at.Turn, Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason,
 		Accepted: j.at.Accepted, Conflicts: j.at.Conflicts, Merge: j.at.Merge,
 	}
 }

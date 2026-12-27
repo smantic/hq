@@ -247,7 +247,7 @@ func (j *job) spent() position {
 		Phase: waiting, By: device, Turn: j.at.Turn, Streak: j.at.Streak, Kind: failure, Cause: exhausted,
 		Report:  "Add to this task's budget? It has used " + amount(stored.Total, stored.Budget) + ".",
 		Options: []string{more, closeTask}, Recommend: more,
-		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
+		Rejected: j.at.Rejected, Reason: j.at.Reason, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
 		Merge: j.at.Merge,
 	}
 }
@@ -549,7 +549,7 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 	next := position{
 		Phase: settling, By: orchestrator, Turn: j.at.Turn, Streak: j.at.Streak,
 		Kind: review, Report: run.Report, Options: []string{accept},
-		Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
+		Rejected: j.at.Rejected, Reason: j.at.Reason, Accepted: j.at.Accepted, Conflicts: j.at.Conflicts,
 		Merge: j.at.Merge,
 	}
 	var exit *exec.ExitError
@@ -570,7 +570,7 @@ func (j *job) submit(ctx context.Context, run result, failed error) position {
 	case run.Status == asksSecret:
 		told, err := j.keep(ctx, strings.TrimSpace(run.Secret))
 		if err == nil {
-			return position{Turn: told, Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason, Since: j.at.Since}
+			return position{Turn: told, Streak: j.at.Streak, Rejected: j.at.Rejected, Reason: j.at.Reason}
 		}
 		next.Kind, next.Options, next.Cause = failure, []string{retry}, toolFailed
 		next.Report = "hq could not make the secret the worker asked for.\n\n" + wentWrong + err.Error()
