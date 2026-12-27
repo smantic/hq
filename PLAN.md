@@ -256,6 +256,7 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 2026-12-27:
 
 - "does the judge save history? I want the judge to get smarter over time". He chose a history in a private repository, and once it was built he reversed it: "Ok we are not going to let the judge have its own memory. turns out that is harmful". The judge keeps no history of its answers or of what he said of them.
+- "I dont PRs to be labeled A UUID. but they can be given a task number and a short description that fits into the pr title". A task's pull request is titled with its number and a short name for its work, not with the task's id.
 
 ## Status
 
@@ -432,6 +433,7 @@ One line for each piece. A new piece is a new line at the end.
 - A tailnet connection that its device reset before `hq` read it lets no device in and leaves `hq` serving, as such a connection has no address left. On 2026-12-26 one crashed `hq` in an image build on ripper.
 - Budgets are in dollars at API prices, counted from each task's own runs, so the same work always costs the same. A share is its percent of the week's limit as `hq` measures it in `<store>/week.json`: for each reading of the meter, the dollars of its runs that began there or above over how far the meter has climbed since, plus a whole percent for rounding, the largest result taken. A fall of the meter in a week restarts the measure with what it had as its least, and a new week starts a new one. Tasks that wait for their share start once the measure gives them room.
 - The judge is a package of its own, `judge`, that needs nothing of `hq`, and `go run github.com/smantic/hq/cmd/judge@latest` asks it from any Claude Code session whether his instructions were followed. The module is named `github.com/smantic/hq` so the command runs from GitHub.
+- A task's pull request is titled "Task 12: " and the name of its worker's first commit, cut to the whole words of 72 characters, or what he wrote when the work's only commits are merges.
 
 ### Tests
 
@@ -753,6 +755,7 @@ Claude made these. They are his to overrule. A new call is a new line at the end
 - His words of 2026-12-23, "I want only high level issues to be surfaced to me", and his "Yes, both" of 2026-12-24 on having `hq` fix failed checks itself, are read as replacing his choice of 2026-11-20 that a check failing on the repository's branch too comes to him on a card. Such work now waits on a task to fix CI or `hq`, and `hq`'s own run of the CI script is compared with the branch the same way.
 - A choice is his only when the answer the orchestrator would give changes a decision of his or what he asked for, cannot be undone or needs more budget. One where only an answer it would not give leaves part of his ask out is a detail. On 2026-12-25 the wallet's README task asked him whether to describe every command, though his goal said every command and the answer it recommended kept that.
 - The judge starts fresh on each look, in `hq` too: it is shown none of his grades, and not its own earlier reason when it looks again at work it turned down. His words of 2026-12-27 on the judge's memory are read as covering these two. Go still counts his grades to decide which changes are his, and the send-back rules still keep the last reason.
+- A pull request's title spells out "Task 12" rather than "#12", which GitHub would link to its own pull request 12. Its short description is the worker's first commit, which already names a squash of the work, rather than a new name written by a model. Pull requests opened before keep their titles.
 
 ## Risks
 

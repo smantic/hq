@@ -183,17 +183,7 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 		return shown, "", err
 	}
 	if state != opened {
-		var branch string
-		branch, err = j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
-		if err != nil {
-			return shown, "", errors.New("the repository is not on a branch, so a pull request has nothing to go into")
-		}
-		// The body goes on stdin: what the user wrote can be longer than one argument may be.
-		link, err = j.gh(
-			ctx, gitTimeout, j.task.Subject,
-			"pr", "create", "--head", j.label, "--base", branch, "--title", j.task.ID, "--body-file", "-",
-		)
-		link = link[strings.LastIndex(link, "\n")+1:]
+		link, err = j.open(ctx, fork, commit)
 	}
 	// The Tasks page names the task's pull request by its number, the last part of its address.
 	number, unread := strconv.Atoi(link[strings.LastIndex(link, "/")+1:])
@@ -202,6 +192,33 @@ func (j *job) publish(ctx context.Context, commit string, hidden bool) (string, 
 		j.site.amend(j.task.ID, func(stored *entry) { stored.Pull = number })
 	}
 	return shown, link, err
+}
+
+// open opens the task's pull request into the branch the repository is on, and returns its address. Its title is the
+// task's number and the worker's first commit of its own, which names a squash of it too.
+func (j *job) open(ctx context.Context, fork, commit string) (string, error) {
+	branch, err := j.git(ctx, j.task.Dir, "symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil {
+		return "", errors.New("the repository is not on a branch, so a pull request has nothing to go into")
+	}
+	named, _ := j.git(
+		ctx, j.task.Dir, "log", "--first-parent", "--no-merges", "--reverse", "--format=%s", fork+".."+commit,
+	)
+	named, _, _ = strings.Cut(named, "\n")
+	j.site.mu.Lock()
+	tasks, err := answered(j.site.tasks)
+	j.site.mu.Unlock()
+	if err != nil {
+		return "", fmt.Errorf("read the tasks to number this one: %w", err)
+	}
+	// GitHub links a number after a hash sign in a title to its own pull request of that number, so it follows "Task".
+	title := "Task " + strconv.Itoa(numbers(tasks)[j.task.ID]) + ": " + shortened(cmp.Or(named, flat(j.task.Subject)), 72)
+	// The body goes on stdin: what the user wrote can be longer than one argument may be.
+	link, err := j.gh(
+		ctx, gitTimeout, j.task.Subject,
+		"pr", "create", "--head", j.label, "--base", branch, "--title", title, "--body-file", "-",
+	)
+	return link[strings.LastIndex(link, "\n")+1:], err
 }
 
 // published is what GitHub has, as rev-list arguments that leave it out: origin's branches as they are now, since a

@@ -472,7 +472,7 @@ Each time a worker reports that it is finished, `hq` pushes its commits to the b
 
 A fork needs the token to make the fork and push to it, workflows included. A `gh auth login` with the `repo` and `workflow` scopes can.
 
-The pull request is titled with the task's id, so a pull request and its task are found by the same name.
+The pull request is titled with the task's number, as the Tasks page shows it, and the name of the worker's first commit, such as "Task 12: End the greeting with a period". The number follows the word "Task", since GitHub links "#12" in a title to its own pull request 12. A name past 72 characters keeps the whole words that fit. Work whose only commits are merges is named by what you wrote instead. A pull request keeps the title it was opened with.
 
 A worker's question links its task's pull request too, while that pull request is open. A question from a task with no open pull request has no link.
 
@@ -851,7 +851,7 @@ A merge, yours or the orchestrator's, has the same steps:
 14. A repository's CI script is `.github/scripts/ci`, run with no arguments. `hq` runs it in the worker's worktree, where the worker runs, without `hq`'s GitHub token, for at most 30 minutes. If it fails, the work goes back to the worker with the end of what it printed, with no card. In this repository it runs `go vet`, `go test -race`, `golangci-lint`, `.github/scripts/check-comments`, a check that every action and base image is pinned, and `deadcode -test ./...`, and `lint.yml` and `image.yml` call it for their steps, so `hq` checks a worker's commit as CI does.
 15. All the CI script prints is kept in `.hq-scratch/ci.log` in the worker's worktree, and the work goes back with the name of that file. So a worker can find a failing test's name there when the end of the log does not hold it.
 16. After the checks and before the judge, the orchestrator runs a repository's screens script, `.github/scripts/screens`, on what would land and on your branch (see [Changes that show on the pages](#changes-that-show-on-the-pages)).
-17. A squash merge is named by the worker's first commit, with the pull request's number after it, as GitHub names a squash of one commit. The pull request's own title is the task's id.
+17. A squash merge is named by the worker's first commit, with the pull request's number after it, as GitHub names a squash of one commit. The pull request's own title leads with the task's number.
 18. When the CI script fails on the work, `hq` runs it on your branch too, in a clone of the commit the work was merged with, where workers run. If it fails there as well, the work waits with no card on a task to fix CI or `hq`, as in step 10. A task on another machine is not compared and goes back to its worker, as is work whose script could not be run on your branch.
 19. Work in one repository that checks stop this way waits on the one task open to fix them there, so a fault on your branch gets one task, not one for each task it stops.
 20. When no run has started 30 seconds after the push, `hq` first checks whether the pull request would merge, as in steps 5 and 12. GitHub runs no workflow on a pull request that conflicts with your branch. When your branch moved since `hq`'s merge, the steps run again with the branch as it is now, so a worker is sent the conflict with what your branch holds then. Otherwise that work goes back to its worker as in step 12. Either way the pull request is not reopened.
