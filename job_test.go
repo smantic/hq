@@ -14,21 +14,15 @@ import (
 
 func TestOrchestratorsTurnsForATaskCountAgainstItsBudget(t *testing.T) {
 	turns, checks := readers(t)
-	repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
 	started := start(t, t.TempDir(), t.TempDir())
 	cookie := pair(t, started)
-	first := assign(t, started, cookie, greetingTask, repo)
-	next(t, checks).print <- typed(`{"questions":[]}`)
-	// The first task measures a point: 2 of them cost a dollar.
-	begin(t, turns, first).print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(greetingAsk, "1")
-	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
-	second := assign(t, started, cookie, "Greet in French", repo)
+	id := assign(t, started, cookie, greetingTask, repository(t))
 
-	// The orchestrator's read of the second task costs 50 cents, which is a point.
+	// The orchestrator's read of the task costs 50 cents.
 	next(t, checks).print <- costing(`{"questions":[],"budget":3}`, "0.5")
 
-	begin(t, turns, second)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 1 of 3 points</span>")
+	begin(t, turns, id)
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used $0.50 of $3</span>")
 }
 
 func TestOrchestratorsTurnRefusedAtAUsageLimitRunsAgainOnceItResets(t *testing.T) {

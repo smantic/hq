@@ -187,6 +187,8 @@ const (
 	pause    = 2 * time.Second
 	// What claude says when it is asked to resume a session it has no transcript of.
 	sessionLost = "No conversation found with session ID"
+	// resumeFlag runs a turn in a session that exists, whose cost Claude Code then gives with its earlier runs counted in.
+	resumeFlag = "--resume"
 	// Temporal carries about two megabytes in one result. Less than the whole of what a command printed would be read as
 	// all of it.
 	carriedLimit = 1 << 20
@@ -194,8 +196,6 @@ const (
 	signInNotice = 10 * 24 * time.Hour
 	// A wait for a usage limit lasts at least this long, so a reset time that has already passed cannot spin.
 	shortestWait = time.Second
-	// The weekly limit's window.
-	weekly = 7 * 24 * time.Hour
 
 	resolvedAsk = "\nThe user read this work and accepted it. The repository's branch then changed the same lines, " +
 		"and the worker resolved the conflicts. The diff runs from git's merge of the accepted work, " +
@@ -243,9 +243,8 @@ const (
 	unblockSchema = `{"type":"object","properties":{"text":{"type":"string"},"dir":{"type":"string"},` +
 		`"budget":{"type":"number"}},"required":["text","dir","budget"]}`
 	// budgetRule is how the orchestrator gives a budget to a task it reads or words.
-	budgetRule = "Set budget to the points of the user's weekly limit you recommend the task may use, " +
-		"a point being one percent of that limit, judged from what the closed tasks you are shown used: " +
-		"its worker stops there, and the user is asked for more. "
+	budgetRule = "Set budget to the dollars you recommend the task's tokens may cost at API prices, " +
+		"judged from what the closed tasks you are shown cost: its worker stops there, and the user is asked for more. "
 
 	checklist = "\n\nhq checks your finished work against this list:\n- "
 
@@ -438,12 +437,18 @@ var errTurns = errors.New(
 	"the run was stopped: it reached " + strconv.Itoa(turnCap) + " turns, the most hq gives one run of a worker",
 )
 
-// spend is what one run reported: its session's cost so far in dollars as Claude Code estimates them, the points of the
-// weekly limit that moved while it ran and when that week ends, and when the usage limit that refused the run resets.
+// spend is what one run reported: its session's cost so far in dollars at API prices as Claude Code counts them, when
+// it began, the week's meter as it read it and when that week ends, and when the usage limit that refused it resets.
 type spend struct {
-	Dollars, Points float64
-	Week, Refused   time.Time
+	Dollars float64
+	// Meter is nil for a run that did not read one week's meter from its first reply, or that ran on a machine another
+	// account may be signed in on.
+	Meter                *meter
+	Began, Week, Refused time.Time
 }
+
+// meter is how much of the weekly limit was used as a run read it, as a fraction: at its first reply, and at its last.
+type meter struct{ First, Last float64 }
 
 // rulesVersion names the rules hq gives its agents as they are in this build, so the review of hq's work can tell one
 // version's tasks from another's.

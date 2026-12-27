@@ -1048,8 +1048,8 @@ func (m *merge) drive(ctx context.Context) string {
 	stored, unread := load(m.site.tasks, m.task.ID)
 	m.site.mu.Unlock()
 	limit := driveDollars
-	if left, _ := remaining(allowed, stored); left > 0 && allowed.Rate > 0 {
-		limit = min(limit, max(left*allowed.Rate, 0.01))
+	if left, _ := remaining(allowed, stored); left > 0 {
+		limit = min(limit, max(left, 0.01))
 	}
 	used := stored.Budget > 0 && stored.Total >= stored.Budget || allowed.Share > 0 && allowed.Used >= allowed.Share
 	if errors.Join(unknown, unread) == nil && used {
@@ -1073,7 +1073,7 @@ func (m *merge) drive(ctx context.Context) string {
 			"--max-budget-usd", strconv.FormatFloat(limit, 'f', 2, 64),
 			"--settings", `{"env":{"TMPDIR":`+string(temporary)+`}}`, "--append-system-prompt", driveRules,
 		)
-		m.charge(spent.Dollars)
+		m.charge(spent, spent.Dollars)
 		m.refused = spent.Refused
 		// The drive's pictures go to the worktree, which outlives the clone.
 		_, copied := m.site.run(

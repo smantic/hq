@@ -556,6 +556,125 @@ func TestWorkerRefusedAtAUsageLimitRunsTheSameTurnOnceItResets(t *testing.T) {
 	assert.Contains(t, string(stored), "turns: 2\n")
 }
 
+func TestShareFollowsTheWeeksLimitAsHqMeasuresIt(t *testing.T) {
+	week := time.Now().Add(72 * time.Hour).Truncate(time.Second).UTC()
+	ended := time.Now().Add(-time.Hour).Truncate(time.Second).UTC()
+	// run is one run of the worker: the week's meter at its first reply and at its last, when that week ends, the
+	// session's cost after it, and the next run's --max-budget-usd, empty for no cap.
+	type run struct {
+		first, last float64
+		ends        time.Time
+		cost, limit string
+	}
+	for _, test := range []struct {
+		name string
+		runs []run
+	}{
+		// From 20%, $1 moved the meter at most 3 points: the week is at least $33.33, and the share of 10% is $3.33.
+		// From 20% again, $1.50 moved it at most 4 points, which gives $37.50: the larger.
+		{"TheMeterClimbs", []run{{0.2, 0.22, week, "1", "2.33"}, {0.22, 0.23, week, "1.5", "2.25"}}},
+		// The meter jumped to 40%. From there 50 cents moved it at most 2 points, so the week is $25 now, not $33.33.
+		{"TheLimitIsCut", []run{{0.2, 0.22, week, "1", "2.33"}, {0.4, 0.41, week, "1.5", "1.00"}}},
+		// The meter fell to 5%, so the week keeps its $33.33 and is measured again from there. From 6%, $2 moved it at
+		// most 5 points, which gives $40.
+		{"TheMeterFalls", []run{{0.2, 0.22, week, "1", "2.33"}, {0.05, 0.06, week, "1.1", "2.23"}, {0.06, 0.1, week, "3.1", "0.90"}}},
+		// A week that has ended caps nothing. The new one is measured from its own runs alone: 20 cents moved its meter at
+		// most 2 points, so it is at least $10.
+		{"ANewWeekBegins", []run{{0.2, 0.22, ended, "1", ""}, {0.01, 0.02, week, "1.2", "0.80"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			turns := agents(t)
+			repo := repository(t)
+			started := start(t, t.TempDir(), t.TempDir())
+			cookie := pair(t, started)
+			id := assign(t, started, cookie, greetingTask, repo)
+			worker := begin(t, turns, id)
+			require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "10").status)
+			asked := ""
+			for _, step := range test.runs {
+				worker.print <- limits(step.first, step.ends) + "\n" + limits(step.last, step.ends) + "\n" + costing(greetingAsk, step.cost)
+				latest := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+				require.NotEqual(t, asked, latest)
+				asked = latest
+				require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+
+				worker = next(t, turns)
+
+				if step.limit == "" {
+					assert.NotContains(t, worker.flags, "--max-budget-usd")
+				} else {
+					assert.Contains(t, worker.flags, "--max-budget-usd\n"+step.limit+"\n")
+				}
+			}
+		})
+	}
+}
+
+func TestOrchestratorsTurnsMeasureTheWeekToo(t *testing.T) {
+	turns, checks := readers(t)
+	repo, week := repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	read := next(t, checks)
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "10").status)
+
+	// The orchestrator's read of the task cost 50 cents, from 20% to 21%.
+	read.print <- limits(0.2, week) + "\n" + limits(0.21, week) + "\n" + costing(`{"questions":[]}`, "0.5")
+
+	// 50 cents moved the meter at most 2 points, so the week is at least $25, and the share of 10% is $2.50. The read
+	// used 50 cents of it.
+	assert.Contains(t, begin(t, turns, id).flags, "--max-budget-usd\n2.00\n")
+}
+
+func TestTaskWaitingForItsShareStartsOnceTheMeasureGivesItRoom(t *testing.T) {
+	turns := agents(t)
+	repo, other, week := repository(t), repository(t), time.Now().Add(72*time.Hour).Truncate(time.Second).UTC()
+	started := start(t, t.TempDir(), t.TempDir())
+	cookie := pair(t, started)
+	id := assign(t, started, cookie, greetingTask, repo)
+	// Other sessions moved the meter alongside this run: from 10%, $3 moved it at most 7 points, which gives $42.86.
+	begin(t, turns, id).print <- limits(0.1, week) + "\n" + limits(0.16, week) + "\n" + costing(greetingAsk, "3")
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "5").status)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	waits := "starts " + week.Local().Format("Jan 2 at 3:04 PM")
+	require.Eventually(t, func() bool { return strings.Contains(page(started, cookie, "/tasks").body, waits) }, patience, tick)
+
+	// A task in another repository, run alone, moves the meter at most 2 points for $2: the week is at least $100.
+	begin(t, turns, assign(t, started, cookie, "Greet in French", other)).print <- limits(0.16, week) + "\n" + limits(0.17, week) + "\n" + costing(greetingAsk, "2")
+
+	// The share of 5% is $5 now, with room past the $3 used, so the waiting turn runs.
+	again := next(t, turns)
+	assert.Contains(t, again.flags, "--resume\n"+id+"\n")
+	assert.Equal(t, "Period", again.stdin)
+	assert.NotContains(t, page(started, cookie, "/tasks").body, waits)
+}
+
+func TestRunOnAMachineOfAnotherAccountLeavesTheWeeksMeasureAlone(t *testing.T) {
+	turns := agents(t)
+	repo, mine, address := repository(t), repository(t), temporal(t)
+	week := time.Now().Add(72 * time.Hour).Truncate(time.Second).UTC()
+	started := start(t, t.TempDir(), t.TempDir(), "-temporal", address)
+	runner(t, address, "lime")
+	cookie := pair(t, started)
+	// lime may be signed in to another account, whose meter its run reads.
+	begin(t, turns, delegate(t, started, cookie, greetingTask, repo, "lime")).print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" +
+		costing(`{"status":"needs_decision","report":"Which word should the greeting start with?","options":["Hello","Hi"]}`, "1")
+	waitForCard(t, started, cookie, "Which word should the greeting start with?")
+	id := assign(t, started, cookie, "Greet in French", mine)
+	worker := begin(t, turns, id)
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, mine, "", "10").status)
+	worker.print <- limits(0.22, week) + "\n" + limits(0.23, week) + "\n" + costing(greetingAsk, "0.5")
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+
+	// Only hq's own run measured the week: 50 cents moved its meter at most 2 points, so it is at least $25. The share
+	// of 10% is $2.50, and $2 of it is left.
+	assert.Contains(t, next(t, turns).flags, "--max-budget-usd\n2.00\n")
+}
+
 func TestSignInPushIsNotSentAgainAfterARestart(t *testing.T) {
 	turns := agents(t)
 	repo, address, store, home := repository(t), temporal(t), t.TempDir(), t.TempDir()
@@ -609,10 +728,12 @@ func TestRunnerCarriesAWorkersUsageAndResultHowEverMuchItPrinted(t *testing.T) {
 	id := assign(t, started, cookie, greetingTask, repo)
 
 	// A file the worker read is in its stream, more than Temporal carries in one result.
-	begin(t, turns, id).print <- `{"type":"user","message":{"content":"` + strings.Repeat("x", 2<<20) + `"}}` + "\n" + limits(0.2, week) + "\n" + limits(0.23, week) + "\n" + typed(greetingAsk)
+	begin(t, turns, id).print <- `{"type":"user","message":{"content":"` + strings.Repeat("x", 2<<20) + `"}}` + "\n" + limits(0.2, week) + "\n" + limits(0.23, week) + "\n" + costing(greetingAsk, "1")
 
-	waitForCard(t, started, cookie, "Which mark should the greeting end with?")
-	stored, err := os.ReadFile(filepath.Join(store, "tasks", id+".md"))
-	require.NoError(t, err)
-	assert.Contains(t, string(stored), "used: 3\n")
+	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
+	require.Equal(t, http.StatusSeeOther, allot(started, cookie, repo, "", "10").status)
+	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Period"}}).status)
+	// The run on the workers' machine measured the week: $1 moved the meter at most 4 points, so it is at least $25.
+	// The share of 10% is $2.50, and $1.50 of it is left.
+	assert.Contains(t, next(t, turns).flags, "--max-budget-usd\n1.50\n")
 }

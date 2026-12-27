@@ -24,7 +24,7 @@ const (
 	answerAsk = "Answer the worker's question, or leave it to the user.\n"
 )
 
-// figure finds the first number in an answer that gives a task more points.
+// figure finds the first number in an answer that gives a task more dollars.
 var figure = regexp.MustCompile(`\d+(\.\d+)?`)
 
 // wait puts the result on the queue as a card and waits for what ends the wait: the user's answer, the merge of the
@@ -198,9 +198,9 @@ func (j *job) card(asked entry) *held {
 	if j.at.Advice != accept {
 		offered.Recommended = cmp.Or(j.at.Recommend, j.at.Advice)
 	}
-	// Typed words wait for points on a task that used its budget, so only a number is asked for there.
+	// Typed words wait for dollars on a task that used its budget, so only a number is asked for there.
 	if j.at.Cause == exhausted {
-		offered.Question = "How many points? Its worker goes on with them. Pick an answer, or type another number."
+		offered.Question = "How many dollars more? Its worker goes on with them. Pick an answer, or type another amount."
 	}
 	card := &held{entry: asked, Link: j.at.Link, Choices: []choice{offered}, done: make(chan string, 1)}
 	// A worktree on another machine is not on hq's disk to be read, and a file of any other kind is not shown.
@@ -350,14 +350,14 @@ func (j *job) follow(ctx context.Context, asked entry, answer string) position {
 			j.at.Merge, answer = cmp.Or(method, accept), cmp.Or(change, accept)
 		}
 	}
-	// Points given to a task that has used its budget are added to what it has used, and the same turn runs again.
-	// Other words are the worker's next turn, which waits for points.
+	// Dollars given to a task that has used its budget are added to what it has used, and the same turn runs again.
+	// Other words are the worker's next turn, which waits for dollars.
 	if j.at.Cause == exhausted {
-		points, err := strconv.ParseFloat(figure.FindString(answer), 64)
-		if err == nil && points > 0 {
-			// Rounded up to a tenth, the budget reads as the points it was given.
+		dollars, err := strconv.ParseFloat(figure.FindString(answer), 64)
+		if err == nil && dollars > 0 {
+			// To the cent, the budget reads as the dollars it was given.
 			j.site.amend(j.task.ID, func(stored *entry) {
-				stored.Budget = math.Ceil((max(stored.Budget, stored.Total)+points)*10) / 10
+				stored.Budget = math.Round((max(stored.Budget, stored.Total)+dollars)*100) / 100
 			})
 			answer = retry
 		}
@@ -439,7 +439,7 @@ func (h *held) Notes() []string {
 		notes = append(notes, "When it is done, this should stop: "+h.Stops)
 	}
 	if h.Budget > 0 {
-		notes = append(notes, "If you add it, it may use "+points(h.Budget)+".")
+		notes = append(notes, "If you add it, it may cost "+amount(h.Budget)+".")
 	}
 	if h.Unverified != "" {
 		notes = append(notes, "Not verified: the last review could not tell whether this still happens. "+h.Unverified)

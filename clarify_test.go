@@ -446,18 +446,18 @@ func TestReadRecommendsABudgetFromWhatClosedTasksUsed(t *testing.T) {
 	cookie := pair(t, started)
 	first := assign(t, started, cookie, greetingTask, repo)
 	next(t, checks).print <- typed(`{"questions":[]}`)
-	// The weekly limit moved from 20% to 22% while the worker ran, which cost a dollar.
-	begin(t, turns, first).print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(greetingAsk, "1")
+	// The worker's run cost $1.25, whatever the weekly limit did meanwhile.
+	begin(t, turns, first).print <- limits(0.2, week) + "\n" + limits(0.22, week) + "\n" + costing(greetingAsk, "1.25")
 	asked := waitForCard(t, started, cookie, "Which mark should the greeting end with?")
 	require.Equal(t, http.StatusSeeOther, tap(started, cookie, url.Values{"id": {asked}, "q0": {"Close task"}}).status)
 	second := assign(t, started, cookie, "Greet in French", repo)
 
 	read := next(t, checks)
 
-	assert.Contains(t, read.stdin, "\nTasks closed in this directory, the latest first, with the points each used:\n- cancel, 2.0 points: "+greetingTask+"\n")
+	assert.Contains(t, read.stdin, "\nTasks closed in this directory, the latest first, with what each cost:\n- cancel, $1.25: "+greetingTask+"\n")
 	read.print <- typed(`{"questions":[],"budget":4}`)
 	begin(t, turns, second)
-	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used 0 of 4 points</span>")
+	assert.Contains(t, page(started, cookie, "/tasks").body, "<span>used $0 of $4</span>")
 }
 
 func TestReadBudgetThatIsNotAPositiveNumberIsNotKept(t *testing.T) {
@@ -474,7 +474,7 @@ func TestReadBudgetThatIsNotAPositiveNumberIsNotKept(t *testing.T) {
 			next(t, checks).print <- typed(`{"questions":[],"budget":` + test.budget + `}`)
 
 			begin(t, turns, id)
-			assert.NotContains(t, page(started, cookie, "/tasks").body, " points</span>")
+			assert.NotContains(t, page(started, cookie, "/tasks").body, "<span>used ")
 		})
 	}
 }

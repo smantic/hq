@@ -48,7 +48,7 @@ var pagesHTML string
 
 var pages = template.Must(
 	template.New("pages").Funcs(template.FuncMap{
-		"points": points, "elapsed": elapsed, "when": when, "apart": apart, "readable": readable,
+		"amount": amount, "elapsed": elapsed, "when": when, "apart": apart, "readable": readable,
 		"model": func(name string) string { return models[name] },
 		// answer cuts a Log answer after its first line, which says what was done, from the rest, such as what a tool
 		// printed, which shows apart. An answer of the user's stays whole, as they wrote it.
@@ -273,7 +273,7 @@ const (
 		"assume something to word the task, add no task and ask the user in your reply what they mean. " +
 		"answers answers cards on the Queue the user asks you to answer: each card's id, and for each of its " +
 		"questions the label of one of that card's own options. Allow on a permission, Accept on a review, " +
-		"Approve on a task an agent added, Add task on a proposal and points for a task that used its budget are the " +
+		"Approve on a task an agent added, Add task on a proposal and more budget for a task that used its own are the " +
 		"user's own taps: tell the user to tap them on the Queue. " +
 		"cancels gives the numbers of the open tasks the user asks you to cancel. To close a task, cancel it: never " +
 		"answer Close task or Cancel on its card. " +
@@ -2654,9 +2654,7 @@ func (s *server) allot(tasks []entry, dir, share string) error {
 	if share == "" {
 		subject = "No share of the weekly limit for the workers in " + name + ": they run with no cap."
 	}
-	// A task that waits for its share to renew may start now. Its wait ends when the repository's week does.
-	allowed, failed := s.budget(dir)
-	err := errors.Join(failed, write(s.asks, entry{
+	err := write(s.asks, entry{
 		ID:       shareID + digest(dir),
 		Kind:     "share",
 		Dir:      dir,
@@ -2666,12 +2664,9 @@ func (s *server) allot(tasks []entry, dir, share string) error {
 		By:       device,
 		Answer:   share,
 		Subject:  subject,
-	}))
-	for _, task := range tasks {
-		if task.Dir == dir && task.Answered.IsZero() && !allowed.Ends.IsZero() && task.Start.Equal(allowed.Ends) {
-			task.Start = time.Time{}
-			err = errors.Join(err, write(s.tasks, task))
-		}
+	})
+	if err == nil {
+		err = s.renew(tasks, dir)
 	}
 	if err != nil {
 		return fmt.Errorf("the share was %w: %w", errUnstored, err)
@@ -2679,39 +2674,52 @@ func (s *server) allot(tasks []entry, dir, share string) error {
 	return nil
 }
 
-// allowance is a repository's share of the weekly limit in points, zero for none, and the points its workers used in
-// the week ending at Ends. Rate is what one point has cost in dollars over every task measured, or zero before any was.
-type allowance struct {
-	Share, Used, Rate float64
-	Ends              time.Time
+// renew frees the tasks of dir that wait for its share to renew, once the share has room again: their wait ends when
+// the repository's week does. The caller holds the lock.
+func (s *server) renew(tasks []entry, dir string) error {
+	allowed, err := s.budget(dir)
+	if err != nil || allowed.Share > 0 && allowed.Used >= allowed.Share {
+		return err
+	}
+	for _, task := range tasks {
+		if task.Dir == dir && task.Answered.IsZero() && !allowed.Ends.IsZero() && task.Start.Equal(allowed.Ends) {
+			task.Start = time.Time{}
+			err = errors.Join(err, write(s.tasks, task))
+		}
+	}
+	return err
 }
 
-// budget returns the allowance of the workers of one repository. The caller holds the lock.
+// allowance is a repository's share of the weekly limit in dollars, zero for none, and the dollars its tasks' runs cost
+// in the week ending at Ends.
+type allowance struct {
+	Share, Used float64
+	Ends        time.Time
+}
+
+// budget returns the allowance of the workers of one repository. Its share is its percent of the week's limit as hq
+// has measured it, and caps nothing before a run of the week was measured. The caller holds the lock.
 func (s *server) budget(dir string) (allowance, error) {
 	var allowed allowance
+	percent := 0.0
 	set, err := load(s.asks, shareID+digest(dir))
 	if err == nil && set.Answer != "" {
-		allowed.Share, err = strconv.ParseFloat(set.Answer, 64)
+		percent, err = strconv.ParseFloat(set.Answer, 64)
 	} else if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
+	week, unread := s.gauged()
+	if week.Week.After(time.Now()) {
+		allowed.Share = percent / 100 * week.limit()
+	}
 	tasks, failed := answered(s.tasks)
-	dollars, points := 0.0, 0.0
 	for _, task := range tasks {
 		if task.Dir == dir && task.Week.After(time.Now()) {
 			allowed.Used, allowed.Ends = allowed.Used+task.Used, task.Week
 		}
-		// A task that began inside the week it measured spent all its dollars there,
-		// so the two can be set against each other.
-		if task.Used > 0 && task.Created.After(task.Week.Add(-weekly)) {
-			dollars, points = dollars+task.Spent+task.Lost, points+task.Used
-		}
 	}
-	if points > 0 {
-		allowed.Rate = dollars / points
-	}
-	// A share or a task list that cannot be read stops the turn: running on would be running unbudgeted.
-	return allowed, errors.Join(err, failed)
+	// A share, its measure or a task list that cannot be read stops the turn: running on would be running unbudgeted.
+	return allowed, errors.Join(err, unread, failed)
 }
 
 // add stores a task and starts its worker; a resent form adds nothing. One with a start gets no worker before it, and a
@@ -3026,7 +3034,7 @@ func (s *server) think(ctx context.Context, said entry, seen agenda, prompt stri
 		dir = ""
 	}
 	// A turn cut short may have made the session or not, so a turn that finds it made, or missing, tries the other way.
-	tries := [][]string{{"--resume", session.ID}, {"--session-id", session.ID}}
+	tries := [][]string{{resumeFlag, session.ID}, {"--session-id", session.ID}}
 	if session.ID == said.ID {
 		slices.Reverse(tries)
 	}
@@ -3214,7 +3222,7 @@ func (seen agenda) prompt(listed []string, message string) string {
 	for _, task := range seen.tasks {
 		used := ""
 		if task.Total > 0 {
-			used = fmt.Sprintf(", used %.1f points", task.Total)
+			used = ", cost " + amount(task.Total)
 		}
 		if !task.Answered.IsZero() && !task.unapproved() {
 			prompt.WriteString("- closed (" + task.Answer + "), in " + task.Dir + used + ": " + flat(task.Subject) + "\n")

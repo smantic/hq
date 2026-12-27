@@ -47,12 +47,12 @@ type entry struct {
 	// its sessions that were lost had cost.
 	Spent float64 `yaml:"spent,omitempty"`
 	Lost  float64 `yaml:"lost,omitempty"`
-	// Budget is the points of the weekly limit the task may use, zero for none, and Total the points it has used: its
+	// Budget is the dollars at API prices the task's runs may cost, zero for none, and Total what they have cost: its
 	// worker's runs and the orchestrator's turns for it, over its whole life.
-	Budget float64 `yaml:"budget,omitempty"`
-	Total  float64 `yaml:"total,omitempty"`
-	// Used is how many points of the weekly limit moved while the task's worker ran, in the week that ends at Week.
-	Used float64   `yaml:"used,omitempty"`
+	Budget float64 `yaml:"allowance,omitempty"`
+	Total  float64 `yaml:"cost,omitempty"`
+	// Used is what those runs cost in the week that ends at Week.
+	Used float64   `yaml:"weekly,omitempty"`
 	Week time.Time `yaml:"week,omitempty"`
 	// What a task took: its worker's turns, the times hq sent its work back, and how long its cards waited on the user.
 	Turns  int           `yaml:"turns,omitempty"`
