@@ -25,7 +25,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +37,7 @@ import (
 
 	"github.com/SherClockHolmes/webpush-go"
 	"github.com/skip2/go-qrcode"
-	"github.com/smantic/hq/judge"
+	"github.com/smantic/dotfiles/judge"
 	"github.com/yuin/goldmark"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
@@ -3508,14 +3507,8 @@ func (s *server) improve(
 // trialCases is how many of the user's newest verdicts on the judge a change to its rules is tried on.
 const trialCases = 20
 
-// source is hq's own repository on GitHub, which holds the judge's rules, as hq's module names it.
-var source = func() string {
-	info, read := debug.ReadBuildInfo()
-	if !read {
-		return ""
-	}
-	return strings.TrimPrefix(info.Main.Path, "github.com/")
-}()
+// source is the repository on GitHub that holds the judge's rules: the module of the judge's package.
+var source = strings.TrimPrefix(path.Dir(reflect.TypeFor[judge.Case]().PkgPath()), "github.com/")
 
 // trial tries a change to the judge's rules at most weekly, once the user said it was wrong twice, once since the last
 // trial, and proposes it if it agrees with them more and passes no work the rules caught. It reports if it ran.
@@ -3567,7 +3560,8 @@ func (s *server) trial(ctx context.Context, tasks, logged []entry, started func(
 			By: orchestrator, Subject: "Change the judge's rules so it agrees with you more often.\n\n" + found.Why +
 				"\n\n" + fmt.Sprintf("Judged again with the change, %d of your last %d verdicts on the judge agreed with "+
 				"it, against %d now, and it passed no work the rules caught. ", found.Agrees, len(tried), found.Agreed) +
-				"Set Rules in judge/judge.go to the text between the two lines that read " + fence + ", word for word:\n" +
+				"Set the paragraph after the front matter of judge/judge.md to the text between the two lines that read " +
+				fence + ", word for word:\n" +
 				fence + "\n" + found.Rules + "\n" + fence,
 		}
 	}
@@ -3621,7 +3615,8 @@ func (s *server) retry(ctx context.Context, wrong, tried []judge.Case) (finding,
 			judge.Rules+"\n"+fence+"\n"+judge.Shown(wrong, fence)+"\n"+trialAsk,
 		trialSchema, &draft, slices.Concat(silent, []string{trialRules})...,
 	)
-	found := finding{Rules: strings.TrimSpace(draft.Rules), Why: flat(draft.Why)}
+	// The rules are one paragraph of the judge's agent file, so the change is tried as one.
+	found := finding{Rules: flat(draft.Rules), Why: flat(draft.Why)}
 	if err == nil && (found.Rules == "" || found.Rules == judge.Rules) {
 		err = errors.New("the orchestrator wrote no change to the judge's rules")
 	}

@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smantic/hq/judge"
+	"github.com/smantic/dotfiles/judge"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
@@ -373,10 +373,11 @@ const (
 const (
 	sonnet = "claude-sonnet-5-5"
 	opus   = "claude-opus-5-5"
-	// orchestratorModel runs every turn that is not a worker's: the chat, the judge, the answers to workers and the checks
-	// of a command.
-	orchestratorModel = judge.Model
 )
+
+// orchestratorModel runs every turn that is not a worker's: the chat, the judge, the answers to workers and the checks
+// of a command.
+var orchestratorModel = judge.Model
 
 // models are the ones the orchestrator may name for a task, each with the name the Tasks page gives it. Anything else
 // it writes is dropped, since the choice spends the user's money.

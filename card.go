@@ -16,7 +16,7 @@ import (
 	"unicode"
 	"uuid"
 
-	"github.com/smantic/hq/judge"
+	"github.com/smantic/dotfiles/judge"
 )
 
 const (

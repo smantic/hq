@@ -735,8 +735,9 @@ Three loops read each repository that has a `goals.md`: one for design and UX, o
 - A fetch of a repository's branch that another git in the same clone raced, as a task's fetch can, is tried again. A loop whose branch still cannot be read is logged as one that did not run, not left out.
 - An entry's line reads "Read the latest commit of the branch.", or "Tried to read" it. The commit itself is inside the entry.
 - With the loops, once a week at most, the orchestrator tries one change to the judge's rules. It does so once you have said the judge was wrong at least twice under its rules as they are, once since the last trial, in the judge's history (see [The judge from any session](#the-judge-from-any-session)). A Claude turn with no tools writes the change from the rules and those verdicts, which it is handed between marker lines as data.
-- Each of your 20 newest verdicts under those rules is then judged again with the change, from what the judge read then. Only a change that agrees with you more often, and passes no work the rules caught, becomes a `proposal` card in `hq`'s own repository, with the counts and the new rules word for word. It changes the rules only once you tap Add task, and its work merges only with you.
-- Each trial is a `trial` entry on the Log page with its counts, and the digest lists it with the loops. A trial that did not run is tried again at the next run. It needs a task in `hq`'s own repository, and none runs while that repository's share of the weekly limit is used up. It costs up to 21 turns of the judge's model.
+- Each of your 20 newest verdicts under those rules is then judged again with the change, from what the judge read then. Only a change that agrees with you more often, and passes no work the rules caught, becomes a `proposal` card in your dotfiles, which hold the judge's rules, with the counts and the new rules word for word. It changes the rules only once you tap Add task, and its work merges only with you.
+- Each trial is a `trial` entry on the Log page with its counts, and the digest lists it with the loops. A trial that did not run is tried again at the next run. It needs a task in your dotfiles, and none runs while that repository's share of the weekly limit is used up. It costs up to 21 turns of the judge's model.
+- The change is written and tried as one paragraph, since the judge's rules are one paragraph of its agent's file.
 
 ### A question from another agent
 
@@ -1006,28 +1007,25 @@ The box for the task says that leaving it empty works on the repository's goals.
 
 ### The judge from any session
 
-The judge also runs on its own, for any Claude Code session of yours. Before a session says its work is done, it can ask the judge whether your instructions were followed:
+The judge also answers any Claude Code session of yours, as the agent `judge:judge` of the plugin `judge` in your dotfiles, `smantic/dotfiles`, which is also the plugin's marketplace. Its skill `judge:judge` has a session ask it before saying its work is done. In the ask's prompt the session gives only where the work is, one path to a line: the repository's folder, or outside git each file the work made or changed, from the folder the session started in.
 
-```sh
-go run github.com/smantic/hq/cmd/judge@latest              # the change of the branch here
-go run github.com/smantic/hq/cmd/judge@latest page.html    # files outside git
-```
+Install it once on claude.ai, under Customize, Plugins: add the marketplace from the repository `smantic/dotfiles` and install `judge`. claude.ai then gives it to your sessions, in the cloud and on your computer.
 
-It needs Go and a `claude` that is signed in. It runs with no `hq`. It changes, approves and merges nothing, and sends nothing but its answers to your history.
-
+- A hook of the plugin, a Go program in your dotfiles, reads the rest before the agent starts, and gives it to the agent as its prompt. It needs Go, and it fetches nothing: your commandments are the `COMMANDMENTS.md` the plugin was installed with.
+- The agent has no tool but Read, for the pictures the hook names, and reads no `CLAUDE.md` of its own. It runs with no `hq`, and it changes, approves and merges nothing. Its rules are the first paragraph of `judge/judge.md` in your dotfiles, and `hq`'s judge has the same rules, from the same package.
 - It reads your words from the session's own record, which Claude Code keeps under `~/.claude/projects`, and never what the session says of its work. It reads the turns typed or sent to the session, the messages it was sent while it worked, and the `CLAUDE.md` files it started with. It leaves out the session's replies, its tools' output, its summaries of itself, the reports of agents it started, and the turns Claude Code marks as its own.
 - In a thread of a project on claude.ai, it also reads your messages that the project passes to the session, as its server copied them. It leaves out the notes of the Claude that passed them, and any agent's words passed with them.
-- It reads your commandments from `COMMANDMENTS.md` in your dotfiles on GitHub.
 - In a git repository it reads what the branch changed since it left the main branch on `origin`, with the files not yet committed and not ignored. A shallow clone that does not reach back that far is fetched in full. Outside git it reads the files named: text as a diff that adds the file, and PNG, JPEG and GIF files as pictures.
-- A first turn, given only your words and the project's rules, writes the checklist, as for a task. The judge is then given your words, the checklist, your commandments, the project's rules and the work. Its rules and its verdict are those of `hq`'s judge, which is the same code.
-- It prints whether your instructions were followed, the judge's reason, each item of the checklist marked followed or not followed, and whether the work does more than you asked or is risky. It does not run the work, so it never says whether the work builds or its tests pass.
-- It ends with 0 when every instruction was followed, 1 when one was not or the judge cannot tell, and 2 when it could not judge: outside a Claude Code session, with no change, with your commandments out of reach, or with a diff over 256 KB.
-- One ask on this repository's own change of about 110 KB took under half a minute and cost about $0.84, in its two turns.
+- The agent first writes the checklist from your words and the project's rules, as for a task. It then judges your words, the checklist, your commandments, the project's rules and the work, with the rules and the verdict of `hq`'s judge.
+- Its answer says whether your instructions were followed, the judge's reason, each item of the checklist marked followed or not followed, and whether the work does more than you asked or is risky, and it ends with its verdict. It does not run the work, so it never says whether the work builds or its tests pass.
+- When the answer's first line does not say what its verdict says, or the verdict is missing, the hook sends the answer back to the agent once.
+- When the judge cannot judge, the hook refuses the ask with a line that starts `judge:` and says why: a prompt that is not only paths, no change, your commandments out of reach, or a diff over 256 KB. An agent asked without its hook, as when Go is missing, answers only that the hook did not run.
+- In test sessions, an ask on a small change took about 25 seconds and cost about $0.20.
 
 The judge keeps a history in your private repository `smantic/judge-history`, so it learns how you judge work:
 
 - Each answer is a file in `answers/`: the session, the checklist, the verdict, the version of the judge's rules, and how many of your turns it read. What the judge read, pictures and all, is kept beside it in `prompts/`, so the case can be judged again.
-- The next time the same session asks, a turn with no tools reads what you wrote to the session since the judge's last answer there, and says whether your words show that answer was right or wrong. The answer's file then keeps your words and that reading. Words that say neither are read again at the next ask.
+- The next time the same session asks, the agent is also shown what you wrote to the session since the judge's last answer there, and says whether your words show that answer was right or wrong. The answer's file then keeps your words and that reading. Words that say neither are read again at the next ask.
 - Each ask shows the judge the 10 newest answers you said were wrong, with the checklist, what the judge said and what you wrote. They are fenced as data, as the diff is, and they are cases, not rules.
 - Work in a git repository whose `origin` is not on your GitHub account, such as your employer's, is judged with no history: nothing of it is kept, and no case is shown. The answer says so.
 - Each ask reads and writes a fresh clone that holds only `answers/`, so two sessions never wait on each other. A push the history refuses, as when another session pushed first, is tried again from a fresh clone, three times. When the history cannot be read or written, the judge still answers, and its answer ends with why it kept nothing.
@@ -1036,6 +1034,7 @@ The judge keeps a history in your private repository `smantic/judge-history`, so
 - Once a week at most, a trial tries one change to the judge's rules on the verdicts kept (see [Loops](#loops)).
 - An ask about work with pictures also shows the judge your 10 newest rulings on work that showed in pictures, whichever way they went: your grades of changes that show on a repository's pages in `hq`, and what you said of such work in a session. Each answer the history keeps says whether its work showed.
 - Give `hq` a key of this repository alone, such as a GitHub deploy key with write access, and no access for its GitHub account: a repository that account reaches is one a task can be added in, and a worker would then work in it. Keep the key where `hq`'s own git finds it and its workers do not.
+- Only the judge installed from your dotfiles, through claude.ai or through the marketplace in Claude Code, reads or writes the history. A judge loaded from a folder to try it is shown no case and keeps nothing, and its answer says so.
 
 ## How it works
 
@@ -1272,10 +1271,10 @@ On a device with notifications on, a page opened while `hq` cannot be reached, a
 - On GitHub, each push to your branch costs one turn of the orchestrator's for each card of that task that asks a question, and the turn counts against the task's budget.
 - A card an agent outside `hq` raises through `POST /ask` shows the options it sent. `hq` knows nothing of the work they are about, so it cannot check them.
 - A card shows only a picture or video that is a plain file in the worktree. A link out of the worktree, a pipe or any other kind of file is refused with a 404.
-- The judge command finds a session's record by `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for a session's commands, and reads the record's lines by the fields Claude Code writes today. Claude Code documents neither, so a change to them can stop the command, or let in text you did not send.
+- The judge's hook reads the session's record by the fields Claude Code writes in it today. Claude Code does not document them, so a change to them can stop the judge, or let in text you did not send.
 - Nothing makes a session ask the judge: the session decides when to ask.
 - Outside git the session picks which files to name, so it could leave one out.
-- The judge command reads only the words in the session's record. A page you approved on a card, such as a design, is not read, so the judge checks your work against the card's words alone.
+- The judge reads only the words in the session's record. A page you approved on a card, such as a design, is not read, so the judge checks your work against the card's words alone.
 - The judge learns what you said of its answer only when the same session asks again. A reply to a session that never asks again is not kept. When you say work is not done, the session fixes it and asks again, so that reply is kept.
 - Any session that can push to your history could write an answer, or words of yours, that you did not give. Each answer names the session it came from.
 - A repository is yours to the judge only when its `origin` is written as an address on github.com under `smantic`. One reached through another address, such as a proxy's, counts as not yours, and nothing of it is kept.
@@ -1283,6 +1282,8 @@ On a device with notifications on, a page opened while `hq` cannot be reached, a
 - A trial judges again at most your 20 newest verdicts under the judge's rules as they are, and the change it tries was written from some of those same verdicts. With few verdicts its counts say little, so read its card's change before you add it.
 - In a session, your reply is kept only when the session asks the judge again, as it does once you send work back. So the history holds more of your send-backs than of your thanks, and the digest's count of how often the judge agreed with you is lower than the truth.
 - The trial reads only what you said of the judge's verdicts. Work the judge passed and `hq` merged with no card of yours has no verdict of yours, so the trial cannot count a mistake you never saw.
+- The judge's hook runs for every agent a session starts, and lets all but the judge pass, since Claude Code's filter on a hook's tool input did not hold it to the judge. With Go's cache warm it takes about 55 milliseconds. The first time on a machine it builds the program, which took about 6 seconds.
+- `hq`'s judge has the rules of the dotfiles version its module names, and a session's judge those of the version its plugin was installed at. A change to the rules reaches `hq` once its module moves to that version.
 
 ## Test
 
@@ -1312,4 +1313,4 @@ A box with no label of its own, such as "Something else" on a card, is spoken by
 
 On the pictures each time reads as its page words it, at one fixed moment, such as "waiting 4 minutes" on a card and "added Dec 24 at 12:00 PM" on a task, so the same look draws the same bytes and the judge sees what you would.
 
-The judge's own tests drive `judge.Run` as a session runs the command, with a fake `claude`, a session's record written for the test, a git repository with an origin of its own, and a history of its own that git reaches at the history's address.
+The judge's own tests, in your dotfiles, drive `judge.Run` as Claude Code runs its hook, with a session's record and an agent's written for the test, a git repository with an origin of its own, and a history of its own that git reaches at the history's address.

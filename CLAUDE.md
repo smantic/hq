@@ -28,7 +28,7 @@ Tasks that run side by side conflicted when they added to the same place: new te
 - `merge.go`: checking work and merging it: the CI script, checks, the judge, conflicts and GitHub's merge.
 - `run.go`: running `claude` and commands on a machine, through a runner, with retries and usage limits.
 - `http.go`, `terminal.go` and `store.go`: the pages and endpoints, the terminal UI and the store.
-- `judge/judge.go`: the judge's rules and verdict, which `hq` uses, and the command any Claude Code session runs to ask the judge, in `cmd/judge`.
+- The judge's rules, its verdict and its history are the package `judge` of Tyler's dotfiles, `github.com/smantic/dotfiles/judge`, which `hq` imports. Change them there, with their tests, then move `hq`'s module to that version.
 
 A new test goes in the test file of the code file it tests, after the test closest to it in subject, never at the end of the file. A new constant or variable goes next to its only user, in that user's file. The shared `const` block in `hq.go` holds only constants used in more than one file. A new subcommand in the fake `gh` in `hq_test.go` is a case of its own, in name order. A new file, code or test, needs a subject none of these covers.
 
@@ -72,7 +72,6 @@ A new test goes in the test file of the code file it tests, after the test close
 - Never run the real `claude` from a test. Tests put a fake `claude` first on `PATH`.
 - Code that cannot be reached through the public interface is removed.
 - New logic comes with its test in the same change. When a test fails after a change, suspect the code before the test.
-- The judge's tests are `package judge_test` and drive `judge.Run` the way a session runs the command.
 
 ## Code
 
@@ -99,7 +98,6 @@ It runs `go vet`, `go test -race`, `golangci-lint` with the standard config in `
 - Do not stop or restart an `hq` Tyler is running. For your own checks use a separate `HOME`, store and port.
 - `go build -o hq ./cmd/hq` writes the binary to `./hq`, which git ignores.
 - `go build -o hq-tui ./cmd/hq-tui` writes the terminal UI to `./hq-tui`, which git also ignores.
-- `go run ./cmd/judge` asks the judge about this session's own work. Do not build it to `./judge`, which is the package's folder.
 
 ## Writing
 

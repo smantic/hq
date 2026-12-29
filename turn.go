@@ -15,7 +15,7 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/smantic/hq/judge"
+	"github.com/smantic/dotfiles/judge"
 )
 
 // relay sends hq a worker's permission prompts, the calls auto mode blocks and each call before it is made. The Worker

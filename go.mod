@@ -12,6 +12,7 @@ require (
 	github.com/chromedp/chromedp v0.24.8
 	github.com/google/uuid v1.6.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
+	github.com/smantic/dotfiles v0.0.0-20261229193712-5f57bcfc4502
 	github.com/stretchr/testify v1.12.1
 	github.com/yuin/goldmark v1.8.8
 	go.temporal.io/api v1.64.3
