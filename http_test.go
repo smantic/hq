@@ -46,7 +46,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	chromepage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
-	"github.com/smantic/hq/judge"
+	"github.com/smantic/dotfiles/judge"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
@@ -5656,10 +5656,10 @@ func TestTrialOfAChangeToTheJudgesRulesIsProposedOnlyWhenItAgreesWithTheUserMore
 				remember(t, past, "prompts/"+verdict.id, `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Work `+verdict.id+`"}]}}`+"\n")
 			}
 			turns := agents(t)
-			repo, _ := hosted(t, "git@github.com:smantic/hq.git")
+			repo, _ := hosted(t, "git@github.com:smantic/dotfiles.git")
 			started := start(t, t.TempDir(), t.TempDir(), "-evaluate", "0")
 			cookie := pair(t, started)
-			// The task in hq's own repository stays open on its worker's turn.
+			// The task in the repository that holds the judge's rules stays open on its worker's turn.
 			begin(t, turns, assign(t, started, cookie, greetingTask, repo))
 
 			require.Equal(t, http.StatusSeeOther, await(t, reviewNow(started, cookie)).status)
@@ -5671,7 +5671,8 @@ func TestTrialOfAChangeToTheJudgesRulesIsProposedOnlyWhenItAgreesWithTheUserMore
 			assert.Contains(t, draft.stdin, "Then the user wrote: Words 2.\n")
 			assert.Contains(t, draft.stdin, "Then the user wrote: Words 1.\n")
 			assert.NotContains(t, draft.stdin, "Words 0.")
-			draft.print <- typed(`{"rules":"Hold every sentence to its period.","why":"The judge holds punctuation to the letter."}`)
+			// The rules are one paragraph of the judge's agent file, so a change written as two is tried as one.
+			draft.print <- typed(`{"rules":"Hold every sentence\n\nto its period.","why":"The judge holds punctuation to the letter."}`)
 			// Each verdict is judged again, newest first, from what the judge read then, by the changed rules.
 			for at, verdict := range slices.Backward(kept) {
 				again := next(t, turns)

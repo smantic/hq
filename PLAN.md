@@ -260,6 +260,11 @@ These are fixed. Do not reopen them. A new decision is a new line at the end of 
 - "Ok we are not going to let the judge have its own memory. turns out that is harmful", then, once it was taken out: "holding my rulings is fine is what we want actually. sorry for the back and forth". The judge keeps its history of his rulings as built: his grades, his verdicts on its answers and the weekly trial. On the history's card he chose "Only your own work": work in a repository not on his GitHub account keeps nothing.
 - Asked whether smantic-factory should get write access to the history: "why would the factory get access? Isnt that the worker's account?", then "Ok we cant have two different judges". There is one judge and one history of his rulings, which `hq` and his sessions both read and write. `hq` reaches it with a deploy key of that repository alone, held only by its own pod, so smantic-factory has no access and no task can work in it. His grades of changes that show come from that history wherever the judge is asked.
 
+2026-12-29:
+
+- "can we put the judge agent in my dotfiles?", then "we should implement the judge as an agent, so claude sessions can ask the judge themselves directly." The judge is the agent `judge:judge`, with its skill, in a plugin of his dotfiles, which are also its marketplace.
+- "I wanted to remove the network request, would it make sense to do that?" Asked whether the agent should be the judge itself, and `hq` switch to it, he said "yes". The judge's package, its rules and its hook moved from `hq` to his dotfiles: the hook reads what the judge needs before the agent starts, with nothing downloaded, and the agent judges with no tool but Read. `hq` imports the same package, so there is one judge.
+
 ## Status
 
 A row of this table changes only when its phase's state changes, such as from Started to Built. What a task adds inside a phase is a new line in that phase's section under Next phases. What a task adds outside the phases is a new line at the end of "Built beyond the first plan" below.
@@ -434,12 +439,14 @@ One line for each piece. A new piece is a new line at the end.
 - A `.gitignore` outside a hidden folder is pushed and merges as an ordinary file does, once the judge passes it. On 2026-12-25 four reviews of the wallet, #100 among them, waited on him only for `apps/wallet/.gitignore`.
 - A tailnet connection that its device reset before `hq` read it lets no device in and leaves `hq` serving, as such a connection has no address left. On 2026-12-26 one crashed `hq` in an image build on ripper.
 - Budgets are in dollars at API prices, counted from each task's own runs, so the same work always costs the same. A share is its percent of the week's limit as `hq` measures it in `<store>/week.json`: for each reading of the meter, the dollars of its runs that began there or above over how far the meter has climbed since, plus a whole percent for rounding, the largest result taken. A fall of the meter in a week restarts the measure with what it had as its least, and a new week starts a new one. Tasks that wait for their share start once the measure gives them room.
-- The judge is a package of its own, `judge`, that needs nothing of `hq`, and `go run github.com/smantic/hq/cmd/judge@latest` asks it from any Claude Code session whether his instructions were followed. The module is named `github.com/smantic/hq` so the command runs from GitHub.
+- The judge is a package of its own, `judge`, in his dotfiles, that needs nothing of `hq`, and `hq` imports it. Its agent `judge:judge`, in the plugin `judge` there, answers any Claude Code session whether his instructions were followed, from what the plugin's hook reads before it starts.
 - A task's pull request is titled "Task 12: " and the name of its worker's first commit, cut to the whole words of 72 characters, or what he wrote when the work's only commits are merges.
-- The judge command keeps each answer in his private history, reads at the session's next ask whether his words since say the answer was right, and shows the judge the 10 newest answers he said were wrong. Work in a repository not on his GitHub account keeps nothing.
+- The judge agent keeps each answer in his private history, reads at the session's next ask whether his words since say the answer was right, and shows the judge the 10 newest answers he said were wrong. Work in a repository not on his GitHub account keeps nothing.
 - hq's judge keeps its verdicts on his own repositories in the same history, with his Accept or send-back words on the card a verdict put up. Once a week at most, with the loops, a trial writes one change to the judge's rules from the verdicts he said were wrong, judges his 20 newest verdicts again with it, and proposes it only when it agrees with him more and passes no work the rules caught. The evening digest says how often the judge agreed with him that week.
 - The judge's history says whether each answer's work showed in pictures. An ask about such work, in `hq` or a session, shows the judge his 10 newest rulings on work that showed, whichever way they went, in place of `hq`'s own list of his grades.
-- In a thread of a claude.ai project, the judge command also reads his messages the project relays to the session, as its server copied them, and never the notes or words of an agent passed with them.
+- In a thread of a claude.ai project, the judge also reads his messages the project relays to the session, as its server copied them, and never the notes or words of an agent passed with them.
+- The judge's answer in a session ends with why it kept no history: work in a repository not his, a judge not installed from his dotfiles, or a history it could not reach. A judge tried from a folder keeps nothing, so a test session cannot write to his history.
+- A trial writes and tries its change to the judge's rules as one paragraph, as the rules are one paragraph of the agent's file.
 
 ### Tests
 
@@ -493,6 +500,7 @@ Not proven anywhere:
 - the card for a quiet worker with a real worker: how long real gaps between calls are, and Retry stopping a real `claude` on the workers' runner. Its test runs the runner on the same machine.
 - `-tailscale` on a real tailnet: the sign-in, the Let's Encrypt certificate, a real phone let in by its Tailscale user, and the pod joining with an auth key.
 - the workers' container with only the mounts the README lists: a clone made there, fetched from by `hq` and left with a conflict, and a mount of `~/.hq/worker` reading a new key. The tests run the runner on the same machine, with one disk.
+- the judge agent from the plugin installed on claude.ai, in a cloud session and on his PC. Tests loaded it from a folder and from a marketplace on disk.
 
 ## What was built differently from the first plan
 

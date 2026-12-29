@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smantic/hq/judge"
+	"github.com/smantic/dotfiles/judge"
 )
 
 const (
